@@ -108,6 +108,11 @@ function signalOf(context) {
  *
  * `execute` is `(args, context)`. The call id is `context.id`; the abort
  * signal is `context.signal` (some builds still say `abort`).
+ *
+ * The result is always an object with an `output`. OpenCode v2 reads the
+ * answer with `"output" in result`, so a bare string throws a TypeError the
+ * moment a code-mode turn calls this tool — the text is fine, the shape is
+ * not.
  */
 function addedTool(tool) {
   return {
@@ -134,17 +139,23 @@ function addedTool(tool) {
         )
       } catch (e) {
         const signal = signalOf(context)
-        if (signal && signal.aborted) return "Cancelled."
-        return "The " + tool.plugin_id + " plugin's " + tool.tool + " did not run: " + (e && e.message ? e.message : String(e))
+        if (signal && signal.aborted) return { output: "Cancelled." }
+        return {
+          output:
+            "The " + tool.plugin_id + " plugin's " + tool.tool + " did not run: " + (e && e.message ? e.message : String(e)),
+        }
       }
       if (result && result.is_error) {
-        return typeof result.output === "string" && result.output.length > 0
-          ? result.output
-          : "The " + tool.plugin_id + " plugin's " + tool.tool + " failed."
+        return {
+          output:
+            typeof result.output === "string" && result.output.length > 0
+              ? result.output
+              : "The " + tool.plugin_id + " plugin's " + tool.tool + " failed.",
+        }
       }
       const output = result && typeof result.output === "string" ? result.output : ""
       const attachments = Array.isArray(result?.attachments) ? result.attachments : []
-      if (attachments.length === 0) return output
+      if (attachments.length === 0) return { output }
       return {
         output,
         content: [
