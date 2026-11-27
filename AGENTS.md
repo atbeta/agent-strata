@@ -10,6 +10,12 @@
   - Component tests: `bun test` cannot compile Solid JSX (the tsconfig keeps `"jsx": "preserve"`, bun has no solid transform), so `*.vtest.tsx` files mount components via vitest + vite-plugin-solid + jsdom (`vitest.config.ts`). The `.vtest.` suffix keeps them out of `bun test`'s `.test.` glob. Mount a component there when a bug could only surface at render time.
 - `cargo test --locked` in `apps/desktop/src-tauri`: Tauri shell tests. Push and pull request run these; a release runs the check job only, so a shell-test failure does not skip the installers.
 
+## Dev loop (`tauri dev`)
+- Two hot paths, two rules. `apps/desktop/ui/src/**` updates through vite HMR while the dev server runs. `packages/service/**` does not: the shell spawns the service as its own `bun` process without `--watch` (`apps/desktop/src-tauri/src/main.rs`), so a change there needs a dev restart to take effect. The sidecar binary is not what dev runs — the binary is for the packaged build only.
+- `bun run sidecar` writes into `apps/desktop/src-tauri/binaries/`, and `tauri dev` watches the whole `src-tauri` directory. Rebuilding the sidecar while dev runs therefore triggers a needless Rust rebuild and a window restart. Run it before starting dev, never during.
+- Editing anything under `apps/desktop/src-tauri/src/` makes `tauri dev` rebuild and relaunch the shell, so the window, the service and the embedded opencode all restart together. A loop of `---- agent-strata shell starting ----` in `service.log` is that, not a crash.
+- The shell reaps whatever holds port 7700 before it starts, then reports `port 7700 is in use by another program` when the old service has not let go yet. That message during a relaunch is the cleanup talking, not the new instance failing.
+
 ## Settings sections (`apps/desktop/ui/src/settings-sections.ts`)
 - A section's `id` is not its meaning: `notifications` is labelled 「会话与通知」/「Sessions & notifications」 and already hosts the 「会话」 group (thinking toggle, notify switches) plus `SoundSettings`. Judge where a setting belongs by the label and what the section actually contains, never by the id or the icon — a worktree-folder setting sitting there is deliberate, not a misplacement.
 
