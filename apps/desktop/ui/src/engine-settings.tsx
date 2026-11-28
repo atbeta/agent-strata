@@ -490,18 +490,23 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
           </Show>
 
           <Show when={!binaryTrouble()}>
-            <Button
-              type="button"
-              variant="quiet"
-              size="xs"
-              class="my-1.5 -ml-2 gap-1.5"
-              aria-expanded={details()}
-              onClick={() => setDetails((open) => !open)}
-            >
-              <Icon name="chevron" class={`size-2.5 transition-transform ${details() ? "" : "-rotate-90"}`} />
-              {t("settings.engine.details")}
-              <span class="font-mono">{runtime()?.version ?? ""}</span>
-            </Button>
+            {/* The divide-y border has to land on this wrapper, not the button:
+                Button transitions border-color, so the border appearing the
+                moment the fold opens would animate in as a visible flash. */}
+            <div>
+              <Button
+                type="button"
+                variant="quiet"
+                size="xs"
+                class="my-1.5 -ml-2 gap-1.5"
+                aria-expanded={details()}
+                onClick={() => setDetails((open) => !open)}
+              >
+                <Icon name="chevron" class={`size-2.5 transition-transform ${details() ? "" : "-rotate-90"}`} />
+                {t("settings.engine.details")}
+                <span class="font-mono">{runtime()?.version ?? ""}</span>
+              </Button>
+            </div>
           </Show>
           <Show when={showDetails()}>
             {/* Doctor's verdict sits next to the binary it belongs to: the path

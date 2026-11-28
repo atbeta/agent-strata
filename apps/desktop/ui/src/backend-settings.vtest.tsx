@@ -152,6 +152,9 @@ test("the executable is folded away, with its version on the fold, until it is a
     return found!;
   });
   expect(fold.textContent).toContain("1.14.2");
+  // The fold must not carry the card's divide border itself — Button animates
+  // border-color, so the border appearing on expand would flash.
+  expect(fold.parentElement?.className ?? "").not.toContain("divide-y");
   expect(host.textContent).not.toContain("/opt/homebrew/bin/opencode");
   fold.click();
   await vi.waitFor(() => expect(host.textContent).toContain("/opt/homebrew/bin/opencode"));
