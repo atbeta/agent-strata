@@ -15,6 +15,7 @@
 - `bun run sidecar` writes into `apps/desktop/src-tauri/binaries/`, and `tauri dev` watches the whole `src-tauri` directory. Rebuilding the sidecar while dev runs therefore triggers a needless Rust rebuild and a window restart. Run it before starting dev, never during.
 - Editing anything under `apps/desktop/src-tauri/src/` makes `tauri dev` rebuild and relaunch the shell, so the window, the service and the embedded opencode all restart together. A loop of `---- agent-strata shell starting ----` in `service.log` is that, not a crash.
 - The shell reaps whatever holds port 7700 before it starts, then reports `port 7700 is in use by another program` when the old service has not let go yet. That message during a relaunch is the cleanup talking, not the new instance failing.
+- The shell respawns the service if it exits or stops answering `/health` for ~60s (the watchdog in `main.rs`), but only once the service has been up once in that run — a launch that never came up stays the startup gate's job. A respawn reuses the running embedded opencode rather than reaping it, so running sessions are not interrupted.
 
 ## Settings sections (`apps/desktop/ui/src/settings-sections.ts`)
 - A section's `id` is not its meaning: `notifications` is labelled 「会话与通知」/「Sessions & notifications」 and already hosts the 「会话」 group (thinking toggle, notify switches) plus `SoundSettings`. Judge where a setting belongs by the label and what the section actually contains, never by the id or the icon — a worktree-folder setting sitting there is deliberate, not a misplacement.

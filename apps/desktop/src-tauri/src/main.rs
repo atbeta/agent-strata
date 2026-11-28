@@ -340,6 +340,24 @@ fn wait_service_ready(port: u16, deadline: Duration) -> bool {
     }
 }
 
+/// Wait for a port nothing is listening on, or give up.
+///
+/// A kill being sent is not the socket being released: the process can still
+/// be exiting while the port is held, and a rebind in that window lands on
+/// `EADDRINUSE` again — which is exactly the race the caller just resolved.
+fn wait_port_free(port: u16, deadline: Duration) -> bool {
+    let start = Instant::now();
+    loop {
+        if !port_open(port) {
+            return true;
+        }
+        if start.elapsed() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 fn open_log(path: &Path) -> Option<File> {
     OpenOptions::new().create(true).append(true).open(path).ok()
 }
@@ -376,9 +394,23 @@ fn log_note(log: &Log, line: &str) {
 
 fn pipe_to_log<R: Read + Send + 'static>(reader: R, log: Log) {
     std::thread::spawn(move || {
-        for line in BufReader::new(reader).lines() {
-            match line {
-                Ok(line) => log_line(&log, &line),
+        // Raw bytes, not `lines()`: one byte that is not UTF-8 — a colour
+        // code fragment, a localised tool's output — makes `lines()` fail the
+        // whole stream, and this thread exiting drops the child's pipe. From
+        // then on the service writes into a closed pipe, which is fatal to it.
+        let mut reader = BufReader::new(reader);
+        let mut buf: Vec<u8> = Vec::new();
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) => break,
+                Ok(_) => {
+                    while matches!(buf.last(), Some(b'\n' | b'\r')) {
+                        buf.pop();
+                    }
+                    log_line(&log, &String::from_utf8_lossy(&buf));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
         }
@@ -1019,6 +1051,11 @@ impl Sidecars {
     /// in an empty shell, and the button then only re-read `/health` — which
     /// the other program answers, so the click changed nothing on screen.
     fn bring_up(&self) -> Result<(), String> {
+        // The watchdog shares this path, and it must not win a race against
+        // quit: a service spawned during shutdown is nobody's to reap.
+        if self.shutdown.load(Ordering::SeqCst) {
+            return Err("the shell is shutting down".into());
+        }
         if self.service_alive() {
             return Ok(());
         }
@@ -1065,6 +1102,10 @@ impl Sidecars {
                     &log,
                     &format!("stopped stale service {pid} holding port {port}"),
                 );
+                // The signal being delivered is not the port being free: the
+                // stale process is still exiting while its socket is held, and
+                // the check below would read that as a port somebody else owns.
+                wait_port_free(port, Duration::from_secs(5));
             }
         }
 
@@ -1104,9 +1145,22 @@ impl Sidecars {
         // port is free again and the next launch reuses it instead of opening a
         // second server and remembering a third address.
         let pid_path = data.join("opencode.pid");
-        if let Some(pid) = cleanup_stale_opencode(&pid_path) {
-            eprintln!("agent-strata: stopped stale opencode process {pid}");
-            log_note(&log, &format!("stopped stale opencode process {pid}"));
+        // Whether a supervisor thread is alive right now. On a mid-run respawn
+        // it is, and the pid file then names the opencode that supervisor is
+        // running this minute — reaping it would interrupt every session the
+        // live server is carrying. The same answer decides below whether the
+        // Embed branch attaches to that server or starts one.
+        let supervised = self
+            .supervise
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished());
+        if !supervised {
+            if let Some(pid) = cleanup_stale_opencode(&pid_path) {
+                eprintln!("agent-strata: stopped stale opencode process {pid}");
+                log_note(&log, &format!("stopped stale opencode process {pid}"));
+            }
         }
 
         let status_path = data.join("opencode-status.json");
@@ -1162,13 +1216,7 @@ impl Sidecars {
                 extras.push(("STRATA_OPENCODE_PLACEMENT".to_string(), "embed".to_string()));
                 // A retry after the service failed must not start a second server
                 // beside the one this shell is already supervising.
-                let already = self
-                    .supervise
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_ref()
-                    .is_some_and(|handle| !handle.is_finished());
-                if already {
+                if supervised {
                     if let Some(env) = self.opencode_service_env() {
                         extras.extend(env);
                     }
@@ -1670,6 +1718,197 @@ fn set_opencode_bin(path: Option<String>) -> Result<embed::OpencodeRuntime, Stri
     Ok(runtime)
 }
 
+// Service watchdog.
+//
+// A service that exits mid-run — or wedges so hard it stops answering
+// `/health` — used to stay down: nothing restarted it, and the page sat on
+// 「无法连接到本地服务」 until the whole app was relaunched. The watchdog
+// thread below observes the child every few seconds and this type decides
+// what an observation means, pure and unit-testable.
+
+/// What one look at the service child found.
+enum Observed {
+    /// No child in the slot — a previous respawn never produced one.
+    Missing,
+    /// The child is gone; the text is its exit status.
+    Exited(String),
+    /// The child is running; `healthy` is whether `/health` just answered.
+    Alive { healthy: bool },
+}
+
+enum WatchStep {
+    Nothing,
+    /// Start the service again; nothing is running.
+    Respawn(String),
+    /// Kill the running child and start again; it is up but not answering.
+    Restart(String),
+}
+
+#[derive(Default)]
+struct ServiceWatch {
+    /// Whether the service has been up and healthy once in this run. Before
+    /// that, a missing or dead service is the startup gate's problem — its
+    /// portInUse screen and retry button — and the watchdog stays out of it.
+    seen_up: bool,
+    /// Consecutive unhealthy probes of a running child. Counted, not timed:
+    /// a machine sleep must not read as sixty seconds of silence.
+    misses: u32,
+    /// Consecutive failed respawns, driving the backoff.
+    failures: u32,
+    /// The next moment a respawn may be attempted after a failure.
+    retry_at: Option<Instant>,
+}
+
+impl ServiceWatch {
+    fn step(&mut self, observed: Observed, now: Instant) -> WatchStep {
+        match observed {
+            Observed::Alive { healthy: true } => {
+                self.seen_up = true;
+                self.misses = 0;
+                WatchStep::Nothing
+            }
+            Observed::Alive { healthy: false } => {
+                if !self.seen_up {
+                    return WatchStep::Nothing;
+                }
+                self.misses += 1;
+                if self.misses >= 20 {
+                    self.misses = 0;
+                    WatchStep::Restart(
+                        "service has not answered /health for 60s; restarting it".into(),
+                    )
+                } else {
+                    WatchStep::Nothing
+                }
+            }
+            Observed::Exited(status) => {
+                if !self.seen_up {
+                    return WatchStep::Nothing;
+                }
+                WatchStep::Respawn(format!(
+                    "service exited unexpectedly ({status}); starting it again"
+                ))
+            }
+            Observed::Missing => {
+                if !self.seen_up {
+                    return WatchStep::Nothing;
+                }
+                match self.retry_at {
+                    Some(at) if now < at => WatchStep::Nothing,
+                    _ => WatchStep::Respawn(
+                        "service is not running; starting it again".into(),
+                    ),
+                }
+            }
+        }
+    }
+
+    /// The wait after the `failures`-th consecutive failed respawn:
+    /// 5s doubling to a 60s cap, so a service that cannot start is retried
+    /// without the log filling with spawn attempts.
+    fn backoff_after(failures: u32) -> Duration {
+        let shift = failures.saturating_sub(1).min(4);
+        Duration::from_secs((5u64 << shift).min(60))
+    }
+
+    fn respawned(&mut self, ok: bool, now: Instant) {
+        if ok {
+            self.failures = 0;
+            self.retry_at = None;
+        } else {
+            self.failures += 1;
+            self.retry_at = Some(now + Self::backoff_after(self.failures));
+        }
+    }
+}
+
+/// The watchdog loop: observe the service child every three seconds, act on
+/// what `ServiceWatch` decides. Everything slow — the health probe, the reap,
+/// the respawn — happens outside the service lock, so the shutdown path is
+/// never held up waiting for it. Returns for good once the shell is stopping.
+fn watch_service(handle: tauri::AppHandle) {
+    let mut watch = ServiceWatch::default();
+    loop {
+        std::thread::sleep(Duration::from_secs(3));
+        let Some(state) = handle.try_state::<Sidecars>() else {
+            return;
+        };
+        let sidecars: &Sidecars = state.inner();
+        if sidecars.stopped.load(Ordering::SeqCst) || sidecars.shutdown.load(Ordering::SeqCst) {
+            return;
+        }
+        let port = sidecars.service_port;
+        // What the slot holds, decided under the lock. An exited child is
+        // taken out here, so the slot going None is the record that a respawn
+        // is owed — a second look cannot report the same exit twice.
+        enum Look {
+            Missing,
+            Exited(String),
+            Running,
+        }
+        let look = {
+            let mut guard = sidecars.service.lock().unwrap_or_else(|e| e.into_inner());
+            match guard.as_mut() {
+                None => Look::Missing,
+                Some(child) => match child.try_wait() {
+                    Ok(Some(status)) => {
+                        guard.take();
+                        Look::Exited(status.to_string())
+                    }
+                    _ => Look::Running,
+                },
+            }
+        };
+        let observed = match look {
+            Look::Missing => Observed::Missing,
+            Look::Exited(status) => Observed::Exited(status),
+            Look::Running => Observed::Alive {
+                healthy: service_healthy(port),
+            },
+        };
+        let reason = match watch.step(observed, Instant::now()) {
+            WatchStep::Nothing => continue,
+            WatchStep::Respawn(reason) => reason,
+            WatchStep::Restart(reason) => {
+                // A running child that stopped answering still holds the port,
+                // so it is reaped before anything tries to bind again.
+                let taken = sidecars
+                    .service
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                if let Some(mut child) = taken {
+                    reap(&mut child);
+                }
+                reason
+            }
+        };
+        let Some(log) = sidecars.log.clone() else {
+            continue;
+        };
+        log_note(&log, &reason);
+        let result = sidecars.bring_up();
+        // Quit can land while the respawn was waiting on the port or the
+        // health check; its reap found an empty slot, so this one is ours.
+        if sidecars.shutdown.load(Ordering::SeqCst) {
+            let late = sidecars.service.lock().unwrap_or_else(|e| e.into_inner()).take();
+            if let Some(mut child) = late {
+                reap(&mut child);
+            }
+            return;
+        }
+        let ok = result.is_ok();
+        if ok {
+            log_note(&log, &format!("service is back on port {port}"));
+        }
+        watch.respawned(ok, Instant::now());
+        if let Err(e) = result {
+            let wait = ServiceWatch::backoff_after(watch.failures).as_secs();
+            log_note(&log, &format!("service restart failed: {e}; next try in {wait}s"));
+        }
+    }
+}
+
 // Quit confirmation.
 //
 // Three roads lead out of the app, and they do not meet inside the runtime:
@@ -1810,6 +2049,8 @@ fn main() {
             }
 
             app.manage(Sidecars::start());
+            let watch_handle = app.handle().clone();
+            std::thread::spawn(move || watch_service(watch_handle));
 
             // The page shows this window itself, after two frames, which is
             // what keeps a black webview from flashing with a native title bar
@@ -2169,5 +2410,128 @@ mod tests {
         let body = &body[..end];
         assert!(body.contains("reap(&mut child)"), "failure still kills only the service:\n{body}");
         assert!(!body.contains("child.kill()"), "failure kept the single-process kill:\n{body}");
+    }
+
+    #[test]
+    fn invalid_utf8_does_not_end_the_log_stream() {
+        let path = std::env::temp_dir().join(format!("strata-log-bytes-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let file = open_log(&path).expect("open log");
+        let log: Log = Arc::new(Mutex::new(file));
+        let mut child = spawn(
+            &std::path::PathBuf::from("/bin/sh"),
+            &["-c".to_string(), "printf 'a\\377\\nb\\n'".to_string()],
+            &std::env::temp_dir(),
+            &[],
+            &log,
+        )
+        .expect("spawn sh");
+        let _ = child.wait();
+        // The reader thread runs off the child's exit; poll instead of guessing.
+        let mut text = String::new();
+        for _ in 0..100 {
+            text = std::fs::read_to_string(&path).unwrap_or_default();
+            if text.lines().any(|line| line.ends_with("| b")) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            text.lines().any(|line| line.ends_with("| b")),
+            "output after the invalid byte never reached the log:\n{text}"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn wait_port_free_reports_only_once_the_listener_is_gone() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().unwrap().port();
+        assert!(!super::wait_port_free(port, std::time::Duration::from_millis(300)));
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(listener);
+        });
+        assert!(super::wait_port_free(port, std::time::Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn the_watchdog_ignores_a_service_that_never_came_up() {
+        let mut watch = super::ServiceWatch::default();
+        let now = std::time::Instant::now();
+        assert!(matches!(
+            watch.step(super::Observed::Missing, now),
+            super::WatchStep::Nothing
+        ));
+        assert!(matches!(
+            watch.step(super::Observed::Exited("exit status: 1".into()), now),
+            super::WatchStep::Nothing
+        ));
+    }
+
+    #[test]
+    fn the_watchdog_respawns_an_exit_after_the_service_was_up() {
+        let mut watch = super::ServiceWatch::default();
+        let now = std::time::Instant::now();
+        watch.step(super::Observed::Alive { healthy: true }, now);
+        assert!(matches!(
+            watch.step(super::Observed::Exited("exit status: 1".into()), now),
+            super::WatchStep::Respawn(_)
+        ));
+    }
+
+    #[test]
+    fn twenty_unhealthy_probes_restart_and_a_healthy_one_resets() {
+        let mut watch = super::ServiceWatch::default();
+        let now = std::time::Instant::now();
+        watch.step(super::Observed::Alive { healthy: true }, now);
+        for _ in 0..19 {
+            assert!(matches!(
+                watch.step(super::Observed::Alive { healthy: false }, now),
+                super::WatchStep::Nothing
+            ));
+        }
+        // A healthy probe in between resets the count.
+        watch.step(super::Observed::Alive { healthy: true }, now);
+        for _ in 0..19 {
+            assert!(matches!(
+                watch.step(super::Observed::Alive { healthy: false }, now),
+                super::WatchStep::Nothing
+            ));
+        }
+        assert!(matches!(
+            watch.step(super::Observed::Alive { healthy: false }, now),
+            super::WatchStep::Restart(_)
+        ));
+    }
+
+    #[test]
+    fn a_failed_respawn_backs_off_and_the_backoff_doubles_to_a_cap() {
+        let mut watch = super::ServiceWatch::default();
+        let start = std::time::Instant::now();
+        watch.step(super::Observed::Alive { healthy: true }, start);
+        watch.respawned(false, start);
+        // Too early: nothing.
+        assert!(matches!(
+            watch.step(super::Observed::Missing, start + std::time::Duration::from_secs(4)),
+            super::WatchStep::Nothing
+        ));
+        // Past the deadline: respawn.
+        assert!(matches!(
+            watch.step(super::Observed::Missing, start + std::time::Duration::from_secs(5)),
+            super::WatchStep::Respawn(_)
+        ));
+        // 5s, 10s, 20s, 40s, then capped at 60s.
+        let mut expected = vec![5u64, 10, 20, 40, 60, 60].into_iter();
+        let mut watch = super::ServiceWatch::default();
+        for _ in 0..6 {
+            watch.respawned(false, start);
+            let wait = watch.retry_at.unwrap() - start;
+            assert_eq!(wait.as_secs(), expected.next().unwrap());
+        }
+        // A success clears the backoff.
+        watch.respawned(true, start);
+        assert_eq!(watch.failures, 0);
+        assert!(watch.retry_at.is_none());
     }
 }

@@ -530,6 +530,9 @@ export function App() {
           conns.refetchConns();
           void ws.refetchWs();
           setUsageKey((n) => n + 1);
+          // A reconnect after a service respawn is the one moment a view that
+          // exhausted its own retries can succeed again.
+          window.dispatchEvent(new Event("strata-stream-reopened"));
         }
         opened = true;
       };

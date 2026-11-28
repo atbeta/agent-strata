@@ -237,6 +237,14 @@ export function useSessionView(
     retries = 0;
     void refetch();
   };
+  // A respawned service outlasts the four automatic retries above — they are
+  // done in about eight seconds, a respawn takes longer. The stream reopening
+  // is the sign the service is back, so an errored view asks again on it.
+  const onStreamReopened = () => {
+    if (view.error) retryView();
+  };
+  window.addEventListener("strata-stream-reopened", onStreamReopened);
+  onCleanup(() => window.removeEventListener("strata-stream-reopened", onStreamReopened));
   /** A different session in this pane: paint its cached view now, if there is one. */
   const resetView = (id: string) => {
     frames.cancel();
