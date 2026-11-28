@@ -47,6 +47,11 @@ export function TerminalPane(props: { sessionId: string; onEmpty?: () => void; l
   let opening = false;
   const requests = createRequestOwner();
   const sockets = createRequestOwner();
+  // A tab the user closed stays hidden until the server has actually finished
+  // closing it: the backend announces "exited" while the session is still in
+  // its list, so an unfiltered re-listing would resurrect it mid-close.
+  const closing = new Set<string>();
+  const visible = (rows: PtySession[]) => rows.filter((row) => !closing.has(row.id));
   onCleanup(() => {
     requests.invalidate();
     sockets.invalidate();
@@ -59,10 +64,11 @@ export function TerminalPane(props: { sessionId: string; onEmpty?: () => void; l
     try {
       const listed = await listTerminals(sessionId);
       if (!requests.isCurrent(token)) return undefined;
-      setTabs(listed.sessions);
+      const sessions = visible(listed.sessions);
+      setTabs(sessions);
       setShells(listed.shells ?? []);
       applyFallback(listed.shells ?? []);
-      return listed.sessions;
+      return sessions;
     } catch (e) {
       if (requests.isCurrent(token)) fail(e);
       return undefined;
@@ -120,6 +126,7 @@ export function TerminalPane(props: { sessionId: string; onEmpty?: () => void; l
     const token = requests.begin(sessionId);
     opening = false;
     setErr("");
+    closing.add(id);
     const next = tabs().filter((row) => row.id !== id);
     setTabs(next);
     if (active() === id) setActive(next[0]?.id);
@@ -129,6 +136,9 @@ export function TerminalPane(props: { sessionId: string; onEmpty?: () => void; l
     try {
       await closeTerminal(sessionId, id);
     } catch (e) {
+      // The close never happened, so the tab is still the server's to list —
+      // drop the filter and let the next listing bring it back.
+      closing.delete(id);
       if (requests.isCurrent(token)) fail(e);
     }
   };
@@ -179,10 +189,11 @@ export function TerminalPane(props: { sessionId: string; onEmpty?: () => void; l
         if (data.type !== "terminal.changed") return;
         void listTerminals(session).then((listed) => {
           if (closed || session !== props.sessionId) return;
-          setTabs(listed.sessions);
+          const sessions = visible(listed.sessions);
+          setTabs(sessions);
           setShells(listed.shells ?? []);
-          if (listed.sessions.some((row) => row.id === active())) return;
-          setActive(listed.sessions[0]?.id);
+          if (sessions.some((row) => row.id === active())) return;
+          setActive(sessions[0]?.id);
         }).catch(() => {});
       };
     }).catch(() => {});

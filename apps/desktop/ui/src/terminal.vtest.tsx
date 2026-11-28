@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { render } from "solid-js/web";
 import { setLocale } from "./i18n";
-import { listTerminals, openTerminal, setTerminalMode } from "./api";
+import { closeTerminal, listTerminals, openTerminal, setTerminalMode } from "./api";
 import { TerminalPane } from "./terminal";
 
 vi.mock("@xterm/xterm", () => ({
@@ -35,7 +35,7 @@ vi.mock("./api", () => ({
   closeTerminal: vi.fn(),
   setTerminalMode: vi.fn(),
   resizeTerminal: vi.fn(),
-  streamUrlFor: () => new Promise<string>(() => {}),
+  streamUrlFor: vi.fn(async (path: string) => path),
   terminalSocket: () => new Promise<string>(() => {}),
 }));
 
@@ -107,4 +107,68 @@ test("opening the rail tab does not start a terminal", async () => {
     expect(host?.textContent).toContain("还没有终端");
   });
   expect(openTerminal).not.toHaveBeenCalled();
+});
+
+test("a closing tab stays hidden while the server still lists it", async () => {
+  setLocale("zh");
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    disconnect() {}
+  });
+  const sources: { onmessage: ((e: { data: string }) => void) | null; close(): void }[] = [];
+  vi.stubGlobal("EventSource", class {
+    onmessage: ((e: { data: string }) => void) | null = null;
+    constructor() {
+      sources.push(this);
+    }
+    close() {}
+  });
+  vi.mocked(listTerminals).mockResolvedValue({
+    shells: [],
+    sessions: [
+      { id: "a", title: "一号", command: "", cwd: "", status: "running", mode: "user" },
+      { id: "b", title: "二号", command: "", cwd: "", status: "running", mode: "user" },
+    ],
+  });
+  let finishClose!: () => void;
+  vi.mocked(closeTerminal).mockImplementation(
+    () => new Promise<void>((resolve) => { finishClose = resolve; }),
+  );
+  host = document.createElement("div");
+  document.body.append(host);
+  dispose = render(() => <TerminalPane sessionId="opencode:s" layout="panel" />, host);
+
+  await vi.waitFor(() => {
+    expect(host?.querySelector('[data-terminal-title="二号"]')).not.toBeNull();
+  });
+  await vi.waitFor(() => expect(sources.length).toBeGreaterThan(0));
+
+  // Close tab "a" — the server takes its time terminating it.
+  const row = host?.querySelector(".max-w-40");
+  // the close button is the last of the row's buttons (mode, title, close)
+  const closeButton = [...(row?.querySelectorAll("button") ?? [])].at(-1) as HTMLButtonElement;
+  closeButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await vi.waitFor(() => {
+    expect(closeTerminal).toHaveBeenCalledWith("opencode:s", "a");
+    expect(host?.querySelector('[data-terminal-title="一号"]')).toBeNull();
+  });
+
+  // Mid-close the backend still lists the session (now "exited") and announces
+  // the change; the re-listing must not bring the tab back.
+  vi.mocked(listTerminals).mockResolvedValue({
+    shells: [],
+    sessions: [
+      { id: "a", title: "一号", command: "", cwd: "", status: "exited", mode: "user" },
+      { id: "b", title: "二号", command: "", cwd: "", status: "running", mode: "user" },
+    ],
+  });
+  sources[0].onmessage?.({ data: JSON.stringify({ type: "terminal.changed" }) });
+  // Give the re-listing time to apply; the closing tab must not come back.
+  await vi.waitFor(() => expect(host?.querySelector('[data-terminal-title="二号"]')).not.toBeNull());
+  await new Promise((r) => setTimeout(r, 100));
+  expect(host?.querySelector('[data-terminal-title="一号"]')).toBeNull();
+
+  finishClose();
+  await new Promise((r) => setTimeout(r, 50));
+  expect(host?.querySelector('[data-terminal-title="一号"]')).toBeNull();
 });
