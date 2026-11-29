@@ -528,17 +528,24 @@ export function useSessionComposer(args: {
   const echoes = new Map<string, PendingEcho>();
   /** Sessions whose accept window ended without a turn, noticed on return. */
   const unconfirmed = new Set<string>();
+  /**
+   * The window ended while the session still looked running. The error waits
+   * until it is idle and the echo is still the pending sentence. Clearing the
+   * watch on busy is what used to drop that notice for good.
+   */
+  const awaitIdle = new Set<string>();
   const acceptedTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const clearAcceptedWatch = (sessionId: string) => {
     const timer = acceptedTimers.get(sessionId);
     if (timer) clearTimeout(timer);
     acceptedTimers.delete(sessionId);
     unconfirmed.delete(sessionId);
+    awaitIdle.delete(sessionId);
   };
   /**
    * After a prompt is accepted, wait out the handover. A session that is still
-   * idle and still on the same turn did not start the run. The sentence stays
-   * in the echo — restoring the draft would let the reader send it again.
+   * idle and still on the same user turn did not start the run. The sentence
+   * stays in the echo — restoring the draft would let the reader send it again.
    */
   const armAcceptedWatch = (sessionId: string) => {
     clearAcceptedWatch(sessionId);
@@ -551,7 +558,10 @@ export function useSessionComposer(args: {
       const view = onScreen ? untrack(args.view) : undefined;
       const viewMatches = view?.session_id === sessionId;
       const listedBusy = args.sessionActivity().some((row) => row.id === sessionId && row.busy);
-      if ((viewMatches && view.busy === true) || listedBusy) return;
+      if ((viewMatches && view.busy === true) || listedBusy) {
+        awaitIdle.add(sessionId);
+        return;
+      }
       if (!viewMatches) {
         unconfirmed.add(sessionId);
         return;
@@ -562,7 +572,7 @@ export function useSessionComposer(args: {
         setEcho(undefined);
         return;
       }
-      if (verdict === "unconfirmed") setSendErr(t("err.send"));
+      if (verdict === "unconfirmed") setSendErr(t("composer.unconfirmed"));
     }, SEND_GRACE_MS);
     acceptedTimers.set(sessionId, timer);
   };
@@ -576,17 +586,17 @@ export function useSessionComposer(args: {
       turns: view.turns,
       echo: pending,
     });
-    if (view.busy === true) clearAcceptedWatch(id);
     if (verdict === "landed") {
       echoes.delete(id);
-      unconfirmed.delete(id);
+      clearAcceptedWatch(id);
       setEcho(undefined);
       return;
     }
     setEcho(pending);
-    if (!unconfirmed.has(id)) return;
+    if (view.busy === true || (!unconfirmed.has(id) && !awaitIdle.has(id))) return;
     unconfirmed.delete(id);
-    if (verdict === "unconfirmed") setSendErr(t("err.send"));
+    awaitIdle.delete(id);
+    if (verdict === "unconfirmed") setSendErr(t("composer.unconfirmed"));
   });
 
   const currentChoice = (): PromptChoice => {

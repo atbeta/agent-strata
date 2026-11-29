@@ -326,6 +326,7 @@ export default {
   "composer.queue": "Queue",
   "composer.queue.tip": "Sends when this run finishes",
   "composer.queue.running": "Still showing as running, so this has not been sent",
+  "composer.unconfirmed": "Sent, but this session has not answered. The message is still in the transcript above.",
   "composer.queue.paused": "Stopped — queued messages are on hold",
   "composer.queue.send_failed": "Send failed — queued messages are on hold",
   "composer.queue.resume": "Send them",

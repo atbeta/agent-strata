@@ -332,6 +332,95 @@ describe("OpenCode client versions", () => {
   });
 });
 
+describe("v2 message shape", () => {
+  test("assistant content without part ids keeps every part", async () => {
+    const assistant = {
+      id: "msg_assistant",
+      type: "assistant",
+      agent: "build",
+      model: { id: "m", providerID: "p" },
+      content: [
+        { type: "reasoning", text: "thinking it through" },
+        { type: "text", text: "Hello" },
+      ],
+      finish: "stop",
+      cost: 0,
+      tokens: { input: 1, output: 2, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 3, completed: 4 },
+    };
+    const client = createVersionedOpencodeClient({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: (async (input: Request | URL | string) => {
+        const path = new URL(requestOf(input).url).pathname;
+        if (path === `/api/session/${info.id}/message`) {
+          return Response.json({ data: [user, assistant], cursor: { next: null } });
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch,
+    });
+    const messages = await client.session.messages({ sessionID: info.id });
+    const parts = messages.data?.find((message) => message.info.role === "assistant")?.parts ?? [];
+    expect(parts.map((part) => part.id)).toEqual(["msg_assistant:0", "msg_assistant:1"]);
+    const mapper = new OpencodeMapper({ directory: "/repo" });
+    const events = snapshotEvents(info.id, { ...info, directory: "/repo" }, messages.data!).flatMap((event) =>
+      mapper.handle(event),
+    );
+    const reply = events.find((event) => event.type === "turn.assistant");
+    expect(JSON.stringify(reply?.data)).toContain("thinking it through");
+    expect(JSON.stringify(reply?.data)).toContain("Hello");
+  });
+
+  test("a missing history route does not fail the import", async () => {
+    const assistant = {
+      id: "msg_assistant",
+      type: "assistant",
+      agent: "build",
+      model: { id: "m", providerID: "p" },
+      content: [],
+      finish: "error",
+      cost: 0,
+      tokens: { input: 1, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 3, completed: 4 },
+    };
+    const client = createVersionedOpencodeClient({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: (async (input: Request | URL | string) => {
+        const path = new URL(requestOf(input).url).pathname;
+        if (path === `/api/session/${info.id}/message`) {
+          return Response.json({ data: [user, assistant], cursor: { next: null } });
+        }
+        if (path === `/api/session/${info.id}/history`) return Response.json({}, { status: 404 });
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch,
+    });
+    const messages = await client.session.messages({ sessionID: info.id });
+    expect(messages.data).toHaveLength(2);
+    expect(messages.data?.[1]?.parts).toEqual([]);
+  });
+
+  test("a user attachment is read from source.uri", async () => {
+    const client = createVersionedOpencodeClient({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: (async (input: Request | URL | string) => {
+        const path = new URL(requestOf(input).url).pathname;
+        if (path === `/api/session/${info.id}/message`) {
+          return Response.json({
+            data: [{ ...user, files: [{ name: "real.png", mime: "image/png", source: { uri: "file:///repo/real.png" } }] }],
+            cursor: { next: null },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch,
+    });
+    const messages = await client.session.messages({ sessionID: info.id });
+    const file = messages.data?.[0]?.parts.find((part) => part.type === "file");
+    expect(file).toMatchObject({ filename: "real.png", url: "file:///repo/real.png", source: { path: "/repo/real.png" } });
+  });
+});
+
 describe("v2 inbox text", () => {
   test("an enqueued user message carries its text before delivery", () => {
     const events = normalizeV2Events(
@@ -353,6 +442,35 @@ describe("v2 inbox text", () => {
     expect(out.find((event) => event.type === "turn.user")?.data).toMatchObject({
       turn_id: user.id,
       content: [{ type: "text", text: user.text }],
+      held: true,
+    });
+  });
+
+  test("an enqueued attachment is part of the user turn", () => {
+    const events = normalizeV2Events(
+      {
+        id: "enqueued",
+        type: "session.inbox.enqueued",
+        created: 2,
+        data: {
+          sessionID: info.id,
+          inboxID: user.id,
+          item: {
+            type: "user",
+            payload: { text: "", files: [{ name: "real.png", mime: "image/png", source: { uri: "file:///repo/real.png" } }] },
+            delivery: "steer",
+          },
+        },
+      },
+      new Map(),
+    );
+    expect(events.map((event) => event.type)).toEqual(["message.updated", "message.part.updated"]);
+    const mapper = new OpencodeMapper({ directory: "/repo" });
+    const out = events.flatMap((event) => mapper.handle(event));
+    expect(out.find((event) => event.type === "turn.user")?.data).toMatchObject({
+      turn_id: user.id,
+      content: [{ type: "file_ref", path: "/repo/real.png" }],
+      held: true,
     });
   });
 });

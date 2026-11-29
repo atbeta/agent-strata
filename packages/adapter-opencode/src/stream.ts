@@ -1,6 +1,19 @@
 import type { Event, OpencodeClient } from "@opencode-ai/sdk/v2";
 
 /**
+ * The event route answered with a web page. A v1 connection pointed at a v2
+ * server does this: the path falls through to the SPA and the status is 200,
+ * so the failure used to wait out the connect budget and then say that no
+ * events arrived.
+ */
+export class OpencodeApiMismatch extends Error {
+  constructor() {
+    super("opencode event stream returned a web page; this connection's API version does not match the server");
+    this.name = "OpencodeApiMismatch";
+  }
+}
+
+/**
  * The live bus. A frame is applied as it arrives. Re-reading the transcript is
  * the importer's job, and only when a session is disconnected, its revision
  * moved, or the mapping itself changed.
@@ -116,7 +129,8 @@ export async function runOpencodeStream(opts: {
     let opened: { stream: AsyncGenerator<unknown>; global: boolean };
     try {
       opened = await open();
-    } catch {
+    } catch (err) {
+      if (err instanceof OpencodeApiMismatch) throw err;
       return undefined;
     }
     const stream = opened.stream;
@@ -126,7 +140,13 @@ export async function runOpencodeStream(opts: {
     const first = await Promise.race([
       pending.then(
         (value) => value,
-        () => "error" as const,
+        (err) => {
+          // The SDK's event client catches a failed fetch and retries it.
+          // Rethrowing from its error hook rejects this read; keep that
+          // distinct from a bus that simply is not there.
+          if (err instanceof OpencodeApiMismatch) throw err;
+          return "error" as const;
+        },
       ),
       Bun.sleep(timeoutMs).then(() => "timeout" as const),
     ]);

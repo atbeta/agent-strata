@@ -63,6 +63,41 @@ function partBase(messageID: string, sessionID: string, id: string): Obj {
   return { id, messageID, sessionID };
 }
 
+/** A missing or blank id must not become the one key every part shares. */
+function ident(value: unknown, fallback: string): string {
+  const id = text(value).trim();
+  return id || fallback;
+}
+
+function fileUriPath(uri: string): string {
+  if (!uri.startsWith("file:")) return "";
+  try {
+    return decodeURIComponent(new URL(uri).pathname);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * A v2 attachment keeps its bytes at `source.uri` (or a bare `uri`). The
+ * filename is only the label. Without the location, the transcript stores
+ * `file_ref` as that label and the file cannot be opened.
+ */
+function filePart(messageID: string, sessionID: string, raw: Obj, index: number): Part {
+  const source = object(raw.source);
+  const uri = text(raw.uri, text(raw.url, text(source.uri, text(source.url))));
+  const filename = text(raw.name, text(raw.filename, text(source.name)));
+  const path = text(source.path) || fileUriPath(uri) || (uri.startsWith("/") ? uri : "");
+  return {
+    ...partBase(messageID, sessionID, ident(raw.id, `${messageID}:file:${index}`)),
+    type: "file",
+    mime: text(raw.mime, text(source.mediaType, "application/octet-stream")),
+    url: uri,
+    filename: filename || path,
+    ...(path ? { source: { type: "file", path } } : {}),
+  } as unknown as Part;
+}
+
 function outputText(value: unknown): string {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) {
@@ -78,7 +113,7 @@ function outputText(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function legacyTool(raw: Obj, messageID: string, sessionID: string): Part {
+function legacyTool(raw: Obj, messageID: string, sessionID: string, index = 0): Part {
   const state = object(raw.state);
   const status = text(state.status, "completed");
   const content = outputText(state.content);
@@ -111,11 +146,12 @@ function legacyTool(raw: Obj, messageID: string, sessionID: string): Part {
             time: { start: number(object(raw.time).created) },
             metadata,
           };
+  const partID = ident(raw.id, `${messageID}:tool:${index}`);
   return {
-    ...partBase(messageID, sessionID, text(raw.id)),
+    ...partBase(messageID, sessionID, partID),
     type: "tool",
     tool: text(raw.name, text(raw.tool, "unknown")),
-    callID: text(raw.callID, text(raw.id)),
+    callID: ident(raw.callID, ident(raw.id, partID)),
     state: mappedState,
   } as unknown as Part;
 }
@@ -135,26 +171,17 @@ function legacyMessage(raw: unknown, sessionID: string, parentID?: string) {
           type: "text",
           text: text(message.text),
         },
-        ...files.map((file, index) => {
-          const attachment = object(file);
-          return {
-            ...partBase(id, sessionID, text(attachment.id, `${id}:file:${index}`)),
-            type: "file",
-            mime: text(attachment.mime, "application/octet-stream"),
-            url: text(attachment.uri, text(attachment.url)),
-            filename: text(attachment.name, text(attachment.filename)),
-          };
-        }),
+        ...files.map((file, index) => filePart(id, sessionID, object(file), index)),
       ],
     };
   }
   if (type === "assistant") {
     const model = object(message.model);
     const content = Array.isArray(message.content) ? message.content : [];
-    const parts = content.map((rawPart) => {
+    const parts = content.map((rawPart, index) => {
       const part = object(rawPart);
-      const partID = text(part.id);
-      if (part.type === "tool") return legacyTool(part, id, sessionID);
+      const partID = ident(part.id, `${id}:${index}`);
+      if (part.type === "tool") return legacyTool(part, id, sessionID, index);
       return {
         ...partBase(id, sessionID, partID),
         type: part.type === "reasoning" ? "reasoning" : "text",
@@ -233,10 +260,13 @@ function legacyMessage(raw: unknown, sessionID: string, parentID?: string) {
   return undefined;
 }
 
-function latestUserMessageID(pendingUsers: Map<string, Part>, sessionID: string): string | undefined {
+type PendingUsers = Map<string, Part[]>;
+
+function latestUserMessageID(pendingUsers: PendingUsers, sessionID: string): string | undefined {
   let messageID: string | undefined;
-  for (const part of pendingUsers.values()) {
-    if (part.sessionID === sessionID) messageID = part.messageID;
+  for (const parts of pendingUsers.values()) {
+    const part = parts.find((item) => item.sessionID === sessionID);
+    if (part) messageID = part.messageID;
   }
   return messageID;
 }
@@ -270,44 +300,72 @@ function legacyPermission(raw: Obj): Obj {
   };
 }
 
-function rawEventType(raw: unknown): string {
-  if (!raw || typeof raw !== "object") return "";
+function rawEnvelope(raw: unknown): Obj {
+  if (!raw || typeof raw !== "object") return {};
   let envelope = raw as Obj;
   if (envelope.payload && typeof envelope.payload === "object") envelope = object(envelope.payload);
-  return text(envelope.type);
+  return envelope;
+}
+
+/** Text with nothing in it does not become a part: an empty part retires the echo. */
+function visibleInboxParts(parts: readonly Part[]): Part[] {
+  return parts.filter((part) => part.type !== "text" || ("text" in part && Boolean(part.text)));
+}
+
+function inboxPartEvents(id: string, sessionID: string | undefined, parts: readonly Part[], time: number | undefined): Event[] {
+  return visibleInboxParts(parts).map(
+    (part, index) =>
+      ({
+        id: `${id}:part:${index}`,
+        type: "message.part.updated",
+        properties: { sessionID, part, time },
+      }) as Event,
+  );
 }
 
 /**
  * One server frame as the v1 events the mapper already understands.
  *
- * An enqueued user message is two of those. The text is on the inbox item,
- * and `session.inbox.delivered` is what used to carry it across. A session
- * that accepts the prompt and never delivers otherwise never makes a turn, so
- * the part goes out now, under the same message id. A later delivery of the
- * same text is the same stored event and does not add a second turn.
+ * An enqueued user message carries its text and files now. Delivery used to
+ * be the only frame that did, and a session that accepts the prompt and never
+ * delivers otherwise never makes a turn. A later delivery of the same parts
+ * is the same stored event and does not add a second turn. The parts are
+ * marked held so an idle rebuild keeps the turn until the backend's own
+ * record includes it.
  */
-export function normalizeV2Events(raw: unknown, pendingUsers: Map<string, Part>): Event[] {
+export function normalizeV2Events(raw: unknown, pendingUsers: PendingUsers): Event[] {
   const event = normalizeV2Event(raw, pendingUsers);
   if (!event) return [];
-  if (rawEventType(raw) !== "session.inbox.enqueued" || event.type !== "message.updated") return [event];
-  const props = event.properties as {
-    sessionID?: string;
-    info?: { id?: string; role?: string; time?: { created?: number } };
-  };
-  const messageID = props.info?.role === "user" ? props.info.id : undefined;
-  const part = messageID ? pendingUsers.get(messageID) : undefined;
-  if (!part || part.type !== "text" || !("text" in part) || !part.text) return [event];
-  return [
-    event,
-    {
-      id: `${event.id}:part`,
-      type: "message.part.updated",
-      properties: { sessionID: props.sessionID, part, time: props.info?.time?.created },
-    } as Event,
-  ];
+  const envelope = rawEnvelope(raw);
+  const kind = text(envelope.type);
+  const data = object(envelope.properties && typeof envelope.properties === "object" ? envelope.properties : envelope.data);
+  if (kind === "session.inbox.enqueued" && event.type === "message.updated") {
+    const props = event.properties as {
+      sessionID?: string;
+      info?: { id?: string; role?: string; time?: { created?: number } };
+    };
+    const messageID = props.info?.role === "user" ? props.info.id : undefined;
+    const updates = inboxPartEvents(
+      event.id,
+      props.sessionID,
+      messageID ? pendingUsers.get(messageID) ?? [] : [],
+      props.info?.time?.created,
+    );
+    return updates.length > 0 ? [event, ...updates] : [event];
+  }
+  if (kind === "session.inbox.delivered") {
+    const updates = inboxPartEvents(
+      text(envelope.id, event.id),
+      text(data.sessionID),
+      pendingUsers.get(text(data.inboxID)) ?? [],
+      number(envelope.created),
+    );
+    return updates.length > 0 ? updates : [event];
+  }
+  return [event];
 }
 
-export function normalizeV2Event(raw: unknown, pendingUsers: Map<string, Part>): Event | undefined {
+export function normalizeV2Event(raw: unknown, pendingUsers: PendingUsers): Event | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   let envelope = raw as Obj;
   if (envelope.payload && typeof envelope.payload === "object") envelope = object(envelope.payload);
@@ -320,11 +378,21 @@ export function normalizeV2Event(raw: unknown, pendingUsers: Map<string, Part>):
   if (type === "session.inbox.enqueued" && object(data.item).type === "user") {
     const messageID = text(data.inboxID);
     const payload = object(object(data.item).payload);
-    pendingUsers.set(messageID, {
-      ...partBase(messageID, sessionID, `${messageID}:text`),
-      type: "text",
-      text: text(payload.text),
-    } as unknown as Part);
+    const files = Array.isArray(payload.files) ? payload.files : [];
+    const parts: Part[] = [];
+    const body = text(payload.text);
+    if (body) {
+      parts.push({
+        ...partBase(messageID, sessionID, `${messageID}:text`),
+        type: "text",
+        text: body,
+        held: true,
+      } as unknown as Part);
+    }
+    files.forEach((file, index) => {
+      parts.push(Object.assign(filePart(messageID, sessionID, object(file), index), { held: true }));
+    });
+    pendingUsers.set(messageID, parts);
     return {
       ...base,
       type: "message.updated",
@@ -335,7 +403,9 @@ export function normalizeV2Event(raw: unknown, pendingUsers: Map<string, Part>):
     } as Event;
   }
   if (type === "session.inbox.delivered") {
-    const part = pendingUsers.get(text(data.inboxID));
+    const part = (pendingUsers.get(text(data.inboxID)) ?? []).find(
+      (item) => item.type !== "text" || ("text" in item && item.text),
+    );
     if (part) {
       return {
         ...base,
@@ -455,8 +525,9 @@ export function normalizeV2Event(raw: unknown, pendingUsers: Map<string, Part>):
 
 function historyParts(events: unknown[]): Part[] {
   const parts = new Map<string, Part>();
+  const pending: PendingUsers = new Map();
   for (const raw of events) {
-    const event = normalizeV2Event(raw, new Map());
+    const event = normalizeV2Event(raw, pending);
     if (!event) continue;
     if (event.type === "message.part.updated") {
       const part = event.properties.part as Part;
@@ -514,7 +585,7 @@ export function createVersionedOpencodeClient(
   };
   const subscribe = async (options?: { signal?: AbortSignal }) => {
     const opened = await client.v2.event.subscribe(options as never);
-    const pendingUsers = new Map<string, Part>();
+    const pendingUsers: PendingUsers = new Map();
     const stream = (async function* () {
       for await (const raw of opened.stream) {
         for (const event of normalizeV2Events(raw, pendingUsers)) yield event;
@@ -652,7 +723,12 @@ export function createVersionedOpencodeClient(
           let after: number | undefined;
           for (;;) {
             const result = await client.v2.session.history({ sessionID: options.sessionID, limit: 500, after });
-            if (result.error) throw new Error(JSON.stringify(result.error));
+            // v2.4.1 has no `/history`. A 404 used to throw `Error("{}")` and
+            // the refresh loop then wrote nothing for that session again.
+            if (result.error) {
+              if (result.response.status === 404) break;
+              throw new Error(JSON.stringify(result.error));
+            }
             const body = object(result.data);
             const rows = (body.data ?? []) as unknown[];
             history.push(...rows);

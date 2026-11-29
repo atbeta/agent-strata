@@ -91,6 +91,27 @@ describe("connectOpencode lifecycle", () => {
     store.close();
   });
 
+  test("an event route that returns a web page is a version mismatch", async () => {
+    const { connectOpencode } = await import("../src/index");
+    const fakeFetch = async () =>
+      new Response("<!doctype html><html></html>", {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    const store = openStore(":memory:");
+    const started = Date.now();
+    await expect(
+      connectOpencode({
+        baseUrl: "http://fake",
+        sink: store,
+        fetch: fakeFetch as unknown as typeof fetch,
+        connectTimeoutMs: 5_000,
+      }),
+    ).rejects.toThrow(/API version does not match/);
+    expect(Date.now() - started).toBeLessThan(1_000);
+    store.close();
+  });
+
   test("a quiet server spends the connect timeout once", async () => {
     const { connectOpencode } = await import("../src/index");
     const fakeFetch = async (_input: Request | URL | string, _init?: RequestInit) =>

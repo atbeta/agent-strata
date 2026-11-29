@@ -52,6 +52,8 @@ export interface BackendSink {
    * them, and the block degrades to the old behaviour.
    */
   spillAttachment?(mime: string, base64: string): string | undefined;
+  /** Stored events for one session, so a rebuild can keep a held user turn. */
+  readEvents?(sessionId: string): EventInput[];
 }
 
 export interface ModelChoice {

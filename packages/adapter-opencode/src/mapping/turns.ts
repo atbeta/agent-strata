@@ -22,6 +22,11 @@ import {
   type SessionInfo,
 } from "./session";
 import { fileBlock, fileChangeOf, toolEvents as mapToolEvents } from "./tools";
+
+/** The inbox synthesis marks a part the backend's record may not have yet. */
+function partHeld(part: Part): boolean {
+  return (part as { held?: boolean }).held === true;
+}
 import {
   markWork as runMarkWork,
   noteRetry as runNoteRetry,
@@ -234,7 +239,7 @@ export class TurnsRuntime {
       this.ev(
         s,
         "turn.user",
-        { turn_id: msgID, content },
+        { turn_id: msgID, content, ...(m.inboxHeld ? { held: true } : {}) },
         // Same id shape as the streaming path, and for the same reason: a
         // fuller snapshot has to be a new event for the store to take it (it
         // never overwrites a row it already holds), and the projector resolves
@@ -436,10 +441,14 @@ export class TurnsRuntime {
       // nudges). An import replays parts before their message, so the role
       // is unknown here and the rule applies to every message.
       if (part.synthetic || part.ignored) m.parts.delete(part.id);
-      else m.parts.set(part.id, { type: "text", text: part.text, ...contentTimes(part.time) });
+      else {
+        if (partHeld(part)) m.inboxHeld = true;
+        m.parts.set(part.id, { type: "text", text: part.text, ...contentTimes(part.time) });
+      }
     } else if (part.type === "reasoning") {
       m.parts.set(part.id, { type: "thinking", text: part.text, ...contentTimes(part.time) });
     } else if (part.type === "file") {
+      if (partHeld(part)) m.inboxHeld = true;
       m.parts.set(part.id, fileBlock(part));
     } else if (part.type === "subtask") {
       // A subagent session's opening message is nothing else: the prompt
@@ -579,7 +588,7 @@ export class TurnsRuntime {
           this.ev(
             s,
             "turn.user",
-            { turn_id: part.messageID, content },
+            { turn_id: part.messageID, content, ...(m.inboxHeld ? { held: true } : {}) },
             `opencode:${part.messageID}:turn.user:${Bun.hash(JSON.stringify(content)).toString(36)}`,
             sourceTime(m.created ?? s.updated),
           ),

@@ -378,6 +378,19 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     markRevision: (sessionId, revision) => store.markRevision(sessionId, revision),
     sessionRunning: (sessionId) => store.sessionRunning(sessionId),
     runningSessions: () => store.runningSessions(),
+    readEvents: (sessionId) => {
+      const all: EventInput[] = [];
+      let after = 0;
+      for (;;) {
+        const page = store.read({ session_id: sessionId, after_seq: after, limit: 500 });
+        all.push(...page);
+        if (page.length < 500) break;
+        const seq = page.at(-1)?.seq ?? after;
+        if (seq <= after) break;
+        after = seq;
+      }
+      return all;
+    },
     spillAttachment: (mime, base64) => {
       try {
         const bytes = Buffer.from(base64, "base64");
@@ -775,7 +788,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     const launch = readOpencodeStatus(desktopDir);
     const generation = embeddedGeneration(launch);
     const origin = sessionOrigin(
-      { ...body, apiVersion: body.apiVersion ?? (body.placement === "embed" ? launch.apiVersion : "v1") },
+      { ...body, apiVersion: body.apiVersion ?? launch.apiVersion },
       generation,
     );
     const scopedSink = sinkFor(origin);
@@ -787,7 +800,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
       driver = await connectOpencodeDriver({
         sink: scopedSink,
         baseUrl: body.baseUrl,
-        apiVersion: body.apiVersion ?? (body.placement === "embed" ? launch.apiVersion : "v1"),
+        apiVersion: body.apiVersion ?? launch.apiVersion,
         name: body.name,
         directory: body.directory,
         username: body.username,
@@ -930,7 +943,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
           username: opts.autoConnectUsername,
           password: opts.autoConnectPassword,
           placement,
-          apiVersion: placement === "embed" ? readOpencodeStatus(desktopDir).apiVersion : "v1",
+          apiVersion: readOpencodeStatus(desktopDir).apiVersion,
         },
         ...remembered.filter((conn) => endpointOf(conn) !== opts.autoConnect).map(withEmbeddedCredentials),
       ]

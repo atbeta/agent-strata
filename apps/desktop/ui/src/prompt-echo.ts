@@ -38,18 +38,38 @@ export function echoTurn(text: string): Turn {
   };
 }
 
+/** A turn that carries the reader's own message. An assistant-only row is not one. */
+function isUserTurn(turn: Turn): boolean {
+  return (turn.user?.length ?? 0) > 0;
+}
+
 /**
- * The real turns, plus the one in flight — until the backend's own turn arrives.
- * A new id matters as much as a new row: reverting and resending can remove one
- * real turn and add its replacement without changing the count.
+ * The real turns, plus the one in flight — until the reader's own turn arrives.
+ *
+ * A new user-turn id matters as much as a new row: reverting and resending can
+ * remove one real turn and add its replacement without changing the count.
+ * An assistant or tool row that lands beside it does not: the sentence is
+ * still the one the reader sent, and dropping it here is how that sentence
+ * disappeared while a different turn moved the tail.
  */
 export function withEcho(turns: readonly Turn[], echo: PendingEcho | undefined): Turn[] {
   if (!echo) return [...turns];
-  const last = turns.at(-1)?.turn_id;
-  if (turns.length > echo.base || (echo.baseTurnId !== undefined && last !== undefined && last !== echo.baseTurnId)) {
-    return [...turns];
+  const last = turns.at(-1);
+  const grew = turns.length > echo.base;
+  const tailMoved = echo.baseTurnId !== undefined && last?.turn_id !== undefined && last.turn_id !== echo.baseTurnId;
+  if (!grew && !tailMoved) return [...turns, echoTurn(echo.text)];
+  // Growth only retires the echo when the new rows include a user turn and
+  // the rows that were already there are still the prefix. A revert rewrites
+  // that prefix; the tail check below is what notices it.
+  if (grew) {
+    const prefixHeld =
+      echo.base === 0 || echo.baseTurnId === undefined || turns[echo.base - 1]?.turn_id === echo.baseTurnId;
+    if (prefixHeld && !turns.slice(echo.base).some(isUserTurn)) return [...turns, echoTurn(echo.text)];
   }
-  return [...turns, echoTurn(echo.text)];
+  if (tailMoved && last && !isUserTurn(last) && turns.some((turn) => turn.turn_id === echo.baseTurnId)) {
+    return [...turns, echoTurn(echo.text)];
+  }
+  return [...turns];
 }
 
 export type AcceptedPromptVerdict = "pending" | "landed" | "unconfirmed";
@@ -58,7 +78,7 @@ export type AcceptedPromptVerdict = "pending" | "landed" | "unconfirmed";
  * What an accepted prompt looks like once its wait is over.
  *
  * `pending` — still running, or there was nothing to track. Leave it alone.
- * `landed` — a real turn took the echo's place. Drop the stored copy.
+ * `landed` — a user turn took the echo's place. Drop the stored copy.
  * `unconfirmed` — idle, and the sentence never became a turn. Keep it on
  * screen and say so. Putting it back in the draft would invite a second send.
  */

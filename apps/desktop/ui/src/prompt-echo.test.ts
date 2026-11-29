@@ -93,6 +93,10 @@ describe("prompt echo", () => {
     expect(acceptedPromptVerdict({ busy: false, turns: [turn("a"), turn("b")], echo })).toBe("landed");
     expect(acceptedPromptVerdict({ busy: true, turns: [turn("a"), turn("b")], echo })).toBe("landed");
     expect(acceptedPromptVerdict({ busy: false, turns, echo: undefined })).toBe("pending");
+    // Another row that is not the reader's message leaves the sentence up.
+    const aside: Turn = { turn_id: "aside", assistant: [], tool_calls: [] };
+    expect(withEcho([turn("a"), aside], echo).at(-1)?.turn_id).toBe(ECHO_TURN_ID);
+    expect(acceptedPromptVerdict({ busy: false, turns: [turn("a"), aside], echo })).toBe("unconfirmed");
   });
 
   test("the input array is never mutated", () => {

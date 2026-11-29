@@ -1,6 +1,24 @@
 import type { Event, OpencodeClient, Session } from "@opencode-ai/sdk/v2";
+import type { EventInput } from "@agent-strata/schema";
 import { OPENCODE_MAPPER_VERSION, OPENCODE_REBUILT_TYPES, rebuildEvents, snapshotEvents } from "./map";
 import type { OpencodeSyncGuard, Sink } from "./types";
+
+/**
+ * User turns the live bus held because the backend's record did not have them
+ * yet. A rebuild deletes every `turn.user` and writes the record back; these
+ * rows go with that write until the record includes the same turn id. A turn
+ * that is not marked was the backend's own, and a revert still removes it.
+ */
+export function withHeldUserTurns(fresh: readonly EventInput[], prior: readonly EventInput[]): EventInput[] {
+  const present = new Set<string>();
+  for (const event of fresh) {
+    if (event.type === "turn.user") present.add(event.data.turn_id);
+  }
+  const kept = prior.filter(
+    (event) => event.type === "turn.user" && event.data.held === true && !present.has(event.data.turn_id),
+  );
+  return kept.length === 0 ? [...fresh] : [...fresh, ...kept];
+}
 
 /**
  * Roots asked for in one list call. A short page is the end of the directory.
@@ -191,7 +209,9 @@ export function createSessionImport(args: {
   };
   const rebuildSession = async (sessionID: string, directory?: string): Promise<number> => {
     if (!opts.sink.replaceSession) throw new Error("this sink cannot rebuild sessions");
-    const events = rebuildEvents(await readSession(sessionID, directory), opts.directory);
+    const fresh = rebuildEvents(await readSession(sessionID, directory), opts.directory);
+    const prior = opts.sink.readEvents?.(`opencode:${sessionID}`) ?? [];
+    const events = withHeldUserTurns(fresh, prior);
     await opts.sink.replaceSession(`opencode:${sessionID}`, events, {
       replaceTypes: OPENCODE_REBUILT_TYPES,
       mapper: OPENCODE_MAPPER_VERSION,

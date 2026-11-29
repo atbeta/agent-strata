@@ -62,6 +62,11 @@ export interface Sink {
    * degrades exactly as it did before.
    */
   spillAttachment?(mime: string, base64: string): string | undefined;
+  /**
+   * The events already stored for a session. A rebuild uses them to keep a
+   * user turn the live bus held and the backend's record does not have yet.
+   */
+  readEvents?(sessionId: string): EventInput[];
 }
 
 /** What the caller knows about a session before this adapter re-reads it. */

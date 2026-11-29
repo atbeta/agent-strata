@@ -187,6 +187,13 @@ const data = {
   "turn.user": z.object({
     turn_id: z.string(),
     content: z.array(ContentBlock).max(10_000),
+    /**
+     * The live bus showed this turn before the backend's own record had it.
+     * A rebuild keeps the row until that record includes the same turn id.
+     * A turn the backend has since dropped — a revert — is not marked, and
+     * the rebuild still removes it.
+     */
+    held: z.boolean().optional(),
   }),
   "turn.assistant": z.object({
     turn_id: z.string(),

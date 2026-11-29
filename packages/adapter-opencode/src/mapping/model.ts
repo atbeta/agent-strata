@@ -115,7 +115,7 @@ export function recoveryAction(action: unknown): RetryAction | undefined {
 export const STREAM_SNAPSHOT_MS = 50;
 
 /** Bump when the mapping changes; stored sessions mapped by an older version are rebuilt. */
-export const OPENCODE_MAPPER_VERSION = "opencode-16";
+export const OPENCODE_MAPPER_VERSION = "opencode-17";
 
 /** The event types an import reproduces from OpenCode's own record of a session. */
 export const OPENCODE_REBUILT_TYPES: EventType[] = [...REBUILDABLE_EVENT_TYPES];
@@ -174,6 +174,12 @@ export interface MsgState {
    * empty part list would write a shorter version of what is stored.
    */
   pruned?: boolean;
+  /**
+   * A part of this user message arrived from the inbox before the backend's
+   * record included the message. The stored turn says so, and a rebuild keeps
+   * it until that record has the same turn id.
+   */
+  inboxHeld?: boolean;
 }
 
 export interface MapperOptions {

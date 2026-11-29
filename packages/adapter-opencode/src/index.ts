@@ -8,7 +8,7 @@ import { createVersionedOpencodeClient } from "./v2-client";
 import { createSessionImport, listRootSessions } from "./import";
 import { createIngestor } from "./ingest";
 import { OpencodeMapper } from "./map";
-import { runOpencodeStream } from "./stream";
+import { OpencodeApiMismatch, runOpencodeStream } from "./stream";
 import type { OnAsk, OnQuestion, OpencodePromptPart, OpencodeSyncGuard, Sink } from "./types";
 
 export type { OnAsk, OnQuestion, OpencodePromptPart, OpencodeSyncGuard, Sink } from "./types";
@@ -259,6 +259,10 @@ export async function connectOpencode(opts: {
     // Bun cuts a request quiet for 5 minutes, and a command answers only when its run is done
     const signal = request.signal ? AbortSignal.any([abort.signal, request.signal]) : abort.signal;
     const res = await rawFetch(new Request(request, { signal }), { timeout: false } as RequestInit);
+    const mime = res.headers.get("content-type") ?? "";
+    if (res.ok && mime.includes("text/html") && new URL(request.url).pathname.endsWith("/event")) {
+      throw new OpencodeApiMismatch();
+    }
     if (!res.body) return res;
     const real = res.body.getReader();
     openReader = real;
@@ -296,7 +300,15 @@ export async function connectOpencode(opts: {
           }
         : undefined,
     fetch: abortingFetch as typeof fetch,
-  });
+    // The SDK catches a failed event fetch and retries it, so a web page
+    // where the event stream should be would otherwise wait out the connect
+    // budget and be reported as silence. The hook runs inside that catch;
+    // throwing here rejects the read with the mismatch. The client type does
+    // not list the hook; the runtime config still forwards it.
+    onSseError: (error: unknown) => {
+      if (error instanceof OpencodeApiMismatch) throw error;
+    },
+  } as Parameters<typeof createVersionedOpencodeClient>[0]);
   const mapper = new OpencodeMapper({
     directory: opts.directory,
     // A screenshot past the inline cap goes to the sink rather than being
