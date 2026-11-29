@@ -270,6 +270,43 @@ function legacyPermission(raw: Obj): Obj {
   };
 }
 
+function rawEventType(raw: unknown): string {
+  if (!raw || typeof raw !== "object") return "";
+  let envelope = raw as Obj;
+  if (envelope.payload && typeof envelope.payload === "object") envelope = object(envelope.payload);
+  return text(envelope.type);
+}
+
+/**
+ * One server frame as the v1 events the mapper already understands.
+ *
+ * An enqueued user message is two of those. The text is on the inbox item,
+ * and `session.inbox.delivered` is what used to carry it across. A session
+ * that accepts the prompt and never delivers otherwise never makes a turn, so
+ * the part goes out now, under the same message id. A later delivery of the
+ * same text is the same stored event and does not add a second turn.
+ */
+export function normalizeV2Events(raw: unknown, pendingUsers: Map<string, Part>): Event[] {
+  const event = normalizeV2Event(raw, pendingUsers);
+  if (!event) return [];
+  if (rawEventType(raw) !== "session.inbox.enqueued" || event.type !== "message.updated") return [event];
+  const props = event.properties as {
+    sessionID?: string;
+    info?: { id?: string; role?: string; time?: { created?: number } };
+  };
+  const messageID = props.info?.role === "user" ? props.info.id : undefined;
+  const part = messageID ? pendingUsers.get(messageID) : undefined;
+  if (!part || part.type !== "text" || !("text" in part) || !part.text) return [event];
+  return [
+    event,
+    {
+      id: `${event.id}:part`,
+      type: "message.part.updated",
+      properties: { sessionID: props.sessionID, part, time: props.info?.time?.created },
+    } as Event,
+  ];
+}
+
 export function normalizeV2Event(raw: unknown, pendingUsers: Map<string, Part>): Event | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   let envelope = raw as Obj;
@@ -480,8 +517,7 @@ export function createVersionedOpencodeClient(
     const pendingUsers = new Map<string, Part>();
     const stream = (async function* () {
       for await (const raw of opened.stream) {
-        const event = normalizeV2Event(raw, pendingUsers);
-        if (event) yield event;
+        for (const event of normalizeV2Events(raw, pendingUsers)) yield event;
       }
     })();
     return { ...opened, stream };

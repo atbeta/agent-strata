@@ -48,7 +48,7 @@ import {
   restoreSessionDraft,
   takeIdleHeads,
 } from "./composer-queue";
-import { withEcho, type PendingEcho } from "./prompt-echo";
+import { acceptedPromptVerdict, withEcho, type PendingEcho } from "./prompt-echo";
 import {
   flushDrafts,
   navigateHistory,
@@ -520,6 +520,74 @@ export function useSessionComposer(args: {
    * than joining it.
    */
   const [echo, setEcho] = createSignal<PendingEcho>();
+  /**
+   * One echo per session. Switching away used to drop it, so a prompt the
+   * backend had accepted but not yet written came back as an empty column.
+   * The signal is only the session on screen; the map is what survives a switch.
+   */
+  const echoes = new Map<string, PendingEcho>();
+  /** Sessions whose accept window ended without a turn, noticed on return. */
+  const unconfirmed = new Set<string>();
+  const acceptedTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const clearAcceptedWatch = (sessionId: string) => {
+    const timer = acceptedTimers.get(sessionId);
+    if (timer) clearTimeout(timer);
+    acceptedTimers.delete(sessionId);
+    unconfirmed.delete(sessionId);
+  };
+  /**
+   * After a prompt is accepted, wait out the handover. A session that is still
+   * idle and still on the same turn did not start the run. The sentence stays
+   * in the echo — restoring the draft would let the reader send it again.
+   */
+  const armAcceptedWatch = (sessionId: string) => {
+    clearAcceptedWatch(sessionId);
+    const timer = setTimeout(() => {
+      acceptedTimers.delete(sessionId);
+      if (composerClosed) return;
+      const pending = echoes.get(sessionId);
+      if (!pending) return;
+      const onScreen = untrack(args.sessionId) === sessionId;
+      const view = onScreen ? untrack(args.view) : undefined;
+      const viewMatches = view?.session_id === sessionId;
+      const listedBusy = args.sessionActivity().some((row) => row.id === sessionId && row.busy);
+      if ((viewMatches && view.busy === true) || listedBusy) return;
+      if (!viewMatches) {
+        unconfirmed.add(sessionId);
+        return;
+      }
+      const verdict = acceptedPromptVerdict({ busy: false, turns: view.turns, echo: pending });
+      if (verdict === "landed") {
+        echoes.delete(sessionId);
+        setEcho(undefined);
+        return;
+      }
+      if (verdict === "unconfirmed") setSendErr(t("err.send"));
+    }, SEND_GRACE_MS);
+    acceptedTimers.set(sessionId, timer);
+  };
+  createEffect(() => {
+    const id = args.sessionId();
+    const view = args.view();
+    if (!view || view.session_id !== id) return;
+    const pending = echoes.get(id);
+    const verdict = acceptedPromptVerdict({
+      busy: view.busy === true,
+      turns: view.turns,
+      echo: pending,
+    });
+    if (view.busy === true) clearAcceptedWatch(id);
+    if (verdict === "landed") {
+      echoes.delete(id);
+      unconfirmed.delete(id);
+      setEcho(undefined);
+      return;
+    }
+    setEcho(pending);
+    if (!unconfirmed.has(id)) return;
+    unconfirmed.delete(id);
+    if (verdict === "unconfirmed") setSendErr(t("err.send"));
+  });
 
   const currentChoice = (): PromptChoice => {
     const chosen = selectedModel();
@@ -550,7 +618,9 @@ export function useSessionComposer(args: {
       // it by count or identity: a revert can remove the old row before the
       // resent one arrives, leaving the count exactly where it started.
       const turns = args.view()?.turns ?? [];
-      setEcho({ base: turns.length, baseTurnId: turns.at(-1)?.turn_id, text: out.text });
+      const pending = { base: turns.length, baseTurnId: turns.at(-1)?.turn_id, text: out.text };
+      echoes.set(target, pending);
+      setEcho(pending);
     }
     if (out.text) writeHistory(rememberPrompt(readHistory(), out.text));
     // A queued message keeps the model it was queued with. Falling back to the
@@ -593,6 +663,7 @@ export function useSessionComposer(args: {
       onSuccess: () => {
         inflightSessions.delete(target);
         if (composerClosed) return;
+        armAcceptedWatch(target);
         if (onScreen()) {
           // The backend has it now. The handover that mattered — "the reader gave
           // this over and nothing has come back" — is over; what is left is the
@@ -608,6 +679,9 @@ export function useSessionComposer(args: {
       },
       onFailure: (err) => {
         inflightSessions.delete(target);
+        echoes.delete(target);
+        clearAcceptedWatch(target);
+        if (untrack(args.sessionId) === target) setEcho(undefined);
         if (composerClosed || !onScreen()) {
           if (composerClosed) return;
           // The words stay on the session they were typed in. Putting them in
@@ -628,7 +702,6 @@ export function useSessionComposer(args: {
         if (back.dropped) setAttachErr(t("composer.attach.too_many", { n: MAX_ATTACHMENTS }));
         applyHold(target, "send");
         closeHandover();
-        setEcho(undefined);
         queueMicrotask(autogrow);
       },
     });
@@ -995,6 +1068,8 @@ export function useSessionComposer(args: {
     composerClosed = true;
     for (const timer of graceTimers.values()) clearTimeout(timer);
     graceTimers.clear();
+    for (const timer of acceptedTimers.values()) clearTimeout(timer);
+    acceptedTimers.clear();
     // Leaving the session screen, not switching within it. What is still
     // queued goes back to the draft and is not sent from here.
     parkSessionQueues(sessionQueues.snapshot(), {
@@ -1029,6 +1104,9 @@ export function useSessionComposer(args: {
     setHistSaved("");
     setNotice("");
     closeHandover();
+    // Hide the echo that belonged to the session being left. Its entry stays
+    // in the map; the effect puts it back when this session's view is the one
+    // on screen and the turn has not replaced it.
     setEcho(undefined);
     // reset() clears the hold of whichever session is current, and by now
     // that is the one being opened. Put its own hold back.
@@ -1269,6 +1347,8 @@ export function useSessionComposer(args: {
     optionsAgents: () => args.options()?.agents.length ?? 0,
     effortVariants: () => effortModel()?.variants?.length ?? 0,
     decorateTurns: (turns: SessionView["turns"]) => withEcho(turns, echo()),
+    /** The session on screen is running, as the projection says — not the handover window. */
+    sessionBusy: () => args.view()?.session_id === args.sessionId() && args.view()?.busy === true,
     /**
      * Whether the queue is holding itself.
      *
@@ -1428,6 +1508,9 @@ export function SessionComposer(props: {
               <p class="min-w-0 flex-1 text-2xs font-medium text-muted-foreground">
                 {tn("composer.queued", c().queued().length)}
               </p>
+              <Show when={c().sessionBusy() && !c().queueHold()}>
+                <span class="shrink-0 text-2xs text-muted-foreground">{t("composer.queue.running")}</span>
+              </Show>
               {/* A stop holds the queue so the idle it brings does not fire the
                   next follow-up immediately. Without saying so, and without a
                   way back, the items sit there looking queued forever. */}

@@ -326,6 +326,7 @@ export default {
   "composer.type": "输入消息",
   "composer.queue": "加入队列",
   "composer.queue.tip": "本轮结束后发送",
+  "composer.queue.running": "仍显示进行中，所以还没发出",
   "composer.queue.paused": "已停止，排队消息暂停发送",
   "composer.queue.send_failed": "发送失败，排队消息暂停发送",
   "composer.queue.resume": "继续发送",

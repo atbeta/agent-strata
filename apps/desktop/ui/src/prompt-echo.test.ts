@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Turn } from "./api";
-import { ECHO_TURN_ID, withEcho } from "./prompt-echo";
+import { acceptedPromptVerdict, ECHO_TURN_ID, withEcho } from "./prompt-echo";
 
 /**
  * The reader's own sentence used to appear only after POST, the agent SDK, its
@@ -80,6 +80,19 @@ describe("prompt echo", () => {
       "a",
       ECHO_TURN_ID,
     ]);
+  });
+
+  test("an accepted prompt that never becomes a turn stays on screen", () => {
+    const echo = { base: 1, baseTurnId: "a", text: "next" };
+    const turns = [turn("a")];
+    // Still running: the sentence stays, and it is not a failure to announce.
+    expect(acceptedPromptVerdict({ busy: true, turns, echo })).toBe("pending");
+    // The accept window ended, the session is idle, and the turn never arrived.
+    expect(acceptedPromptVerdict({ busy: false, turns, echo })).toBe("unconfirmed");
+    // A real turn took its place. Drop the stored echo and say nothing.
+    expect(acceptedPromptVerdict({ busy: false, turns: [turn("a"), turn("b")], echo })).toBe("landed");
+    expect(acceptedPromptVerdict({ busy: true, turns: [turn("a"), turn("b")], echo })).toBe("landed");
+    expect(acceptedPromptVerdict({ busy: false, turns, echo: undefined })).toBe("pending");
   });
 
   test("the input array is never mutated", () => {

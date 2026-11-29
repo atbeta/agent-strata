@@ -51,3 +51,24 @@ export function withEcho(turns: readonly Turn[], echo: PendingEcho | undefined):
   }
   return [...turns, echoTurn(echo.text)];
 }
+
+export type AcceptedPromptVerdict = "pending" | "landed" | "unconfirmed";
+
+/**
+ * What an accepted prompt looks like once its wait is over.
+ *
+ * `pending` — still running, or there was nothing to track. Leave it alone.
+ * `landed` — a real turn took the echo's place. Drop the stored copy.
+ * `unconfirmed` — idle, and the sentence never became a turn. Keep it on
+ * screen and say so. Putting it back in the draft would invite a second send.
+ */
+export function acceptedPromptVerdict(input: {
+  busy: boolean;
+  turns: readonly Turn[];
+  echo: PendingEcho | undefined;
+}): AcceptedPromptVerdict {
+  if (!input.echo) return "pending";
+  if (withEcho(input.turns, input.echo).at(-1)?.turn_id !== ECHO_TURN_ID) return "landed";
+  if (input.busy) return "pending";
+  return "unconfirmed";
+}

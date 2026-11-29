@@ -3,7 +3,7 @@ import { openStore } from "@agent-strata/store";
 import { connectOpencode } from "../src/index";
 import { OpencodeMapper } from "../src/map";
 import { snapshotEvents } from "../src/mapping/snapshot";
-import { createVersionedOpencodeClient, normalizeV2Event } from "../src/v2-client";
+import { createVersionedOpencodeClient, normalizeV2Event, normalizeV2Events } from "../src/v2-client";
 
 const info = {
   id: "ses_v2",
@@ -329,6 +329,31 @@ describe("OpenCode client versions", () => {
     const post = calls.find((call) => call.path.endsWith("/reply"));
     expect(post?.method).toBe("POST");
     expect(post?.body).toEqual({ decision: "once" });
+  });
+});
+
+describe("v2 inbox text", () => {
+  test("an enqueued user message carries its text before delivery", () => {
+    const events = normalizeV2Events(
+      {
+        id: "enqueued",
+        type: "session.inbox.enqueued",
+        created: 2,
+        data: {
+          sessionID: info.id,
+          inboxID: user.id,
+          item: { type: "user", payload: { text: user.text }, delivery: "steer" },
+        },
+      },
+      new Map(),
+    );
+    expect(events.map((event) => event.type)).toEqual(["message.updated", "message.part.updated"]);
+    const mapper = new OpencodeMapper({ directory: "/repo" });
+    const out = events.flatMap((event) => mapper.handle(event));
+    expect(out.find((event) => event.type === "turn.user")?.data).toMatchObject({
+      turn_id: user.id,
+      content: [{ type: "text", text: user.text }],
+    });
   });
 });
 
