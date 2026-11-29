@@ -1765,6 +1765,12 @@ impl ServiceWatch {
             Observed::Alive { healthy: true } => {
                 self.seen_up = true;
                 self.misses = 0;
+                // A probe that finds the process still answering is what ends a
+                // crash loop. Clearing the backoff at the moment of spawn is
+                // how a process that starts and exits within one poll stays
+                // on a tight restart.
+                self.failures = 0;
+                self.retry_at = None;
                 WatchStep::Nothing
             }
             Observed::Alive { healthy: false } => {
@@ -1785,6 +1791,16 @@ impl ServiceWatch {
                 if !self.seen_up {
                     return WatchStep::Nothing;
                 }
+                if let Some(at) = self.retry_at {
+                    if now < at {
+                        return WatchStep::Nothing;
+                    }
+                }
+                // This exit may be restarted now. The next one waits, so a
+                // process that comes up and dies again does not respawn on
+                // every poll.
+                self.failures += 1;
+                self.retry_at = Some(now + Self::backoff_after(self.failures));
                 WatchStep::Respawn(format!(
                     "service exited unexpectedly ({status}); starting it again"
                 ))
@@ -1813,12 +1829,12 @@ impl ServiceWatch {
 
     fn respawned(&mut self, ok: bool, now: Instant) {
         if ok {
-            self.failures = 0;
-            self.retry_at = None;
-        } else {
-            self.failures += 1;
-            self.retry_at = Some(now + Self::backoff_after(self.failures));
+            // The spawn itself is not evidence the process will stay up.
+            // `Alive { healthy: true }` is, and that is what clears the wait.
+            return;
         }
+        self.failures += 1;
+        self.retry_at = Some(now + Self::backoff_after(self.failures));
     }
 }
 
@@ -2470,6 +2486,31 @@ mod tests {
     }
 
     #[test]
+    fn a_second_exit_inside_the_backoff_waits() {
+        let mut watch = super::ServiceWatch::default();
+        let now = std::time::Instant::now();
+        watch.step(super::Observed::Alive { healthy: true }, now);
+        assert!(matches!(
+            watch.step(super::Observed::Exited("exit status: 1".into()), now),
+            super::WatchStep::Respawn(_)
+        ));
+        assert!(matches!(
+            watch.step(
+                super::Observed::Exited("exit status: 1".into()),
+                now + std::time::Duration::from_secs(4),
+            ),
+            super::WatchStep::Nothing
+        ));
+        assert!(matches!(
+            watch.step(
+                super::Observed::Exited("exit status: 1".into()),
+                now + std::time::Duration::from_secs(5),
+            ),
+            super::WatchStep::Respawn(_)
+        ));
+    }
+
+    #[test]
     fn the_watchdog_respawns_an_exit_after_the_service_was_up() {
         let mut watch = super::ServiceWatch::default();
         let now = std::time::Instant::now();
@@ -2529,8 +2570,11 @@ mod tests {
             let wait = watch.retry_at.unwrap() - start;
             assert_eq!(wait.as_secs(), expected.next().unwrap());
         }
-        // A success clears the backoff.
+        // Spawning successfully is not the process staying up. A later healthy
+        // probe is what clears the wait.
         watch.respawned(true, start);
+        assert!(watch.retry_at.is_some());
+        watch.step(super::Observed::Alive { healthy: true }, start);
         assert_eq!(watch.failures, 0);
         assert!(watch.retry_at.is_none());
     }

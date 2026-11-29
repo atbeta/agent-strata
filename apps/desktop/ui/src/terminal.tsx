@@ -51,10 +51,14 @@ export function TerminalPane(props: { sessionId: string; onEmpty?: () => void; l
   // closing it: the backend announces "exited" while the session is still in
   // its list, so an unfiltered re-listing would resurrect it mid-close.
   const closing = new Set<string>();
+  const closingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** A close that never settles must not hide a live terminal for the rest of the session. */
+  const CLOSING_GIVE_UP_MS = 20_000;
   const visible = (rows: PtySession[]) => rows.filter((row) => !closing.has(row.id));
   onCleanup(() => {
     requests.invalidate();
     sockets.invalidate();
+    for (const timer of closingTimers.values()) clearTimeout(timer);
   });
 
   const fail = (e: unknown) => setErr(e instanceof Error ? e.message : t("terminal.failed"));
@@ -127,6 +131,12 @@ export function TerminalPane(props: { sessionId: string; onEmpty?: () => void; l
     opening = false;
     setErr("");
     closing.add(id);
+    const giveUp = setTimeout(() => {
+      closingTimers.delete(id);
+      if (!closing.delete(id)) return;
+      void load(sessionId);
+    }, CLOSING_GIVE_UP_MS);
+    closingTimers.set(id, giveUp);
     const next = tabs().filter((row) => row.id !== id);
     setTabs(next);
     if (active() === id) setActive(next[0]?.id);
@@ -135,11 +145,17 @@ export function TerminalPane(props: { sessionId: string; onEmpty?: () => void; l
     if (next.length === 0) props.onEmpty?.();
     try {
       await closeTerminal(sessionId, id);
+      clearTimeout(giveUp);
+      closingTimers.delete(id);
     } catch (e) {
-      // The close never happened, so the tab is still the server's to list —
-      // drop the filter and let the next listing bring it back.
+      // The close never happened, so the tab is still the server's to list.
+      clearTimeout(giveUp);
+      closingTimers.delete(id);
       closing.delete(id);
-      if (requests.isCurrent(token)) fail(e);
+      if (requests.isCurrent(token)) {
+        fail(e);
+        void load(sessionId);
+      }
     }
   };
 
