@@ -150,6 +150,8 @@ export interface SessionView {
   session_error?: SessionDiagnostic;
   /** the message the revert boundary names; absent when there is none */
   revert_turn_id?: string;
+  /** the last turn when the session last stopped working; calls still pending before it are orphans of that run */
+  settled_turn_id?: string;
   /** what this session is working toward; absent when nobody set one */
   goal?: string;
   /** The model reported the goal met. A later goal event without `met` clears it. */
@@ -329,6 +331,7 @@ export function projectSession(events: Event[]): SessionView {
         view.busy = false;
         delete view.retry;
         delete view.compacting;
+        if (view.turns.length > 0) view.settled_turn_id = view.turns.at(-1)!.turn_id;
         break;
       case "session.status":
         view.busy = e.data.state !== "idle";
@@ -338,6 +341,7 @@ export function projectSession(events: Event[]): SessionView {
         else delete view.compacting;
         // Active work supersedes an earlier failure; idle deliberately keeps it.
         if (e.data.state !== "idle") delete view.session_error;
+        else if (view.turns.length > 0) view.settled_turn_id = view.turns.at(-1)!.turn_id;
         break;
       case "session.error":
         view.busy = false;
@@ -345,6 +349,7 @@ export function projectSession(events: Event[]): SessionView {
         delete view.compacting;
         if (e.data.error) view.session_error = e.data.error;
         else delete view.session_error;
+        if (view.turns.length > 0) view.settled_turn_id = view.turns.at(-1)!.turn_id;
         break;
       case "session.updated":
         if (e.data.title !== undefined) view.title = e.data.title;

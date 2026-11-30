@@ -917,6 +917,33 @@ describe("projector", () => {
     expect(resumed.busy).toBe(true);
   });
 
+  test("the turn a run stopped on is remembered as settled", () => {
+    const v = projectSession([
+      mk("s", "session.started", { workspace: "/w" }),
+      mk("s", "turn.user", { turn_id: "t1", content: [{ type: "text", text: "hi" }] }),
+      mk("s", "session.status", { state: "idle" }),
+    ]);
+    expect(v.settled_turn_id).toBe("t1");
+
+    const errored = projectSession([
+      mk("s", "turn.user", { turn_id: "t1", content: [{ type: "text", text: "hi" }] }),
+      mk("s", "session.error", { error: { message: "failed" } }),
+    ]);
+    expect(errored.settled_turn_id).toBe("t1");
+
+    const ended = projectSession([
+      mk("s", "turn.user", { turn_id: "t1", content: [{ type: "text", text: "hi" }] }),
+      mk("s", "session.ended", { reason: "completed" }),
+    ]);
+    expect(ended.settled_turn_id).toBe("t1");
+
+    const empty = projectSession([
+      mk("s", "session.started", { workspace: "/w" }),
+      mk("s", "session.status", { state: "idle" }),
+    ]);
+    expect(empty.settled_turn_id).toBeUndefined();
+  });
+
   test("session.error stills the session and stays put on idle", () => {
     // The failure is the thing a reader came back for — a bare idle must not
     // quietly stand in for it. New work is what clears it.
