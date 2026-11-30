@@ -7,7 +7,7 @@ import { t } from "./i18n";
 
 /**
  * The composer's footer row: attachments and session context on the left, the
- * model and its effort on the right, then send/stop/queue. Pickers arrive as
+ * model and its effort on the right, then send and stop. Pickers arrive as
  * slot functions rather than elements because agent and effort render twice —
  * inline on wide columns and inside the compact popover the narrow one gets —
  * and a single DOM node cannot live in both places.
@@ -85,21 +85,6 @@ export function ComposerToolbar(props: {
             </Popover>
           </span>
         </Show>
-        <Show when={props.generating && props.canSend}>
-          <Tip label={t("composer.queue.tip")}>
-            <Button
-              type="button"
-              size="sm"
-              variant="icon"
-              class="composer-queue shrink-0 gap-1 px-2 text-xs"
-              aria-label={t("composer.queue")}
-              onClick={() => props.onSend()}
-            >
-              <Icon name="list" class="size-3.5" />
-              <span class="composer-queue-label">{t("composer.queue")}</span>
-            </Button>
-          </Tip>
-        </Show>
         <Show when={props.generating}>
           <Tip label={props.stopping ? t("composer.stopping") : t("composer.stop")}>
             <Button
@@ -115,35 +100,37 @@ export function ComposerToolbar(props: {
             </Button>
           </Tip>
         </Show>
-        <Show when={!props.generating}>
-          <Tip label={props.canSend ? t("composer.send") : t("composer.type")}>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant={props.canSend ? "default" : "secondary"}
-              class={
-                props.canSend
-                  ? "surface-action shrink-0 transition-opacity motion-safe:active:scale-95"
-                  : "shrink-0 text-muted-foreground shadow-none transition-opacity disabled:opacity-100"
-              }
-              disabled={!props.canSend}
-              aria-label={props.canSend ? t("composer.send") : t("composer.type")}
-              onClick={() => props.onSend()}
+        {/* Sending is not gated on the run. A message sent while the agent
+            is writing goes into the session now and is answered at the next
+            loop boundary, which is what OpenCode does — the transcript shows
+            it as queued until then. */}
+        <Tip label={props.canSend ? t("composer.send") : t("composer.type")}>
+          <Button
+            type="button"
+            size="icon-sm"
+            variant={props.canSend ? "default" : "secondary"}
+            class={
+              props.canSend
+                ? "surface-action shrink-0 transition-opacity motion-safe:active:scale-95"
+                : "shrink-0 text-muted-foreground shadow-none transition-opacity disabled:opacity-100"
+            }
+            disabled={!props.canSend}
+            aria-label={props.canSend ? t("composer.send") : t("composer.type")}
+            onClick={() => props.onSend()}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              class="h-3.5 w-3.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
             >
-              <svg
-                viewBox="0 0 16 16"
-                class="h-3.5 w-3.5"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M8 12.5v-9M3.8 7.3 8 3l4.2 4.3" />
-              </svg>
-            </Button>
-          </Tip>
-        </Show>
+              <path d="M8 12.5v-9M3.8 7.3 8 3l4.2 4.3" />
+            </svg>
+          </Button>
+        </Tip>
       </div>
     </div>
   );

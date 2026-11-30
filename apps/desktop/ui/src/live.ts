@@ -1,4 +1,4 @@
-import type { ContentBlock, SessionView, ViewTail } from "./api";
+import type { ContentBlock, SessionView, Turn, ViewTail } from "./api";
 
 export interface StreamingSnapshot {
   turn_id: string;
@@ -37,6 +37,65 @@ export function runInProgress(input: { handover?: number; busy?: boolean; now?: 
   if (input.busy === true) return true;
   if (input.handover === undefined) return false;
   return (input.now ?? Date.now()) - input.handover < SEND_GRACE_MS;
+}
+
+/**
+ * Whether the agent is still writing into this turn.
+ *
+ * The backend closes an assistant message when the model stops streaming,
+ * before the tools that message asked for run. A message that is not closed
+ * is therefore the one signal that says "the agent is mid-answer", and it is
+ * the signal the TUI's QUEUED badge is built on.
+ */
+export function turnStreaming(turn: Turn): boolean {
+  return turn.assistant.some((entry) => entry.partial === true);
+}
+
+/**
+ * The turn the agent is working on right now.
+ *
+ * Two things count, and together they cover both halves of a run: a message
+ * still being written, and a call that has not come back. The second is
+ * needed because the backend closes the message before the call runs, so a
+ * turn can be working without anything partial left in it.
+ */
+export function workingTurnId(turns: Turn[]): string | undefined {
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    const turn = turns[i]!;
+    if (turnStreaming(turn)) return turn.turn_id;
+    if (turn.tool_calls.some((call) => call.status === "pending")) return turn.turn_id;
+  }
+  return undefined;
+}
+
+/**
+ * The turns the agent has been told about and has not reached yet.
+ *
+ * This is the TUI's QUEUED badge, read the same way. A message sent while the
+ * agent is writing is not held back by the client: it goes into the session,
+ * and the agent picks it up at the next loop boundary. So it is in the
+ * transcript before it is answered, and the badge says so.
+ *
+ * A message sent into an idle session is not queued — nothing was in flight
+ * in front of it — and neither is one the agent has already started on.
+ */
+export function queuedTurnIds(turns: Turn[]): Set<string> {
+  const out = new Set<string>();
+  let flight: string | undefined;
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    if (turnStreaming(turns[i]!)) {
+      flight = turns[i]!.turn_id;
+      break;
+    }
+  }
+  if (flight === undefined) return out;
+  const at = turns.findIndex((turn) => turn.turn_id === flight);
+  for (const turn of turns.slice(at + 1)) {
+    if ((turn.user?.length ?? 0) > 0 && turn.assistant.length === 0 && turn.tool_calls.length === 0) {
+      out.add(turn.turn_id);
+    }
+  }
+  return out;
 }
 
 /** Lay a message still being written over the latest known turn; finished and older turns are left alone. */

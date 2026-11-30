@@ -1401,6 +1401,11 @@ export function TurnBlock(props: {
   entering?: () => boolean;
   /** the agent has been asked but has said nothing yet */
   awaiting?: () => boolean;
+  /**
+   * The agent has been told about this message and has not reached it yet.
+   * The message is in the session; it is answered at the next loop boundary.
+   */
+  queued?: () => boolean;
   /** The session is running and this is its working turn, so `pending` calls
    *  in it are live work rather than orphans of a dead run. */
   live?: () => boolean;
@@ -1502,6 +1507,15 @@ export function TurnBlock(props: {
                         </span>
                       </p>
                     )}
+                  </Show>
+                  <Show when={props.queued?.()}>
+                    <p
+                      class="mb-1 flex items-center gap-1.5 text-2xs text-muted-foreground"
+                      data-message-source="queued"
+                    >
+                      <Icon name="list" class="size-3 shrink-0" />
+                      <span>{t("message.queued")}</span>
+                    </p>
                   </Show>
                   <BlockText blocks={content()} tight plain />
                 </div>

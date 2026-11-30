@@ -769,11 +769,11 @@ export function useSessionComposer(args: {
       });
       return;
     }
-    if (generating()) {
-      setQueued((q) => [...q, out]);
-      setHistIndex(-1);
-      return;
-    }
+    // A message sent while the agent is writing goes out now. The backend
+    // takes it into the session and the agent picks it up at the next loop
+    // boundary, which is how OpenCode takes it; holding it here would make
+    // the reader wait for the whole run instead of the next turn.
+    if (generating()) setHistIndex(-1);
     void deliver(out);
   };
   const canSend = () => writable() && connected() && (/\S/.test(draft()) || attachments().length > 0);
@@ -1430,12 +1430,8 @@ export function SessionComposer(props: {
   const placeholder = () =>
     ro() ??
     (paneWorkspace().mode === "multiplex"
-      ? c().generating()
-        ? t("pane.composer.queue_target", { title: displayTitle(props.title) ?? t("session.untitled") })
-        : t("pane.composer.target", { title: displayTitle(props.title) ?? t("session.untitled") })
-      : c().generating()
-        ? t("composer.placeholder.queue")
-        : t("composer.placeholder.message"));
+      ? t("pane.composer.target", { title: displayTitle(props.title) ?? t("session.untitled") })
+      : t("composer.placeholder.message"));
   return (
     <>
       <div class="relative">

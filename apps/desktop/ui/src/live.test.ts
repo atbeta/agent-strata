@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { applyStreamingSnapshot, isStreamingSnapshotMessage, mergeViewTail, runInProgress, SEND_GRACE_MS } from "./live";
-import type { SessionView, ViewTail } from "./api";
+import {
+  applyStreamingSnapshot,
+  isStreamingSnapshotMessage,
+  mergeViewTail,
+  queuedTurnIds,
+  runInProgress,
+  SEND_GRACE_MS,
+  workingTurnId,
+} from "./live";
+import type { SessionView, Turn, ViewTail } from "./api";
 
 const base = (): SessionView => ({
   session_id: "s",
@@ -176,5 +184,56 @@ describe("a view's tail laid over the one the reader holds", () => {
     expect(merged.turn_offset).toBeUndefined();
     expect(merged.prev_turn_id).toBeUndefined();
     expect(merged.files_key).toBeUndefined();
+  });
+});
+
+describe("a message waiting for the agent", () => {
+  const turn = (id: string): Turn => ({
+    turn_id: id,
+    user: [{ type: "text", text: id }],
+    assistant: [],
+    tool_calls: [],
+  });
+  /** The agent is still writing this answer. */
+  const streaming = (id: string, msg: string): Turn => ({
+    ...turn(id),
+    assistant: [{ content: [{ type: "text", text: "…" }], msg_id: msg, partial: true }],
+  });
+  /** The answer is closed, and the call it asked for has not come back. */
+  const calling = (id: string): Turn => ({
+    ...turn(id),
+    assistant: [{ content: [], msg_id: "a1" }],
+    tool_calls: [{ call_id: "c1", tool: "bash", input: {}, status: "pending" }],
+  });
+
+  test("a message sent while the agent is writing is queued", () => {
+    expect([...queuedTurnIds([streaming("u1", "a1"), turn("u2")])]).toEqual(["u2"]);
+  });
+
+  test("a message sent into an idle session is not queued", () => {
+    expect(queuedTurnIds([turn("u1")]).size).toBe(0);
+  });
+
+  test("the message stops being queued once the agent starts on it", () => {
+    const turns = [
+      { ...turn("u1"), assistant: [{ content: [], msg_id: "a1" }] },
+      streaming("u2", "a2"),
+    ];
+    expect(queuedTurnIds(turns).size).toBe(0);
+  });
+
+  test("a message behind a finished answer is not queued", () => {
+    const turns = [{ ...turn("u1"), assistant: [{ content: [], msg_id: "a1" }] }, turn("u2")];
+    expect(queuedTurnIds(turns).size).toBe(0);
+  });
+
+  test("a call still running keeps the turn working", () => {
+    // The backend closes the assistant message before the call it asked for
+    // runs, so the turn is working with nothing partial left in it.
+    const turns = [calling("u1"), turn("u2")];
+    expect(workingTurnId(turns)).toBe("u1");
+    // OpenCode drops the badge here too: its assistant message is already
+    // complete, so nothing unfinished stands in front of the message.
+    expect(queuedTurnIds(turns).size).toBe(0);
   });
 });

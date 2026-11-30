@@ -36,7 +36,7 @@ import { useTraceReplay } from "./trace-replay";
 import { TerminalPane } from "./terminal";
 import { TurnBlock } from "./transcript";
 import { TranscriptView, type TranscriptApi } from "./transcript-view";
-import type { StreamingSnapshot } from "./live";
+import { queuedTurnIds, workingTurnId, type StreamingSnapshot } from "./live";
 import { createScrollDeferral, deferTranscriptWrite } from "./scroll-defer";
 import { ECHO_TURN_ID } from "./prompt-echo";
 import { ChildBoard } from "./child-board";
@@ -337,6 +337,18 @@ export function SessionDetail(props: {
     if (last && (last.assistant.length > 0 || last.tool_calls.length > 0)) return undefined;
     return last;
   });
+
+  /**
+   * The turn the agent is working on, and the messages waiting behind it.
+   *
+   * A message sent while the agent is writing is not held back by the client.
+   * It goes into the session and is answered at the next loop boundary, which
+   * is how OpenCode takes it, so it is in the transcript before it is
+   * answered. The transcript has to say so, or a message that is in but not
+   * yet answered reads as lost.
+   */
+  const workingTurn = createMemo(() => workingTurnId(settled(view)?.turns ?? []));
+  const queuedTurns = createMemo(() => queuedTurnIds(settled(view)?.turns ?? []));
 
   /**
    * The column the reader is looking at, and which of its turns may move in.
@@ -900,10 +912,17 @@ export function SessionDetail(props: {
                         turn={turn()}
                         part={part()}
                         entering={() => shown().arriving.has(turn().turn_id)}
-                        live={() => composer.generating() && turns().at(-1)?.turn_id === turn().turn_id}
+                        live={() =>
+                          composer.generating() && (workingTurn() ?? turns().at(-1)?.turn_id) === turn().turn_id
+                        }
                         tailTurn={() => turn().turn_id === turns().at(-1)?.turn_id}
                         ended={() => displayed()?.status !== "active"}
-                        awaiting={() => turn().turn_id === ECHO_TURN_ID || lastSilentTurn() === turn()}
+                        awaiting={() =>
+                          turn().turn_id === ECHO_TURN_ID ||
+                          (lastSilentTurn() === turn() &&
+                            !queuedTurns().has(turn().turn_id) &&
+                            workingTurn() === undefined)
+                        }
                         childOf={childOf}
                         onOpenChild={openChild}
                         onEdit={composer.editTurn}
