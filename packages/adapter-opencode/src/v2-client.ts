@@ -7,9 +7,24 @@ import {
   type Session,
 } from "@opencode-ai/sdk/v2";
 import type { OpencodePromptPart } from "./types";
+import { EVENT_TYPES } from "@agent-strata/schema";
 
 type Obj = Record<string, unknown>;
 type ClientConfig = NonNullable<Parameters<typeof createOpencodeClient>[0]>;
+
+/** The event names the mapper reads. A v2 frame in one of them is not lost. */
+const MAPPED_TYPES = new Set<string>(EVENT_TYPES);
+
+/**
+ * The v2 event types this build has no mapping for, named once per process.
+ *
+ * The v2 vocabulary is wider than the mapper's, and a frame the mapper does
+ * not know is dropped without a word. The next question — "why did the
+ * session stop updating?" — then has no answer to work from. Each type is
+ * named once, so the log says what the server speaks without saying it again
+ * on every reconnect.
+ */
+const unnamedTypes = new Set<string>();
 
 const zeroTokens = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
 
@@ -354,12 +369,24 @@ export function normalizeV2Events(raw: unknown, pendingUsers: PendingUsers): Eve
     return updates.length > 0 ? [event, ...updates] : [event];
   }
   if (kind === "session.inbox.delivered") {
+    const inboxID = text(data.inboxID);
+    const parts = pendingUsers.get(inboxID) ?? [];
     const updates = inboxPartEvents(
       text(envelope.id, event.id),
       text(data.sessionID),
-      pendingUsers.get(text(data.inboxID)) ?? [],
+      parts,
       number(envelope.created),
     );
+    if (updates.length > 0) {
+      // The text and the files have been delivered; the payload is no longer
+      // needed and a connection that lives for days would otherwise keep every
+      // prompt it ever carried. The id stays, because the assistant's reply is
+      // attributed through it.
+      const sessionID = parts[0]?.sessionID ?? text(data.sessionID);
+      pendingUsers.set(inboxID, [
+        { ...partBase(inboxID, sessionID, `${inboxID}:text`), type: "text", text: "" } as unknown as Part,
+      ]);
+    }
     return updates.length > 0 ? updates : [event];
   }
   return [event];
@@ -588,7 +615,17 @@ export function createVersionedOpencodeClient(
     const pendingUsers: PendingUsers = new Map();
     const stream = (async function* () {
       for await (const raw of opened.stream) {
-        for (const event of normalizeV2Events(raw, pendingUsers)) yield event;
+        const events = normalizeV2Events(raw, pendingUsers);
+        const kind = text(object(raw).type);
+        const passedThrough = events.length > 0 && events.every((event) => event.type === kind);
+        if (events.length === 0 || (passedThrough && !MAPPED_TYPES.has(kind))) {
+          const label = kind || "a frame with no type";
+          if (!unnamedTypes.has(label)) {
+            unnamedTypes.add(label);
+            console.error(`opencode v2: the event ${label} has no mapping and is dropped`);
+          }
+        }
+        for (const event of events) yield event;
       }
     })();
     return { ...opened, stream };
@@ -616,6 +653,16 @@ export function createVersionedOpencodeClient(
   };
   const listQuestions = async (directory?: string) => {
     const result = await client.v2.question.request.list({ location: { directory } });
+    // v2.4.1 has no question API at all. The route to look a question's
+    // session up is how a reply finds its way back, so a server without it
+    // cannot answer one — and saying "not found" would blame the request
+    // rather than the server it was sent to.
+    if (result.error) {
+      if (result.response.status === 404) {
+        throw new Error("this opencode server has no question API");
+      }
+      throw new Error(JSON.stringify(result.error));
+    }
     const rows = (object(result.data).data ?? []) as unknown[];
     for (const raw of rows) {
       const row = object(raw);
@@ -759,6 +806,7 @@ export function createVersionedOpencodeClient(
         agent?: string;
         model?: { providerID: string; modelID: string };
         variant?: string;
+        messageID?: string;
       }, requestOptions?: { signal?: AbortSignal }) => {
         if (options.agent) {
           const switched = await client.v2.session.switchAgent({ sessionID: options.sessionID, agent: v2Agent(options.agent) });
@@ -785,6 +833,11 @@ export function createVersionedOpencodeClient(
               uri: file.url,
               ...(file.filename ? { name: file.filename } : {}),
             })),
+            // The id the composer minted. This server takes it as `id`, not as
+            // the `messageID` the v1 route uses, and it keeps it as the message
+            // id: a message that arrives twice under one id is one message.
+            // Without it a send that is tried again lands twice.
+            ...(options.messageID ? { id: options.messageID } : {}),
           },
         });
       },

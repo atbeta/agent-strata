@@ -79,6 +79,32 @@ describe("OpenCode client versions", () => {
     expect(messages.data?.[0]?.parts[0]).toMatchObject({ type: "text", text: "Reply with OK" });
   });
 
+  test("a v2 prompt carries the id the composer minted", async () => {
+    let promptBody: Record<string, unknown> | undefined;
+    const client = createVersionedOpencodeClient({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: (async (input: Request | URL | string) => {
+        const req = requestOf(input);
+        const path = new URL(req.url).pathname;
+        if (path === `/api/session/${info.id}/prompt`) {
+          promptBody = (await req.json()) as Record<string, unknown>;
+          return Response.json({ data: { ...user, id: "msg_minted" } });
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch,
+    });
+    await client.session.promptAsync({
+      sessionID: info.id,
+      messageID: "msg_minted",
+      parts: [{ type: "text", text: "Reply with OK" }],
+    });
+    // This server takes the id as `id`, not as the `messageID` the v1 route
+    // uses. A prompt without it cannot be recognised as the same message.
+    expect(promptBody?.id).toBe("msg_minted");
+    expect(promptBody?.messageID).toBeUndefined();
+  });
+
   test("an assistant with empty content is rebuilt from durable text history", async () => {
     const assistant = {
       id: "msg_assistant",
@@ -473,6 +499,36 @@ describe("v2 inbox text", () => {
       held: true,
     });
   });
+
+  test("a delivered message lets its text go, and keeps the id the reply is attributed to", () => {
+    const pending = new Map<string, { id: string; messageID: string; sessionID: string; type: string; text: string }[]>();
+    normalizeV2Events(
+      {
+        id: "enqueued",
+        type: "session.inbox.enqueued",
+        created: 2,
+        data: {
+          sessionID: info.id,
+          inboxID: user.id,
+          item: { type: "user", payload: { text: user.text }, delivery: "steer" },
+        },
+      },
+      pending as never,
+    );
+    expect(pending.get(user.id)?.[0]?.text).toBe(user.text);
+    const delivered = normalizeV2Events(
+      { id: "delivered", type: "session.inbox.delivered", created: 3, data: { sessionID: info.id, inboxID: user.id } },
+      pending as never,
+    );
+    // The delivery still carries the text, so the turn is not lost.
+    expect(delivered.map((event) => event.type)).toEqual(["message.part.updated"]);
+    // And the payload is gone afterwards: a connection that lives for days
+    // must not keep every prompt it ever carried. The id stays, because the
+    // assistant's reply is attributed through it.
+    expect(pending.get(user.id)?.[0]?.text).toBe("");
+    expect(pending.get(user.id)?.[0]?.messageID).toBe(user.id);
+    expect(pending.get(user.id)?.[0]?.sessionID).toBe(info.id);
+  });
 });
 
 describe("v2 permission events", () => {
@@ -508,5 +564,62 @@ describe("v2 permission events", () => {
     );
     expect(event?.type).toBe("permission.replied");
     expect(event?.properties).toMatchObject({ requestID: "per_1", reply: "reject" });
+  });
+});
+
+describe("a v2 server without a question API", () => {
+  test("answering a question says the server has none, not that the request is unknown", async () => {
+    const client = createVersionedOpencodeClient({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      // v2.4.1 has no /api/question/request at all.
+      fetch: (async () => new Response("not found", { status: 404 })) as unknown as typeof fetch,
+    });
+    await expect(
+      client.question.reply({ requestID: "qst_1", answers: [["yes"]], directory: "/repo" }),
+    ).rejects.toThrow(/no question API/);
+  });
+});
+
+describe("v2 events the mapper does not know", () => {
+  test("a dropped event is named in the log, once", async () => {
+    const enc = new TextEncoder();
+    const client = createVersionedOpencodeClient({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: (async () => {
+        const frames = [
+          { id: "one", type: "session.step.streamed", data: { sessionID: info.id } },
+          { id: "two", type: "session.step.streamed", data: { sessionID: info.id } },
+        ];
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              for (const frame of frames) ctrl.enqueue(enc.encode(`data: ${JSON.stringify(frame)}\n\n`));
+              ctrl.close();
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }) as unknown as typeof fetch,
+    });
+    const lines: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => {
+      lines.push(args.map((arg) => String(arg)).join(" "));
+    };
+    try {
+      const opened = await client.event.subscribe();
+      for await (const _event of opened.stream) {
+        // drain
+      }
+    } finally {
+      console.error = original;
+    }
+    const named = lines.filter((line) => line.includes("session.step.streamed"));
+    // The frame is dropped, but it is named: a dropped event the log never
+    // mentions leaves the next question with no answer to work from.
+    expect(named.length).toBe(1);
+    expect(named[0]).toContain("no mapping");
   });
 });
