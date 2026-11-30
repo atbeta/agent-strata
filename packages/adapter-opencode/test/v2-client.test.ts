@@ -582,6 +582,42 @@ describe("a v2 server without a question API", () => {
 });
 
 describe("v2 events the mapper does not know", () => {
+  test("a mapped pass-through frame like session.created logs nothing", async () => {
+    const enc = new TextEncoder();
+    const client = createVersionedOpencodeClient({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: (async () => {
+        const frames = [
+          { id: "one", type: "session.created", data: { sessionID: info.id, info } },
+        ];
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              for (const frame of frames) ctrl.enqueue(enc.encode(`data: ${JSON.stringify(frame)}\n\n`));
+              ctrl.close();
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }) as unknown as typeof fetch,
+    });
+    const lines: string[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => {
+      lines.push(args.map((arg) => String(arg)).join(" "));
+    };
+    try {
+      const opened = await client.event.subscribe();
+      for await (const _event of opened.stream) {
+        // drain
+      }
+    } finally {
+      console.error = original;
+    }
+    expect(lines.filter((line) => line.includes("no mapping"))).toEqual([]);
+  });
+
   test("a dropped event is named in the log, once", async () => {
     const enc = new TextEncoder();
     const client = createVersionedOpencodeClient({

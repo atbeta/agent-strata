@@ -5,6 +5,35 @@ import { permissionRequest, questionRequest } from "./interactions";
 import { TurnsRuntime } from "./turns";
 import { reconcileIdleSessions } from "./run";
 
+/**
+ * The OpenCode event types the mapper consumes, in the v1 vocabulary the
+ * stream speaks after any compatibility translation. A frame outside this
+ * set is dropped by `handle` — the one list the "no mapping" warning may
+ * compare against.
+ */
+export const OPENCODE_MAPPER_EVENT_TYPES: ReadonlySet<string> = new Set([
+  "session.created",
+  "session.updated",
+  "session.error",
+  "session.deleted",
+  "session.idle",
+  "session.status",
+  "session.revert.staged",
+  "session.revert.cleared",
+  "session.next.revert.staged",
+  "session.next.revert.cleared",
+  "message.updated",
+  "message.removed",
+  "message.part.updated",
+  "message.part.delta",
+  "question.asked",
+  "question.replied",
+  "question.rejected",
+  "permission.asked",
+  "permission.replied",
+  "todo.updated",
+]);
+
 export class OpencodeMapper extends TurnsRuntime {
   /** frames already applied, by `type:id` — see the dedup in `handle` */
   private seenIds = new Set<string>();

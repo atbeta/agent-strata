@@ -7,13 +7,13 @@ import {
   type Session,
 } from "@opencode-ai/sdk/v2";
 import type { OpencodePromptPart } from "./types";
-import { EVENT_TYPES } from "@agent-strata/schema";
+import { OPENCODE_MAPPER_EVENT_TYPES } from "./mapping/mapper";
 
 type Obj = Record<string, unknown>;
 type ClientConfig = NonNullable<Parameters<typeof createOpencodeClient>[0]>;
 
 /** The event names the mapper reads. A v2 frame in one of them is not lost. */
-const MAPPED_TYPES = new Set<string>(EVENT_TYPES);
+const MAPPED_TYPES = OPENCODE_MAPPER_EVENT_TYPES;
 
 /**
  * The v2 event types this build has no mapping for, named once per process.
