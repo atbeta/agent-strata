@@ -124,6 +124,20 @@ function fileNodes(rows: unknown, directory: string | undefined) {
   return out;
 }
 
+/**
+ * What the terminal server said, in terms the reader can act on.
+ *
+ * A wrong password used to read as "terminal failed" — a broken server —
+ * because every status but 404 became one sentence. The answer is what the
+ * reader has to fix, so it is named.
+ */
+function terminalFailure(res: Response): string {
+  if (res.status === 401) return "the terminal server refused the request: the password is wrong";
+  if (res.status === 403) return "the terminal server refused the request";
+  if (res.status === 404) return "the terminal is not there";
+  return "terminal failed";
+}
+
 export function opencodeExtension(opts: {
   baseUrl: string;
   apiVersion?: "v1" | "v2";
@@ -164,7 +178,7 @@ export function opencodeExtension(opts: {
     return body.location !== undefined && body.data !== undefined ? body.data : value;
   };
   const read = async (res: Response): Promise<unknown> => {
-    if (!res.ok) throw new TerminalError("terminal failed", res.status === 404 ? 404 : 502);
+    if (!res.ok) throw new TerminalError(terminalFailure(res), res.status === 404 ? 404 : 502);
     return unwrap(await res.json().catch(() => undefined));
   };
   const readJson = async (res: Response, secret = ""): Promise<unknown> => {

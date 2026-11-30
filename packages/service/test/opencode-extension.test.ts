@@ -90,6 +90,15 @@ describe("opencode extension", () => {
     expect(OPENCODE_EXTENSION_PATHS.has("/command")).toBe(true);
   });
 
+  test("a terminal server that refuses the request says why", async () => {
+    const ext = opencodeExtension({
+      baseUrl: "http://fake",
+      fetch: (async () => new Response("no", { status: 401 })) as unknown as typeof fetch,
+    });
+    // A wrong password used to read as "terminal failed" — a broken server.
+    await expect(ext.terminal?.list("/repo")).rejects.toThrow(/password/);
+  });
+
   test("v2 file routes use the fs api and the shapes the file browser reads", async () => {
     const hits: string[] = [];
     const ext = opencodeExtension({
