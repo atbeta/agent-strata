@@ -61,7 +61,7 @@ import {
   writeHistory,
   writeQueuedText,
 } from "./prompt-memory";
-import { alreadyLanded, newMessageId } from "./message-id";
+import { alreadyLanded, newMessageId, retryMessageId } from "./message-id";
 import {
   attachmentProblem,
   COMPOSER_MAX_HEIGHT,
@@ -183,10 +183,10 @@ export function useSessionComposer(args: {
   /**
    * When the backend last took a prompt off our hands.
    *
-   * A handover window, not a flag. It opens the moment Enter is pressed so the
-   * next send queues rather than going out beside it, and it opens again when
-   * the POST lands, because that is the moment the handover is really done and
-   * the wait is now for the projection to say `busy`. See `runInProgress`.
+   * A handover window, not a flag. It opens the moment Enter is pressed and
+   * bridges until the projection says `busy`; it opens again when the POST
+   * lands, because that is the moment the handover is really done and the wait
+   * is now for the projection to catch up. See `runInProgress`.
    */
   const [handover, setHandover] = createSignal<number>();
   const [modelSel, setModelSel] = createSignal("");
@@ -197,13 +197,12 @@ export function useSessionComposer(args: {
   const [picked, setPicked] = createSignal<string[]>([]);
   const [attachments, setAttachments] = createSignal<Attachment[]>([]);
   /**
-   * The id the next send carries, when the draft is one that was sent before.
+   * The send this draft is a retry of, when it is one.
    *
-   * A failed send comes back to the draft, and it keeps the id it was sent
-   * under: the request may have reached the session even though its answer
-   * was lost, and a message that goes out twice under one id lands once.
+   * The id is reused only while the words and attachment urls are exactly the
+   * failed send's; an edited retry is a different message and mints its own.
    */
-  const [draftMessageId, setDraftMessageId] = createSignal<string | undefined>(undefined);
+  const [retryOf, setRetryOf] = createSignal<{ messageId: string; text: string; attachments: string[] } | undefined>(undefined);
   const [trigger, setTrigger] = createSignal<Trigger>();
   /** the trigger start the user closed with Escape; it stays closed until they type elsewhere */
   const [dismissedAt, setDismissedAt] = createSignal<number>();
@@ -727,7 +726,11 @@ export function useSessionComposer(args: {
         setDraft(back.draft.text);
         setPicked(back.draft.picked);
         setAttachments(back.draft.attachments);
-        setDraftMessageId(back.draft.messageId);
+        setRetryOf(
+          out.messageId
+            ? { messageId: out.messageId, text: out.text, attachments: out.attachments.map((attachment) => attachment.url) }
+            : undefined,
+        );
         if (back.dropped) setAttachErr(t("composer.attach.too_many", { n: MAX_ATTACHMENTS }));
         applyHold(target, "send");
         closeHandover();
@@ -744,13 +747,11 @@ export function useSessionComposer(args: {
     }
     const revertTurnId = editTurnId();
     if (revertTurnId) setEditTurnId(undefined);
+    const retry = retryOf();
     const out: Outgoing = {
       text: draft().trim(),
       picked: picked(),
       attachments: attachments(),
-      // The id this message carries. Minted here and not when the request goes
-      // out, so a send that is tried again lands once.
-      messageId: draftMessageId() ?? newMessageId(),
       // Stamped at the moment of typing, not at the moment of sending. A queued
       // message can outlive the session it was written in, and the queue drains
       // on whatever is open when the run ends.
@@ -758,6 +759,9 @@ export function useSessionComposer(args: {
       choice: currentChoice(),
       ...(revertTurnId ? { revertTurnId } : {}),
     };
+    // The id this message carries. Minted here and not when the request goes
+    // out, so a send that is tried again lands once.
+    out.messageId = retryMessageId(retry, out) ?? newMessageId();
     if (!out.text && out.attachments.length === 0) return;
     // A `!` command goes to the shell as a string, so an attachment has nowhere
     // to go. Sending anyway would clear the strip and drop the file without a
@@ -774,7 +778,7 @@ export function useSessionComposer(args: {
     setDraft("");
     setPicked([]);
     setAttachments([]);
-    setDraftMessageId(undefined);
+    setRetryOf(undefined);
     setAttachErr("");
     setNotice("");
     setTrigger(undefined);
@@ -841,7 +845,6 @@ export function useSessionComposer(args: {
     const visibleId = args.sessionId();
     const replaying = args.replayPos() !== null;
     const view = args.view();
-    const viewBusy = generating();
     queueHold();
     queued();
     drainClock();
@@ -856,7 +859,6 @@ export function useSessionComposer(args: {
       if (listed.get(id) === true || runningHere) graceUntil.delete(id);
       const gate = queueGate({
         visible: id === visibleId,
-        viewBusy,
         listedBusy: listed.has(id) ? listed.get(id) : undefined,
         inflight: inflightSessions.has(id),
         held: queueHolds.has(id),
@@ -890,6 +892,8 @@ export function useSessionComposer(args: {
       sessionId: args.sessionId(),
       choice: currentChoice(),
     };
+    const currentRetry = retryMessageId(retryOf(), current);
+    if (currentRetry) current.messageId = currentRetry;
     setQueued((q) => {
       const rest = q.filter((_, i) => i !== index);
       return current.text || current.attachments.length ? [...rest, current] : rest;
@@ -898,6 +902,11 @@ export function useSessionComposer(args: {
     setDraft(item.text);
     setPicked(item.picked);
     setAttachments(item.attachments);
+    setRetryOf(
+      item.messageId
+        ? { messageId: item.messageId, text: item.text, attachments: item.attachments.map((attachment) => attachment.url) }
+        : undefined,
+    );
     setTrigger(undefined);
     queueMicrotask(() => {
       autogrow();
@@ -1179,6 +1188,7 @@ export function useSessionComposer(args: {
     setAttachments(restored.draft.attachments);
     setAttachErr(restored.dropped ? t("composer.attach.too_many", { n: MAX_ATTACHMENTS }) : "");
     setEditTurnId(undefined);
+    setRetryOf(undefined);
     setTrigger(undefined);
     queueMicrotask(autogrow);
   };
@@ -1537,9 +1547,6 @@ export function SessionComposer(props: {
               <p class="min-w-0 flex-1 text-2xs font-medium text-muted-foreground">
                 {tn("composer.queued", c().queued().length)}
               </p>
-              <Show when={c().sessionBusy() && !c().queueHold()}>
-                <span class="shrink-0 text-2xs text-muted-foreground">{t("composer.queue.running")}</span>
-              </Show>
               {/* A stop holds the queue so the idle it brings does not fire the
                   next follow-up immediately. Without saying so, and without a
                   way back, the items sit there looking queued forever. */}

@@ -62,16 +62,14 @@ export interface QueueGate {
 /**
  * Whether one session's queue may give up its head.
  *
- * The session on screen follows its own view: the list is the slow source,
- * and sending because the list has not caught up is how a return looks like
- * a surprise send. A session that is not on screen follows the list. No row
- * means we have not heard, so we do not send. An in-flight request or the
- * grace after it holds the next head so a queue does not leave all at once
- * before the run has had a chance to show up.
+ * Busy does not hold a head: a message sent into a running session is taken
+ * into that session and picked up at the next loop boundary. No row for a
+ * session that is not on screen means we have not heard, so we do not send.
+ * An in-flight request or the grace after it holds the next head so a queue
+ * does not leave all at once before the run has had a chance to show up.
  */
 export function queueGate(input: {
   visible: boolean;
-  viewBusy: boolean;
   listedBusy: boolean | undefined;
   inflight: boolean;
   held: boolean;
@@ -84,9 +82,9 @@ export function queueGate(input: {
   // this does not outlive it.
   const grace = input.graceUntil !== undefined && input.graceUntil > input.now;
   if (input.inflight || grace) return { busy: true, held: false };
-  if (input.visible) return { busy: input.viewBusy, held: false };
+  if (input.visible) return { busy: false, held: false };
   if (input.listedBusy === undefined) return undefined;
-  return { busy: input.listedBusy, held: false };
+  return { busy: false, held: false };
 }
 
 /**

@@ -52,57 +52,50 @@ export function turnStreaming(turn: Turn): boolean {
 }
 
 /**
- * The turn the agent is working on right now.
+ * What the run marks in the transcript.
  *
- * Two things count, and together they cover both halves of a run: a message
- * still being written, and a call that has not come back. The second is
- * needed because the backend closes the message before the call runs, so a
- * turn can be working without anything partial left in it.
+ * `settledTurnId` is where the last finished run ended. Calls still open at or
+ * before it are orphans of that run and cannot make a later message look
+ * answered; work after it is the run now. Everything after that work that is
+ * only a user message is queued: the agent has been told about it and has not
+ * reached it yet.
  */
-export function workingTurnId(turns: Turn[]): string | undefined {
-  for (let i = turns.length - 1; i >= 0; i -= 1) {
-    const turn = turns[i]!;
-    if (turnStreaming(turn)) return turn.turn_id;
-    if (turn.tool_calls.some((call) => call.status === "pending")) return turn.turn_id;
+export function turnMarks(turns: Turn[], settledTurnId?: string): { working?: string; queued: Set<string> } {
+  let settledAt = -1;
+  if (settledTurnId !== undefined) {
+    settledAt = turns.findIndex((turn) => turn.turn_id === settledTurnId);
   }
-  return undefined;
-}
-
-/**
- * The turns the agent has been told about and has not reached yet.
- *
- * This is the TUI's QUEUED badge, read the same way. A message sent while the
- * agent is writing is not held back by the client: it goes into the session,
- * and the agent picks it up at the next loop boundary. So it is in the
- * transcript before it is answered, and the badge says so.
- *
- * A message sent into an idle session is not queued — nothing was in flight
- * in front of it — and neither is one the agent has already started on.
- */
-export function queuedTurnIds(turns: Turn[]): Set<string> {
-  const out = new Set<string>();
-  let flight: string | undefined;
-  for (let i = turns.length - 1; i >= 0; i -= 1) {
-    if (turnStreaming(turns[i]!)) {
-      flight = turns[i]!.turn_id;
+  let workingAt = -1;
+  for (let i = turns.length - 1; i >= 0 && i >= settledAt; i -= 1) {
+    const turn = turns[i]!;
+    // The settled turn's own pending calls are orphans of the run that ended
+    // there, but a partial in it is not: partials are dropped when the run
+    // settles, so one still streaming is fresh work in the same turn.
+    const active = i === settledAt ? turnStreaming(turn) : turnStreaming(turn) || turn.tool_calls.some((call) => call.status === "pending");
+    if (active) {
+      workingAt = i;
       break;
     }
   }
-  if (flight === undefined) return out;
-  const at = turns.findIndex((turn) => turn.turn_id === flight);
-  for (const turn of turns.slice(at + 1)) {
+  const queued = new Set<string>();
+  if (workingAt < 0) return { queued };
+  for (const turn of turns.slice(workingAt + 1)) {
     if ((turn.user?.length ?? 0) > 0 && turn.assistant.length === 0 && turn.tool_calls.length === 0) {
-      out.add(turn.turn_id);
+      queued.add(turn.turn_id);
     }
   }
-  return out;
+  return { working: turns[workingAt]!.turn_id, queued };
 }
 
-/** Lay a message still being written over the latest known turn; finished and older turns are left alone. */
+/** Lay a message still being written over its turn when only queued messages follow; finished and older turns are left alone. */
 export function applyStreamingSnapshot(view: SessionView, snap: StreamingSnapshot): SessionView {
   if (!snap.msg_id) return view;
   const ti = view.turns.findIndex((t) => t.turn_id === snap.turn_id);
-  if (ti < 0 || ti !== view.turns.length - 1) return view;
+  if (ti < 0) return view;
+  const onlyQueuedBehind = view.turns
+    .slice(ti + 1)
+    .every((turn) => turn.assistant.length === 0 && turn.tool_calls.length === 0);
+  if (ti !== view.turns.length - 1 && !onlyQueuedBehind) return view;
   const entry = { content: snap.content, msg_id: snap.msg_id, partial: true };
   const turn = view.turns[ti]!;
   const ai = turn.assistant.findIndex((a) => a.msg_id === snap.msg_id);

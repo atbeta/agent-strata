@@ -7,6 +7,7 @@ import { PlanStrip } from "./plan-strip";
 import { writePlanChoice } from "./plan-progress";
 import { SessionRail } from "./session-rail";
 import { SessionDetail } from "./session-detail";
+import { setLocale } from "./i18n";
 import type { DevProcesses } from "./dev-processes";
 import type { SchedulesController } from "./use-schedules";
 import type { SessionRowSummary } from "./pane-stage";
@@ -277,6 +278,26 @@ test("a scheduled prompt keeps its source in the user bubble, not its wire text"
     text: "[scheduled: 测试定时任务]\n\n看到只需要回复一个 OK",
   });
   dispose();
+});
+
+test("a queued turn shows its badge, and an unqueued one does not", () => {
+  setLocale("zh");
+  const turn: Turn = {
+    turn_id: "queued",
+    user: [{ type: "text", text: "follow up" }],
+    assistant: [],
+    tool_calls: [],
+  };
+  const queuedHost = document.createElement("div");
+  const disposeQueued = render(() => <TurnBlock turn={turn} queued={() => true} />, queuedHost);
+  const badge = queuedHost.querySelector('[data-message-source="queued"]');
+  expect(badge?.textContent).toContain("排队中");
+  disposeQueued();
+
+  const plainHost = document.createElement("div");
+  const disposePlain = render(() => <TurnBlock turn={turn} queued={() => false} />, plainHost);
+  expect(plainHost.querySelector('[data-message-source="queued"]')).toBeNull();
+  disposePlain();
 });
 
 test("the main transcript uses category colour without hiding a failed tool", () => {

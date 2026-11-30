@@ -176,25 +176,21 @@ describe("a queue drains for the session it belongs to", () => {
 describe("whether a session may send", () => {
   const base = {
     visible: false,
-    viewBusy: false,
     listedBusy: false as boolean | undefined,
     inflight: false,
     held: false,
     now: 1_000,
   };
 
-  test("the session on screen follows its own view, not the list", () => {
-    expect(queueGate({ ...base, visible: true, viewBusy: false, listedBusy: true })?.busy).toBe(false);
-    expect(queueGate({ ...base, visible: true, viewBusy: true, listedBusy: false })?.busy).toBe(true);
+  test("busy does not hold a head, on screen or off", () => {
+    expect(queueGate({ ...base, visible: true, listedBusy: true })?.busy).toBe(false);
+    expect(queueGate({ ...base, visible: true, listedBusy: false })?.busy).toBe(false);
+    expect(queueGate({ ...base, listedBusy: false })).toEqual({ busy: false, held: false });
+    expect(queueGate({ ...base, listedBusy: true })?.busy).toBe(false);
     // Until the view or the list shows the run, grace holds the next head here
     // too. Dropping it early is how two follow-ups leave in one turn.
-    expect(queueGate({ ...base, visible: true, viewBusy: false, graceUntil: 1_500 })?.busy).toBe(true);
-    expect(queueGate({ ...base, visible: true, viewBusy: false, inflight: true })?.busy).toBe(true);
-  });
-
-  test("a background session follows the list", () => {
-    expect(queueGate({ ...base, listedBusy: false })).toEqual({ busy: false, held: false });
-    expect(queueGate({ ...base, listedBusy: true })?.busy).toBe(true);
+    expect(queueGate({ ...base, visible: true, graceUntil: 1_500 })?.busy).toBe(true);
+    expect(queueGate({ ...base, visible: true, inflight: true })?.busy).toBe(true);
   });
 
   test("a background session the list has not mentioned does not send", () => {

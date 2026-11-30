@@ -163,16 +163,6 @@ export function sessionAutonomous(
 }
 
 /**
- * Whether an idle session should be handed another step.
- *
- * `kicked` means a continuation was already sent and the run has not shown
- * itself as busy yet, so a second idle must not send another one.
- * `paused` means the user aborted, which would otherwise look like an ordinary
- * idle and immediately undo the abort.
- * `held` means the reader paused the goal itself. That one is stored on the
- * goal, and a later message does not lift it.
- */
-/**
  * Whether the reader has said something the agent has not answered yet.
  *
  * A message sent while the agent was working is in the session but not yet
@@ -187,6 +177,16 @@ export function hasUnansweredMessage(view: Pick<SessionView, "turns">): boolean 
   return (last.user?.length ?? 0) > 0 && last.assistant.length === 0 && last.tool_calls.length === 0;
 }
 
+/**
+ * Whether an idle session should be handed another step.
+ *
+ * `kicked` means a continuation was already sent and the run has not shown
+ * itself as busy yet, so a second idle must not send another one.
+ * `paused` means the user aborted, which would otherwise look like an ordinary
+ * idle and immediately undo the abort.
+ * `held` means the reader paused the goal itself. That one is stored on the
+ * goal, and a later message does not lift it.
+ */
 export function shouldContinueGoal(input: {
   goal?: string;
   busy: boolean;

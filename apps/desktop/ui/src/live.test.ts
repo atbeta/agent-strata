@@ -3,10 +3,9 @@ import {
   applyStreamingSnapshot,
   isStreamingSnapshotMessage,
   mergeViewTail,
-  queuedTurnIds,
   runInProgress,
   SEND_GRACE_MS,
-  workingTurnId,
+  turnMarks,
 } from "./live";
 import type { SessionView, Turn, ViewTail } from "./api";
 
@@ -87,9 +86,27 @@ describe("streaming snapshots in the reader's view", () => {
     expect(v.turns.map((t) => t.turn_id)).toEqual(["u1"]);
   });
 
-  test("an old turn cannot stream back in after a new turn starts", () => {
+  test("a turn still streams when only queued messages follow it", () => {
     const v = base();
     v.turns.push({ turn_id: "u2", user: [{ type: "text", text: "next" }], assistant: [], tool_calls: [] });
+    const late = applyStreamingSnapshot(v, {
+      turn_id: "u1",
+      msg_id: "a2",
+      content: [{ type: "text", text: "still going" }],
+    });
+    expect(late).not.toBe(v);
+    expect(late.turns[0]!.assistant[1]).toMatchObject({ msg_id: "a2", partial: true });
+    expect(late.turns[1]).toBe(v.turns[1]);
+  });
+
+  test("an old turn cannot stream back in once a later turn has activity", () => {
+    const v = base();
+    v.turns.push({
+      turn_id: "u2",
+      user: [{ type: "text", text: "next" }],
+      assistant: [{ content: [], msg_id: "a2" }],
+      tool_calls: [],
+    });
     const late = applyStreamingSnapshot(v, {
       turn_id: "u1",
       msg_id: "a2",
@@ -97,7 +114,6 @@ describe("streaming snapshots in the reader's view", () => {
     });
     expect(late).toBe(v);
     expect(v.turns[0]!.assistant).toHaveLength(1);
-    expect(v.turns[1]!.assistant).toEqual([]);
   });
 
   /**
@@ -207,11 +223,11 @@ describe("a message waiting for the agent", () => {
   });
 
   test("a message sent while the agent is writing is queued", () => {
-    expect([...queuedTurnIds([streaming("u1", "a1"), turn("u2")])]).toEqual(["u2"]);
+    expect([...turnMarks([streaming("u1", "a1"), turn("u2")]).queued]).toEqual(["u2"]);
   });
 
   test("a message sent into an idle session is not queued", () => {
-    expect(queuedTurnIds([turn("u1")]).size).toBe(0);
+    expect(turnMarks([turn("u1")]).queued.size).toBe(0);
   });
 
   test("the message stops being queued once the agent starts on it", () => {
@@ -219,21 +235,66 @@ describe("a message waiting for the agent", () => {
       { ...turn("u1"), assistant: [{ content: [], msg_id: "a1" }] },
       streaming("u2", "a2"),
     ];
-    expect(queuedTurnIds(turns).size).toBe(0);
+    expect(turnMarks(turns).queued.size).toBe(0);
   });
 
   test("a message behind a finished answer is not queued", () => {
     const turns = [{ ...turn("u1"), assistant: [{ content: [], msg_id: "a1" }] }, turn("u2")];
-    expect(queuedTurnIds(turns).size).toBe(0);
+    expect(turnMarks(turns).queued.size).toBe(0);
   });
 
-  test("a call still running keeps the turn working", () => {
+  test("a call still running keeps the turn working and the message behind it queued", () => {
     // The backend closes the assistant message before the call it asked for
-    // runs, so the turn is working with nothing partial left in it.
+    // runs, so the turn is working with nothing partial left in it. OpenCode's
+    // badge is built on the same unfinished-message read, which is still open
+    // while that call runs.
     const turns = [calling("u1"), turn("u2")];
-    expect(workingTurnId(turns)).toBe("u1");
-    // OpenCode drops the badge here too: its assistant message is already
-    // complete, so nothing unfinished stands in front of the message.
-    expect(queuedTurnIds(turns).size).toBe(0);
+    const marks = turnMarks(turns);
+    expect(marks.working).toBe("u1");
+    expect([...marks.queued]).toEqual(["u2"]);
+  });
+
+  test("orphan calls at the settled turn do not suppress awaiting on a newly sent turn", () => {
+    const turns = [calling("u1"), turn("u2")];
+    const marks = turnMarks(turns, "u1");
+    expect(marks.working).toBeUndefined();
+    expect(marks.queued.size).toBe(0);
+  });
+
+  test("orphan calls before the settled turn do not suppress awaiting on a newly sent turn", () => {
+    const turns = [calling("u0"), { ...turn("u1"), assistant: [{ content: [], msg_id: "a1" }] }, turn("u2")];
+    const marks = turnMarks(turns, "u1");
+    expect(marks.working).toBeUndefined();
+    expect(marks.queued.size).toBe(0);
+  });
+
+  test("a settled turn that is no longer in the view falls back to the whole transcript", () => {
+    const turns = [streaming("u1", "a1"), turn("u2")];
+    const marks = turnMarks(turns, "reverted-away");
+    expect(marks.working).toBe("u1");
+    expect([...marks.queued]).toEqual(["u2"]);
+  });
+
+  test("a partial in the settled turn is fresh work in the same turn", () => {
+    // LiveOverlay drops partials when the run settles, so one still streaming
+    // there is a run that has resumed in that turn — not an orphan of the old one.
+    const turns = [streaming("u1", "a1"), turn("u2")];
+    const marks = turnMarks(turns, "u1");
+    expect(marks.working).toBe("u1");
+    expect([...marks.queued]).toEqual(["u2"]);
+  });
+
+  test("a pending call in the settled turn without a partial stays an orphan", () => {
+    const turns = [calling("u1")];
+    const marks = turnMarks(turns, "u1");
+    expect(marks.working).toBeUndefined();
+    expect(marks.queued.size).toBe(0);
+  });
+
+  test("work after the settled turn is the run now", () => {
+    const turns = [{ ...turn("u1"), assistant: [{ content: [], msg_id: "a1" }] }, streaming("u2", "a2"), turn("u3")];
+    const marks = turnMarks(turns, "u1");
+    expect(marks.working).toBe("u2");
+    expect([...marks.queued]).toEqual(["u3"]);
   });
 });

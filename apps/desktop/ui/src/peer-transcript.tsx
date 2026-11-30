@@ -15,7 +15,7 @@ import { planVisible } from "./plan-progress";
 import { PlanStrip } from "./plan-strip";
 import { TurnBlock } from "./transcript";
 import { TranscriptView, type TranscriptApi } from "./transcript-view";
-import { applyStreamingSnapshot, runInProgress, type StreamingSnapshot } from "./live";
+import { applyStreamingSnapshot, runInProgress, turnMarks, type StreamingSnapshot } from "./live";
 import { createScrollDeferral, deferTranscriptWrite } from "./scroll-defer";
 import { isDevEvent } from "./sync-events";
 import { createSessionViewLoader } from "./session-view-loader";
@@ -321,6 +321,10 @@ const turns = () => shown().turns;
   const row = () => props.sessions.find((s) => s.summary.session_id === props.sessionId);
   const peerGenerating = () => runInProgress({ busy: row()?.busy || settled(view)?.busy });
   const needsInput = () => Boolean(row()?.needs_input);
+  const marks = createMemo(() => {
+    const v = displayed();
+    return turnMarks(v?.turns ?? [], v?.settled_turn_id);
+  });
 
   const childOf = (id: string) => {
     const r = props.sessions.find((s) => s.summary.session_id === id);
@@ -354,9 +358,10 @@ const turns = () => shown().turns;
           turn={turn()}
           part={part()}
           entering={() => shown().arriving.has(turn().turn_id)}
-          live={() => peerGenerating() && turns().at(-1)?.turn_id === turn().turn_id}
+          live={() => peerGenerating() && (marks().working ?? turns().at(-1)?.turn_id) === turn().turn_id}
           tailTurn={() => turn().turn_id === turns().at(-1)?.turn_id}
           ended={() => displayed()?.status !== "active"}
+          queued={() => marks().queued.has(turn().turn_id)}
           awaiting={() => false}
           childOf={childOf}
           onOpenChild={props.onOpenChild}

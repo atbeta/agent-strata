@@ -36,7 +36,7 @@ import { useTraceReplay } from "./trace-replay";
 import { TerminalPane } from "./terminal";
 import { TurnBlock } from "./transcript";
 import { TranscriptView, type TranscriptApi } from "./transcript-view";
-import { queuedTurnIds, workingTurnId, type StreamingSnapshot } from "./live";
+import { turnMarks, type StreamingSnapshot } from "./live";
 import { createScrollDeferral, deferTranscriptWrite } from "./scroll-defer";
 import { ECHO_TURN_ID } from "./prompt-echo";
 import { ChildBoard } from "./child-board";
@@ -347,8 +347,12 @@ export function SessionDetail(props: {
    * answered. The transcript has to say so, or a message that is in but not
    * yet answered reads as lost.
    */
-  const workingTurn = createMemo(() => workingTurnId(settled(view)?.turns ?? []));
-  const queuedTurns = createMemo(() => queuedTurnIds(settled(view)?.turns ?? []));
+  const marks = createMemo(() => {
+    const v = settled(view);
+    return turnMarks(v?.turns ?? [], v?.settled_turn_id);
+  });
+  const workingTurn = () => marks().working;
+  const queuedTurns = () => marks().queued;
 
   /**
    * The column the reader is looking at, and which of its turns may move in.
@@ -917,6 +921,7 @@ export function SessionDetail(props: {
                         }
                         tailTurn={() => turn().turn_id === turns().at(-1)?.turn_id}
                         ended={() => displayed()?.status !== "active"}
+                        queued={() => queuedTurns().has(turn().turn_id)}
                         awaiting={() =>
                           turn().turn_id === ECHO_TURN_ID ||
                           (lastSilentTurn() === turn() &&

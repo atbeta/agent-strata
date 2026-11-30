@@ -1509,13 +1509,15 @@ export function TurnBlock(props: {
                     )}
                   </Show>
                   <Show when={props.queued?.()}>
-                    <p
-                      class="mb-1 flex items-center gap-1.5 text-2xs text-muted-foreground"
-                      data-message-source="queued"
-                    >
-                      <Icon name="list" class="size-3 shrink-0" />
-                      <span>{t("message.queued")}</span>
-                    </p>
+                    <Tip label={t("message.queued.tip")}>
+                      <p
+                        class="mb-1 flex items-center gap-1.5 text-2xs text-muted-foreground"
+                        data-message-source="queued"
+                      >
+                        <Icon name="list" class="size-3 shrink-0" />
+                        <span>{t("message.queued")}</span>
+                      </p>
+                    </Tip>
                   </Show>
                   <BlockText blocks={content()} tight plain />
                 </div>

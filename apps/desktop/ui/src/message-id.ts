@@ -10,10 +10,46 @@
  * A send that is tried again — the queue kept it because the request failed —
  * then carries the same id and lands once.
  */
+const BASE62 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const CLOCK_MASK = 0x1_0000_0000_0000;
+let lastTimestamp = 0;
+let counter = 0;
+
+function randomBase62(length: number): string {
+  const bytes = new Uint8Array(length);
+  globalThis.crypto.getRandomValues(bytes);
+  let out = "";
+  for (const byte of bytes) out += BASE62[byte % BASE62.length];
+  return out;
+}
+
 export function newMessageId(now: number = Date.now()): string {
-  const stamp = now.toString(36).padStart(9, "0");
-  const rand = globalThis.crypto?.randomUUID?.().replace(/-/g, "").slice(0, 12);
-  return `msg_${stamp}${rand ?? Math.random().toString(36).slice(2, 14)}`;
+  if (now !== lastTimestamp) {
+    lastTimestamp = now;
+    counter = 0;
+  } else {
+    counter += 1;
+  }
+  const stamp = ((now * 0x1000 + counter) % CLOCK_MASK).toString(16).padStart(12, "0");
+  return `msg_${stamp}${randomBase62(14)}`;
+}
+
+/**
+ * The id a retry may reuse.
+ *
+ * Only the exact send that failed may carry it again: same words and same
+ * attachment urls, in the same order. Anything edited is a different message
+ * and gets a new id.
+ */
+export function retryMessageId(
+  retryOf: { messageId: string; text: string; attachments: string[] } | undefined,
+  out: { text: string; attachments: { url: string }[] },
+): string | undefined {
+  if (!retryOf || out.text !== retryOf.text) return undefined;
+  if (out.attachments.length !== retryOf.attachments.length) return undefined;
+  return out.attachments.every((attachment, i) => attachment.url === retryOf.attachments[i])
+    ? retryOf.messageId
+    : undefined;
 }
 
 /**
