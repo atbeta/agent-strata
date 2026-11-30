@@ -419,6 +419,12 @@ export async function connectOpencode(opts: {
         followed.add(sid);
         carried.add(sid);
         if (opts.apiVersion === "v2" && evt.type === "session.idle") {
+          // The frame does not reach the mapper — the rebuild owns the close,
+          // because the v2 stream carries no tool frames and the ledger's
+          // close would be wrong. The run state is not data, though: without
+          // this reset `sawBusy` outlives the run, `noteWork` stays a no-op,
+          // and no run after the first in a session is ever marked busy.
+          ingestor.resetRunState(sid);
           refreshV2(sid, 1_000, true, () =>
             ingestor.append([
               {

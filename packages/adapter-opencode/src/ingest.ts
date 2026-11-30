@@ -29,6 +29,7 @@ export function createIngestor(opts: {
   handleBatch: (events: Event[]) => void;
   /** Events the mapper produced outside a stream frame — a reconcile at connect. */
   append: (events: EventInput[], opts?: AppendOptions) => void;
+  resetRunState: (sessionID: string) => void;
   stop: () => void;
 } {
   const { mapper, sink } = opts;
@@ -240,6 +241,9 @@ export function createIngestor(opts: {
     // to carry them.
     append(events: EventInput[], writeOpts?: AppendOptions) {
       emit(events, writeOpts);
+    },
+    resetRunState(sessionID: string) {
+      mapper.resetRunState(sessionID);
     },
     stop() {
       clearTimeout(flushTimer);

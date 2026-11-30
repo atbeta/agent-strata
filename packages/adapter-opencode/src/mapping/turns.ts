@@ -133,6 +133,33 @@ export class TurnsRuntime {
   }
 
   /**
+   * The idle's bookkeeping without the idle's events.
+   *
+   * On v2 the idle frame never reaches `handle`: the stream does not carry
+   * tool frames, so the close the ledger would write is wrong, and the
+   * rebuild owns the data instead. But the run state is not data. When it is
+   * not reset, `sawBusy` outlives the run and `noteWork` stays a no-op from
+   * then on — no run after the first in a session is ever marked busy.
+   */
+  resetRunState(sessionID: string): void {
+    const s = this.sessions.get(sessionID);
+    if (!s) return;
+    for (const [msgID, m] of s.messages) {
+      if (m.role === "user") (s.resolvedUsers ??= new Set()).add(msgID);
+    }
+    this.retireStreaming(s);
+    s.sawBusy = false;
+    s.retryKey = undefined;
+    s.retryAttempt = undefined;
+    s.retryError = undefined;
+    s.compacting = undefined;
+    s.summaryMsg = undefined;
+    s.awaiting = undefined;
+    s.liveMsgs?.clear();
+    this.pruneSettled(sessionID);
+  }
+
+  /**
    * A message still open when the run is declared over was cut off mid-write:
    * it never produced `time.completed`, so no durable final ever carried it,
    * and the streamed partial — which is published, not stored — vanishes on

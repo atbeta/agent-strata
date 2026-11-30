@@ -316,6 +316,70 @@ describe("OpenCode client versions", () => {
     }
   });
 
+  test("a run after the first in one session is marked busy", async () => {
+    const user2 = { ...user, id: "msg_user2", text: "again" };
+    const enc2 = new TextEncoder();
+    const frame2 = (id: string, type: string, created: number, data: unknown) => ({ id, type, created, data });
+    const fakeFetch = async (input: Request | URL | string) => {
+      const path = new URL(requestOf(input).url).pathname;
+      if (path === "/api/event") {
+        const frames = [
+          frame2("connected", "server.connected", 1, {}),
+          frame2("enq1", "session.inbox.enqueued", 2, {
+            sessionID: info.id,
+            inboxID: user.id,
+            item: { type: "user", payload: { text: user.text }, delivery: "steer" },
+          }),
+          frame2("del1", "session.inbox.delivered", 3, { sessionID: info.id, inboxID: user.id }),
+          frame2("done1", "session.execution.succeeded", 4, { sessionID: info.id }),
+          frame2("enq2", "session.inbox.enqueued", 5, {
+            sessionID: info.id,
+            inboxID: user2.id,
+            item: { type: "user", payload: { text: user2.text }, delivery: "steer" },
+          }),
+          frame2("del2", "session.inbox.delivered", 6, { sessionID: info.id, inboxID: user2.id }),
+        ];
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              for (const frame of frames) ctrl.enqueue(enc2.encode(`data: ${JSON.stringify(frame)}\n\n`));
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      if (path === `/api/session/${info.id}/message`) return Response.json({ data: [user], cursor: { next: null } });
+      if (path === `/api/session/${info.id}/history`) return Response.json({ data: [], hasMore: false });
+      if (path === `/api/session/${info.id}`) return Response.json({ data: info });
+      if (path === "/api/session") return Response.json({ data: [info], cursor: { next: null } });
+      return Response.json({ data: [] });
+    };
+    const store = openStore(":memory:");
+    const conn = await connectOpencode({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      directory: "/repo",
+      sink: store,
+      fetch: fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+    });
+    try {
+      const deadline = Date.now() + 2_500;
+      const busyFor = (msgID: string) =>
+        store
+          .read({ session_id: `opencode:${info.id}` })
+          .some((event) => event.type === "session.status" && event.data.state === "busy" && event.id.includes(msgID));
+      while (!busyFor(user2.id) && Date.now() < deadline) {
+        await Bun.sleep(25);
+      }
+      expect(busyFor(user.id)).toBe(true);
+      expect(busyFor(user2.id)).toBe(true);
+    } finally {
+      conn.stop();
+      store.close();
+    }
+  });
+
   test("a v2 permission reply posts decision and a 204 counts as answered", async () => {
     const calls: { path: string; method: string; body?: unknown }[] = [];
     const client = createVersionedOpencodeClient({
