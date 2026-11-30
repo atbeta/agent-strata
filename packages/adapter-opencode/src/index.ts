@@ -176,6 +176,7 @@ export async function connectOpencode(opts: {
       agent?: string;
       variant?: string;
       directory?: string;
+      messageId?: string;
     },
   ) => Promise<void>;
   command: (
@@ -675,13 +676,39 @@ export async function connectOpencode(opts: {
       },
     ) {
       const said = parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+      const directory = promptOpts?.directory ?? opts.directory;
+      let outgoing = parts;
+      const messageId = promptOpts?.messageId;
+      if (messageId && opts.apiVersion !== "v2") {
+        try {
+          const existing = await client.session.message({
+            sessionID,
+            messageID: messageId,
+            ...(directory ? { directory } : {}),
+          });
+          // A retry whose first request did land is already in the session.
+          // Posting it again would rewrite its clock and duplicate its parts.
+          if (existing.data) return;
+        } catch {
+          // A missing message is the ordinary answer here; so is a server that
+          // cannot answer the read. Neither is evidence the prompt landed.
+        }
+        let stamped = false;
+        outgoing = parts.map((part) => {
+          if (stamped || part.type !== "text") return part;
+          stamped = true;
+          // A duplicate racing the first post upserts this part instead of
+          // appending a second copy of the same words.
+          return { ...part, id: `prt_${messageId.slice(4)}` };
+        });
+      }
       let sent: Awaited<ReturnType<typeof client.session.promptAsync>>;
       const timeout = AbortSignal.timeout(promptAcceptMs);
       try {
         sent = await client.session.promptAsync(
           {
             sessionID,
-            directory: promptOpts?.directory ?? opts.directory,
+            directory,
             model: promptOpts?.model,
             agent: promptOpts?.agent,
             // server schema accepts `variant` (reasoning effort); SDK types lag
@@ -689,7 +716,7 @@ export async function connectOpencode(opts: {
             // The id the composer minted. The backend keeps it as the message
             // id, so a send that is tried again lands once.
             ...(promptOpts?.messageId ? { messageID: promptOpts.messageId } : {}),
-            parts,
+            parts: outgoing,
           },
           { signal: promptOpts?.signal ? AbortSignal.any([timeout, promptOpts.signal]) : timeout },
         );
