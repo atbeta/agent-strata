@@ -106,4 +106,21 @@ describe("prompt echo", () => {
     withEcho(real, { base: 1, text: "next" });
     expect(real).toHaveLength(1);
   });
+
+  test("a message sent while the agent is writing is gone when it lands", () => {
+    // The message goes into the session at once and the agent picks it up at
+    // the next loop boundary. It lands as a turn of its own, and the echo
+    // must not survive it.
+    const writing: Turn = {
+      turn_id: "a",
+      user: [{ type: "text", text: "first" }],
+      assistant: [{ content: [{ type: "text", text: "…" }], msg_id: "m1", partial: true }],
+      tool_calls: [],
+    };
+    const echo = { base: 1, baseTurnId: "a", text: "second" };
+    expect(withEcho([writing], echo).at(-1)?.turn_id).toBe(ECHO_TURN_ID);
+    const landed = withEcho([writing, turn("b")], echo);
+    expect(landed.some((row) => row.turn_id === ECHO_TURN_ID)).toBe(false);
+    expect(acceptedPromptVerdict({ busy: true, turns: landed, echo })).toBe("landed");
+  });
 });

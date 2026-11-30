@@ -80,6 +80,13 @@ export interface PromptOpts {
   model?: { providerID: string; modelID: string };
   agent?: string;
   variant?: string;
+  /**
+   * The id the message carries in the backend.
+   *
+   * The backend keeps it as the message id, so a send that is tried again
+   * lands once instead of twice.
+   */
+  messageId?: string;
   /** project directory this session lives in; overrides the connection default */
   directory?: string;
   signal?: AbortSignal;

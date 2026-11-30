@@ -86,6 +86,13 @@ export interface Outgoing {
   /** user turn to revert before this send; set by edit-and-resend */
   revertTurnId?: string;
   /**
+   * The id this message carries to the backend.
+   *
+   * Minted when the reader sends, so a send that is tried again — the queue
+   * kept it because the request failed — lands once instead of twice.
+   */
+  messageId?: string;
+  /**
    * The session this was typed into.
    *
    * A queued message waits for the current run to finish, and the reader can
@@ -127,6 +134,10 @@ export function restoreFailed(failed: Outgoing, current: Outgoing): { draft: Out
       text,
       picked: [...new Set([...failed.picked, ...current.picked])],
       attachments: attachments.slice(0, MAX_ATTACHMENTS),
+      // The words that failed keep the id they were sent under. The request
+      // may have reached the session even though its answer was lost, and a
+      // message that goes out twice under one id lands once.
+      messageId: failed.messageId ?? current.messageId,
     },
     dropped: Math.max(0, attachments.length - MAX_ATTACHMENTS),
   };

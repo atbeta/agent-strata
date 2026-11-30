@@ -6,6 +6,7 @@ import {
   goalBlockedByReply,
   goalContinuation,
   goalMetByReply,
+  hasUnansweredMessage,
   lastAssistantReply,
   nextPlanStep,
   sessionAwaiting,
@@ -117,6 +118,10 @@ export class GoalRunner {
         met: view.goal_met,
         held: view.goal_paused,
         blocked: view.goal_blocked,
+        // The reader spoke and the agent has not answered yet. A continuation
+        // on top of that would become the last message, and the agent answers
+        // the last message — the reader's would never be answered.
+        unanswered: hasUnansweredMessage(view),
       })
     ) {
       return;

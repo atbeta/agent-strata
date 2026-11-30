@@ -852,12 +852,17 @@ export function findFiles(sessionId: string, query: string, signal?: AbortSignal
   return readOpencode<string[]>(sessionId, "/find/file", { query, limit: 20, dirs: "false" }, signal);
 }
 
-export async function sendPrompt(sessionId: string, parts: PromptPart[], choice: PromptChoice): Promise<void> {
+export async function sendPrompt(
+  sessionId: string,
+  parts: PromptPart[],
+  choice: PromptChoice,
+  messageId?: string,
+): Promise<void> {
   await throwOnError(
     await apiFetch(`/sessions/${encodeURIComponent(sessionId)}/prompt`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ parts, ...choice }),
+      body: JSON.stringify({ parts, ...choice, ...(messageId ? { messageId } : {}) }),
     }),
   );
 }

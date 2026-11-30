@@ -279,6 +279,7 @@ export async function sessionRoute(
         model?: { providerID: string; modelID: string };
         agent?: string;
         variant?: string;
+        messageId?: unknown;
       } | null;
       const parts = readPromptParts(body);
       if (!Array.isArray(parts)) return Response.json(parts, { status: 400 });
@@ -293,6 +294,14 @@ export async function sessionRoute(
           model: body?.model,
           agent: body?.agent,
           variant: body?.variant,
+          // The id the composer minted. The backend keeps it as the message id,
+          // so a send that is tried again lands once. An id the backend would
+          // not accept is dropped rather than passed on: the whole prompt
+          // would be refused over it.
+          messageId:
+            typeof body?.messageId === "string" && /^msg_[A-Za-z0-9_-]{1,64}$/.test(body.messageId)
+              ? body.messageId
+              : undefined,
         });
         return Response.json({ ok: true });
       } catch (error) {

@@ -49,6 +49,7 @@ describe("the composer through strata", () => {
     JSON.parse(upstream.seen.filter((s) => s.path === "/session/ses_x/prompt_async").at(-1)!.body) as {
       parts: unknown[];
       agent?: string;
+      messageID?: string;
     };
 
   beforeAll(async () => {
@@ -131,6 +132,19 @@ describe("the composer through strata", () => {
     expect(res.status).toBe(400);
     expect(((await res.json()) as { error: string }).error).toMatch(/workspace/);
     expect(upstream.seen.length).toBe(before);
+  });
+
+  test("a message carries the id the composer minted", async () => {
+    // The backend keeps it as the message id, so a send that is tried again
+    // lands once instead of twice.
+    await post(`${session}/prompt`, { parts: [{ type: "text", text: "hello" }], messageId: "msg_abc123" });
+    expect(sent().messageID).toBe("msg_abc123");
+  });
+
+  test("an id the backend would not accept is dropped, not passed on", async () => {
+    // Passing it on would have the whole prompt refused over it.
+    await post(`${session}/prompt`, { parts: [{ type: "text", text: "hello" }], messageId: "not a message id" });
+    expect(sent().messageID).toBeUndefined();
   });
 
   test("a shell command goes to the session's shell, not to a local exec", async () => {
@@ -301,6 +315,7 @@ describe("a session with no workspace", () => {
     expect(((await res.json()) as { error: string }).error).toBe("session has no workspace to read files from");
     expect(upstream.seen.some((s) => s.path === "/command" || s.path === "/session/ses_y/command")).toBe(false);
   });
+
 });
 
 describe("a prompt OpenCode does not accept", () => {

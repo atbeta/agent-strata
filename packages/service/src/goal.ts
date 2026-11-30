@@ -172,6 +172,21 @@ export function sessionAutonomous(
  * `held` means the reader paused the goal itself. That one is stored on the
  * goal, and a later message does not lift it.
  */
+/**
+ * Whether the reader has said something the agent has not answered yet.
+ *
+ * A message sent while the agent was working is in the session but not yet
+ * answered. The goal's continuation must not go out on top of it: the
+ * continuation would be the last message in the session, and the agent
+ * answers the last message — the reader's would be read as context and never
+ * answered.
+ */
+export function hasUnansweredMessage(view: Pick<SessionView, "turns">): boolean {
+  const last = view.turns.at(-1);
+  if (!last) return false;
+  return (last.user?.length ?? 0) > 0 && last.assistant.length === 0 && last.tool_calls.length === 0;
+}
+
 export function shouldContinueGoal(input: {
   goal?: string;
   busy: boolean;
@@ -187,9 +202,12 @@ export function shouldContinueGoal(input: {
   held?: boolean;
   /** Recorded on the goal itself; the model asked for the reader, so the loop stops. */
   blocked?: boolean;
+  /** The reader has said something the agent has not answered yet. */
+  unanswered?: boolean;
 }): boolean {
   if (!input.goal || input.met || input.held || input.blocked) return false;
   if (input.busy || input.paused || input.kicked || input.pending) return false;
+  if (input.unanswered) return false;
   if (input.deleted || input.archived) return false;
   if (input.status !== "active") return false;
   return true;

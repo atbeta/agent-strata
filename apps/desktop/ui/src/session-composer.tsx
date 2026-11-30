@@ -61,6 +61,7 @@ import {
   writeHistory,
   writeQueuedText,
 } from "./prompt-memory";
+import { alreadyLanded, newMessageId } from "./message-id";
 import {
   attachmentProblem,
   COMPOSER_MAX_HEIGHT,
@@ -195,6 +196,14 @@ export function useSessionComposer(args: {
   const [modelTouched, setModelTouched] = createSignal(false);
   const [picked, setPicked] = createSignal<string[]>([]);
   const [attachments, setAttachments] = createSignal<Attachment[]>([]);
+  /**
+   * The id the next send carries, when the draft is one that was sent before.
+   *
+   * A failed send comes back to the draft, and it keeps the id it was sent
+   * under: the request may have reached the session even though its answer
+   * was lost, and a message that goes out twice under one id lands once.
+   */
+  const [draftMessageId, setDraftMessageId] = createSignal<string | undefined>(undefined);
   const [trigger, setTrigger] = createSignal<Trigger>();
   /** the trigger start the user closed with Escape; it stays closed until they type elsewhere */
   const [dismissedAt, setDismissedAt] = createSignal<number>();
@@ -614,6 +623,15 @@ export function useSessionComposer(args: {
     // own; a direct send has none and means the one on screen.
     const target = out.sessionId ?? untrack(args.sessionId);
     const onScreen = () => untrack(args.sessionId) === target;
+    // This message is already in the session: the request landed and its
+    // answer was lost. Sending it again would put the same sentence in
+    // twice, so this send is already done.
+    if (onScreen() && alreadyLanded(args.view(), out.messageId)) {
+      setSendErr("");
+      sessionStop.clearStopped();
+      applyHold(target, null);
+      return;
+    }
     inflightSessions.add(target);
     // A confirmation about the run that just ended says nothing about the one
     // starting, and two of them stacked read as a session stopped twice.
@@ -667,7 +685,7 @@ export function useSessionComposer(args: {
         } else if (command) {
           await runCommand(target, { ...command, parts: commandParts(out.text, out.picked, out.attachments) }, choice);
         } else {
-          await sendPrompt(target, promptParts(out.text, out.picked, out.attachments), choice);
+          await sendPrompt(target, promptParts(out.text, out.picked, out.attachments), choice, out.messageId);
         }
       },
       onSuccess: () => {
@@ -709,6 +727,7 @@ export function useSessionComposer(args: {
         setDraft(back.draft.text);
         setPicked(back.draft.picked);
         setAttachments(back.draft.attachments);
+        setDraftMessageId(back.draft.messageId);
         if (back.dropped) setAttachErr(t("composer.attach.too_many", { n: MAX_ATTACHMENTS }));
         applyHold(target, "send");
         closeHandover();
@@ -729,6 +748,9 @@ export function useSessionComposer(args: {
       text: draft().trim(),
       picked: picked(),
       attachments: attachments(),
+      // The id this message carries. Minted here and not when the request goes
+      // out, so a send that is tried again lands once.
+      messageId: draftMessageId() ?? newMessageId(),
       // Stamped at the moment of typing, not at the moment of sending. A queued
       // message can outlive the session it was written in, and the queue drains
       // on whatever is open when the run ends.
@@ -752,6 +774,7 @@ export function useSessionComposer(args: {
     setDraft("");
     setPicked([]);
     setAttachments([]);
+    setDraftMessageId(undefined);
     setAttachErr("");
     setNotice("");
     setTrigger(undefined);

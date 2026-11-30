@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { makeEvent, type EventInput } from "@agent-strata/schema";
 import { OPENCODE_REBUILT_TYPES } from "@agent-strata/adapter-opencode";
-import { goalContinuation, goalIsMet, nextPlanStep, shouldContinueGoal } from "../src/goal";
+import type { SessionView } from "@agent-strata/projector";
+import {
+  goalContinuation,
+  goalIsMet,
+  hasUnansweredMessage,
+  nextPlanStep,
+  shouldContinueGoal,
+} from "../src/goal";
 import { startService } from "../src/index";
 import { fakeOpencode } from "./fake-opencode";
 
@@ -23,6 +30,10 @@ describe("whether a goal should continue", () => {
     expect(shouldContinueGoal({ ...ready, kicked: true })).toBe(false);
     expect(shouldContinueGoal({ ...ready, pending: true })).toBe(false);
     expect(shouldContinueGoal({ ...ready, status: "completed" })).toBe(false);
+    // The reader spoke and the agent has not answered yet. A continuation on
+    // top of that would be the last message, and the agent answers the last
+    // message — the reader's would never be answered.
+    expect(shouldContinueGoal({ ...ready, unanswered: true })).toBe(false);
     expect(shouldContinueGoal({ ...ready, met: true })).toBe(false);
     expect(shouldContinueGoal({ ...ready, held: true })).toBe(false);
     expect(goalIsMet("GOAL MET")).toBe(true);
@@ -356,5 +367,31 @@ describe("a goal continues the session when it goes idle", () => {
     expect((await run.view()).goal_blocked).toBe(true);
     expect((await run.view()).goal_paused).toBeUndefined();
     run.stop();
+  });
+});
+
+describe("a message the agent has not answered", () => {
+  const turn = (over: Partial<SessionView["turns"][number]> = {}): SessionView["turns"][number] => ({
+    turn_id: "t1",
+    user: [{ type: "text", text: "hi" }],
+    assistant: [],
+    tool_calls: [],
+    ...over,
+  });
+
+  test("the reader's message with nothing after it is unanswered", () => {
+    expect(hasUnansweredMessage({ turns: [turn()] })).toBe(true);
+  });
+
+  test("a message the agent answered is not waiting", () => {
+    expect(
+      hasUnansweredMessage({
+        turns: [turn({ assistant: [{ content: [{ type: "text", text: "hello" }] }] })],
+      }),
+    ).toBe(false);
+  });
+
+  test("nothing said is nothing waiting", () => {
+    expect(hasUnansweredMessage({ turns: [] })).toBe(false);
   });
 });

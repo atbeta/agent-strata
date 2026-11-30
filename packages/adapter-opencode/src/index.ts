@@ -671,6 +671,7 @@ export async function connectOpencode(opts: {
         variant?: string;
         directory?: string;
         signal?: AbortSignal;
+        messageId?: string;
       },
     ) {
       const said = parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
@@ -685,6 +686,9 @@ export async function connectOpencode(opts: {
             agent: promptOpts?.agent,
             // server schema accepts `variant` (reasoning effort); SDK types lag
             ...(promptOpts?.variant ? ({ variant: promptOpts.variant } as object) : {}),
+            // The id the composer minted. The backend keeps it as the message
+            // id, so a send that is tried again lands once.
+            ...(promptOpts?.messageId ? { messageID: promptOpts.messageId } : {}),
             parts,
           },
           { signal: promptOpts?.signal ? AbortSignal.any([timeout, promptOpts.signal]) : timeout },
