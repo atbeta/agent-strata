@@ -643,6 +643,27 @@ describe("a v2 server without a question API", () => {
       client.question.reply({ requestID: "qst_1", answers: [["yes"]], directory: "/repo" }),
     ).rejects.toThrow(/no question API/);
   });
+
+  test("one 404 answers for the connection — the list is not asked again", async () => {
+    let calls = 0;
+    const client = createVersionedOpencodeClient({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: (async () => {
+        calls += 1;
+        return new Response("not found", { status: 404 });
+      }) as unknown as typeof fetch,
+    });
+    const silence = console.error;
+    console.error = () => {};
+    try {
+      expect((await client.question.list({ directory: "/repo" })).data).toEqual([]);
+      expect((await client.question.list({ directory: "/repo" })).data).toEqual([]);
+      expect(calls).toBe(1);
+    } finally {
+      console.error = silence;
+    }
+  });
 });
 
 describe("v2 events the mapper does not know", () => {

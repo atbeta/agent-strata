@@ -651,15 +651,21 @@ export function createVersionedOpencodeClient(
       data: rows.map((raw) => legacyPermission(object(raw))),
     };
   };
+  // v2.4.1 has no question API at all. One 404 answers for the life of the
+  // connection: asking again every sync round only repeated the failure in
+  // the log. A server that gains the API gains it on the next connect.
+  let questionsUnsupported = false;
   const listQuestions = async (directory?: string) => {
+    if (questionsUnsupported) return { data: [] as unknown[] };
     const result = await client.v2.question.request.list({ location: { directory } });
-    // v2.4.1 has no question API at all. The route to look a question's
-    // session up is how a reply finds its way back, so a server without it
-    // cannot answer one — and saying "not found" would blame the request
-    // rather than the server it was sent to.
+    // The route to look a question's session up is how a reply finds its way
+    // back, so a server without it cannot answer one — and saying "not found"
+    // would blame the request rather than the server it was sent to.
     if (result.error) {
       if (result.response.status === 404) {
-        throw new Error("this opencode server has no question API");
+        questionsUnsupported = true;
+        console.error("opencode v2: this server has no question API; questions cannot be answered");
+        return { data: [] as unknown[] };
       }
       throw new Error(JSON.stringify(result.error));
     }
@@ -673,8 +679,10 @@ export function createVersionedOpencodeClient(
   const sessionIDFor = async (requestID: string, directory: string | undefined, question: boolean) => {
     const known = (question ? questionSessions : permissionSessions).get(requestID);
     if (known) return known;
-    if (question) await listQuestions(directory);
-    else await listPermissions(directory);
+    if (question) {
+      await listQuestions(directory);
+      if (questionsUnsupported) throw new Error("this opencode server has no question API");
+    } else await listPermissions(directory);
     const found = (question ? questionSessions : permissionSessions).get(requestID);
     if (!found) throw new Error(`${question ? "question" : "permission"} request not found: ${requestID}`);
     return found;
