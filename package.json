@@ -5,6 +5,9 @@
     "packages/*",
     "apps/desktop/ui"
   ],
+  "overrides": {
+    "cross-spawn": "7.1.2"
+  },
   "scripts": {
     "test": "bun test packages",
     "test:ui": "cd apps/desktop/ui && bun test && bunx vitest run",
