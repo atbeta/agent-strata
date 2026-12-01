@@ -354,7 +354,7 @@ export function normalizeV2Events(raw: unknown, pendingUsers: PendingUsers): Eve
   const envelope = rawEnvelope(raw);
   const kind = text(envelope.type);
   const data = object(envelope.properties && typeof envelope.properties === "object" ? envelope.properties : envelope.data);
-  if (kind === "session.inbox.enqueued" && event.type === "message.updated") {
+  if ((kind === "session.inbox.enqueued" || kind === "session.next.prompt.admitted") && event.type === "message.updated") {
     const props = event.properties as {
       sessionID?: string;
       info?: { id?: string; role?: string; time?: { created?: number } };
@@ -389,6 +389,22 @@ export function normalizeV2Events(raw: unknown, pendingUsers: PendingUsers): Eve
     }
     return updates.length > 0 ? updates : [event];
   }
+  if (kind === "session.next.prompted") {
+    // The prompt was handed to the model. Its text is already on screen from
+    // the admission, so nothing is emitted here — emitting the part again
+    // would blank the reader's own sentence. The copy this client kept is
+    // emptied: a connection that lives for days must not keep every prompt it
+    // ever carried. The id stays, because the reply is attributed through it.
+    const messageID = text(data.messageID);
+    const parts = pendingUsers.get(messageID);
+    if (parts?.length) {
+      const sessionID = parts[0]?.sessionID ?? text(data.sessionID);
+      pendingUsers.set(messageID, [
+        { ...partBase(messageID, sessionID, `${messageID}:text`), type: "text", text: "" } as unknown as Part,
+      ]);
+    }
+    return [event];
+  }
   return [event];
 }
 
@@ -402,6 +418,44 @@ export function normalizeV2Event(raw: unknown, pendingUsers: PendingUsers): Even
   const sessionID = text(data.sessionID);
   const location = object(envelope.location);
   const base = { id: text(envelope.id), type, properties: data } as unknown as Event;
+  if (type === "session.next.prompt.admitted") {
+    // Upstream's own name for the event that says the prompt is in the
+    // session's inbox. The message is not in the message list yet — the
+    // runner picks it up at the next loop boundary — so the reader's own
+    // sentence is shown from here, held, until the backend writes its record.
+    //
+    // The older name for this event was `session.inbox.enqueued`. Upstream
+    // never published that; it publishes `session.next.prompt.admitted`, and
+    // the mapper listened for the name it did not speak. Every prompt sent to
+    // a v2 server was therefore dropped on the floor: the reader's message
+    // never became a turn, the optimistic echo was never replaced, and the
+    // composer sat on "thinking" for ever with nothing to show for it.
+    const messageID = text(data.messageID);
+    const prompt = object(data.prompt);
+    const files = Array.isArray(prompt.files) ? prompt.files : [];
+    const parts: Part[] = [];
+    const body = text(prompt.text);
+    if (body) {
+      parts.push({
+        ...partBase(messageID, sessionID, `${messageID}:text`),
+        type: "text",
+        text: body,
+        held: true,
+      } as unknown as Part);
+    }
+    files.forEach((file, index) => {
+      parts.push(Object.assign(filePart(messageID, sessionID, object(file), index), { held: true }));
+    });
+    pendingUsers.set(messageID, parts);
+    return {
+      ...base,
+      type: "message.updated",
+      properties: {
+        sessionID,
+        info: { id: messageID, sessionID, role: "user", time: { created: number(envelope.created) } },
+      },
+    } as Event;
+  }
   if (type === "session.inbox.enqueued" && object(data.item).type === "user") {
     const messageID = text(data.inboxID);
     const payload = object(object(data.item).payload);

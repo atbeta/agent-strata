@@ -157,7 +157,7 @@ describe("OpenCode client versions", () => {
     });
   });
 
-  test("a v2 inbox event produces the echoed user turn", async () => {
+  test("a prompt the v2 server admits produces the reader's own turn", async () => {
     const enc = new TextEncoder();
     const fakeFetch = async (input: Request | URL | string) => {
       const path = new URL(requestOf(input).url).pathname;
@@ -166,19 +166,19 @@ describe("OpenCode client versions", () => {
           { id: "connected", type: "server.connected", data: {} },
           {
             id: "enqueued",
-            type: "session.inbox.enqueued",
+            type: "session.next.prompt.admitted",
             created: 2,
             data: {
               sessionID: info.id,
-              inboxID: user.id,
-              item: { type: "user", payload: { text: user.text }, delivery: "steer" },
+              messageID: user.id,
+              prompt: { text: user.text }, delivery: "steer",
             },
           },
           {
             id: "delivered",
-            type: "session.inbox.delivered",
+            type: "session.next.prompted",
             created: 3,
-            data: { sessionID: info.id, inboxID: user.id },
+            data: { sessionID: info.id, messageID: user.id },
           },
         ];
         return new Response(
@@ -242,15 +242,15 @@ describe("OpenCode client versions", () => {
           { id: "connected", type: "server.connected", data: {} },
           {
             id: "enqueued",
-            type: "session.inbox.enqueued",
+            type: "session.next.prompt.admitted",
             created: 2,
             data: {
               sessionID: info.id,
-              inboxID: user.id,
-              item: { type: "user", payload: { text: user.text }, delivery: "steer" },
+              messageID: user.id,
+              prompt: { text: user.text }, delivery: "steer",
             },
           },
-          { id: "delivered", type: "session.inbox.delivered", created: 3, data: { sessionID: info.id, inboxID: user.id } },
+          { id: "delivered", type: "session.next.prompted", created: 3, data: { sessionID: info.id, messageID: user.id } },
           {
             id: "step",
             type: "session.step.ended",
@@ -325,19 +325,31 @@ describe("OpenCode client versions", () => {
       if (path === "/api/event") {
         const frames = [
           frame2("connected", "server.connected", 1, {}),
-          frame2("enq1", "session.inbox.enqueued", 2, {
+          frame2("admitted1", "session.next.prompt.admitted", 2, {
             sessionID: info.id,
-            inboxID: user.id,
-            item: { type: "user", payload: { text: user.text }, delivery: "steer" },
+            messageID: user.id,
+            prompt: { text: user.text },
+            delivery: "steer",
           }),
-          frame2("del1", "session.inbox.delivered", 3, { sessionID: info.id, inboxID: user.id }),
+          frame2("prompted1", "session.next.prompted", 3, {
+            sessionID: info.id,
+            messageID: user.id,
+            prompt: { text: user.text },
+            delivery: "steer",
+          }),
           frame2("done1", "session.execution.succeeded", 4, { sessionID: info.id }),
-          frame2("enq2", "session.inbox.enqueued", 5, {
+          frame2("admitted2", "session.next.prompt.admitted", 5, {
             sessionID: info.id,
-            inboxID: user2.id,
-            item: { type: "user", payload: { text: user2.text }, delivery: "steer" },
+            messageID: user2.id,
+            prompt: { text: user2.text },
+            delivery: "steer",
           }),
-          frame2("del2", "session.inbox.delivered", 6, { sessionID: info.id, inboxID: user2.id }),
+          frame2("prompted2", "session.next.prompted", 6, {
+            sessionID: info.id,
+            messageID: user2.id,
+            prompt: { text: user2.text },
+            delivery: "steer",
+          }),
         ];
         return new Response(
           new ReadableStream<Uint8Array>({
@@ -516,12 +528,12 @@ describe("v2 inbox text", () => {
     const events = normalizeV2Events(
       {
         id: "enqueued",
-        type: "session.inbox.enqueued",
+        type: "session.next.prompt.admitted",
         created: 2,
         data: {
           sessionID: info.id,
-          inboxID: user.id,
-          item: { type: "user", payload: { text: user.text }, delivery: "steer" },
+          messageID: user.id,
+          prompt: { text: user.text }, delivery: "steer",
         },
       },
       new Map(),
@@ -540,16 +552,16 @@ describe("v2 inbox text", () => {
     const events = normalizeV2Events(
       {
         id: "enqueued",
-        type: "session.inbox.enqueued",
+        type: "session.next.prompt.admitted",
         created: 2,
         data: {
           sessionID: info.id,
-          inboxID: user.id,
-          item: {
-            type: "user",
-            payload: { text: "", files: [{ name: "real.png", mime: "image/png", source: { uri: "file:///repo/real.png" } }] },
-            delivery: "steer",
+          messageID: user.id,
+          prompt: {
+            text: "",
+            files: [{ name: "real.png", mime: "image/png", uri: "file:///repo/real.png" }],
           },
+          delivery: "steer",
         },
       },
       new Map(),
@@ -569,23 +581,25 @@ describe("v2 inbox text", () => {
     normalizeV2Events(
       {
         id: "enqueued",
-        type: "session.inbox.enqueued",
+        type: "session.next.prompt.admitted",
         created: 2,
         data: {
           sessionID: info.id,
-          inboxID: user.id,
-          item: { type: "user", payload: { text: user.text }, delivery: "steer" },
+          messageID: user.id,
+          prompt: { text: user.text }, delivery: "steer",
         },
       },
       pending as never,
     );
     expect(pending.get(user.id)?.[0]?.text).toBe(user.text);
     const delivered = normalizeV2Events(
-      { id: "delivered", type: "session.inbox.delivered", created: 3, data: { sessionID: info.id, inboxID: user.id } },
+      { id: "delivered", type: "session.next.prompted", created: 3, data: { sessionID: info.id, messageID: user.id } },
       pending as never,
     );
-    // The delivery still carries the text, so the turn is not lost.
-    expect(delivered.map((event) => event.type)).toEqual(["message.part.updated"]);
+    // Nothing is emitted at the delivery: the text is already on screen from
+    // the admission, and emitting the part again would blank the reader's own
+    // sentence.
+    expect(delivered.map((event) => event.type)).toEqual(["session.next.prompted"]);
     // And the payload is gone afterwards: a connection that lives for days
     // must not keep every prompt it ever carried. The id stays, because the
     // assistant's reply is attributed through it.

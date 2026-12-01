@@ -730,6 +730,11 @@ export async function connectOpencode(opts: {
         throw new Error(promptFailure(err, said));
       }
       if ("error" in sent && sent.error) throw new Error(promptFailure(sent.error, said));
+      // A refusal that answers with an empty body carries no error object, and
+      // the prompt then reads as sent: the composer waits for a turn that is
+      // never going to come, with nothing on screen to show for it.
+      const status = sent.response?.status;
+      if (status !== undefined && status >= 400) throw new Error(promptFailure(status, said));
     },
     async command(
       sessionID: string,
