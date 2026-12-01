@@ -26,6 +26,7 @@ import {
 import { userMessageText } from "./transcript-format";
 import { isDevEvent } from "./sync-events";
 import { t } from "./i18n";
+import { serviceUnreachableDescription, serviceUnreachableTitle } from "./service-watch";
 import { SessionEmpty } from "./session-empty";
 import { displayTitle } from "./session-title";
 import { settled } from "./resource";
@@ -752,8 +753,8 @@ export function SessionDetail(props: {
                   <EmptyState
                     icon="alert"
                     tone="danger"
-                    title={t("session.service_unreachable")}
-                    description={t("session.service_unreachable_hint")}
+                    title={serviceUnreachableTitle()}
+                    description={serviceUnreachableDescription()}
                     action={
                       <Button
                         size="sm"

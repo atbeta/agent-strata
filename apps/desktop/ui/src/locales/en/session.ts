@@ -87,6 +87,8 @@ export default {
   "children.running.one": "1 running",
   "children.running.other": "{n} running",
   "session.service_unreachable": "Can't reach the local service.",
+  "session.service_restarting": "The local service stopped answering; restarting it…",
+  "session.service_restarting_hint": "It had stopped. We are starting it again.",
   "session.retry": "Try again",
   "session.service_unreachable_hint": "It retries on its own once the service is up, or try once by hand.",
   // A prompt that will not load is worse than one that is visibly absent: the

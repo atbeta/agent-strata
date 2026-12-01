@@ -137,7 +137,55 @@ function extFor(mime: string): string {
   return known[base] ?? "";
 }
 
+/**
+ * Why the service stopped, for the page to read.
+ *
+ * A service that ran and then stopped is a different case from one that never
+ * started: the shell's own file is about the second, and only the service
+ * itself knows the first. It writes the reason beside its own log, and the
+ * page reads it back when the connection comes apart.
+ */
+function noteCrash(db: string, detail: string): void {
+  if (!db || db === ":memory:") return;
+  try {
+    writeFileSync(
+      join(dirname(db), "service-crash.json"),
+      JSON.stringify({ code: "serviceCrashed", detail, at: new Date().toISOString() }),
+    );
+  } catch {
+    // A file that cannot be written is a file the page cannot read; the log
+    // still has the reason.
+  }
+}
+
 export function startService(opts: ServiceOpts = {}): RunningService {
+  const dbPath = opts.db ?? ":memory:";
+  // A reason from a previous run is not this run's reason.
+  try {
+    if (dbPath && dbPath !== ":memory:") unlinkSync(join(dirname(dbPath), "service-crash.json"));
+  } catch {
+    // No note from before, or one that cannot be removed. Either way the
+    // next crash writes its own.
+  }
+  // A promise nobody handled must not take the whole service down.
+  //
+  // Bun ends the process on an unhandled rejection, and this service has a
+  // great many of them: writes to the store, the projection, the SSE fan-out,
+  // the goal runner, the plugin host. One missed catch used to mean the reader
+  // came back to a dead service and a red line, with nothing to say why. The
+  // rejection is still an error and still goes in the log — it just does not
+  // get to be the last thing the process does.
+  process.on("unhandledRejection", (reason) => {
+    console.error("agent-strata service: unhandled rejection:", reason);
+  });
+  // A real throw is different: the process cannot be trusted after one, so it
+  // exits — but the reason is written down first, and the page asks the shell
+  // to start it again.
+  process.on("uncaughtException", (error) => {
+    console.error("agent-strata service: uncaught exception:", error);
+    noteCrash(dbPath, error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  });
   // STRATA_DESKTOP_DIR exists mostly for tests: without it a suite on a dev
   // machine reads the real ~/.agent-strata — a running embedded server there
   // is a real backend the reconcile would happily connect to.

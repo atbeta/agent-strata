@@ -1490,6 +1490,20 @@ fn service_error() -> Option<serde_json::Value> {
     Some(value)
 }
 
+/// Why the service stopped, when it wrote it down.
+///
+/// A service that ran and then stopped is a different case from one that
+/// never started: the shell's file is about the second, and only the service
+/// knows the first. It writes the reason beside its own log; this reads it
+/// back so the page can say what happened instead of only that it did.
+#[tauri::command]
+fn service_crash() -> Option<serde_json::Value> {
+    let path = data_dir().join("service-crash.json");
+    let text = fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    Some(value)
+}
+
 /// Open the log the shell and the embedded server share. The path is fixed,
 /// not passed in: this is a doctor button, not a general file opener.
 #[tauri::command]
@@ -1743,6 +1757,7 @@ fn main() {
             service_url,
             service_error,
             retry_service,
+            service_crash,
             open_log_file,
             open_notification_settings,
             opencode_runtime,

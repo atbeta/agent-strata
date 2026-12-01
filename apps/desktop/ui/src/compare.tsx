@@ -17,6 +17,7 @@ import {
 } from "./compare-summary";
 import { ComparePick } from "./compare-pick";
 import { num, t, tn } from "./i18n";
+import { serviceUnreachableDescription, serviceUnreachableTitle } from "./service-watch";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { RowButton } from "@/components/ui/row-button";
@@ -261,8 +262,8 @@ export function CompareView(props: { a: string; b: string; sessions: SessionRow[
         <EmptyState
           icon="alert"
           tone="danger"
-          title={t("session.service_unreachable")}
-          description={t("startup.serviceErrorHint")}
+          title={serviceUnreachableTitle()}
+          description={serviceUnreachableDescription()}
           action={
             <Button variant="outline" size="sm" onClick={() => void refetch()}>
               {t("session.retry")}

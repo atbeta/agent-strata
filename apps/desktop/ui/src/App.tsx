@@ -35,6 +35,7 @@ import { refreshPlugins } from "./plugin-registry";
 import { PluginBackground } from "./plugin-background";
 import { installProgressListener } from "./plugin-progress";
 import { ConnectionEmpty, useConnections } from "./use-connections";
+import { watchLocalService } from "./service-watch";
 import { useWorkspace } from "./use-workspace";
 import { useSessionSwitcher } from "./use-switcher";
 import { Sidebar } from "./sidebar";
@@ -111,6 +112,10 @@ export function App() {
   let wsStale = false;
   /** A click on the footer's dot that launch or a running sync is holding. */
   const [manualHeld, setManualHeld] = createSignal(false);
+  // The local service can stop answering while the window is open — it was
+  // killed, it crashed, or it was stuck behind the store's write lock. The
+  // watch is what notices and puts it back.
+  watchLocalService();
   const conns = useConnections({
     currentDir: () => ws.lastDir() ?? undefined,
     onChanged: () => list.refetch(),

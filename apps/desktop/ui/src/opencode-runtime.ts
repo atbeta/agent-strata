@@ -72,6 +72,26 @@ export async function retryDesktopService(): Promise<void> {
   await invoke("retry_service");
 }
 
+/**
+ * Why the service stopped, when it wrote it down.
+ *
+ * The service is the only one that knows: it is the process that died. It
+ * writes the reason beside its own log, and this reads it back so the page
+ * can say what happened rather than only that it did.
+ */
+export async function readServiceCrash(): Promise<{ code?: string; detail?: string; at?: string } | undefined> {
+  if (!inDesktopShell()) return undefined;
+  const { invoke } = await import("@tauri-apps/api/core");
+  try {
+    const value = await invoke<{ code?: string; detail?: string; at?: string } | null>("service_crash");
+    return value ?? undefined;
+  } catch {
+    // An older shell has no such command, and a reason it cannot read is the
+    // same as no reason at all.
+    return undefined;
+  }
+}
+
 export async function readServiceError(): Promise<{ code?: string; port?: number } | undefined> {
   if (!inDesktopShell()) return undefined;
   const { invoke } = await import("@tauri-apps/api/core");
