@@ -29,6 +29,7 @@ const fixtures: Record<string, unknown> = {
   "session.updated": { title: "renamed", workspace: "/repo", archived: true },
   "session.deleted": {},
   "session.goal": { text: "ship the fix" },
+  "session.agent": { agent: "plan" },
   "session.compacted": { message_id: "m1", auto: true, overflow: true },
   "session.error": { error: { message: "boom", name: "ProviderError", isRetryable: true } },
   "turn.user": {

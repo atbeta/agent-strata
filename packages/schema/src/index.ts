@@ -162,6 +162,12 @@ const data = {
     revert: z.object({ turn_id: z.string().min(1) }).nullable().optional(),
   }),
   "session.deleted": z.object({}),
+  // The agent the session is using. The backend switches it for the whole
+  // conversation, so a client that missed the switch would send the agent it
+  // remembered and the backend would switch it back.
+  "session.agent": z.object({
+    agent: z.string().min(1),
+  }),
   // null clears. Kept out of adapter rebuilds: the backend has no copy of it.
   "session.goal": z.object({
     text: z.string().min(1).nullable(),
@@ -383,6 +389,7 @@ export const EVENT_DATA_CLASS: Record<EventType, "rebuildable" | "local"> = {
   "session.status": "local",
   "session.error": "local",
   "session.goal": "local",
+  "session.agent": "local",
   "plan.updated": "local",
   "permission.requested": "local",
   "permission.resolved": "local",

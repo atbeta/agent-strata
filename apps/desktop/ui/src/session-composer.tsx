@@ -92,6 +92,7 @@ import { Button } from "@/components/ui/button";
 import { Picker } from "@/components/ui/picker";
 import { ProviderIcon } from "./provider-icon";
 import { hiddenProviders, modelDisplayName, modelPickerOptions, visibleModels } from "./provider-visibility";
+import { agentForComposer } from "./agent-preference";
 import { modelForComposer, readPreferredModel, writePreferredModel } from "./model-preference";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
@@ -102,6 +103,27 @@ function sessionModel(v: SessionView | undefined): string | undefined {
     if (!assistant) continue;
     for (let j = assistant.length - 1; j >= 0; j--) {
       if (assistant[j]?.model) return assistant[j]!.model;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The agent the session is using.
+ *
+ * The session carries it, not the reader: the backend switches the agent for
+ * the whole conversation, and every reply records the agent that wrote it. The
+ * session-level copy comes from the event the backend publishes when it
+ * switches; the replies are the fallback for a session that has none yet.
+ */
+function sessionAgent(v: SessionView | undefined): string | undefined {
+  if (v?.agent) return v.agent;
+  const turns = v?.turns ?? [];
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const assistant = turns[i]?.assistant;
+    if (!assistant) continue;
+    for (let j = assistant.length - 1; j >= 0; j--) {
+      if (assistant[j]?.agent) return assistant[j]!.agent;
     }
   }
   return undefined;
@@ -192,6 +214,14 @@ export function useSessionComposer(args: {
   const [modelSel, setModelSel] = createSignal("");
   const [detailsOpen, setDetailsOpen] = createSignal(false);
   const [agentSel, setAgentSel] = createSignal("");
+  /**
+   * The reader moved the picker, and the session has not caught up yet.
+   *
+   * An agent belongs to its conversation, so the picker follows the session
+   * until the reader says otherwise — and follows it again once the session
+   * carries the agent they picked.
+   */
+  const [agentTouched, setAgentTouched] = createSignal(false);
   const [variantSel, setVariantSel] = createSignal("");
   const [modelTouched, setModelTouched] = createSignal(false);
   const [picked, setPicked] = createSignal<string[]>([]);
@@ -477,7 +507,18 @@ export function useSessionComposer(args: {
 
   createEffect(() => {
     const agents = args.options()?.agents ?? [];
-    if (!agentSel() && agents[0]) setAgentSel(agents[0].name);
+    const view = args.view();
+    const ready = !!view && view.session_id === args.sessionId() && !args.booting();
+    const inherited = ready ? sessionAgent(view) : undefined;
+    const next = agentForComposer({ touched: agentTouched(), ready, inherited, agents });
+    if (next !== undefined) {
+      setAgentSel(next);
+      return;
+    }
+    // The reader's own pick stands until the session carries it. Once it does,
+    // the picker follows the session again — a switch by another client is then
+    // visible instead of being overwritten by the next send.
+    if (agentTouched() && inherited === agentSel()) setAgentTouched(false);
   });
 
   const allModels = () => args.options()?.models ?? [];
@@ -1023,7 +1064,10 @@ export function useSessionComposer(args: {
       capitalize
       value={agentSel()}
       options={(args.options()?.agents ?? []).map((a) => ({ value: a.name, label: a.name }))}
-      onChange={setAgentSel}
+      onChange={(value) => {
+        setAgentSel(value);
+        setAgentTouched(true);
+      }}
       class="max-w-24"
     />
   );
@@ -1157,6 +1201,7 @@ export function useSessionComposer(args: {
     if (kept) queueHolds.set(id, kept);
     setQueueHold(kept);
     setModelTouched(false);
+    setAgentTouched(false);
     /**
      * The new session's model, resolved here rather than cleared and left to
      * the effect above.
@@ -1248,6 +1293,7 @@ export function useSessionComposer(args: {
       if (next) {
         e.preventDefault();
         setAgentSel(next);
+        setAgentTouched(true);
         return;
       }
     }

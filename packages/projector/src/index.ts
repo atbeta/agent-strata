@@ -136,6 +136,8 @@ export interface SessionView {
   workspace?: string;
   title?: string;
   parent_session_id?: string;
+  /** the agent the session is using; the backend switches it for the whole conversation */
+  agent?: string;
   /** hidden from the sidebar, same cut as the official desktop */
   archived?: boolean;
   deleted?: boolean;
@@ -353,6 +355,7 @@ export function projectSession(events: Event[]): SessionView {
         break;
       case "session.updated":
         if (e.data.title !== undefined) view.title = e.data.title;
+
         if (e.data.workspace !== undefined) view.workspace = e.data.workspace;
         // A backend that answers for the session again — a sync collected it —
         // undoes a deletion the store only heard about second-hand.
@@ -371,6 +374,9 @@ export function projectSession(events: Event[]): SessionView {
       case "session.deleted":
         view.deleted = true;
         view.busy = false;
+        break;
+      case "session.agent":
+        view.agent = e.data.agent;
         break;
       case "session.goal":
         if (e.data.text) {

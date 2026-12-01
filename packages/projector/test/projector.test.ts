@@ -17,6 +17,14 @@ const mk = (session_id: string, type: string, data: object, ts?: string): Event 
 const assistantUsage = { input: 10, output: 5, reasoning: 2, cache_read: 1, cache_write: 3 };
 
 describe("projector", () => {
+  test("a session that switched agent says which one it uses", () => {
+    const v = projectSession([
+      mk("s", "session.started", { workspace: "/w", title: "T" }),
+      mk("s", "session.agent", { agent: "plan" }),
+    ]);
+    expect(v.agent).toBe("plan");
+  });
+
   test("simple turn", () => {
     const v = projectSession([
       mk("s", "session.started", { workspace: "/w", title: "T" }),

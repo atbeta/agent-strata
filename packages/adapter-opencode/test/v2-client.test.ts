@@ -40,6 +40,24 @@ describe("OpenCode client versions", () => {
     expect(paths).toEqual(["/session"]);
   });
 
+  test("a switched agent is the session's own", () => {
+    // The backend switches the agent for the whole conversation; the frame
+    // comes through as it is, and the mapper turns it into the session's fact.
+    const event = normalizeV2Event(
+      {
+        id: "sw1",
+        type: "session.next.agent.switched",
+        created: 3,
+        properties: { timestamp: 3, sessionID: "ses_1", messageID: "msg_1", agent: "plan" },
+      },
+      new Map(),
+    );
+    expect(event?.type).toBe("session.next.agent.switched");
+    const mapper = new OpencodeMapper({ directory: "/repo" });
+    const out = mapper.handle(event!);
+    expect(out.find((row) => row.type === "session.agent")?.data).toMatchObject({ agent: "plan" });
+  });
+
   test("v2 prompt and message responses map into a user turn", async () => {
     let promptBody: Record<string, unknown> | undefined;
     let agentBody: Record<string, unknown> | undefined;

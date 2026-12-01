@@ -18,6 +18,7 @@ export const OPENCODE_MAPPER_EVENT_TYPES: ReadonlySet<string> = new Set([
   "session.deleted",
   "session.idle",
   "session.status",
+  "session.next.agent.switched",
   "session.revert.staged",
   "session.revert.cleared",
   "session.next.revert.staged",
@@ -285,6 +286,18 @@ export class OpencodeMapper extends TurnsRuntime {
         const { s, out: pre } = this.ensureSession(sessionID);
         out.push(...pre);
         return this.statusEvent(evt, s, out);
+      }
+      case "session.next.agent.switched": {
+        // The backend switched the agent for the whole conversation. The
+        // session carries it from here on, so a client that missed the switch
+        // would keep sending the agent it remembered — and the next prompt
+        // would switch it back.
+        const p = evt.properties as { agent?: string };
+        if (!sessionID || !p.agent) return out;
+        const { s, out: pre } = this.ensureSession(sessionID);
+        out.push(...pre);
+        out.push(this.ev(s, "session.agent", { agent: p.agent }, `opencode:${evt.id}:session.agent`));
+        return out;
       }
       case "question.asked": {
         const p = evt.properties;
