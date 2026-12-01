@@ -166,6 +166,13 @@ pub fn version_of(bin: &Path) -> Result<String, RuntimeError> {
         if let Some(attention) = classify(&output) {
             break match attention.kind {
                 AttentionKind::Login => Err(RuntimeError::AuthParked),
+                // Nobody here can answer the question this build asks: it has
+                // no stdin. That the build is not supported is a fact about the
+                // install, not a request for the reader, so it gets its own
+                // error and its own sentence.
+                AttentionKind::Upgrade => Err(RuntimeError::VersionUnsupported {
+                    detail: attention.message,
+                }),
                 _ => Err(RuntimeError::NeedsInput { attention }),
             };
         }

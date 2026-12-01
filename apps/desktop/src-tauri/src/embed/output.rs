@@ -62,7 +62,6 @@ pub fn last_meaningful_line(output: &str) -> Option<String> {
 pub fn classify(output: &str) -> Option<Attention> {
     let cleaned = strip_escapes(output);
     let message = last_meaningful_line(&cleaned)?;
-    let lower = cleaned.to_lowercase();
 
     if cleaned.contains(AUTH_PROMPT) || cleaned.contains(AUTH_REFUSED) {
         return Some(Attention {
@@ -70,16 +69,32 @@ pub fn classify(output: &str) -> Option<Attention> {
             message,
         });
     }
-    if UPGRADE_MARKERS
-        .iter()
-        .any(|marker| lower.contains(&marker.to_lowercase()))
-    {
+    if let Some(reason) = upgrade_reason(&cleaned) {
         return Some(Attention {
             kind: AttentionKind::Upgrade,
-            message,
+            message: reason,
         });
     }
     None
+}
+
+/// The line that says the build is not supported, when there is one.
+///
+/// The reason, not the question that follows it. OpenCode ends that prompt
+/// with "shall I open the browser link?" and nobody here can answer it: the
+/// child has no stdin. The line that names the problem is what a reader can
+/// act on, so that is the line carried.
+fn upgrade_reason(cleaned: &str) -> Option<String> {
+    cleaned
+        .lines()
+        .map(str::trim)
+        .find(|line| {
+            let lower = line.to_lowercase();
+            UPGRADE_MARKERS
+                .iter()
+                .any(|marker| lower.contains(&marker.to_lowercase()))
+        })
+        .map(|line| line.to_string())
 }
 
 #[cfg(test)]
@@ -91,7 +106,16 @@ mod tests {
         let out = "正在检查版本…\n当前 OpenCode 版本不受支持，请下载新版本\n是否自动打开浏览器链接？(y/N)\n";
         let found = classify(out).expect("recognised");
         assert_eq!(found.kind, AttentionKind::Upgrade);
-        assert_eq!(found.message, "是否自动打开浏览器链接？(y/N)");
+        // The reason, not the question nobody here can answer.
+        assert_eq!(found.message, "当前 OpenCode 版本不受支持，请下载新版本");
+    }
+
+    #[test]
+    fn a_version_gate_on_one_line_keeps_the_whole_line() {
+        let out = "★ 不支持当前版本，请下载新版本，是否自动打开浏览器链接：\n> Yes  /  No\n";
+        let found = classify(out).expect("recognised");
+        assert_eq!(found.kind, AttentionKind::Upgrade);
+        assert!(found.message.contains("不支持当前版本"));
     }
 
     #[test]

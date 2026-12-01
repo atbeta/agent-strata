@@ -108,6 +108,8 @@ pub enum RuntimeError {
     NeedsInput { attention: Attention },
     NotRunnable { detail: String },
     VersionExited { detail: String },
+    /// The build refuses to run: it says this version is not supported.
+    VersionUnsupported { detail: String },
     VersionEmpty,
     VersionTimeout { seconds: u64 },
     VersionMismatch { expected: u64, actual: String },
@@ -127,6 +129,7 @@ impl RuntimeError {
             }
             RuntimeError::NotRunnable { detail } => format!("notRunnable:{detail}"),
             RuntimeError::VersionExited { detail } => format!("versionExited:{detail}"),
+            RuntimeError::VersionUnsupported { detail } => format!("versionUnsupported:{detail}"),
             RuntimeError::VersionEmpty => "versionEmpty".into(),
             RuntimeError::VersionTimeout { seconds } => format!("versionTimeout:{seconds}"),
             RuntimeError::VersionMismatch { expected, actual } => {
@@ -223,6 +226,13 @@ mod tests {
             }
             .to_stored(),
             "versionExited:boom"
+        );
+        assert_eq!(
+            RuntimeError::VersionUnsupported {
+                detail: "please download a new version".into()
+            }
+            .to_stored(),
+            "versionUnsupported:please download a new version"
         );
     }
 

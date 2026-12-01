@@ -35,7 +35,11 @@ export function runtimeErrorText(stored: string | undefined): string | undefined
   const parsed = parseRuntimeError(stored);
   if (!parsed) return undefined;
   const key = `${PREFIX}${parsed.code}` as MessageKey;
-  const text = t(key, { detail: parsed.detail, seconds: parsed.detail });
+  // The stored code carries the kind of attention before its message. The
+  // kind is either in the sentence the reader needs or in the code, and
+  // "unknown" says nothing a reader can act on.
+  const detail = parsed.detail.replace(/^unknown:/, "");
+  const text = t(key, { detail, seconds: detail });
   // `t` returns the key itself when a string is missing, which is exactly the
   // signal that this build has no sentence for a code a newer shell wrote.
   if (text === key) return stored;
