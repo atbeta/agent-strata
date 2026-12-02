@@ -46,6 +46,30 @@ export function useWorkspace() {
     return [...dirs];
   };
 
+  /** Visible roots per directory. Absent means the list has not counted it, which is not the same as zero. */
+  const dirSessions = (): Map<string, number> => {
+    const map = new Map<string, number>();
+    for (const w of settled(wsList)?.workspaces ?? []) {
+      if (w.directory && typeof w.sessions === "number" && w.sessions > 0) map.set(w.directory, w.sessions);
+    }
+    return map;
+  };
+
+  /**
+   * Directories whose sessions are all archived or deleted.
+   *
+   * A place the reader opened by hand stays: they asked for it, and a new
+   * session is how it stops being dormant.
+   */
+  const dormantDirs = (): Set<string> => {
+    const added = new Set(addedDirs());
+    const set = new Set<string>();
+    for (const w of settled(wsList)?.workspaces ?? []) {
+      if (w.dormant && w.directory && !added.has(w.directory)) set.add(w.directory);
+    }
+    return set;
+  };
+
   /** What a directory is a worktree of — repo and branch — when it is one. */
   const worktrees = createMemo(() => {
     const map = new Map<string, NonNullable<WorkspaceInfo["worktree"]>>();
@@ -141,6 +165,8 @@ export function useWorkspace() {
     lastDir,
     rememberDir,
     projectDirs,
+    dirSessions,
+    dormantDirs,
     worktreeOf,
     repoOf,
     dirOpen,

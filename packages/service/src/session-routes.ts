@@ -54,9 +54,13 @@ export async function sessionRoute(
     // store holding hundreds. Default stays off so the endpoint remains a
     // plain list for other callers.
     const rootsOnly = url.searchParams.get("roots") === "1";
+    // `workspace` is one directory's roots, for a sidebar group the page did
+    // not reach. The limit still applies, and it counts that directory only.
+    const workspace = url.searchParams.get("workspace") || undefined;
     const fetched = store.listSessions({
       backend: url.searchParams.get("backend") ?? undefined,
       rootsOnly,
+      workspace,
       exceptOrigins: deps.hiddenOrigins(),
       limit: requested + 1,
     });

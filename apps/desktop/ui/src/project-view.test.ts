@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   dayLabel,
   groupVisible,
+  heldSessions,
+  offPageClosed,
   lensActive,
   lensCount,
   needsProjectView,
@@ -98,6 +100,30 @@ describe("the project lens", () => {
     expect(groupVisible(NO_LENS, { rows: 2, total: 2, path: "D:\\Code\\Beta" })).toBe(true);
     // A group emptied by the lens is noise: an empty header under a list.
     expect(groupVisible(NO_LENS, { rows: 0, total: 3, path: "D:\\Code\\Beta" })).toBe(false);
+  });
+
+  test("a directory whose sessions are off the page stays, and a session search drops it", () => {
+    const held = { rows: 0, total: 0, path: "D:\\Code\\agent-strata", held: 9 };
+    expect(groupVisible(NO_LENS, held)).toBe(true);
+    expect(groupVisible({ ...NO_LENS, hideEmpty: true }, held)).toBe(true);
+    expect(groupVisible({ ...NO_LENS, query: "strata" }, held)).toBe(true);
+    expect(groupVisible({ ...NO_LENS, query: "picfast" }, held)).toBe(false);
+    expect(groupVisible({ ...NO_LENS, status: "busy" }, held)).toBe(false);
+    expect(groupVisible({ ...NO_LENS, period: "week" }, held)).toBe(false);
+    expect(groupVisible({ ...NO_LENS, type: "opencode" }, held)).toBe(false);
+    // The place a new session is aimed at stays, the same as an empty one.
+    expect(groupVisible({ ...NO_LENS, status: "busy" }, held, held.path)).toBe(true);
+  });
+
+  test("the off-page tally is only for a directory this page shows nothing of", () => {
+    expect(heldSessions(0, 9)).toBe(9);
+    expect(heldSessions(2, 9)).toBeUndefined();
+    expect(heldSessions(0, 0)).toBeUndefined();
+    expect(heldSessions(0, undefined)).toBeUndefined();
+    expect(offPageClosed(9, 0, false)).toBe(true);
+    expect(offPageClosed(9, 0, true)).toBe(false);
+    expect(offPageClosed(9, 3, false)).toBe(false);
+    expect(offPageClosed(undefined, 0, false)).toBe(false);
   });
 
   test("an empty project stays unless the reader asks for it to go", () => {

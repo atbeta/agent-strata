@@ -92,7 +92,7 @@ import { Button } from "@/components/ui/button";
 import { Picker } from "@/components/ui/picker";
 import { ProviderIcon } from "./provider-icon";
 import { hiddenProviders, modelDisplayName, modelPickerOptions, visibleModels } from "./provider-visibility";
-import { agentForComposer } from "./agent-preference";
+import { agentForComposer, agentInherited } from "./agent-preference";
 import { modelForComposer, readPreferredModel, writePreferredModel } from "./model-preference";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
@@ -112,21 +112,23 @@ function sessionModel(v: SessionView | undefined): string | undefined {
  * The agent the session is using.
  *
  * The session carries it, not the reader: the backend switches the agent for
- * the whole conversation, and every reply records the agent that wrote it. The
- * session-level copy comes from the event the backend publishes when it
- * switches; the replies are the fallback for a session that has none yet.
+ * the whole conversation, and every reply records the agent that wrote it.
  */
-function sessionAgent(v: SessionView | undefined): string | undefined {
-  if (v?.agent) return v.agent;
+/** Replies newest first, one step at a time. The caller stops once it has an agent. */
+function* repliesNewestFirst(v: SessionView | undefined): Generator<string | undefined> {
   const turns = v?.turns ?? [];
   for (let i = turns.length - 1; i >= 0; i--) {
-    const assistant = turns[i]?.assistant;
-    if (!assistant) continue;
-    for (let j = assistant.length - 1; j >= 0; j--) {
-      if (assistant[j]?.agent) return assistant[j]!.agent;
-    }
+    const steps = turns[i]?.assistant;
+    if (!steps) continue;
+    for (let j = steps.length - 1; j >= 0; j--) yield steps[j]?.agent;
   }
-  return undefined;
+}
+
+function sessionAgent(
+  v: SessionView | undefined,
+  agents: readonly { name: string; mode?: string }[],
+): string | undefined {
+  return agentInherited({ sessionAgent: v?.agent, agents, repliesNewestFirst: repliesNewestFirst(v) });
 }
 
 function splitModel(id: string): { providerID: string; modelID: string } | undefined {
@@ -509,7 +511,7 @@ export function useSessionComposer(args: {
     const agents = args.options()?.agents ?? [];
     const view = args.view();
     const ready = !!view && view.session_id === args.sessionId() && !args.booting();
-    const inherited = ready ? sessionAgent(view) : undefined;
+    const inherited = ready ? sessionAgent(view, agents) : undefined;
     const next = agentForComposer({ touched: agentTouched(), ready, inherited, agents });
     if (next !== undefined) {
       setAgentSel(next);
@@ -1220,6 +1222,7 @@ export function useSessionComposer(args: {
      */
     const opening = args.view();
     const readyNow = !!opening && opening.session_id === id && !args.booting();
+    const openingAgents = args.options()?.agents ?? [];
     setModelSel(
       modelForComposer({
         touched: false,
@@ -1227,6 +1230,18 @@ export function useSessionComposer(args: {
         inherited: readyNow ? sessionModel(opening) : undefined,
         models: shownModels(),
         remembered: readPreferredModel(),
+      }) ?? "",
+    );
+    // Same race as the model, and the same answer. Leaving the previous
+    // session's agent in place would send it; filling in the first agent
+    // before this view arrives would send build. Empty means the request
+    // names no agent, and the effect fills the real one in when the view lands.
+    setAgentSel(
+      agentForComposer({
+        touched: false,
+        ready: readyNow,
+        inherited: readyNow ? sessionAgent(opening, openingAgents) : undefined,
+        agents: openingAgents,
       }) ?? "",
     );
     setPicked(restored.draft.picked);

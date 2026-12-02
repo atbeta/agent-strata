@@ -16,6 +16,57 @@ const mk = (session_id: string, type: string, data: object, ts?: string): EventI
   } as EventInput);
 
 describe("store", () => {
+  test("session flag events have an index the tally can read without the transcript", () => {
+    const dir = mkdtempSync(join(tmpdir(), "strata-flags-"));
+    const dbPath = join(dir, "events.db");
+    const s = openStore(dbPath);
+    s.append([
+      mk("a", "session.started", { workspace: "/a" }),
+      mk("a", "turn.user", { turn_id: "t", content: [{ type: "text", text: "hello" }] }),
+      mk("a", "session.updated", { title: "A" }),
+    ]);
+    s.close();
+    const db = new Database(dbPath, { readonly: true });
+    const index = db.query("SELECT sql FROM sqlite_master WHERE name = 'events_session_flags'").get() as
+      | { sql: string }
+      | null;
+    expect(index?.sql).toContain("session.updated");
+    const plan = db
+      .query(
+        "EXPLAIN QUERY PLAN SELECT session_id, type, body FROM events WHERE type IN ('session.updated', 'session.deleted') ORDER BY session_id, seq",
+      )
+      .all() as { detail: string }[];
+    expect(plan.map((row) => row.detail).join("\n")).toContain("events_session_flags");
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  test("visible roots per directory skip archived, deleted, and child sessions", () => {
+    const s = openStore(":memory:");
+    s.append([
+      mk("live", "session.started", { workspace: "/repo" }),
+      mk("also", "session.started", { workspace: "/repo" }),
+      mk("boxed", "session.started", { workspace: "/old" }),
+      mk("boxed", "session.updated", { archived: true }),
+      mk("gone", "session.started", { workspace: "/gone" }),
+      mk("gone", "session.deleted", {}),
+      mk("back", "session.started", { workspace: "/back" }),
+      mk("back", "session.deleted", {}),
+      mk("back", "session.updated", { title: "back" }),
+      mk("child", "session.started", { workspace: "/repo", parent_session_id: "live" }),
+      mk("nowhere", "session.started", { workspace: "unknown" }),
+    ]);
+    const tally = s.workspaceTallies();
+    expect(tally.sessions).toEqual(
+      new Map([
+        ["/repo", 2],
+        ["/back", 1],
+      ]),
+    );
+    expect([...tally.dormant].sort()).toEqual(["/gone", "/old"]);
+    s.close();
+  });
+
   test("deletedSessions lists only sessions carrying the marker", () => {
     const s = openStore(":memory:");
     s.append([

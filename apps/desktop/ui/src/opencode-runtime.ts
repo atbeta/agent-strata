@@ -66,10 +66,15 @@ export async function openOpencodeLog(): Promise<string> {
  * `/health` cannot undo that: the occupant answers it, and this process was
  * never spawned. A retry has to go back to the shell.
  */
-export async function retryDesktopService(): Promise<void> {
+export async function retryDesktopService(opts?: { force?: boolean }): Promise<void> {
   if (!inDesktopShell()) return;
   const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("retry_service");
+  // `force` replaces a child that is still alive. The launch screen must not
+  // pass it: a service that never started has nothing to replace, and a live
+  // one there is the thing the reader is retrying toward. The watchdog does,
+  // because a child that accepts the connection and never answers is exactly
+  // the stuck service, and leaving it running is what made the retry a no-op.
+  await invoke("retry_service", opts?.force ? { force: true } : {});
 }
 
 /**

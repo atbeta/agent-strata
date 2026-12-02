@@ -252,6 +252,10 @@ export interface WorkspaceInfo {
   worktree?: { repo: string; branch?: string };
   /** the repository's main checkout, set whenever the directory sits inside a repo at all */
   repo?: string;
+  /** Visible root sessions in this directory, including ones the sidebar page has not loaded. */
+  sessions?: number;
+  /** Every root here is archived or deleted. The archive holds what is left; the project list does not. */
+  dormant?: boolean;
 }
 
 export interface WorktreeCreated {

@@ -1116,6 +1116,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     const workspace = await workspaceRoute(req, path, {
       desktopDir,
       knownDirs,
+      workspaceTallies: () => store.workspaceTallies({ exceptOrigins: hiddenOrigins() }),
       releaseInside,
       // Read per request: the setting lives in a file the settings page
       // writes, and a value captured at boot would be ignored until restart.

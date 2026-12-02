@@ -42,6 +42,43 @@ describe("store maintenance", () => {
     svc.stop();
   });
 
+  test("a directory keeps its count when its sessions fall off the page", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "strata-dirs-"));
+    const svc = startService({ db: ":memory:", port: 0, desktopDir: dir });
+    const base = `http://127.0.0.1:${svc.port}`;
+    try {
+      svc.store.append([
+        ev("opencode:live", "session.started", { title: "live", workspace: "/repo" }, "2026-01-01T00:00:00Z"),
+        ev("opencode:old", "session.started", { title: "old", workspace: "/repo" }, "2026-01-02T00:00:00Z"),
+        ev("opencode:boxed", "session.started", { title: "boxed", workspace: "/archived" }, "2026-01-03T00:00:00Z"),
+        ev("opencode:boxed", "session.updated", { archived: true, workspace: "/archived" }, "2026-01-03T00:00:01Z"),
+        ev("opencode:gone", "session.started", { title: "gone", workspace: "/gone" }, "2026-01-04T00:00:00Z"),
+        ev("opencode:gone", "session.deleted", {}, "2026-01-04T00:00:01Z"),
+        ev(
+          "opencode:child",
+          "session.started",
+          { title: "child", workspace: "/repo", parent_session_id: "opencode:live" },
+          "2026-01-05T00:00:00Z",
+        ),
+      ]);
+      const body = (await fetch(`${base}/workspaces`).then((r) => r.json())) as {
+        workspaces: { directory: string; sessions: number; dormant?: boolean }[];
+      };
+      const row = (directory: string) => body.workspaces.find((w) => w.directory === directory);
+      expect(row("/repo")).toMatchObject({ sessions: 2 });
+      expect(row("/repo")?.dormant).toBeUndefined();
+      expect(row("/archived")).toMatchObject({ sessions: 0, dormant: true });
+      expect(row("/gone")).toMatchObject({ sessions: 0, dormant: true });
+      const page = (await fetch(
+        `${base}/sessions?roots=1&limit=50&workspace=${encodeURIComponent("/repo")}`,
+      ).then((r) => r.json())) as { sessions: { summary: { session_id: string } }[] };
+      expect(page.sessions.map((s) => s.summary.session_id).sort()).toEqual(["opencode:live", "opencode:old"]);
+    } finally {
+      svc.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("the snapshot reports file sizes and the rebuildable/local split", async () => {
     await withFileStore(async ({ db, base, svc }) => {
       svc.store.append([

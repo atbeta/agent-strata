@@ -153,6 +153,52 @@ function ContextCard(props: { parts: ContextPart[]; input: number }) {
 }
 
 /**
+ * A row that copies its value. The workspace and the branch are shown in full
+ * here, and each one is what a reader pastes on its own — the header button
+ * copies them together.
+ */
+function CopyInfoRow(props: { label: string; value: string; copyLabel: string }) {
+  const [copied, setCopied] = createSignal(false);
+  let token = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const copy = async () => {
+    const mine = ++token;
+    clearTimeout(timer);
+    if (!(await copyText(props.value))) return;
+    if (mine !== token) return;
+    setCopied(true);
+    timer = setTimeout(() => setCopied(false), 1500);
+  };
+  return (
+    <div class="-mx-1.5">
+      <Button
+        type="button"
+        variant="quiet"
+        size="xs"
+        class="group h-auto w-full justify-between gap-3 px-1.5 py-1 text-xs text-foreground hover:bg-secondary/60 focus-visible:ring-2 focus-visible:ring-inset"
+        title={props.value}
+        aria-label={copied() ? t("info.id.copied") : props.copyLabel}
+        onClick={() => void copy()}
+      >
+        <span class="shrink-0 text-muted-foreground">{props.label}</span>
+        <span class="flex min-w-0 items-center gap-1.5 font-mono">
+          <span class="truncate">{props.value}</span>
+          <Icon
+            name={copied() ? "check" : "copy"}
+            class={`size-3 shrink-0 ${
+              copied() ? "text-status-active" : "text-muted-foreground group-hover:text-foreground"
+            }`}
+          />
+        </span>
+      </Button>
+      <span class="sr-only" aria-live="polite">
+        {copied() ? t("info.id.copied") : ""}
+      </span>
+    </div>
+  );
+}
+
+/**
  * A label on the left, a value on the right. The value is allowed to truncate
  * rather than push the label off the row — a model id or a workspace path is
  * longer than the panel is wide — and the full text stays on `title`.
@@ -386,16 +432,17 @@ export function SessionInfo(props: {
       <InfoGroup>
         <InfoRow label={t("info.backend")} value={backendLabel(props.backend)} />
         <Show when={props.workspace}>
-          <InfoRow label={t("info.workspace")} value={props.workspace!} mono title={props.workspace} />
+          {(workspace) => (
+            <CopyInfoRow label={t("info.workspace")} value={workspace()} copyLabel={t("info.workspace.copy")} />
+          )}
         </Show>
         <Show when={props.branch}>
-          <InfoRow label={t("info.branch")} value={props.branch!} mono title={props.branch} />
+          {(branch) => <CopyInfoRow label={t("info.branch")} value={branch()} copyLabel={t("info.branch.copy")} />}
         </Show>
-        {/* The id is the one row here that does something, so it is a row-shaped
-            target with a hover fill and an inset ring, not a link-sized text
-            button. Full width means the affordance reaches the eye before the
-            pointer does, and the ring lands on the row instead of on 16px of
-            mono text. */}
+        {/* The id, the workspace and the branch each copy. A row-shaped target
+            with a hover fill and an inset ring, not a link-sized text button:
+            full width means the affordance reaches the eye before the pointer
+            does, and the ring lands on the row instead of on 16px of mono text. */}
         <div class="-mx-1.5">
           <Button
             type="button"

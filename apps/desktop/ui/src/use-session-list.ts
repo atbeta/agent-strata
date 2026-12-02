@@ -13,6 +13,7 @@ import { readPins, togglePin, writePins } from "./pins";
 import {
   dayLabel,
   groupVisible,
+  heldSessions,
   lensActive,
   lensCount,
   lensTypes,
@@ -53,6 +54,8 @@ export type SidebarGroup = {
       reads it to tell a place with nothing in it from one whose rows are just
       filtered out. */
   total: number;
+  /** Visible roots that live here but are not on the loaded page. */
+  held?: number;
   /** A real project directory — only project groups carry one. It is what a
       group-level "+" aims a new session at, and what marks the group as
       worth showing even while it holds no rows. */
@@ -111,6 +114,15 @@ export function uniqueSuffixes(paths: readonly string[]): Map<string, string> {
 export function useSessionList(opts: {
   /** Project directories with no sessions yet — they still get a group. */
   extraDirs: () => string[];
+  /**
+   * Visible roots per directory, from the workspace list.
+   *
+   * A directory the page did not reach still has this count, which is what
+   * keeps it from being drawn as a place that never held a session.
+   */
+  dirSessions?: () => ReadonlyMap<string, number>;
+  /** Directories whose roots are all archived or deleted — not places to list. */
+  dormantDirs?: () => ReadonlySet<string>;
   /** The project the reader is standing in — a lens never takes it away. */
   keepDir?: () => string | undefined;
   /**
@@ -145,6 +157,55 @@ export function useSessionList(opts: {
   });
   const more = () => settled(data)?.more === true && limit() < 2000;
   const loadMore = () => setLimit((n) => Math.min(n + 200, 2000));
+
+  /**
+   * Directories the reader opened whose sessions were off the page.
+   *
+   * Their rows live beside the page: a later refetch of the newest roots does
+   * not include them, and without this copy the group would fold back to a
+   * count. The pull runs when a directory is opened, and again after the
+   * reader archives or deletes — not on the list's own poll, which during a
+   * stream refires several times a second and would re-fetch every opened
+   * directory each time.
+   */
+  const [loadedDirs, setLoadedDirs] = createSignal<readonly string[]>([]);
+  const [heldRows, setHeldRows] = createSignal<SessionRow[]>([]);
+  let heldGen = 0;
+  const pullHeld = () => {
+    const dirs = loadedDirs();
+    if (dirs.length === 0) return;
+    const gen = ++heldGen;
+    const pulls = dirs.map((dir) =>
+      getJson<SessionsResponse>(`/sessions?limit=2000&roots=1&workspace=${encodeURIComponent(dir)}`).then((res) =>
+        res.sessions.filter((s) => !s.parent && !s.archived && !s.deleted),
+      ),
+    );
+    void Promise.all(pulls)
+      .then((lists) => {
+        if (gen !== heldGen) return;
+        const seen = new Set<string>();
+        const extra: SessionRow[] = [];
+        for (const list of lists) {
+          for (const row of list) {
+            const id = row.summary.session_id;
+            if (seen.has(id)) continue;
+            seen.add(id);
+            extra.push(row);
+          }
+        }
+        // Same objects when the answer did not change, so a reload does not
+        // rebuild the sidebar around rows it already has.
+        setHeldRows((prev) => holdRows(extra, prev, (s) => s.summary.session_id, sameValue));
+      })
+      .catch(() => {
+        // A failed pull leaves the rows already shown.
+      });
+  };
+  const loadDirectory = (dir: string) => {
+    if (!dir || loadedDirs().includes(dir)) return;
+    setLoadedDirs((cur) => [...cur, dir]);
+    pullHeld();
+  };
 
   const waiting = () =>
     (settled(data)?.sessions ?? []).filter((s) => s.needs_input && !s.archived && !s.deleted).length;
@@ -282,7 +343,12 @@ export function useSessionList(opts: {
    * no place to aim at, because a day is not a directory.
    */
   const buildGroups = (): SidebarGroup[] => {
-    const rows = sessions();
+    const page = sessions();
+    const extras = heldRows();
+    const rows =
+      extras.length === 0
+        ? page
+        : page.concat(extras.filter((row) => !page.some((have) => have.summary.session_id === row.summary.session_id)));
     rememberBusySince(busySince, rows);
     if (rows.length === 0 && opts.extraDirs().length === 0) return [];
 
@@ -353,9 +419,16 @@ export function useSessionList(opts: {
     });
     // A project with no sessions still gets a group — the service's workspace
     // list and the reader's own additions are places work can start, and a
-    // "+" needs somewhere to point.
+    // "+" needs somewhere to point. One the page did not reach is not that:
+    // `held` is how many roots it actually has.
+    const counts = opts.dirSessions?.();
+    const dormant = opts.dormantDirs?.();
+    const standing = opts.keepDir?.();
     for (const dir of opts.extraDirs()) {
-      if (dir && !byWs.has(dir)) sorted.push([dir, []]);
+      if (!dir || byWs.has(dir)) continue;
+      // The place a new session is aimed at stays, even when its old roots are all archived.
+      if (dormant?.has(dir) && dir !== standing) continue;
+      sorted.push([dir, []]);
     }
     // A hint exists to tell two same-named projects apart. Counting labels
     // first means a unique project shows its name alone, and only the
@@ -381,13 +454,14 @@ export function useSessionList(opts: {
         rows,
         dir: ws || undefined,
         total: list.length,
+        held: heldSessions(list.length, ws ? counts?.get(ws) : undefined),
       };
     });
     return groups
       .filter((group) =>
         groupVisible(
           lensNow,
-          { rows: group.rows.length, total: group.total, path: group.title ?? "" },
+          { rows: group.rows.length, total: group.total, path: group.title ?? "", held: group.held },
           opts.keepDir?.(),
           opts.isWorktree?.(group.title),
         ),
@@ -442,6 +516,7 @@ export function useSessionList(opts: {
         a.label === b.label &&
         a.hint === b.hint &&
         a.title === b.title &&
+        a.held === b.held &&
         a.rows.length === b.rows.length &&
         a.rows.every((row, i) => row === b.rows[i]),
     ),
@@ -454,6 +529,7 @@ export function useSessionList(opts: {
       await fn();
       if (away && opts.activeId() === id) leave();
       refetch();
+      pullHeld();
     } catch (e) {
       setActionErr(explain(e));
     }
@@ -474,6 +550,7 @@ export function useSessionList(opts: {
           ? { ...current, sessions: current.sessions.filter((row) => row.summary.session_id !== id) }
           : current,
       );
+      pullHeld();
     } catch (e) {
       // The row was never removed optimistically, so clearing `deleting` is
       // enough to put it back into service after a refused or uncertain delete.
@@ -516,6 +593,7 @@ export function useSessionList(opts: {
     isDeleting: (id: string) => deleting().has(id),
     more,
     loadMore,
+    loadDirectory,
   };
 }
 

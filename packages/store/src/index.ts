@@ -164,6 +164,25 @@ export interface Store {
     /** connection/generation whose live evidence last owned the session */
     origin?: string;
   }[];
+  /**
+   * Visible root sessions per directory, and the directories with none left.
+   *
+   * The sidebar pages the newest roots, and a directory whose sessions are all
+   * older than that page would otherwise look empty. `sessions` is the tally
+   * of the roots that page would show — not archived, not deleted, not a
+   * child — so the directory can say how many it holds without projecting
+   * every session. Archived and deleted live on `session.updated` and
+   * `session.deleted`; a later update clears a deletion, the same way the
+   * projection does when a backend speaks for the session again.
+   *
+   * `dormant` is a directory whose roots are all archived or deleted. That is
+   * not an empty place, and it is not a directory the page merely failed to
+   * reach: its sessions live in the archive, or they are gone.
+   */
+  workspaceTallies(opts?: { exceptOrigins?: readonly string[] }): {
+    sessions: Map<string, number>;
+    dormant: Set<string>;
+  };
   search(
     query: string,
     opts?: { session_id?: string; workspace?: string; limit?: number },
@@ -315,6 +334,12 @@ export function openStore(path: string | ":memory:"): Store {
       body TEXT NOT NULL,
       UNIQUE(session_id, seq)
     );
+    -- The workspace tally reads only these two types. The session_id index
+    -- otherwise walks every event of every root — transcripts included — to
+    -- find the few rows that decide archived and deleted. This index holds
+    -- just those rows, and IF NOT EXISTS covers a store created before it.
+    CREATE INDEX IF NOT EXISTS events_session_flags ON events(session_id, seq)
+      WHERE type IN ('session.updated', 'session.deleted');
     CREATE TABLE IF NOT EXISTS sessions(
       session_id TEXT PRIMARY KEY,
       backend TEXT,
@@ -1014,6 +1039,65 @@ export function openStore(path: string | ":memory:"): Store {
         out.set(row.session_id, entry);
       }
       return [...out.values()].sort((a, b) => a.session_id.localeCompare(b.session_id));
+    },
+
+    workspaceTallies({ exceptOrigins } = {}) {
+      let sql = `SELECT session_id, workspace FROM sessions
+        WHERE parent_session_id IS NULL
+          AND workspace IS NOT NULL
+          AND workspace != ''
+          AND workspace != 'unknown'
+          AND workspace != 'no workspace'`;
+      const params: string[] = [];
+      if (exceptOrigins !== undefined && exceptOrigins.length > 0) {
+        sql += ` AND (origin IS NULL OR origin NOT IN (${exceptOrigins.map(() => "?").join(",")}))`;
+        params.push(...exceptOrigins);
+      }
+      const roots = db.query(sql).all(...params) as { session_id: string; workspace: string }[];
+      const sessions = new Map<string, number>();
+      const dormant = new Set<string>();
+      if (roots.length === 0) return { sessions, dormant };
+      const rootIds = new Set(roots.map((root) => root.session_id));
+      // The partial index holds only these two types, so this does not read
+      // transcripts. Root-hood is applied here: putting the session list in
+      // the SQL made the planner walk every event of each root instead.
+      const flags = db
+        .query(
+          `SELECT session_id, type, body FROM events
+           WHERE type IN ('session.updated', 'session.deleted')
+           ORDER BY session_id, seq`,
+        )
+        .all() as { session_id: string; type: string; body: string }[];
+      const archived = new Set<string>();
+      const deleted = new Set<string>();
+      for (const row of flags) {
+        if (!rootIds.has(row.session_id)) continue;
+        if (row.type === "session.deleted") {
+          deleted.add(row.session_id);
+          continue;
+        }
+        // A later update is the backend answering for the session again.
+        deleted.delete(row.session_id);
+        let data: { archived?: unknown } | undefined;
+        try {
+          data = (JSON.parse(row.body) as { data?: { archived?: unknown } }).data;
+        } catch {
+          continue;
+        }
+        if (data?.archived === true) archived.add(row.session_id);
+        else if (data?.archived === false) archived.delete(row.session_id);
+      }
+      const hidden = new Set<string>();
+      for (const root of roots) {
+        if (deleted.has(root.session_id) || archived.has(root.session_id)) {
+          hidden.add(root.workspace);
+          continue;
+        }
+        sessions.set(root.workspace, (sessions.get(root.workspace) ?? 0) + 1);
+      }
+      // One live root keeps the directory. Dormant is what has nothing left to show.
+      for (const workspace of hidden) if (!sessions.has(workspace)) dormant.add(workspace);
+      return { sessions, dormant };
     },
 
     deletedSessions() {

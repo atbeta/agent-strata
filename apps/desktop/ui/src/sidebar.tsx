@@ -23,7 +23,7 @@ import { TopLeftControls } from "./chrome";
 import type { SessionListCtl, SidebarGroup } from "./use-session-list";
 import { ProjectLensMenu } from "./project-lens";
 import type { StatusLens } from "./project-view";
-import { needsProjectView, partitionWorktreeGroups } from "./project-view";
+import { needsProjectView, offPageClosed, partitionWorktreeGroups } from "./project-view";
 import type { ConnectionsCtl } from "./use-connections";
 import { ConnectionsFooter } from "./use-connections";
 import { sidebarEmptyKind } from "./connection-status";
@@ -206,6 +206,8 @@ export function Sidebar(props: {
    */
   const [collapsed, setCollapsed] = createSignal<Set<string>>(new Set());
   const [expanded, setExpanded] = createSignal<Set<string>>(new Set());
+  /** Directories whose off-page sessions the reader has asked to see. */
+  const [revealed, setRevealed] = createSignal<Set<string>>(new Set());
   const flip = (set: Set<string>, key: string) => {
     const next = new Set(set);
     if (next.has(key)) next.delete(key);
@@ -218,6 +220,14 @@ export function Sidebar(props: {
   createEffect(() => {
     const dir = props.focusDir?.();
     if (!dir) return;
+    setRevealed((s) => {
+      if (s.has(dir)) return s;
+      const next = new Set(s);
+      next.add(dir);
+      return next;
+    });
+    const group = list().groups().find((g) => g.key === dir);
+    if (group && (group.held ?? 0) > 0 && group.rows.length === 0) list().loadDirectory(dir);
     setCollapsed((s) => {
       if (!s.has(dir)) return s;
       const next = new Set(s);
@@ -244,7 +254,10 @@ export function Sidebar(props: {
   const sectionGroups = () => sections().projects;
   const worktreeGroups = () => sections().worktrees;
   /** The folders the one control folds — directories, not lanes or worktrees. */
-  const folderKeys = () => sectionGroups().filter((g) => g.dir !== undefined).map((g) => g.key);
+  const folderKeys = () =>
+    sectionGroups()
+      .filter((g) => g.dir !== undefined && !((g.held ?? 0) > 0 && g.rows.length === 0))
+      .map((g) => g.key);
   const allFolded = () => everyGroupFolded(folderKeys(), collapsed());
   const toggleAllFolds = () => {
     const fold = !allFolded();
@@ -343,7 +356,8 @@ export function Sidebar(props: {
       (expanded().has(key) ? group().rows : group().rows.slice(0, PAGE)).map(
         (s) => s.summary.session_id,
       );
-    const open = () => !collapsed().has(key);
+    const open = () =>
+      !collapsed().has(key) && !offPageClosed(group().held, group().rows.length, revealed().has(key));
     // An expanded header keeps air above it so the section separates from the
     // sessions of the one before. An empty folder has nothing underneath, so
     // that air is just a gap between two labels.
@@ -365,7 +379,9 @@ export function Sidebar(props: {
       >
         <SectionHeader
           label={group().label}
-          count={group().rows.length > 0 || group().dir === undefined ? group().rows.length : undefined}
+          count={
+            group().rows.length > 0 || group().dir === undefined ? group().rows.length : group().held
+          }
           hint={wt() ? repoBase(wt()!.repo) : group().hint}
           title={
             wt()
@@ -387,7 +403,20 @@ export function Sidebar(props: {
           chevron={group().dir === undefined}
           open={open()}
           tight={tight()}
-          onToggle={() => setCollapsed((s) => flip(s, key))}
+          onToggle={() => {
+            if (offPageClosed(group().held, group().rows.length, revealed().has(key))) {
+              setRevealed((s) => {
+                if (s.has(key)) return s;
+                const next = new Set(s);
+                next.add(key);
+                return next;
+              });
+              const dir = group().dir;
+              if (dir) list().loadDirectory(dir);
+              return;
+            }
+            setCollapsed((s) => flip(s, key));
+          }}
           action={
             group().dir !== undefined ? (
               <div class="flex items-center">
@@ -426,6 +455,7 @@ export function Sidebar(props: {
                   when={
                     !wt() &&
                     group().total === 0 &&
+                    !group().held &&
                     group().dir !== undefined &&
                     props.ws.isBookmark(group().dir!)
                   }
@@ -476,7 +506,7 @@ export function Sidebar(props: {
             ) : undefined
           }
         />
-        <Show when={!collapsed().has(key)}>
+        <Show when={open()}>
           <For each={rowIds()}>
             {(id) => {
               const s = createMemo<SessionRow>((prev) => byId().get(id) ?? prev!);

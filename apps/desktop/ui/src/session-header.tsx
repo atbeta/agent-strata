@@ -1,5 +1,6 @@
-import { Show, type JSX } from "solid-js";
+import { createSignal, Show, type JSX } from "solid-js";
 import { downloadExport, fmtUsd, folderLabel, realWorkspace, type SessionView } from "./api";
+import { copyText } from "./clipboard";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { displayTitle } from "./session-title";
@@ -109,6 +110,17 @@ export function SessionHeader(props: {
     void downloadExport(props.view.session_id, props.view.title).catch((err) =>
       props.onError(err instanceof Error ? err.message : t("err.network")),
     );
+  const [copied, setCopied] = createSignal<"path" | "branch">();
+  let copyToken = 0;
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  const copyChip = async (kind: "path" | "branch", text: string) => {
+    const mine = ++copyToken;
+    clearTimeout(copyTimer);
+    if (!(await copyText(text))) return;
+    if (mine !== copyToken) return;
+    setCopied(kind);
+    copyTimer = setTimeout(() => setCopied(undefined), 1500);
+  };
 
   return (
     <header
@@ -169,12 +181,21 @@ export function SessionHeader(props: {
         </div>
         <Show when={realWorkspace(props.view.workspace)}>
           {(ws) => (
-            <span
-              class="max-w-40 shrink-0 truncate font-mono text-2xs text-muted-foreground @max-[440px]:hidden"
-              title={ws()}
+            <Tip
+              label={copied() === "path" ? t("message.copied") : ws()}
+              class="@max-[440px]:hidden"
             >
-              {folderLabel(ws())}
-            </span>
+              <Button
+                type="button"
+                variant="quiet"
+                size="xs"
+                class="h-auto max-w-40 shrink-0 px-0 py-0 font-mono text-2xs font-normal"
+                aria-label={t("header.copyPath")}
+                onClick={() => void copyChip("path", ws())}
+              >
+                <span class="min-w-0 truncate">{folderLabel(ws())}</span>
+              </Button>
+            </Tip>
           )}
         </Show>
         <Show when={props.remote}>
@@ -187,13 +208,24 @@ export function SessionHeader(props: {
         <Show when={props.branch}>
           {(branch) => (
             <Tip
-              label={t("header.branch.tip", { branch: branch() })}
+              label={
+                copied() === "branch"
+                  ? t("message.copied")
+                  : t("header.branch.tip", { branch: branch() })
+              }
               class="@max-[440px]:hidden"
             >
-              <span class="flex max-w-32 shrink-0 items-baseline gap-1 font-mono text-2xs text-muted-foreground">
-                <Icon name="branch" class="h-3 w-3 shrink-0 self-center" />
-                <span class="truncate">{branch()}</span>
-              </span>
+              <Button
+                type="button"
+                variant="quiet"
+                size="xs"
+                class="h-auto max-w-32 shrink-0 gap-1 px-0 py-0 font-mono text-2xs font-normal"
+                aria-label={t("header.copyBranch")}
+                onClick={() => void copyChip("branch", branch())}
+              >
+                <Icon name="branch" class="h-3 w-3 shrink-0" />
+                <span class="min-w-0 truncate">{branch()}</span>
+              </Button>
             </Tip>
           )}
         </Show>

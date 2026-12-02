@@ -206,6 +206,24 @@ impl Sidecars {
             reap(&mut child);
         }
     }
+
+    /// Stop the service child, even when it has not exited.
+    ///
+    /// `bring_up` leaves a live child alone, which is right for a retry of a
+    /// launch that never got a process. It is wrong for a child that is stuck:
+    /// the process is alive, the port is taken, and nothing the page asks is
+    /// ever answered. The watchdog is the caller, and it has already decided
+    /// the child is not coming back.
+    fn stop_service(&self) {
+        if let Some(mut child) = self
+            .service
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
+            reap(&mut child);
+        }
+    }
 }
 
 impl Drop for Sidecars {
@@ -1467,8 +1485,16 @@ fn service_url(state: tauri::State<Sidecars>) -> String {
 /// The page's retry used to only re-read `/health`. When the port is taken,
 /// something else answers that, and this process was never spawned, so the
 /// click left the screen exactly as it was.
+///
+/// `force` is the watchdog. A child that is stuck still counts as alive, and
+/// `bring_up` then returns without starting anything — the retry the page
+/// asked for changed nothing, and the panels kept saying they were restarting
+/// it. The probes have already failed, so the child is replaced.
 #[tauri::command]
-fn retry_service(state: tauri::State<Sidecars>) -> Result<(), String> {
+fn retry_service(state: tauri::State<Sidecars>, force: Option<bool>) -> Result<(), String> {
+    if force == Some(true) {
+        state.stop_service();
+    }
     state.bring_up()
 }
 
@@ -1707,6 +1733,9 @@ fn set_opencode_bin(path: Option<String>) -> Result<embed::OpencodeRuntime, Stri
 // arrives — never cached — because the menu event and the shell state can
 // otherwise disagree about a toggle the page flipped seconds ago.
 static QUIT_CONFIRMED: AtomicBool = AtomicBool::new(false);
+/// `finish_quit` is the one path that reaps off the event loop. A second click
+/// on the confirm button must not start a second reap beside the first.
+static QUIT_STARTED: AtomicBool = AtomicBool::new(false);
 
 /// The menu item standing in for the application menu's Quit on macOS.
 const QUIT_MENU_ID: &str = "shell-quit";
@@ -1734,13 +1763,36 @@ fn set_confirm_exit(enabled: bool) -> Result<(), String> {
         .map_err(|e| format!("could not save the quit confirmation setting: {e}"))
 }
 
+/// One quit, however it was asked for.
+///
+/// The reap used to run inside `RunEvent::Exit`, on the thread that paints
+/// the window. The dialog stayed up, frozen, until the service and the
+/// embedded server had been signalled and waited out — that wait is the
+/// hitch on the confirm button. Hide the window first, on a thread that is
+/// not the event loop, and reap there too. `Exit` still reaps, for a quit
+/// that did not come through here; the second call finds the work done.
+fn finish_quit(app: tauri::AppHandle) {
+    if QUIT_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    QUIT_CONFIRMED.store(true, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.hide();
+        }
+        if let Some(sidecars) = app.try_state::<Sidecars>() {
+            sidecars.shutdown();
+        }
+        app.exit(0);
+    });
+}
+
 /// The page's yes to the question `shell-quit-requested` asked. The flag is
 /// what lets this exit back through the same handlers unchallenged: they
 /// intercept requests the reader has not answered, and this one they have.
 #[tauri::command]
 fn confirm_quit(app: tauri::AppHandle) {
-    QUIT_CONFIRMED.store(true, Ordering::SeqCst);
-    app.exit(0);
+    finish_quit(app);
 }
 
 fn main() {
@@ -1774,7 +1826,7 @@ fn main() {
                 if confirm_exit_on() {
                     ask_page_to_quit(app);
                 } else {
-                    app.exit(0);
+                    finish_quit(app.clone());
                 }
             }
         })

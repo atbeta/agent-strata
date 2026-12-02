@@ -166,16 +166,43 @@ export function sessionVisible(
 }
 
 /**
+ * How many sessions a directory still has when this page shows none of them.
+ *
+ * The page is the newest roots, so a directory whose sessions are all older
+ * arrives with nothing under it. That is not an empty place — an empty place
+ * never held a session. `counted` is the store's tally of the roots the
+ * sidebar would show. A directory that already has rows on the page keeps
+ * those and does not wear the tally: the page is what it is showing.
+ */
+export function heldSessions(loaded: number, counted: number | undefined): number | undefined {
+  if (loaded > 0) return undefined;
+  if (counted === undefined || counted <= 0) return undefined;
+  return counted;
+}
+
+/**
+ * A directory whose sessions are all off this page stays folded until opened.
+ *
+ * Opening it is what fetches them. Until then an expanded header would be a
+ * blank gap under a count, which reads as the empty place this is not.
+ */
+export function offPageClosed(held: number | undefined, rows: number, revealed: boolean): boolean {
+  return (held ?? 0) > 0 && rows === 0 && !revealed;
+}
+
+/**
  * Does this group survive the lens?
  *
  * A group with rows left is in. A group with none left is out: an empty
  * header under a list is noise, whatever emptied it. A project that never
  * held a session is a place work can start, so the unfiltered list keeps it
  * unless the reader asks for the empty ones to go, and the place they are
- * standing in stays either way.
+ * standing in stays either way. A directory that held sessions the page did
+ * not reach is neither: it stays, folded, until those sessions are fetched.
  *
  * A status, a period, or a backend is a search for sessions. A project that
- * never held one cannot answer it, so it leaves with the rest.
+ * never held one cannot answer it, so it leaves with the rest. One whose
+ * sessions are off the page cannot answer it either.
  *
  * A managed group is the exception: its header is a thing of its own — a
  * linked checkout, with the button that removes it — and not a session. A
@@ -184,7 +211,7 @@ export function sessionVisible(
  */
 export function groupVisible(
   lens: ProjectLens,
-  group: { rows: number; total: number; path: string },
+  group: { rows: number; total: number; path: string; held?: number },
   keep?: string,
   managed?: boolean,
 ): boolean {
@@ -193,6 +220,13 @@ export function groupVisible(
   if (managed === true) return !q || group.path.toLowerCase().includes(q);
   if (group.total > 0) return false;
   if (keep && group.path === keep) return true;
+  // Off the page, not absent. A search for sessions cannot answer it — the
+  // rows are not here — but hiding empty places does not apply, and the
+  // reader's own words about the path still do.
+  if ((group.held ?? 0) > 0) {
+    if (lens.status !== "all" || lens.period !== "all" || lens.type !== "") return false;
+    return !q || group.path.toLowerCase().includes(q);
+  }
   if (lens.hideEmpty) return false;
   if (lens.status !== "all" || lens.period !== "all" || lens.type !== "") return false;
   if (!q) return true;

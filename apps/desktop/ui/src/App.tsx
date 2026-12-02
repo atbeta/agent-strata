@@ -95,6 +95,8 @@ export function App() {
   const ws = useWorkspace();
   const list = useSessionList({
     extraDirs: () => ws.projectDirs(),
+    dirSessions: () => ws.dirSessions(),
+    dormantDirs: () => ws.dormantDirs(),
     keepDir: () => ws.lastDir() ?? undefined,
     isWorktree: (dir) => ws.worktreeOf(dir) !== undefined,
     clock,
@@ -1056,7 +1058,13 @@ export function App() {
         description={t("quit.confirm.body")}
         confirmLabel={t("quit.confirm.confirm")}
         cancelLabel={t("confirm.cancel")}
-        onConfirm={() => void confirmQuit()}
+        onConfirm={() => {
+          // Close the question before the shell starts reaping. The reap used
+          // to run on the thread that paints this window, so the dialog sat
+          // frozen from the click until the processes were gone.
+          setQuitAsked(false);
+          void confirmQuit();
+        }}
         onCancel={() => setQuitAsked(false)}
       />
       </div>

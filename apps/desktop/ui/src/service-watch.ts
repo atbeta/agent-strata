@@ -88,13 +88,11 @@ async function probe(): Promise<void> {
       return;
     lastRestart = Date.now();
     setRestarting(true);
-    // The reason the service stopped, if it wrote one down: the shell's own
-    // file is about a service that never started, and only the service knows
-    // about one that ran and then stopped.
-    void readServiceCrash()
-      .then((value) => setCrash(value?.detail))
-      .catch(() => undefined);
-    void retryDesktopService()
+    // The reason first. The replacement deletes the note as it starts, and
+    // reading it in parallel with that start is how the reason went missing.
+    const noted = await readServiceCrash().catch(() => undefined);
+    if (noted?.detail) setCrash(noted.detail);
+    void retryDesktopService({ force: true })
       .catch(() => undefined)
       .finally(() => {
         failures = 0;

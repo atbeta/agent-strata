@@ -6,6 +6,8 @@ export async function workspaceRoute(
   deps: {
     desktopDir: string;
     knownDirs(): Promise<Map<string, { directory: string; name?: string }>>;
+    /** Visible roots per directory, and directories whose roots are all archived or deleted. */
+    workspaceTallies(): { sessions: Map<string, number>; dormant: Set<string> };
     releaseInside(directory: string): Promise<void>;
     /**
      * Where new checkouts go, when the reader picked somewhere else.
@@ -25,8 +27,14 @@ export async function workspaceRoute(
     for (const dir of url.searchParams.getAll("dir")) {
       if (dir && !dirs.has(dir)) dirs.set(dir, { directory: dir });
     }
+    const listed = await withWorktrees([...dirs.values()], deps.desktopDir, { root });
+    const tally = deps.workspaceTallies();
     return Response.json({
-      workspaces: await withWorktrees([...dirs.values()], deps.desktopDir, { root }),
+      workspaces: listed.map((workspace) => ({
+        ...workspace,
+        sessions: tally.sessions.get(workspace.directory) ?? 0,
+        ...(tally.dormant.has(workspace.directory) ? { dormant: true } : {}),
+      })),
       ...(root ? { worktreeRoot: root } : {}),
     });
   }
