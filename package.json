@@ -6,7 +6,8 @@
     "apps/desktop/ui"
   ],
   "overrides": {
-    "cross-spawn": "7.1.2"
+    "cross-spawn": "7.1.2",
+    "ws": ">=8.23.0"
   },
   "scripts": {
     "test": "bun test packages",
