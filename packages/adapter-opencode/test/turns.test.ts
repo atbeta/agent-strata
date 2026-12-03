@@ -349,6 +349,46 @@ describe("what the user sent", () => {
     ]);
   });
 
+  test("a big image the user attached spills to disk and keeps a reference", () => {
+    // The reader's screenshots used to inline into the event log whatever
+    // their size, and every projection of the session paid for them from then
+    // on. Past the cap they go to the sink like a tool's screenshot does.
+    const spilled: { mime: string; base64: string }[] = [];
+    const m = new OpencodeMapper({
+      spill: (mime, base64) => {
+        spilled.push({ mime, base64 });
+        return "user123.png";
+      },
+    });
+    const big = `data:image/png;base64,${"B".repeat(1_100_000)}`;
+    const out = [
+      m.handle(sessionCreated()),
+      m.handle(msgUpdated({ id: "u1", sessionID: sid, role: "user", time: { created: 1 } })),
+      m.handle(partUpdated({ id: "t1", sessionID: sid, messageID: "u1", type: "text", text: "look" })),
+      m.handle(partUpdated({ id: "f1", sessionID: sid, messageID: "u1", type: "file", mime: "image/png", filename: "big.png", url: big })),
+      m.handle({ id: "i", type: "session.idle", properties: { sessionID: sid } } as unknown as Event),
+    ].flat();
+    expect(userTurn(out)!.content).toEqual([
+      { type: "text", text: "look" },
+      { type: "file_ref", path: "big.png", mime: "image/png", attachment: "user123.png" },
+    ]);
+    expect(spilled).toHaveLength(1);
+    expect(spilled[0]!.base64.startsWith("BBBB")).toBe(true);
+  });
+
+  test("a big image stays inline when there is no sink", () => {
+    const m = new OpencodeMapper();
+    const big = `data:image/png;base64,${"B".repeat(1_100_000)}`;
+    const out = [
+      m.handle(sessionCreated()),
+      m.handle(msgUpdated({ id: "u1", sessionID: sid, role: "user", time: { created: 1 } })),
+      m.handle(partUpdated({ id: "f1", sessionID: sid, messageID: "u1", type: "file", mime: "image/png", filename: "big.png", url: big })),
+      m.handle({ id: "i", type: "session.idle", properties: { sessionID: sid } } as unknown as Event),
+    ].flat();
+    const image = userTurn(out)!.content.find((b) => (b as { type: string }).type === "image");
+    expect(image).toMatchObject({ type: "image", mime: "image/png" });
+  });
+
   test("text OpenCode marks ignored stays out too", () => {
     const m = new OpencodeMapper();
     const out = [

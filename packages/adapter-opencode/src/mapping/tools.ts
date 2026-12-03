@@ -45,12 +45,29 @@ export function taskChild(tool: string, metadata: Record<string, unknown> | unde
 
 // The desktop renders images only from data: and blob: URLs (img-src CSP),
 // so a remote image stays a file reference.
-export function fileBlock(part: Extract<Part, { type: "file" }>): ContentBlock {
+export function fileBlock(
+  part: Extract<Part, { type: "file" }>,
+  spill?: (mime: string, base64: string) => string | undefined,
+): ContentBlock {
   const inline = part.url.startsWith("data:");
   if (inline && part.mime.startsWith("image/")) {
     const comma = part.url.indexOf(",");
-    if (comma > 0 && part.url.slice(0, comma).endsWith(";base64"))
-      return { type: "image", mime: part.mime, data: part.url.slice(comma + 1) };
+    if (comma > 0 && part.url.slice(0, comma).endsWith(";base64")) {
+      const base64 = part.url.slice(comma + 1);
+      // A picture the reader sent lands in the event log inline, and from
+      // there in every projection and cache the session ever pays for. Past
+      // the cap it goes to disk like a tool's screenshot does: the block
+      // keeps a reference, and the reader asks for the bytes when they open
+      // the picture. A sink that cannot store it keeps the bytes inline —
+      // a heavy transcript beats a lost picture.
+      if (part.url.length > ATTACH_INLINE_MAX && spill) {
+        const attachment = spill(part.mime, base64);
+        if (attachment) {
+          return { type: "file_ref", path: part.filename ?? part.mime, mime: part.mime, attachment };
+        }
+      }
+      return { type: "image", mime: part.mime, data: base64 };
+    }
   }
   // A workspace mention keeps only its path. Its extension already says what it
   // is, and a `text/plain` badge on every `@file` would be noise on the most

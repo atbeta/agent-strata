@@ -476,7 +476,7 @@ export class TurnsRuntime {
       m.parts.set(part.id, { type: "thinking", text: part.text, ...contentTimes(part.time) });
     } else if (part.type === "file") {
       if (partHeld(part)) m.inboxHeld = true;
-      m.parts.set(part.id, fileBlock(part));
+      m.parts.set(part.id, fileBlock(part, this.opts.spill));
     } else if (part.type === "subtask") {
       // A subagent session's opening message is nothing else: the prompt
       // the task was given. Without the block the turn echoes empty.
