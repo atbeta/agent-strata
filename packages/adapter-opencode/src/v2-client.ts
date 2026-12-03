@@ -100,13 +100,20 @@ function fileUriPath(uri: string): string {
  */
 function filePart(messageID: string, sessionID: string, raw: Obj, index: number): Part {
   const source = object(raw.source);
-  const uri = text(raw.uri, text(raw.url, text(source.uri, text(source.url))));
+  const mime = text(raw.mime, text(source.mediaType, "application/octet-stream"));
+  let uri = text(raw.uri, text(raw.url, text(source.uri, text(source.url))));
+  if (!uri) {
+    // An inline file carries its bytes as base64 in `data` — without them a
+    // pasted image degrades to a name-only chip.
+    const data = text(raw.data);
+    if (data) uri = data.startsWith("data:") ? data : `data:${mime};base64,${data}`;
+  }
   const filename = text(raw.name, text(raw.filename, text(source.name)));
   const path = text(source.path) || fileUriPath(uri) || (uri.startsWith("/") ? uri : "");
   return {
     ...partBase(messageID, sessionID, ident(raw.id, `${messageID}:file:${index}`)),
     type: "file",
-    mime: text(raw.mime, text(source.mediaType, "application/octet-stream")),
+    mime,
     url: uri,
     filename: filename || path,
     ...(path ? { source: { type: "file", path } } : {}),

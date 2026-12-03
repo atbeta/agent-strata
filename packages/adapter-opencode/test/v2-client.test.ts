@@ -539,6 +539,39 @@ describe("v2 message shape", () => {
     const file = messages.data?.[0]?.parts.find((part) => part.type === "file");
     expect(file).toMatchObject({ filename: "real.png", url: "file:///repo/real.png", source: { path: "/repo/real.png" } });
   });
+
+  test("an inline user attachment keeps its bytes as a data url", async () => {
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const client = createVersionedOpencodeClient({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: (async (input: Request | URL | string) => {
+        const path = new URL(requestOf(input).url).pathname;
+        if (path === `/api/session/${info.id}/message`) {
+          return Response.json({
+            data: [
+              {
+                ...user,
+                files: [
+                  { data: "aGVsbG8gd29ybGQK", mime: "text/plain", source: { type: "inline" }, name: "notes.ts" },
+                  { data: png, mime: "image/png", source: { type: "inline" }, name: "dot.png" },
+                ],
+              },
+            ],
+            cursor: { next: null },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      }) as typeof fetch,
+    });
+    const messages = await client.session.messages({ sessionID: info.id });
+    const files = messages.data?.[0]?.parts.filter((part) => part.type === "file") ?? [];
+    expect(files).toHaveLength(2);
+    expect(files[0]).toMatchObject({ filename: "notes.ts", url: "data:text/plain;base64,aGVsbG8gd29ybGQK" });
+    expect(files[0]).not.toHaveProperty("source");
+    expect(files[1]).toMatchObject({ filename: "dot.png", url: `data:image/png;base64,${png}` });
+    expect(files[1]).not.toHaveProperty("source");
+  });
 });
 
 describe("v2 inbox text", () => {
@@ -591,6 +624,50 @@ describe("v2 inbox text", () => {
       turn_id: user.id,
       content: [{ type: "file_ref", path: "/repo/real.png" }],
       held: true,
+    });
+  });
+
+  test("an enqueued inline attachment keeps its bytes through the mapper", () => {
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const events = normalizeV2Events(
+      {
+        id: "enqueued",
+        type: "session.inbox.enqueued",
+        created: 2,
+        data: {
+          sessionID: info.id,
+          inboxID: user.id,
+          item: {
+            type: "user",
+            payload: {
+              text: user.text,
+              files: [
+                { data: "aGVsbG8gd29ybGQK", mime: "text/plain", source: { type: "inline" }, name: "notes.ts" },
+                { data: png, mime: "image/png", source: { type: "inline" }, name: "dot.png" },
+              ],
+            },
+          },
+        },
+      },
+      new Map(),
+    );
+    const mapper = new OpencodeMapper({ directory: "/repo" });
+    const out = events.flatMap((event) => mapper.handle(event));
+    // The text echoes the moment it lands; a turn carrying an image waits for
+    // the run's close and goes out once, whole — so the full content is the
+    // last version, emitted when the run settles.
+    const close = normalizeV2Events(
+      { id: "done", type: "session.execution.succeeded", created: 3, data: { sessionID: info.id } },
+      new Map(),
+    );
+    out.push(...close.flatMap((event) => mapper.handle(event)));
+    expect(out.filter((event) => event.type === "turn.user").at(-1)?.data).toMatchObject({
+      turn_id: user.id,
+      content: [
+        { type: "text", text: user.text },
+        { type: "file_ref", path: "notes.ts", mime: "text/plain" },
+        { type: "image", mime: "image/png", data: png },
+      ],
     });
   });
 
