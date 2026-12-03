@@ -3,6 +3,7 @@ import { Icon } from "./icons";
 import { t } from "./i18n";
 import { Tip } from "./tip";
 import { fmtBytes } from "./bytes";
+import { openImage } from "./image-viewer";
 import type { Attachment } from "./composer-input";
 
 export interface MenuItem {
@@ -110,7 +111,21 @@ export function AttachmentStrip(props: { items: Attachment[]; onRemove: (id: str
                 </Tip>
               }
             >
-              <img src={a.url} alt={a.name} class="h-12 w-12 rounded-md border border-border object-cover" />
+              <img
+                src={a.url}
+                alt={a.name}
+                role="button"
+                tabindex={0}
+                aria-label={t("transcript.image.view")}
+                draggable={false}
+                class="h-12 w-12 cursor-zoom-in rounded-md border border-border object-cover"
+                onClick={() => openImage(a.url, a.name)}
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter" && e.key !== " ") return;
+                  e.preventDefault();
+                  openImage(a.url, a.name);
+                }}
+              />
             </Show>
             <button
               type="button"
