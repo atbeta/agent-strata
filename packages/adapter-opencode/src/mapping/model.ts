@@ -186,9 +186,9 @@ export interface MapperOptions {
   directory?: string;
   now?: () => number;
   /**
-   * Where an attachment too big to inline goes. See `attachmentBlocks`.
-   * Absent means the old behaviour: the reference is kept, the bytes are
-   * not.
+   * Where an attachment too big to inline goes. See `attachmentBlocks` and
+   * `fileBlock`. Absent means the old behaviour: a tool's reference is kept
+   * without its bytes, and a picture the reader sent stays inline.
    */
   spill?: (mime: string, base64: string) => string | undefined;
 }

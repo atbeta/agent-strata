@@ -209,7 +209,11 @@ export function createSessionImport(args: {
   };
   const rebuildSession = async (sessionID: string, directory?: string): Promise<number> => {
     if (!opts.sink.replaceSession) throw new Error("this sink cannot rebuild sessions");
-    const fresh = rebuildEvents(await readSession(sessionID, directory), opts.directory);
+    const fresh = rebuildEvents(
+      await readSession(sessionID, directory),
+      opts.directory,
+      opts.sink.spillAttachment?.bind(opts.sink),
+    );
     const prior = opts.sink.readEvents?.(`opencode:${sessionID}`) ?? [];
     const events = withHeldUserTurns(fresh, prior);
     await opts.sink.replaceSession(`opencode:${sessionID}`, events, {

@@ -36,8 +36,15 @@ export function snapshotEvents(sessionID: string, info: unknown, messages: Snaps
 }
 
 /** Every rebuildable event for one session, mapped from scratch. */
-export function rebuildEvents(events: Event[], directory?: string): EventInput[] {
-  const mapper = new OpencodeMapper({ directory });
+export function rebuildEvents(
+  events: Event[],
+  directory?: string,
+  spill?: (mime: string, base64: string) => string | undefined,
+): EventInput[] {
+  // The live mapper's spill must reach this one too: without it a rebuild
+  // inlines the megabytes the live path just put on disk, and the event log
+  // pays for them from then on — which on v2 is every turn's end.
+  const mapper = new OpencodeMapper({ directory, spill });
   return events
     .flatMap((e) => mapper.handle(e))
     .filter((e) => !isStreamingSnapshot(e) && OPENCODE_REBUILT_TYPES.includes(e.type));

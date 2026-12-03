@@ -544,6 +544,47 @@ describe("what the user sent", () => {
     expect(evs.filter((e) => e.type === "turn.assistant").map((e) => (e.data as { turn_id: string }).turn_id)).toEqual(["u1", "u2"]);
   });
 
+  test("a rebuild spills a big user image instead of inlining it back", () => {
+    // Without the sink the rebuild undoes the live path's spill: the bytes
+    // land back in the event log a second after the turn ends, which on v2
+    // is every turn.
+    const spilled: string[] = [];
+    const info = { id: sid, directory: "/repo", title: "T", time: { created: 1, updated: 2 } };
+    const tokens = { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } };
+    const evs = rebuildEvents(
+      snapshotEvents(sid, info, [
+        {
+          info: { id: "u1", sessionID: sid, role: "user", time: { created: 10 } },
+          parts: [
+            { id: "t1", sessionID: sid, messageID: "u1", type: "text", text: "look" },
+            {
+              id: "f1", sessionID: sid, messageID: "u1", type: "file", mime: "image/png",
+              filename: "big.png", url: `data:image/png;base64,${"B".repeat(1_100_000)}`,
+            },
+          ],
+        },
+        {
+          info: {
+            id: "a1", sessionID: sid, role: "assistant", parentID: "u1",
+            time: { created: 20, completed: 30 }, providerID: "p", modelID: "m", cost: 0, tokens, finish: "stop",
+          },
+          parts: [{ id: "a1t", sessionID: sid, messageID: "a1", type: "text", text: "ok" }],
+        },
+      ] as never),
+      "/repo",
+      (mime) => {
+        spilled.push(mime);
+        return "rebuilt123.png";
+      },
+    );
+    const user = evs.find((e) => e.type === "turn.user")!.data as { content: object[] };
+    expect(user.content).toEqual([
+      { type: "text", text: "look" },
+      { type: "file_ref", path: "big.png", mime: "image/png", attachment: "rebuilt123.png" },
+    ]);
+    expect(spilled).toEqual(["image/png"]);
+  });
+
   test("the mapping version moved, so stored sessions are rebuilt", () => {
     expect(OPENCODE_MAPPER_VERSION).toBe("opencode-17");
   });
