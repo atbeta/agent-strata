@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { ScheduleRow } from "./api";
-import { nextScheduleRow, scheduleRowsForSession } from "./schedule-summary";
+import {
+  attentionScheduleRows,
+  nextScheduleRow,
+  scheduleRowsForSession,
+  upcomingScheduleRows,
+} from "./schedule-summary";
 
 function row(over: Partial<ScheduleRow> = {}): ScheduleRow {
   return {
@@ -35,5 +40,36 @@ describe("the current session's schedule summary", () => {
     ];
     expect(nextScheduleRow(rows)?.id).toBe("nearest");
     expect(nextScheduleRow(rows.map((item) => ({ ...item, enabled: false })))).toBeUndefined();
+  });
+});
+
+describe("the overview's read of the schedules", () => {
+  test("a failed, missed or skipped fire asks for attention; ok and late do not", () => {
+    const rows = [
+      row({ id: "sch_ok", last_result: "ok" }),
+      row({ id: "sch_late", last_result: "late" }),
+      row({ id: "sch_failed", last_result: "failed" }),
+      row({ id: "sch_missed", last_result: "missed" }),
+      row({ id: "sch_busy", last_result: "skipped-busy" }),
+      row({ id: "sch_waiting", last_result: "skipped-waiting" }),
+      row({ id: "sch_paused", enabled: false, last_result: "failed" }),
+      row({ id: "sch_never" }),
+    ];
+    expect(attentionScheduleRows(rows).map((item) => item.id)).toEqual([
+      "sch_failed",
+      "sch_missed",
+      "sch_busy",
+      "sch_waiting",
+    ]);
+  });
+
+  test("upcoming runs sort soonest first and skip paused or dateless rows", () => {
+    const rows = [
+      row({ id: "sch_later", next_at: "2026-11-20T18:00:00.000Z" }),
+      row({ id: "sch_sooner", next_at: "2026-11-20T08:00:00.000Z" }),
+      row({ id: "sch_paused", enabled: false, next_at: "2026-11-20T07:00:00.000Z" }),
+      row({ id: "sch_nodate", next_at: null }),
+    ];
+    expect(upcomingScheduleRows(rows).map((item) => item.id)).toEqual(["sch_sooner", "sch_later"]);
   });
 });

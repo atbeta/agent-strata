@@ -185,6 +185,8 @@ export default {
   "fleet.overview.tileSessions.other": "{n} sessions",
   "fleet.overview.recent": "Recent",
   "fleet.status.waiting": "Needs you",
+  "fleet.status.schedules": "Scheduled",
+  "fleet.schedules.upcoming": "Upcoming runs",
   "fleet.status.running": "Running",
   "fleet.status.clear": "Nothing waiting or running",
   "fleet.status.all": "Show all {n}",

@@ -1,5 +1,13 @@
 import { createResource, createSignal, For, Show, type JSX } from "solid-js";
-import { fetchDailyUsage, fmtUsd, realWorkspace, type DailyUsageRow, type SessionRow } from "./api";
+import {
+  fetchDailyUsage,
+  fmtUsd,
+  listSchedules,
+  realWorkspace,
+  type DailyUsageRow,
+  type ScheduleRow,
+  type SessionRow,
+} from "./api";
 import { sessionStatus } from "./session-status";
 import { SessionStatusMark } from "@/components/ui/session-status";
 import { ShellMark } from "./shell-mark";
@@ -28,6 +36,9 @@ import { compactNum, num, t, tn } from "./i18n";
 import { modelIdLabel } from "./provider-visibility";
 import { FleetDevSection } from "./fleet-dev";
 import { displayTitle } from "./session-title";
+import { scheduleFacts } from "./schedule-format";
+import { attentionScheduleRows, upcomingScheduleRows } from "./schedule-summary";
+import { Icon } from "./icons";
 import { Tip } from "./tip";
 import { RowButton } from "@/components/ui/row-button";
 import { Button } from "@/components/ui/button";
@@ -131,6 +142,24 @@ export function FleetView(props: {
   const models = () => fleetModels(props.sessions, buckets() ?? [], period(), props.now);
   const trend = () => fleetTrend(props.sessions, buckets() ?? [], props.now, TREND_DAYS);
 
+  // The plugin answers with every schedule it holds whichever session asks,
+  // and a fleet with no sessions cannot have schedules at all — a session is
+  // what creates them — so the first row's id is the only key the read needs.
+  // A fleet without the schedule plugin simply has no card: the 404 is the
+  // same answer as an empty list.
+  const [scheduleData] = createResource(
+    () => (props.sessions.length > 0 ? (props.refreshKey ?? 1) : undefined),
+    async () => {
+      try {
+        return (await listSchedules(props.sessions[0]!.summary.session_id)).schedules;
+      } catch {
+        return [] as ScheduleRow[];
+      }
+    },
+  );
+  const attentionSchedules = () => attentionScheduleRows(scheduleData() ?? []);
+  const upcomingSchedules = () => upcomingScheduleRows(scheduleData() ?? []);
+
   const shownRecent = () => (allRecent() ? recent() : recent().slice(0, RECENT_SHOWN));
   /** Both breakdown tabs share one cap: a ranking past the head stops ranking. */
   const shownProjects = () => (allRank() ? projects() : projects().slice(0, RANK_SHOWN));
@@ -148,13 +177,34 @@ export function FleetView(props: {
     <div class="flex h-full min-h-0 flex-col overflow-hidden">
       <div class="min-h-0 flex-1 overflow-y-auto">
         <div class="mx-auto flex w-full max-w-6xl flex-col gap-7 px-6 py-6">
-          <Show when={status().waiting.length + status().running.length > 0}>
+          <Show
+            when={
+              status().waiting.length + status().running.length + attentionSchedules().length > 0
+            }
+          >
             <StatusCard
               waiting={status().waiting}
               running={status().running}
+              attention={attentionSchedules()}
               now={props.now}
               onOpen={props.onOpen}
             />
+          </Show>
+
+          {/* What is about to run on the reader's behalf. Quiet by
+              construction: a healthy schedule is information, not a call to
+              act, so the card is a plain list and stays away while there is
+              nothing armed. */}
+          <Show when={upcomingSchedules().length > 0}>
+            <Card as="section" class="divide-y divide-border overflow-hidden">
+              <ScheduleGroup
+                label={t("fleet.schedules.upcoming")}
+                rows={upcomingSchedules()}
+                now={props.now}
+                line={(row, facts) => facts.next}
+                onOpen={props.onOpen}
+              />
+            </Card>
           </Show>
 
           {/* What every session left running. It answers "what is on this
@@ -395,6 +445,7 @@ function providerIdPart(model: string | null): string | null {
 function StatusCard(props: {
   waiting: SessionRow[];
   running: SessionRow[];
+  attention: ScheduleRow[];
   now: number;
   onOpen: (id: string) => void;
 }) {
@@ -407,8 +458,102 @@ function StatusCard(props: {
           accent
           onOpen={props.onOpen}
         />
+        {/* A schedule that did not run clean is the same kind of news as a
+            session waiting on a person: it happened while nobody was
+            watching, and nowhere else in the app says it. */}
+        <ScheduleGroup
+          label={t("fleet.status.schedules")}
+          rows={props.attention}
+          now={props.now}
+          accent
+          line={(_row, facts) => facts.last}
+          onOpen={props.onOpen}
+        />
         <StatusGroup label={t("fleet.status.running")} rows={props.running} now={props.now} onOpen={props.onOpen} />
     </Card>
+  );
+}
+
+/** Where a schedule row leads: the session it fires into, or the session
+ *  that made it when the target is a session yet to exist. */
+function scheduleTarget(row: ScheduleRow): string {
+  return row.target.kind === "session" && typeof row.target.session_id === "string"
+    ? row.target.session_id
+    : row.created_by;
+}
+
+function ScheduleGroup(props: {
+  label: string;
+  rows: ScheduleRow[];
+  now: number;
+  accent?: boolean;
+  line: (row: ScheduleRow, facts: ReturnType<typeof scheduleFacts>) => string;
+  onOpen: (id: string) => void;
+}) {
+  const [expanded, setExpanded] = createSignal(false);
+  const shown = () => (expanded() ? props.rows : props.rows.slice(0, STATUS_SHOWN));
+  return (
+    <Show when={props.rows.length > 0}>
+      <div>
+        <div
+          class={cn(
+            "px-4 pb-1 pt-2.5 text-2xs font-medium",
+            props.accent ? "text-event-permission" : "text-muted-foreground",
+          )}
+        >
+          {props.label}
+          <span class="ml-1.5 tabular-nums text-faint-foreground">{props.rows.length}</span>
+        </div>
+        <ul>
+          <For each={shown()}>
+            {(row) => {
+              const facts = () => scheduleFacts(row, "", props.now);
+              return (
+                <li>
+                  <RowButton
+                    class="rounded-none px-4 py-2"
+                    onClick={() => props.onOpen(scheduleTarget(row))}
+                  >
+                    <span class="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground">
+                      <Icon name="clock" class="h-3.5 w-3.5" />
+                    </span>
+                    <span class="min-w-0 flex-1 truncate text-sm text-foreground">{row.name}</span>
+                    <Show when={row.target_title}>
+                      {(title) => (
+                        <span class="min-w-0 max-w-40 shrink-0 truncate text-right text-2xs text-muted-foreground">
+                          {title()}
+                        </span>
+                      )}
+                    </Show>
+                    <span
+                      class={cn(
+                        "shrink-0 text-2xs tabular-nums",
+                        props.accent ? "text-event-permission" : "text-muted-foreground",
+                      )}
+                    >
+                      {props.line(row, facts())}
+                    </span>
+                  </RowButton>
+                </li>
+              );
+            }}
+          </For>
+        </ul>
+        <Show when={props.rows.length > STATUS_SHOWN}>
+          <div class="px-4 pb-2 pt-1">
+            <Button
+              variant="quiet"
+              size="xs"
+              class="w-full"
+              aria-expanded={expanded()}
+              onClick={() => setExpanded((value) => !value)}
+            >
+              {expanded() ? t("fleet.status.less") : t("fleet.status.all", { n: num(props.rows.length) })}
+            </Button>
+          </div>
+        </Show>
+      </div>
+    </Show>
   );
 }
 

@@ -14,3 +14,31 @@ export function nextScheduleRow(rows: readonly ScheduleRow[]): ScheduleRow | und
     .filter((row) => row.enabled && Number.isFinite(Date.parse(row.next_at ?? "")))
     .sort((left, right) => Date.parse(left.next_at!) - Date.parse(right.next_at!))[0];
 }
+
+/**
+ * A run that did not run clean is a thing the overview exists to say.
+ *
+ * `late` is absent on purpose: the fire went out, only behind the clock, and
+ * the reader's question "did it run" is answered yes. The four here all mean
+ * it did not — and because a schedule fires whether anyone is watching or
+ * not, the transcript of the target session is the only other place the
+ * failure would ever surface.
+ */
+const UNCLEAN = new Set(["failed", "missed", "skipped-busy", "skipped-waiting"]);
+
+export function attentionScheduleRows(rows: readonly ScheduleRow[]): ScheduleRow[] {
+  return rows.filter(
+    (row) => row.enabled && row.last_result !== undefined && UNCLEAN.has(row.last_result),
+  );
+}
+
+/**
+ * Enabled runs with a real fire time, soonest first. The list answers "what
+ * is about to happen on my behalf", which is why paused rows are out: a
+ * paused schedule is not about to do anything.
+ */
+export function upcomingScheduleRows(rows: readonly ScheduleRow[]): ScheduleRow[] {
+  return rows
+    .filter((row) => row.enabled && Number.isFinite(Date.parse(row.next_at ?? "")))
+    .sort((left, right) => Date.parse(left.next_at!) - Date.parse(right.next_at!));
+}

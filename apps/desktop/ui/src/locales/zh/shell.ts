@@ -183,6 +183,8 @@ export default {
   "fleet.overview.tileSessions.other": "{n} 个会话",
   "fleet.overview.recent": "最近会话",
   "fleet.status.waiting": "需要处理",
+  "fleet.status.schedules": "定时任务",
+  "fleet.schedules.upcoming": "即将运行",
   "fleet.status.running": "运行中",
   "fleet.status.clear": "没有待处理或运行中的会话",
   "fleet.status.all": "显示全部 {n}",
