@@ -52,15 +52,25 @@ describe("the overview's read of the schedules", () => {
       row({ id: "sch_missed", last_result: "missed" }),
       row({ id: "sch_busy", last_result: "skipped-busy" }),
       row({ id: "sch_waiting", last_result: "skipped-waiting" }),
-      row({ id: "sch_paused", enabled: false, last_result: "failed" }),
       row({ id: "sch_never" }),
     ];
+    // A paused failure keeps its row: the plugin disables a schedule on the
+    // very paths this list exists for, so `enabled` cannot tell a reader's
+    // pause apart from a dead one-shot or a target that ended.
     expect(attentionScheduleRows(rows).map((item) => item.id)).toEqual([
       "sch_failed",
       "sch_missed",
       "sch_busy",
       "sch_waiting",
     ]);
+  });
+
+  test("a disabled schedule with an unclean result still asks for attention", () => {
+    const rows = [
+      row({ id: "sch_oneshot", enabled: false, last_result: "missed" }),
+      row({ id: "sch_paused_ok", enabled: false, last_result: "ok" }),
+    ];
+    expect(attentionScheduleRows(rows).map((item) => item.id)).toEqual(["sch_oneshot"]);
   });
 
   test("upcoming runs sort soonest first and skip paused or dateless rows", () => {

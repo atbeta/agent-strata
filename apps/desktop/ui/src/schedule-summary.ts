@@ -27,9 +27,14 @@ export function nextScheduleRow(rows: readonly ScheduleRow[]): ScheduleRow | und
 const UNCLEAN = new Set(["failed", "missed", "skipped-busy", "skipped-waiting"]);
 
 export function attentionScheduleRows(rows: readonly ScheduleRow[]): ScheduleRow[] {
-  return rows.filter(
-    (row) => row.enabled && row.last_result !== undefined && UNCLEAN.has(row.last_result),
-  );
+  // `enabled` is deliberately absent: the plugin disables a schedule on the
+  // very paths this list exists for — a one-shot is spent after any fire,
+  // and a target that cannot be read or has ended costs the schedule its
+  // enabled flag beside the failure. Requiring it would filter out exactly
+  // the news that has nowhere else to go. The cost is that a schedule the
+  // reader paused after a failure keeps its row until deleted — and deleting
+  // a dead schedule is the natural cleanup anyway.
+  return rows.filter((row) => row.last_result !== undefined && UNCLEAN.has(row.last_result));
 }
 
 /**
