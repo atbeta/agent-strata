@@ -80,6 +80,12 @@ function logLine(message: string, data?: unknown): string {
 
 const MAX_REQUEST_BODY_BYTES = 80 * 1024 * 1024;
 
+/**
+ * A request slower than this is worth a log line: no answer is that
+ * expensive, so the wait is the event loop being busy elsewhere.
+ */
+const SLOW_REQUEST_MS = 2_000;
+
 export interface ServiceOpts {
   db?: string;
   port?: number;
@@ -1293,6 +1299,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
         return Response.json({ error: "request body too large" }, { status: 413, headers: allow });
       }
       let res: Response;
+      const started = performance.now();
       try {
         const upgraded = terminalUpgrade(req, url, server as Parameters<typeof terminalUpgrade>[2], ownedTerminal);
         if (upgraded === "upgraded") return undefined;
@@ -1301,6 +1308,14 @@ export function startService(opts: ServiceOpts = {}): RunningService {
         res = upgraded ?? plugin ?? (await route(req));
       } catch (error) {
         res = json({ error: String(error) }, 500);
+      }
+      // A request that waits seconds for its response is the event loop being
+      // busy elsewhere, not the route being slow — which is exactly the
+      // degradation that otherwise only shows up as "the app feels stuck".
+      // The log line is the first place that slowdown becomes visible.
+      const took = performance.now() - started;
+      if (took >= SLOW_REQUEST_MS && url.pathname !== "/stream") {
+        console.log(`slow request: ${req.method} ${url.pathname} took ${Math.round(took)} ms`);
       }
       for (const [key, value] of Object.entries(allow)) res.headers.set(key, value);
       return res;
