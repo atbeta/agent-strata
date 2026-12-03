@@ -196,8 +196,11 @@ pub fn supervise<S, H, W, N>(
                             unhealthy_streak += 1;
                             refused_streak = 0;
                             if unhealthy_streak == 1 {
+                                // Timeout or a broken reply share this lane:
+                                // the line must not say "not answering" when
+                                // the server did answer, only badly.
                                 note(
-                                    "embedded opencode is not answering health probes (busy or wedged)",
+                                    "embedded opencode is failing health probes (slow or broken replies)",
                                 );
                             }
                             if unhealthy_streak >= UNHEALTHY_LIMIT {
