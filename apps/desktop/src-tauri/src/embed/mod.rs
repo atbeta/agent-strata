@@ -14,7 +14,7 @@ pub(crate) use model::{
     resolve_mode, Attention, OpencodeApiVersion, OpencodeMode, OpencodePlan, OpencodeRuntime,
     OpencodeState,
 };
-pub(crate) use net::{health_ok, port_is_free};
+pub(crate) use net::{health_probe, port_is_free, Probe};
 pub(crate) use output::{classify, AUTH_PROMPT, AUTH_REFUSED};
 pub(crate) use plan::{
     child_env, plan_with_port, previous_port, random_password, serve_args, service_env,

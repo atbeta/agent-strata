@@ -32,10 +32,11 @@ use std::time::{Duration, Instant};
 
 use embed::{
     child_env, cleanup_stale_opencode, cleanup_stale_service, command_for, detect_runtime,
-    health_ok, plan_with_port, previous_port, random_password, read_api_version, read_mode,
+    health_probe, plan_with_port, previous_port, random_password, read_api_version, read_mode,
     reap_opencode_on_port, resolve_bin, resolve_mode, serve_args, service_env, supervise,
     write_pid, write_pid_plain, write_runtime, write_status, write_status_with_generation,
-    Attention, OpencodeApiVersion, OpencodeMode, OpencodePlan, OpencodeState, Spawned, AUTH_PROMPT,
+    Attention, OpencodeApiVersion, OpencodeMode, OpencodePlan, OpencodeState, Probe, Spawned,
+    AUTH_PROMPT,
     AUTH_REFUSED,
 };
 
@@ -773,6 +774,7 @@ fn spawn_opencode_supervisor(
         let wait_slot = opencode.clone();
         let exited = Arc::new(AtomicBool::new(false));
         let wait_exited = exited.clone();
+        let note_log = supervise_log.clone();
         supervise(
             planned,
             &status_path,
@@ -907,14 +909,14 @@ fn spawn_opencode_supervisor(
                 let runtime_path = runtime_path.clone();
                 let reprobe_data = thread_data.clone();
                 move |p| {
-                    let ok = health_ok(&p.url, &p.username, &p.password, api_version);
-                    if ok && !reprobed.swap(true, Ordering::SeqCst) {
+                    let probe = health_probe(&p.url, &p.username, &p.password, api_version);
+                    if probe == Probe::Healthy && !reprobed.swap(true, Ordering::SeqCst) {
                         // Written before `supervise` records Running, so the
                         // next launch read cannot see the stale error either.
                         let fresh = detect_runtime(&reprobe_data, OpencodeMode::Embed, api_version);
                         let _ = write_runtime(&runtime_path, &fresh);
                     }
-                    ok
+                    probe
                 }
             },
             move |d| {
@@ -939,6 +941,7 @@ fn spawn_opencode_supervisor(
             },
             shutdown,
             restart,
+            move |line: &str| log_note(&note_log, line),
         );
     });
     Some((handle, handle_plan))

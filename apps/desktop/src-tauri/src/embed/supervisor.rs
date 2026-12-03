@@ -4,10 +4,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::model::{Attention, AttentionKind, OpencodePlan, OpencodeState};
+use super::net::Probe;
 use super::plan::backoff;
 #[cfg(test)]
 use super::store::read_status;
 use super::store::{write_status_asking_for_plan, write_status_for_plan};
+
+/// Refused probes before the child is killed: nobody is listening, so the
+/// server is dead or broken past answering, and waiting changes nothing.
+const REFUSED_LIMIT: u32 = 3;
+/// Answering-too-late probes before the kill. A wedged server is still the
+/// owner of every run in flight — killing it trades those runs for a clean
+/// start, so the budget for a recovery is minutes, not seconds. At five
+/// seconds between probes this is about two minutes of continuous silence.
+const UNHEALTHY_LIMIT: u32 = 24;
 
 pub struct Spawned {
     pub exited: Arc<AtomicBool>,
@@ -18,7 +28,7 @@ pub struct Spawned {
     pub attention: Option<Arc<Mutex<Option<Attention>>>>,
 }
 
-pub fn supervise<S, H, W>(
+pub fn supervise<S, H, W, N>(
     plan: OpencodePlan,
     status_path: &Path,
     spawn: S,
@@ -26,10 +36,12 @@ pub fn supervise<S, H, W>(
     wait: W,
     shutdown: Arc<AtomicBool>,
     restart: Arc<AtomicBool>,
+    note: N,
 ) where
     S: Fn(&OpencodePlan) -> std::io::Result<Spawned>,
-    H: Fn(&OpencodePlan) -> bool,
+    H: Fn(&OpencodePlan) -> Probe,
     W: Fn(Duration),
+    N: Fn(&str),
 {
     let mut attempt: u32 = 0;
     let mut unsuccessful: u32 = 0;
@@ -59,7 +71,7 @@ pub fn supervise<S, H, W>(
             let mut asking: Option<String> = None;
             while polls < 40 && !spawned.exited.load(Ordering::SeqCst) {
                 // A successful login can leave the stage marker stale, so health wins.
-                if healthy(&plan) {
+                if healthy(&plan) == Probe::Healthy {
                     let _ = write(OpencodeState::Running, true);
                     attempt = 0;
                     unsuccessful = 0;
@@ -138,6 +150,7 @@ pub fn supervise<S, H, W>(
             }
 
             if reached_running {
+                let mut refused_streak = 0u32;
                 let mut unhealthy_streak = 0u32;
                 loop {
                     wait(Duration::from_secs(5));
@@ -147,19 +160,53 @@ pub fn supervise<S, H, W>(
                         return;
                     }
                     if restart.swap(false, Ordering::SeqCst) {
+                        note("embedded opencode restarted on request");
                         (spawned.kill)();
                         break;
                     }
                     if spawned.exited.load(Ordering::SeqCst) {
+                        // The crash case: the process is gone on its own, and
+                        // every run it owned went with it. This line is often
+                        // the only evidence either fact leaves behind.
+                        note("embedded opencode exited; respawning it");
                         break;
                     }
-                    if healthy(&plan) {
-                        unhealthy_streak = 0;
-                    } else {
-                        unhealthy_streak += 1;
-                        if unhealthy_streak >= 3 {
-                            (spawned.kill)();
-                            break;
+                    match healthy(&plan) {
+                        Probe::Healthy => {
+                            if unhealthy_streak > 0 {
+                                note(&format!(
+                                    "embedded opencode answers again after {unhealthy_streak} silent probes"
+                                ));
+                            }
+                            refused_streak = 0;
+                            unhealthy_streak = 0;
+                        }
+                        Probe::Refused => {
+                            refused_streak += 1;
+                            if refused_streak == 1 {
+                                note("embedded opencode is not accepting connections");
+                            }
+                            if refused_streak >= REFUSED_LIMIT {
+                                note("embedded opencode unreachable; killing and respawning it");
+                                (spawned.kill)();
+                                break;
+                            }
+                        }
+                        Probe::Timeout | Probe::BadResponse => {
+                            unhealthy_streak += 1;
+                            refused_streak = 0;
+                            if unhealthy_streak == 1 {
+                                note(
+                                    "embedded opencode is not answering health probes (busy or wedged)",
+                                );
+                            }
+                            if unhealthy_streak >= UNHEALTHY_LIMIT {
+                                note(&format!(
+                                    "embedded opencode silent for {unhealthy_streak} probes; killing and respawning it"
+                                ));
+                                (spawned.kill)();
+                                break;
+                            }
                         }
                     }
                 }
@@ -171,6 +218,7 @@ pub fn supervise<S, H, W>(
         if !reached_running {
             unsuccessful += 1;
             if unsuccessful > 8 {
+                note("embedded opencode never came up; giving up");
                 let _ = write(OpencodeState::Stopped, false);
                 return;
             }
@@ -215,7 +263,7 @@ mod tests {
                     })
                 }
             },
-            |_| false,
+            |_| Probe::Refused,
             {
                 let shutdown = shutdown.clone();
                 let states = states.clone();
@@ -235,6 +283,7 @@ mod tests {
             },
             shutdown,
             Arc::new(AtomicBool::new(false)),
+            |_| {},
         );
         assert_eq!(
             spawns.load(Ordering::SeqCst),
@@ -290,7 +339,7 @@ mod tests {
                     })
                 }
             },
-            |_| true,
+            |_| Probe::Healthy,
             {
                 let shutdown = shutdown.clone();
                 let first_exited = first_exited.clone();
@@ -315,6 +364,7 @@ mod tests {
             },
             shutdown.clone(),
             Arc::new(AtomicBool::new(false)),
+            |_| {},
         );
         assert!(
             saw_running.load(Ordering::SeqCst),
@@ -364,7 +414,7 @@ mod tests {
                     })
                 }
             },
-            |_| true,
+            |_| Probe::Healthy,
             {
                 let spawns = spawns.clone();
                 let restart = restart.clone();
@@ -380,6 +430,7 @@ mod tests {
             },
             shutdown,
             restart,
+            |_| {},
         );
         assert!(spawns.load(Ordering::SeqCst) >= 2);
         assert!(kills.load(Ordering::SeqCst) >= 1);
@@ -411,7 +462,7 @@ mod tests {
                     })
                 }
             },
-            |_| false,
+            |_| Probe::Refused,
             {
                 let shutdown = shutdown.clone();
                 move |_| {
@@ -420,6 +471,7 @@ mod tests {
             },
             shutdown.clone(),
             Arc::new(AtomicBool::new(false)),
+            |_| {},
         );
         assert_eq!(spawns.load(Ordering::SeqCst), 1);
         assert_eq!(kills.load(Ordering::SeqCst), 1);
@@ -460,7 +512,7 @@ mod tests {
             },
             {
                 let health_calls = health_calls.clone();
-                move |_| health_calls.fetch_add(1, Ordering::SeqCst) == 0
+                move |_| if health_calls.fetch_add(1, Ordering::SeqCst) == 0 { Probe::Healthy } else { Probe::Refused }
             },
             {
                 let shutdown = shutdown.clone();
@@ -473,9 +525,167 @@ mod tests {
             },
             shutdown,
             Arc::new(AtomicBool::new(false)),
+            |_| {},
         );
         assert_eq!(first_kills.load(Ordering::SeqCst), 1);
         assert!(spawns.load(Ordering::SeqCst) >= 2);
+    }
+
+    #[test]
+    fn supervise_tolerates_a_busy_server_far_longer_than_a_dead_one() {
+        // Refused means nobody is listening — dead, kill fast. A timeout means
+        // the process is there but cannot answer — busy, and killing it would
+        // sacrifice the runs it owns to impatience.
+        for (probe, expect_kill) in [(Probe::Timeout, false), (Probe::Refused, true)] {
+            let plan = sample_plan();
+            let status_path = temp_path("status.json");
+            let shutdown = Arc::new(AtomicBool::new(false));
+            let spawns = Arc::new(AtomicUsize::new(0));
+            let kills = Arc::new(AtomicUsize::new(0));
+            let waits = Arc::new(AtomicUsize::new(0));
+            let notes = Arc::new(Mutex::new(Vec::new()));
+            supervise(
+                plan,
+                &status_path,
+                {
+                    let spawns = spawns.clone();
+                    let kills = kills.clone();
+                    move |_| {
+                        spawns.fetch_add(1, Ordering::SeqCst);
+                        Ok(Spawned {
+                            exited: Arc::new(AtomicBool::new(false)),
+                            kill: Box::new({
+                                let kills = kills.clone();
+                                move || {
+                                    kills.fetch_add(1, Ordering::SeqCst);
+                                }
+                            }),
+                            auth_stage: None,
+                            attention: None,
+                        })
+                    }
+                },
+                {
+                    // The first probe answers healthy so the child reaches
+                    // Running; everything after is the probe under test.
+                    let started = AtomicBool::new(true);
+                    move |_| {
+                        if started.swap(false, Ordering::SeqCst) {
+                            Probe::Healthy
+                        } else {
+                            probe
+                        }
+                    }
+                },
+                {
+                    let shutdown = shutdown.clone();
+                    let spawns = spawns.clone();
+                    let waits = waits.clone();
+                    move |d| {
+                        if d != Duration::from_secs(5) {
+                            return;
+                        }
+                        // Eight silent probes: past the refused limit, far
+                        // short of the busy budget.
+                        if waits.fetch_add(1, Ordering::SeqCst) >= 8 {
+                            shutdown.store(true, Ordering::SeqCst);
+                        }
+                        if spawns.load(Ordering::SeqCst) >= 2 {
+                            shutdown.store(true, Ordering::SeqCst);
+                        }
+                    }
+                },
+                shutdown,
+                Arc::new(AtomicBool::new(false)),
+                {
+                    let notes = notes.clone();
+                    move |line: &str| notes.lock().unwrap().push(line.to_string())
+                },
+            );
+            // The watchdog's kill is the one that respawns; the shutdown
+            // path kills too, so the kill count cannot tell them apart.
+            assert_eq!(
+                spawns.load(Ordering::SeqCst) >= 2,
+                expect_kill,
+                "probe {probe:?}: watchdog kill = {}, want {expect_kill} (spawns {})",
+                spawns.load(Ordering::SeqCst) >= 2,
+                spawns.load(Ordering::SeqCst),
+            );
+            if expect_kill {
+                assert!(
+                    notes
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|line| line.contains("unreachable")),
+                    "the kill says why in the log: {:?}",
+                    notes.lock().unwrap()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn supervise_logs_the_exit_that_costs_the_runs() {
+        let plan = sample_plan();
+        let status_path = temp_path("status.json");
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let spawns = Arc::new(AtomicUsize::new(0));
+        let first_exited = Arc::new(AtomicBool::new(false));
+        let running_waits = Arc::new(AtomicUsize::new(0));
+        let notes = Arc::new(Mutex::new(Vec::new()));
+        supervise(
+            plan,
+            &status_path,
+            {
+                let spawns = spawns.clone();
+                let first_exited = first_exited.clone();
+                move |_| {
+                    let is_first = spawns.fetch_add(1, Ordering::SeqCst) == 0;
+                    Ok(Spawned {
+                        exited: if is_first {
+                            first_exited.clone()
+                        } else {
+                            Arc::new(AtomicBool::new(false))
+                        },
+                        kill: Box::new(|| {}),
+                        auth_stage: None,
+                        attention: None,
+                    })
+                }
+            },
+            |_| Probe::Healthy,
+            {
+                let shutdown = shutdown.clone();
+                let first_exited = first_exited.clone();
+                let running_waits = running_waits.clone();
+                move |d| {
+                    if d == Duration::from_secs(5) {
+                        let n = running_waits.fetch_add(1, Ordering::SeqCst);
+                        if n == 0 {
+                            first_exited.store(true, Ordering::SeqCst);
+                        } else {
+                            shutdown.store(true, Ordering::SeqCst);
+                        }
+                    }
+                }
+            },
+            shutdown,
+            Arc::new(AtomicBool::new(false)),
+            {
+                let notes = notes.clone();
+                move |line: &str| notes.lock().unwrap().push(line.to_string())
+            },
+        );
+        assert!(
+            notes
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("exited")),
+            "the crash leaves a line in the log: {:?}",
+            notes.lock().unwrap()
+        );
     }
 
     #[test]
@@ -509,6 +719,7 @@ mod tests {
             },
             shutdown,
             Arc::new(AtomicBool::new(false)),
+            |_| {},
         );
         assert_eq!(spawns.load(Ordering::SeqCst), 9);
         assert_eq!(

@@ -52,14 +52,34 @@ fn http_host(url: &str) -> Option<String> {
     Some(host.to_string())
 }
 
-pub fn health_ok(
+/// What one health probe learned, beyond healthy or not.
+///
+/// The supervisor's answer to a failure depends on which failure it was. A
+/// refused connection means nothing is listening — the server is dead or
+/// never came up, and waiting changes nothing. A timeout means the process
+/// accepted (or would accept) the connection but cannot answer right now —
+/// which is what a busy event loop looks like, and killing it turns a slow
+/// minute into lost work. Treating the two as one boolean was how a merely
+/// busy server got killed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Probe {
+    Healthy,
+    /// Nobody accepted the connection, or the peer dropped it mid-request.
+    Refused,
+    /// Connected, but no answer came back in time.
+    Timeout,
+    /// An answer arrived, and it is not a healthy one.
+    BadResponse,
+}
+
+pub fn health_probe(
     url: &str,
     username: &str,
     password: &str,
     api_version: OpencodeApiVersion,
-) -> bool {
+) -> Probe {
     let Some(host) = http_host(url) else {
-        return false;
+        return Probe::BadResponse;
     };
     let addr_text = if host.contains(':') {
         host.clone()
@@ -67,17 +87,21 @@ pub fn health_ok(
         format!("{host}:80")
     };
     let Ok(addr) = addr_text.parse::<SocketAddr>() else {
-        return false;
+        return Probe::BadResponse;
     };
     let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
         Ok(stream) => stream,
-        Err(_) => return false,
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return Probe::Timeout,
+        Err(_) => return Probe::Refused,
     };
+    // The read wait is generous on purpose: a server that answers in a second
+    // and a half is slow, not dead, and the probe runs on its own thread where
+    // the wait costs nothing but patience.
     if stream
-        .set_read_timeout(Some(Duration::from_millis(500)))
+        .set_read_timeout(Some(Duration::from_millis(2_000)))
         .is_err()
     {
-        return false;
+        return Probe::BadResponse;
     }
     let credential = format!("{username}:{password}");
     let path = match api_version {
@@ -89,23 +113,44 @@ pub fn health_ok(
         encode_base64_std(credential.as_bytes())
     );
     if stream.write_all(request.as_bytes()).is_err() {
-        return false;
+        return Probe::Refused;
     }
     let _ = stream.flush();
     let mut buf = [0u8; 1024];
     let n = match stream.read(&mut buf) {
-        Ok(0) | Err(_) => return false,
+        Err(e)
+            if e.kind() == std::io::ErrorKind::TimedOut
+                || e.kind() == std::io::ErrorKind::WouldBlock =>
+        {
+            return Probe::Timeout
+        }
+        Ok(0) | Err(_) => return Probe::Refused,
         Ok(n) => n,
     };
     let text = String::from_utf8_lossy(&buf[..n]);
     let status_line = text.lines().next().unwrap_or("");
     if !status_line.contains(" 200 ") {
-        return false;
+        return Probe::BadResponse;
     }
-    api_version == OpencodeApiVersion::V1
+    if api_version == OpencodeApiVersion::V1
         || text
             .to_ascii_lowercase()
             .contains("content-type: application/json")
+    {
+        Probe::Healthy
+    } else {
+        Probe::BadResponse
+    }
+}
+
+#[cfg(test)]
+fn health_ok(
+    url: &str,
+    username: &str,
+    password: &str,
+    api_version: OpencodeApiVersion,
+) -> bool {
+    health_probe(url, username, password, api_version) == Probe::Healthy
 }
 
 #[cfg(test)]
