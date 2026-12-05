@@ -5,6 +5,7 @@ import { openOpencodeLog } from "./opencode-runtime";
 import { copyText } from "./clipboard";
 import { settled } from "./resource";
 import { inDesktopShell } from "./shell";
+import { logoutWeb, webSession } from "./web-auth";
 import { LOCALES, LOCALE_LABEL, locale, setLocale, t, type Locale } from "./i18n";
 import { fadeSignal } from "./errors";
 import { Icon } from "./icons";
@@ -224,6 +225,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
   const [fonts, setFonts] = createSignal<FontChoice>(readFonts());
   // What the diagnostics report reads; the engine itself is managed with the servers.
   const [launch] = createResource(readOpencodeLaunch);
+  const [webRequired] = createResource(async () => (inDesktopShell() ? false : (await webSession()).required));
 
   const patchFonts = (patch: Partial<FontChoice>) => {
     const next = { ...fonts(), ...patch };
@@ -564,6 +566,14 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
               </a>
             </Show>
           </Row>
+
+          <Show when={webRequired()}>
+            <Row label={t("web.signOut")} hint={t("web.signOutHint")}>
+              <Button type="button" size="sm" variant="outline" onClick={() => void logoutWeb()}>
+                {t("web.signOutAction")}
+              </Button>
+            </Row>
+          </Show>
         </Card>
       </Group>
       <Group

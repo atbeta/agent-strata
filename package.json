@@ -15,6 +15,7 @@
     "check:secrets": "bun run scripts/check-secrets-perms.ts",
     "audit": "bun run scripts/audit.ts",
     "brand": "bun run scripts/brand.ts",
+    "web": "bun run scripts/web.ts",
     "sidecar": "bun run scripts/build-sidecar.ts",
     "sidecar:force": "bun run scripts/build-sidecar.ts --force",
     "icons:providers": "bun run scripts/provider-icons.ts",

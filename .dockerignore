@@ -1,0 +1,8 @@
+.git
+node_modules
+**/node_modules
+apps/desktop/src-tauri/target
+apps/desktop/ui/dist
+apps/desktop/ui/bench/results
+apps/desktop/ui/bench/.cache
+**/*.log

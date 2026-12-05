@@ -1,5 +1,5 @@
 import type { BackendDriver } from "./driver";
-import { fromAnotherSite, isLoopbackHost, shellCors } from "./shell-origin";
+import { refused, shellCors, type WebReach } from "./shell-origin";
 
 /** GET /connections/:id/<kind>/<path> and /sessions/:id/<kind>/<path>; undefined for anything else. */
 export async function extensionRoute(
@@ -9,6 +9,8 @@ export async function extensionRoute(
     connection(id: string): BackendDriver | undefined;
     /** undefined unless the session belongs to a connected driver and has a workspace */
     session(casfId: string): { driver: BackendDriver; directory: string } | undefined;
+    /** Set only in web mode, so this check and the outer one agree about the public host. */
+    web?: WebReach;
   },
 ): Promise<Response | undefined> {
   const m = url.pathname.match(/^\/(connections|sessions)\/([^/]+)\/([a-z]+)(\/.+)$/);
@@ -23,8 +25,7 @@ export async function extensionRoute(
   };
   const fail = (status: number, error: string) => Response.json({ error }, { status, headers });
   if (req.method !== "GET") return fail(405, "method not allowed");
-  if (!isLoopbackHost(req.headers.get("host")) || fromAnotherSite(origin, req.headers.get("sec-fetch-site")))
-    return fail(403, "forbidden");
+  if (refused(req, resolve.web)) return fail(403, "forbidden");
   let id: string;
   try {
     id = decodeURIComponent(m[2]!);

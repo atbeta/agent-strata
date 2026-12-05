@@ -2,8 +2,9 @@ import { render } from "solid-js/web";
 import { App } from "./App";
 import { inDesktopShell } from "./shell";
 import "./theme.css";
+import { WebGate } from "./web-gate";
 
-render(() => <App />, document.getElementById("root")!);
+render(() => (inDesktopShell() ? <App /> : <WebGate />), document.getElementById("root")!);
 
 // The window is created hidden. Showing it before this paint is what put a
 // native title bar on a black webview, and then took the title bar away once

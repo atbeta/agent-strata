@@ -745,4 +745,15 @@ export default {
   "settings.about.version": "版本",
   "settings.about.source": "源代码",
   "settings.about.sourceHint": "问题与反馈都欢迎在这里提 issue。",
+
+  "web.signIn": "进入",
+  "web.password": "密码",
+  "web.hint": "这台服务要求密码。密码只留在服务器上，浏览器拿到的是一次会话。",
+  "web.denied": "密码不对。",
+  "web.limited": "试得太勤了，过一会儿再来。",
+  "web.offline": "服务没有应答。",
+  "web.submitting": "正在核对…",
+  "web.signOut": "网页登录",
+  "web.signOutHint": "结束这台浏览器的登录。服务上的会话和文件都还在。",
+  "web.signOutAction": "退出",
 } as const;

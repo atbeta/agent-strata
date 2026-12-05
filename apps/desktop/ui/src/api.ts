@@ -21,6 +21,7 @@ export type {
   ProviderPrompt,
 } from "@agent-strata/api";
 import { inDesktopShell } from "./shell";
+import { noteWebLock } from "./web-auth";
 import { t } from "./i18n";
 import { displayTitle } from "./session-title";
 import { ServiceError } from "./errors";
@@ -488,7 +489,19 @@ export async function apiFetch(p: string, init?: RequestInit): Promise<Response>
   // be listening on a port of its own choosing, and the default is only a
   // placeholder until it answers.
   if (inDesktopShell()) await serviceUrlSettled();
-  return fetch(api(p), await withAuth(init));
+  const res = await fetch(api(p), await withAuth(init));
+  // A web-mode password session expires under the page. The gate is the
+  // thing that can ask again; the call site only knows the request failed.
+  if (!inDesktopShell() && res.status === 401) {
+    void res
+      .clone()
+      .json()
+      .then((body: { error?: string }) => {
+        if (body?.error === "login") noteWebLock();
+      })
+      .catch(() => {});
+  }
+  return res;
 }
 
 /**

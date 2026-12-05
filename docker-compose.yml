@@ -1,0 +1,24 @@
+# The browser UI, one container.
+#
+# Published on loopback so a reverse proxy on this machine is the only way in.
+# Set STRATA_WEB_PASSWORD before pointing that proxy at a public name.
+# STRATA_WEB_HOSTS is that name (comma-separated when there are several).
+# STRATA_OPENCODE_URL is an OpenCode the container should attach to on boot.
+
+services:
+  strata:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7700:7700"
+    environment:
+      STRATA_WEB_PASSWORD: ${STRATA_WEB_PASSWORD:-}
+      STRATA_WEB_HOSTS: ${STRATA_WEB_HOSTS:-}
+      STRATA_OPENCODE_URL: ${STRATA_OPENCODE_URL:-}
+      STRATA_OPENCODE_USERNAME: ${STRATA_OPENCODE_USERNAME:-}
+      STRATA_OPENCODE_PASSWORD: ${STRATA_OPENCODE_PASSWORD:-}
+    volumes:
+      - strata-data:/data
+
+volumes:
+  strata-data:

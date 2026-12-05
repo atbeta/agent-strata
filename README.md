@@ -48,6 +48,8 @@ v0 ACP limitations: sessions live as long as the agent process (no `session/load
 
 The policy engine performs advisory static analysis of commands — it is not a sandbox. Constructs it cannot analyze safely are downgraded to `ask`; real enforcement requires a sandboxed execution layer (future work). The HTTP API listens on the loopback address only and refuses any request whose Host is not `127.0.0.1`/`localhost` (a DNS-rebound page) or that another site's page made the browser send; only the desktop shell's origins can read its responses cross-origin. Extension reads (`/…/opencode/<path>`) reach files on this machine, so on top of that they are GET-only and allow-listed.
 
+Web mode (`STRATA_WEB=1`, see [Web UI](#web-ui)) is the other door, and it is off unless asked for. It serves the built UI on the same origin as the API and accepts the host a reverse proxy forwards. A page from another site is still refused. `STRATA_WEB_PASSWORD` puts a session cookie in front of the API; without it, anyone who can open the host can drive agents.
+
 On top of that, the desktop generates a **capability token** per launch (`STRATA_API_TOKEN`) and the service asks for it on every request but the health check: `Authorization: Bearer <token>` or `X-Strata-Token: <token>`, and `?token=` for the two requests a browser cannot put a header on (the event stream and the terminal socket). The loopback Host/Origin rules still apply on top of it. A service started by hand runs without a token and asks for nothing; the desktop always sets one.
 
 The embedded OpenCode's basic-auth password is **not** stored in `connections.json` — that file keeps a reference (`credentials: "opencode-status"`) to the status file the shell writes it to instead. The files that hold a secret (`connections.json`, `opencode-status.json`, `desktop.json`, `policy.json`, `api-token`) are written with mode `0600`; `bun run scripts/check-secrets-perms.ts` reports the modes of the ones that are present.
@@ -82,6 +84,8 @@ bun run typecheck # tsc --noEmit per package and the desktop UI
 #   otherwise attach later via POST /connect or the fleet "backends" panel
 # STRATA_API_TOKEN makes the API ask for a capability token on every request
 #   but the health check; the desktop sets one per launch
+# STRATA_WEB=1 serves the built UI and accepts a public host (see Web UI)
+# STRATA_WEB_PASSWORD asks the browser to sign in before it can call the API
 STRATA_DB=~/.agent-strata/events.db STRATA_PORT=7700 bun run packages/service/src/index.ts
 
 # desktop UI dev (proxies /api -> service) — in its own terminal
@@ -96,6 +100,35 @@ with its defaults:
 $env:STRATA_DB="$HOME\.agent-strata\events.db"; $env:STRATA_PORT=7700
 bun run packages/service/src/index.ts
 ```
+
+## Web UI
+
+One process serves the built page and the API, so a reverse proxy has a single upstream. The page and the API are the same origin: the browser calls `/api/...`, and the service strips that prefix. The desktop shell does not use this path.
+
+```sh
+# builds apps/desktop/ui, then listens on 127.0.0.1:7700
+STRATA_WEB_PASSWORD='a long passphrase' bun run web
+
+# the same thing in a container. the port is published on loopback;
+# put the proxy in front of 127.0.0.1:7700 and name the public host.
+STRATA_WEB_PASSWORD='a long passphrase' STRATA_WEB_HOSTS=hz.example \
+  docker compose up -d --build
+```
+
+`bun run web --no-build` skips the UI build when `apps/desktop/ui/dist` is already current.
+
+| Variable | Meaning |
+| --- | --- |
+| `STRATA_WEB` | `1` turns web mode on. `bun run web` and the image set it. |
+| `STRATA_WEB_PASSWORD` | Optional. When set, the API requires a session cookie from `POST /auth/login`. Health, the login page and its assets stay open. Eight failures from one address pause that address for ten minutes. |
+| `STRATA_WEB_HOSTS` | Optional comma-separated hostnames. When set, any other Host is refused. Leave it empty only behind a proxy that already routes by name. |
+| `STRATA_HOST` | Bind address. The default is `127.0.0.1`. The image sets `0.0.0.0` so the published port works. |
+| `STRATA_UI_DIR` | The built UI. Defaults to `apps/desktop/ui/dist`. |
+| `STRATA_OPENCODE_URL` | An OpenCode to attach on boot. The container does not run OpenCode itself. |
+
+The browser sign-in is a password form. The cookie is HttpOnly and lasts fourteen days; signing out is on the About page. A capability token (`STRATA_API_TOKEN`) still works beside the password, which is how a script gets in without the form. With neither set, web mode logs a warning and serves whoever can reach the port.
+
+Data lives in `STRATA_DB` (the image uses `/data`, a volume). Restarting the container keeps the database and drops the session secret, so browsers sign in again.
 
 ## Desktop app
 

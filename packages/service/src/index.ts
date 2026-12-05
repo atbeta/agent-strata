@@ -42,6 +42,16 @@ import { providerRoute } from "./provider-auth";
 import { availableBackupName, fileInfo, listBackups, listLegacy, maintenanceDirs } from "./maintenance";
 import { maintenanceRoute } from "./maintenance-routes";
 import { refused, shellCors } from "./shell-origin";
+import {
+  clientAddress,
+  denialError,
+  requestAdmitted,
+  resolveWeb,
+  stripApiPrefix,
+  uiAsset,
+  webAuthResponse,
+  webFromEnv,
+} from "./web";
 import { queryTokenOk, readApiToken, tokenOk } from "./api-token";
 import { writeSecureJson } from "./secure-write";
 import { terminalClose, terminalMessage, terminalOpen, terminalRoute, terminalUpgrade, type TerminalLink } from "./terminal";
@@ -91,6 +101,17 @@ export interface ServiceOpts {
   port?: number;
   // the capability token every request has to present; unset means no check
   apiToken?: string;
+  // web mode serves the built UI and accepts the browser's own host.
+  // off unless the operator asked: the desktop service stays on loopback.
+  web?: boolean;
+  // bind address. loopback unless a container or a proxy needs something else.
+  bindHost?: string;
+  // built UI directory. web mode serves it at /.
+  uiDir?: string;
+  // public hostnames allowed in web mode. empty trusts the proxy's Host.
+  webHosts?: string[];
+  // when set, the browser signs in before it can call the API.
+  webPassword?: string;
   // optional JSON file the live policy is loaded from / persisted to
   policyFile?: string;
   // backend baseUrl to connect on boot, retried until autoConnectTimeoutMs.
@@ -197,6 +218,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   // is a real backend the reconcile would happily connect to.
   const desktopDir = opts.desktopDir ?? process.env.STRATA_DESKTOP_DIR ?? join(homedir(), ".agent-strata");
   const apiToken = readApiToken(opts);
+  const web = resolveWeb(opts);
   const store = openStore(opts.db ?? ":memory:");
   let stopped = false;
   const conns = new ConnectionRegistry();
@@ -1077,8 +1099,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   reconcilePoll.unref?.();
   reconcileEmbedded();
 
-  async function route(req: Request): Promise<Response> {
-    const url = new URL(req.url);
+  async function route(req: Request, url: URL): Promise<Response> {
     const path = url.pathname;
     if (path === "/health") return json({ ok: true, conns: conns.size });
 
@@ -1203,6 +1224,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     if (providers) return providers;
 
     const extension = await extensionRoute(req, url, {
+      web: web.reach,
       connection: (id) => conns.get(id),
       session: (casfId) => {
         const driver = driverFor(casfId);
@@ -1229,7 +1251,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   });
 
   const server = Bun.serve<TerminalLink | PluginSocketLink>({
-    hostname: "127.0.0.1",
+    hostname: web.bindHost,
     port: opts.port ?? 0,
     idleTimeout: 0,
     maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
@@ -1272,7 +1294,13 @@ export function startService(opts: ServiceOpts = {}): RunningService {
         "x-content-type-options": "nosniff",
         ...shellCors(req.headers.get("origin")),
       };
-      if (refused(req)) return Response.json({ error: "forbidden" }, { status: 403, headers: allow });
+      if (refused(req, web.reach)) return Response.json({ error: "forbidden" }, { status: 403, headers: allow });
+      const url = new URL(req.url);
+      if (web.enabled) url.pathname = stripApiPrefix(url.pathname);
+      const declared = Number(req.headers.get("content-length") ?? "");
+      if (Number.isFinite(declared) && declared > MAX_REQUEST_BODY_BYTES) {
+        return Response.json({ error: "request body too large" }, { status: 413, headers: allow });
+      }
       if (req.method === "OPTIONS") {
         return new Response(null, {
           status: 204,
@@ -1283,20 +1311,40 @@ export function startService(opts: ServiceOpts = {}): RunningService {
           },
         });
       }
-      const url = new URL(req.url);
+      // The login page is this response. It has to arrive before the password
+      // is known, and a missing asset must fall through rather than become it.
+      if (web.uiDir && req.method === "GET") {
+        const asset = uiAsset(web.uiDir, url.pathname);
+        if (asset) {
+          for (const [key, value] of Object.entries(allow)) asset.headers.set(key, value);
+          return asset;
+        }
+      }
+      // Auth routes exist only in web mode. On the desktop service they would
+      // otherwise be a door that does not ask for the capability token.
+      if (web.enabled) {
+        const ip = clientAddress(req, server.requestIP(req)?.address);
+        const authed = await webAuthResponse(req, url.pathname, web.auth, ip);
+        if (authed) {
+          for (const [key, value] of Object.entries(allow)) authed.headers.set(key, value);
+          return authed;
+        }
+      }
       const upgrade = req.headers.get("upgrade")?.toLowerCase() === "websocket";
       const browserless =
         upgrade || url.pathname === "/stream" || /^\/plugins\/[a-z][a-z0-9-]*\/events$/.test(url.pathname);
-      const ticketAuthorized = url.pathname === "/plugins/mcp";
-      const authorized =
-        tokenOk(req, apiToken) || (browserless && queryTokenOk(url, apiToken)) || ticketAuthorized;
+      const ticket = url.pathname === "/plugins/mcp";
       const health = req.method === "GET" && url.pathname === "/health";
-      if (!health && !authorized) {
-        return Response.json({ error: "unauthorized" }, { status: 401, headers: allow });
-      }
-      const declared = Number(req.headers.get("content-length") ?? "");
-      if (Number.isFinite(declared) && declared > MAX_REQUEST_BODY_BYTES) {
-        return Response.json({ error: "request body too large" }, { status: 413, headers: allow });
+      const admitted = requestAdmitted({
+        health,
+        ticket,
+        tokenConfigured: !!apiToken,
+        tokenOk: !!apiToken && (tokenOk(req, apiToken) || (browserless && queryTokenOk(url, apiToken))),
+        passwordRequired: web.auth.required,
+        sessionOk: web.auth.ok(req.headers.get("cookie")),
+      });
+      if (!admitted) {
+        return Response.json({ error: denialError(web.auth.required) }, { status: 401, headers: allow });
       }
       let res: Response;
       const started = performance.now();
@@ -1305,7 +1353,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
         if (upgraded === "upgraded") return undefined;
         const plugin = upgraded ? undefined : await pluginUpgrade(req, url, server as Parameters<typeof pluginUpgrade>[2], plugins);
         if (plugin === "upgraded") return undefined;
-        res = upgraded ?? plugin ?? (await route(req));
+        res = upgraded ?? plugin ?? (await route(req, url));
       } catch (error) {
         res = json({ error: String(error) }, 500);
       }
@@ -1373,6 +1421,8 @@ export function main(): void {
   const port = Number(process.env.STRATA_PORT ?? 7700);
   const policyFile = process.env.STRATA_POLICY ?? join(home, ".agent-strata", "policy.json");
   const placement = process.env.STRATA_OPENCODE_PLACEMENT;
+  const exposed = webFromEnv(process.env, process.cwd());
+  for (const warning of exposed.warnings) console.warn(warning);
   try {
     const svc = startService({
       db,
@@ -1385,8 +1435,13 @@ export function main(): void {
       autoConnectPassword: process.env.STRATA_OPENCODE_PASSWORD,
       autoConnectGeneration: process.env.STRATA_OPENCODE_GENERATION,
       autoConnectPlacement: placement === "embed" || placement === "external" ? placement : undefined,
+      web: exposed.web,
+      bindHost: exposed.bindHost,
+      uiDir: exposed.uiDir,
+      webHosts: exposed.webHosts,
+      webPassword: exposed.webPassword,
     });
-    console.log(`agent-strata service listening on http://127.0.0.1:${svc.port} (db: ${db})`);
+    console.log(`agent-strata service listening on http://${exposed.bindHost}:${svc.port} (db: ${db})`);
   } catch (error) {
     console.error(error);
     process.exit(1);

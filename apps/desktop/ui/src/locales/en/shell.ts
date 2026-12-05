@@ -761,4 +761,15 @@ export default {
   "settings.about.version": "Version",
   "settings.about.source": "Source",
   "settings.about.sourceHint": "Questions and feedback are welcome as issues.",
+
+  "web.signIn": "Continue",
+  "web.password": "Password",
+  "web.hint": "This service asks for a password. The password stays on the server; the browser keeps a session.",
+  "web.denied": "That password was refused.",
+  "web.limited": "Too many attempts. Wait a little, then try again.",
+  "web.offline": "The service did not answer.",
+  "web.submitting": "Checking…",
+  "web.signOut": "Web sign-in",
+  "web.signOutHint": "End the sign-in in this browser. Sessions and files on the service stay where they are.",
+  "web.signOutAction": "Sign out",
 } as const;
