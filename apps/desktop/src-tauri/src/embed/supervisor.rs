@@ -13,10 +13,12 @@ use super::store::{write_status_asking_for_plan, write_status_for_plan};
 /// Refused probes before the child is killed: nobody is listening, so the
 /// server is dead or broken past answering, and waiting changes nothing.
 const REFUSED_LIMIT: u32 = 3;
-/// Answering-too-late probes before the kill. A wedged server is still the
-/// owner of every run in flight — killing it trades those runs for a clean
-/// start, so the budget for a recovery is minutes, not seconds. At five
-/// seconds between probes this is about two minutes of continuous silence.
+/// Probes that came back unhealthy before the kill — an answer that was too
+/// late, or one that arrived broken. A server that is up but not answering
+/// well is still the owner of every run in flight — killing it trades those
+/// runs for a clean start, so the budget for a recovery is minutes, not
+/// seconds. At five seconds between probes this is about two minutes of
+/// failing probes.
 const UNHEALTHY_LIMIT: u32 = 24;
 
 pub struct Spawned {
@@ -175,7 +177,7 @@ pub fn supervise<S, H, W, N>(
                         Probe::Healthy => {
                             if unhealthy_streak > 0 {
                                 note(&format!(
-                                    "embedded opencode answers again after {unhealthy_streak} silent probes"
+                                    "embedded opencode passes health probes again after {unhealthy_streak} failing ones"
                                 ));
                             }
                             refused_streak = 0;
@@ -196,16 +198,17 @@ pub fn supervise<S, H, W, N>(
                             unhealthy_streak += 1;
                             refused_streak = 0;
                             if unhealthy_streak == 1 {
-                                // Timeout or a broken reply share this lane:
-                                // the line must not say "not answering" when
-                                // the server did answer, only badly.
+                                // Timeout or a broken reply share this lane,
+                                // so no line in it may call a broken reply
+                                // silence: the reader would go looking for a
+                                // hung process that is in fact answering.
                                 note(
                                     "embedded opencode is failing health probes (slow or broken replies)",
                                 );
                             }
                             if unhealthy_streak >= UNHEALTHY_LIMIT {
                                 note(&format!(
-                                    "embedded opencode silent for {unhealthy_streak} probes; killing and respawning it"
+                                    "embedded opencode failed {unhealthy_streak} health probes in a row; killing and respawning it"
                                 ));
                                 (spawned.kill)();
                                 break;
@@ -626,6 +629,146 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn supervise_does_not_call_a_broken_reply_silence() {
+        // The lane is shared on purpose, so every line in it has to hold for
+        // both halves. A server that answered badly was not silent, and a log
+        // that says it was sends the reader after a hung process that is in
+        // fact answering — the wrong cause, on the one line that names why the
+        // runs were lost.
+        let plan = sample_plan();
+        let status_path = temp_path("status.json");
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let spawns = Arc::new(AtomicUsize::new(0));
+        let notes = Arc::new(Mutex::new(Vec::new()));
+        supervise(
+            plan,
+            &status_path,
+            {
+                let spawns = spawns.clone();
+                move |_| {
+                    spawns.fetch_add(1, Ordering::SeqCst);
+                    Ok(Spawned {
+                        exited: Arc::new(AtomicBool::new(false)),
+                        kill: Box::new(|| {}),
+                        auth_stage: None,
+                        attention: None,
+                    })
+                }
+            },
+            {
+                // Healthy once so the child reaches Running; a broken reply
+                // for every probe after it.
+                let started = AtomicBool::new(true);
+                move |_| {
+                    if started.swap(false, Ordering::SeqCst) {
+                        Probe::Healthy
+                    } else {
+                        Probe::BadResponse
+                    }
+                }
+            },
+            {
+                // The whole budget is spent on the first child: shutdown waits
+                // for the respawn that the watchdog's own kill causes.
+                let shutdown = shutdown.clone();
+                let spawns = spawns.clone();
+                move |_| {
+                    if spawns.load(Ordering::SeqCst) >= 2 {
+                        shutdown.store(true, Ordering::SeqCst);
+                    }
+                }
+            },
+            shutdown,
+            Arc::new(AtomicBool::new(false)),
+            {
+                let notes = notes.clone();
+                move |line: &str| notes.lock().unwrap().push(line.to_string())
+            },
+        );
+        let notes = notes.lock().unwrap();
+        assert!(
+            notes
+                .iter()
+                .any(|line| line.contains("failing health probes")),
+            "the first broken reply names what is failing: {notes:?}"
+        );
+        assert!(
+            notes.iter().any(|line| line.contains("health probes in a row")
+                && line.contains("killing and respawning")),
+            "the kill says what it counted: {notes:?}"
+        );
+        assert!(
+            !notes.iter().any(|line| line.contains("silent")),
+            "a broken reply is not silence: {notes:?}"
+        );
+    }
+
+    #[test]
+    fn supervise_reports_a_recovery_from_broken_replies() {
+        // The same lane's other end: a server that answered badly and then
+        // answers well again was never silent, so the recovery line cannot
+        // say it was either.
+        let plan = sample_plan();
+        let status_path = temp_path("status.json");
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let probes = Arc::new(AtomicUsize::new(0));
+        let waits = Arc::new(AtomicUsize::new(0));
+        let notes = Arc::new(Mutex::new(Vec::new()));
+        supervise(
+            plan,
+            &status_path,
+            |_| {
+                Ok(Spawned {
+                    exited: Arc::new(AtomicBool::new(false)),
+                    kill: Box::new(|| {}),
+                    auth_stage: None,
+                    attention: None,
+                })
+            },
+            {
+                let probes = probes.clone();
+                // Healthy to reach Running, three broken replies, then healthy
+                // again — which is what a server that was merely slow looks
+                // like once it catches up.
+                move |_| match probes.fetch_add(1, Ordering::SeqCst) {
+                    0 => Probe::Healthy,
+                    1..=3 => Probe::BadResponse,
+                    _ => Probe::Healthy,
+                }
+            },
+            {
+                let shutdown = shutdown.clone();
+                let waits = waits.clone();
+                move |d| {
+                    if d != Duration::from_secs(5) {
+                        return;
+                    }
+                    if waits.fetch_add(1, Ordering::SeqCst) >= 6 {
+                        shutdown.store(true, Ordering::SeqCst);
+                    }
+                }
+            },
+            shutdown,
+            Arc::new(AtomicBool::new(false)),
+            {
+                let notes = notes.clone();
+                move |line: &str| notes.lock().unwrap().push(line.to_string())
+            },
+        );
+        let notes = notes.lock().unwrap();
+        assert!(
+            notes
+                .iter()
+                .any(|line| line.contains("passes health probes again after 3 failing ones")),
+            "the recovery counts the probes that failed: {notes:?}"
+        );
+        assert!(
+            !notes.iter().any(|line| line.contains("silent")),
+            "a broken reply is not silence: {notes:?}"
+        );
     }
 
     #[test]
