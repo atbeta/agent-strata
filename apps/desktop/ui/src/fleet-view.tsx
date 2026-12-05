@@ -34,6 +34,7 @@ import {
 } from "./fleet";
 import { compactNum, num, t, tn } from "./i18n";
 import { modelIdLabel } from "./provider-visibility";
+import { registryVersion } from "./plugin-registry";
 import { FleetDevSection } from "./fleet-dev";
 import { displayTitle } from "./session-title";
 import { scheduleFacts } from "./schedule-format";
@@ -147,8 +148,17 @@ export function FleetView(props: {
   // what creates them — so the first row's id is the only key the read needs.
   // A fleet without the schedule plugin simply has no card: the 404 is the
   // same answer as an empty list.
+  //
+  // `registryVersion()` is what keeps the card honest while the overview stays
+  // open. `refreshKey` moves when a sync finishes or a turn ends, and a fire
+  // that was skipped, missed or never delivered leaves no session event behind
+  // at all — so without the registry's own counter the one thing this card
+  // exists to say would not reach it until something unrelated happened.
   const [scheduleData] = createResource(
-    () => (props.sessions.length > 0 ? (props.refreshKey ?? 1) : undefined),
+    () =>
+      props.sessions.length > 0
+        ? `${props.refreshKey ?? 1}:${registryVersion()}`
+        : undefined,
     async () => {
       try {
         return (await listSchedules(props.sessions[0]!.summary.session_id)).schedules;
