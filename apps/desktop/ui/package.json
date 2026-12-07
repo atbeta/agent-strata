@@ -25,7 +25,7 @@
     "@xterm/xterm": "5.5.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "marked": "^16",
     "mermaid": "^12.2.0",
     "solid-js": "^1.9.0",
@@ -44,6 +44,6 @@
     "vitest": "^5.1.0"
   },
   "overrides": {
-    "dompurify": "3.4.17"
+    "dompurify": "3.5.1"
   }
 }
