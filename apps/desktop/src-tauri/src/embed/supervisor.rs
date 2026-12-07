@@ -20,6 +20,13 @@ const REFUSED_LIMIT: u32 = 3;
 /// seconds. At five seconds between probes this is about two minutes of
 /// failing probes.
 const UNHEALTHY_LIMIT: u32 = 24;
+/// How many 200ms polls a process gets to accept a connection before it is
+/// killed for never coming up. The first try is thirty seconds: a cold start
+/// after an upgrade is often longer than eight, and that kill aborted the
+/// run the reader had just sent. A retry of a process that already failed
+/// stays at eight seconds, so a binary that will never start still gives up.
+const FIRST_STARTUP_POLLS: u32 = 150;
+const LATER_STARTUP_POLLS: u32 = 40;
 
 pub struct Spawned {
     pub exited: Arc<AtomicBool>,
@@ -69,9 +76,14 @@ pub fn supervise<S, H, W, N>(
 
         if !spawned.exited.load(Ordering::SeqCst) {
             let mut polls = 0u32;
+            let startup_polls = if unsuccessful == 0 {
+                FIRST_STARTUP_POLLS
+            } else {
+                LATER_STARTUP_POLLS
+            };
             let mut auth_written: i8 = -1;
             let mut asking: Option<String> = None;
-            while polls < 40 && !spawned.exited.load(Ordering::SeqCst) {
+            while polls < startup_polls && !spawned.exited.load(Ordering::SeqCst) {
                 // A successful login can leave the stage marker stale, so health wins.
                 if healthy(&plan) == Probe::Healthy {
                     let _ = write(OpencodeState::Running, true);

@@ -64,9 +64,10 @@ fn http_host(url: &str) -> Option<String> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Probe {
     Healthy,
-    /// Nobody accepted the connection, or the peer dropped it mid-request.
+    /// Nothing accepted the connection.
     Refused,
-    /// Connected, but no answer came back in time.
+    /// Connected, but no usable answer came back in time — including a peer
+    /// that accepted and then dropped the probe.
     Timeout,
     /// An answer arrived, and it is not a healthy one.
     BadResponse,
@@ -112,8 +113,12 @@ pub fn health_probe(
         "GET {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Basic {}\r\nConnection: close\r\n\r\n",
         encode_base64_std(credential.as_bytes())
     );
+    // The socket is open, so something is listening. A write that fails or a
+    // connection that closes before a status line is a server that is busy or
+    // mid-start, not one that is gone. Counting it as a refusal killed the
+    // process in about fifteen seconds and aborted the run it was serving.
     if stream.write_all(request.as_bytes()).is_err() {
-        return Probe::Refused;
+        return Probe::Timeout;
     }
     let _ = stream.flush();
     let mut buf = [0u8; 1024];
@@ -124,7 +129,7 @@ pub fn health_probe(
         {
             return Probe::Timeout
         }
-        Ok(0) | Err(_) => return Probe::Refused,
+        Ok(0) | Err(_) => return Probe::Timeout,
         Ok(n) => n,
     };
     let text = String::from_utf8_lossy(&buf[..n]);
@@ -172,12 +177,35 @@ mod tests {
 
     #[test]
     fn health_ok_is_false_on_a_closed_port() {
-        assert!(!health_ok(
-            "http://127.0.0.1:1",
-            "opencode",
-            "x",
-            OpencodeApiVersion::V1
-        ));
+        assert_eq!(
+            health_probe(
+                "http://127.0.0.1:1",
+                "opencode",
+                "x",
+                OpencodeApiVersion::V1
+            ),
+            Probe::Refused
+        );
+    }
+
+    #[test]
+    fn a_server_that_accepts_and_drops_the_probe_is_slow_not_dead() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            drop(stream);
+        });
+        assert_eq!(
+            health_probe(
+                &format!("http://127.0.0.1:{port}"),
+                "opencode",
+                "x",
+                OpencodeApiVersion::V1
+            ),
+            Probe::Timeout
+        );
+        server.join().unwrap();
     }
 
     #[test]

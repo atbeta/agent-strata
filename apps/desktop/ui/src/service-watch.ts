@@ -5,13 +5,27 @@ import { readServiceCrash, retryDesktopService } from "./opencode-runtime";
 import { t } from "./i18n";
 
 /**
- * How many probes in a row have to fail before the shell is asked to start
- * the service again.
+ * How many refused probes in a row before the shell is asked to start the
+ * service again.
  *
- * One failure is a hiccup — a write in flight, a busy port. Three in a row is
- * a service that is not coming back on its own.
+ * A refusal is immediate: nothing is listening. One is a hiccup. Three in a
+ * row is a service that is not coming back on its own.
  */
-const FAILURES_BEFORE_RESTART = 3;
+const DEAD_BEFORE_RESTART = 3;
+
+/**
+ * How many timed-out probes in a row before the same restart.
+ *
+ * A timeout means the connection was accepted and then not answered. That is
+ * what the first sync after an upgrade looks like — one process, one store
+ * lock, a crawl that runs for seconds — and it is also what a stuck event
+ * loop looks like. Killing at the first sign of it took the transcript down
+ * and aborted the run the reader had just sent. The same patience the
+ * OpenCode watchdog gives a busy server: at five seconds between probes this
+ * is about two minutes, which a slow start survives and a wedged process
+ * does not.
+ */
+const SLOW_BEFORE_RESTART = 24;
 
 /** How often the service is asked whether it is still there. */
 const PROBE_MS = 5_000;
@@ -23,16 +37,35 @@ const RESTART_COOLDOWN_MS = 30_000;
  * How long a probe waits for an answer.
  *
  * A service that is dead refuses the connection at once. A service that is
- * *stuck* — its event loop held behind the store's write lock — accepts the
- * connection and never answers, so without a deadline the probe would wait
- * for ever and never notice. Dead and stuck have to look the same to the
- * probe, or one of them is never healed.
+ * busy accepts it and answers late. The deadline is what tells those apart:
+ * without one, a stuck loop would wait forever and never be noticed, and
+ * with one that is counted like a refusal, a slow start is killed.
  */
 const PROBE_TIMEOUT_MS = 3_000;
 
+/**
+ * Whether a failed probe means the process is gone, or merely not answering
+ * yet.
+ *
+ * The probe's own deadline is the only abort it uses, so a timeout or an
+ * abort is the slow case. Everything else — the connection refused, the
+ * failure named "Failed to fetch" — is a process that is not there.
+ */
+export function probeFailure(error: unknown): "dead" | "slow" {
+  const name =
+    error instanceof Error
+      ? error.name
+      : typeof error === "object" && error !== null && "name" in error
+        ? String((error as { name: unknown }).name)
+        : "";
+  if (name === "TimeoutError" || name === "AbortError") return "slow";
+  return "dead";
+}
+
 const [restarting, setRestarting] = createSignal(false);
 const [crash, setCrash] = createSignal<string | undefined>();
-let failures = 0;
+let dead = 0;
+let slow = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 let lastRestart = 0;
 
@@ -44,14 +77,16 @@ let lastRestart = 0;
  * clock, a service, or a shell.
  */
 export function shouldRestart(input: {
-  /** probes in a row that failed */
+  /** probes in a row that failed the same way */
   failures: number;
+  /** how many of those are enough; a refusal is few, a timeout is many */
+  limit?: number;
   /** a restart is already under way */
   restarting: boolean;
   /** how long since the last restart */
   msSinceLastRestart: number;
 }): boolean {
-  if (input.failures < FAILURES_BEFORE_RESTART) return false;
+  if (input.failures < (input.limit ?? DEAD_BEFORE_RESTART)) return false;
   if (input.restarting) return false;
   if (input.msSinceLastRestart < RESTART_COOLDOWN_MS) return false;
   return true;
@@ -78,13 +113,32 @@ async function probe(): Promise<void> {
   if (!inDesktopShell()) return;
   try {
     await getJson("/connections", { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
-    failures = 0;
+    dead = 0;
+    slow = 0;
     if (restarting()) setRestarting(false);
     if (crash()) setCrash(undefined);
     return;
-  } catch {
-    failures += 1;
-    if (!shouldRestart({ failures, restarting: restarting(), msSinceLastRestart: Date.now() - lastRestart }))
+  } catch (err) {
+    const kind = probeFailure(err);
+    // The other streak is a different fact. A timeout after a refusal is the
+    // service coming back and being busy, not three deaths.
+    if (kind === "slow") {
+      slow += 1;
+      dead = 0;
+    } else {
+      dead += 1;
+      slow = 0;
+    }
+    const failures = kind === "slow" ? slow : dead;
+    const limit = kind === "slow" ? SLOW_BEFORE_RESTART : DEAD_BEFORE_RESTART;
+    if (
+      !shouldRestart({
+        failures,
+        limit,
+        restarting: restarting(),
+        msSinceLastRestart: Date.now() - lastRestart,
+      })
+    )
       return;
     lastRestart = Date.now();
     setRestarting(true);
@@ -95,7 +149,8 @@ async function probe(): Promise<void> {
     void retryDesktopService({ force: true })
       .catch(() => undefined)
       .finally(() => {
-        failures = 0;
+        dead = 0;
+        slow = 0;
         setRestarting(false);
       });
   }
