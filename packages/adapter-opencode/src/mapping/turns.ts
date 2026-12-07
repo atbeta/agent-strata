@@ -607,7 +607,13 @@ export class TurnsRuntime {
     //   snapshots so the UI streams during generation
     if (m.role === "user") {
       const content = [...m.parts.values()].filter((b) => b.type !== "thinking");
-      if (content.some((b) => b.type === "image")) {
+      // The one exception to waiting: an inbox frame is a whole message at
+      // once, and it says which of its parts is the last. A queued message's
+      // picture would otherwise stay off screen until the run in front of it
+      // ends — which for a message the agent has not reached can be minutes.
+      const batchEnd = (evt.properties as { batchEnd?: unknown }).batchEnd === true;
+      const imageWaiting = content.some((b) => b.type === "image") && !batchEnd;
+      if (imageWaiting) {
         s.pendingUserMsgs.add(part.messageID);
       } else if (content.length) {
         s.pendingUserMsgs.delete(part.messageID);

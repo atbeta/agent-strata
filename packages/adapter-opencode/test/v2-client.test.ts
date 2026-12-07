@@ -653,14 +653,10 @@ describe("v2 inbox text", () => {
     );
     const mapper = new OpencodeMapper({ directory: "/repo" });
     const out = events.flatMap((event) => mapper.handle(event));
-    // The text echoes the moment it lands; a turn carrying an image waits for
-    // the run's close and goes out once, whole — so the full content is the
-    // last version, emitted when the run settles.
-    const close = normalizeV2Events(
-      { id: "done", type: "session.execution.succeeded", created: 3, data: { sessionID: info.id } },
-      new Map(),
-    );
-    out.push(...close.flatMap((event) => mapper.handle(event)));
+    // One inbox frame is one whole message, so its last part carries the whole
+    // turn — picture included — and no run has to end first. A queued message
+    // is the case that used to wait for ever: the agent has not reached it, so
+    // there is no run of its own to settle.
     expect(out.filter((event) => event.type === "turn.user").at(-1)?.data).toMatchObject({
       turn_id: user.id,
       content: [
@@ -669,6 +665,15 @@ describe("v2 inbox text", () => {
         { type: "image", mime: "image/png", data: png },
       ],
     });
+    // The run in front of it ending changes nothing: the turn is already out.
+    const before = out.filter((event) => event.type === "turn.user").length;
+    const close = normalizeV2Events(
+      { id: "done", type: "session.execution.succeeded", created: 3, data: { sessionID: info.id } },
+      new Map(),
+    );
+    const after = close.flatMap((event) => mapper.handle(event));
+    expect(after.filter((event) => event.type === "turn.user")).toEqual([]);
+    expect(before).toBeGreaterThan(0);
   });
 
   test("a delivered message lets its text go, and keeps the id the reply is attributed to", () => {

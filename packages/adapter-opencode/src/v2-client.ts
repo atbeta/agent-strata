@@ -334,13 +334,25 @@ function visibleInboxParts(parts: readonly Part[]): Part[] {
   return parts.filter((part) => part.type !== "text" || ("text" in part && Boolean(part.text)));
 }
 
+/**
+ * The parts of one inbox frame, as the events the mapper already understands.
+ *
+ * The last one says so. The mapper writes a user turn as soon as it has
+ * something to show, but holds a turn carrying an image back until the run
+ * settles — every version of the turn is stored, and an image in each of them
+ * is the same bytes again. A queued message is the case that never settles:
+ * the agent has not reached it, so its picture would stay invisible for as
+ * long as the run in front of it lasts. One frame is one whole message, so
+ * the batch's end is the moment the whole turn can go out once.
+ */
 function inboxPartEvents(id: string, sessionID: string | undefined, parts: readonly Part[], time: number | undefined): Event[] {
-  return visibleInboxParts(parts).map(
+  const visible = visibleInboxParts(parts);
+  return visible.map(
     (part, index) =>
       ({
         id: `${id}:part:${index}`,
         type: "message.part.updated",
-        properties: { sessionID, part, time },
+        properties: { sessionID, part, time, ...(index === visible.length - 1 ? { batchEnd: true } : {}) },
       }) as Event,
   );
 }
