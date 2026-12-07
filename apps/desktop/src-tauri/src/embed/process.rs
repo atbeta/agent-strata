@@ -18,6 +18,33 @@ pub(crate) fn command<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
     command
 }
 
+/// Executing a file that still has an open writer fails with `ETXTBSY`
+/// ("Text file busy"): the kernel refuses to run a file whose inode somebody
+/// else is still writing. A binary we just wrote is exactly that case, and
+/// the window closes by itself — the kernel releases the write count only
+/// once the last descriptor is gone, and that release is deferred by the
+/// kernel's own bookkeeping. So the honest repair is to wait the window out
+/// instead of failing the launch.
+pub(crate) fn spawn_retrying_busy(
+    command: &mut Command,
+) -> std::io::Result<std::process::Child> {
+    const ATTEMPTS: u32 = 40;
+    const PAUSE: Duration = Duration::from_millis(25);
+    let mut attempt = 0;
+    loop {
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(err) => {
+                if err.kind() != std::io::ErrorKind::ExecutableFileBusy || attempt >= ATTEMPTS {
+                    return Err(err);
+                }
+                attempt += 1;
+                std::thread::sleep(PAUSE);
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ProcessIdentity {
     started: String,
@@ -497,11 +524,11 @@ mod tests {
         let script = temp_path("opencode");
         fs::write(&script, "#!/bin/sh\nsleep 30\n").unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-        let mut child = Command::new(&script)
+        let mut command = Command::new(&script);
+        command
             .args(["serve", "--hostname", "127.0.0.1", "--port", "45678"])
-            .process_group(0)
-            .spawn()
-            .expect("fake opencode");
+            .process_group(0);
+        let mut child = spawn_retrying_busy(&mut command).expect("fake opencode");
         let pid = child.id();
 
         assert_eq!(reap_opencode_on_port(45678), None);
@@ -518,11 +545,9 @@ mod tests {
         let script = temp_path("opencode");
         fs::write(&script, "#!/bin/sh\nsleep 30\n").unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-        let mut child = Command::new(&script)
-            .arg("serve")
-            .process_group(0)
-            .spawn()
-            .expect("fake opencode");
+        let mut command = Command::new(&script);
+        command.arg("serve").process_group(0);
+        let mut child = spawn_retrying_busy(&mut command).expect("fake opencode");
         let pid = child.id();
         let path = temp_path("opencode.pid");
         write_pid(&path, pid).unwrap();
@@ -534,6 +559,44 @@ mod tests {
         assert_eq!(read_pid(&path), None);
         let status = child.wait().expect("reaped");
         assert!(!status.success());
+    }
+
+    /// The kernel refuses to execute a file that is still open for
+    /// writing, and it does not say how long that lasts. The retry answers
+    /// the refusal instead of turning it into a failed launch.
+    #[cfg(unix)]
+    #[test]
+    fn a_binary_that_is_still_open_for_writing_still_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::process::CommandExt;
+        use std::sync::{Arc, Mutex};
+        let script = temp_path("opencode");
+        fs::write(&script, "#!/bin/sh\nsleep 30\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Hold the file open for writing: the kernel counts the open writer
+        // and refuses the exec until it is gone.
+        let held = fs::OpenOptions::new()
+            .write(true)
+            .open(&script)
+            .expect("open the script for writing");
+        let release = Arc::new(Mutex::new(Some(held)));
+        let releaser = {
+            let release = Arc::clone(&release);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                drop(release.lock().unwrap().take());
+            })
+        };
+
+        let mut command = Command::new(&script);
+        command.arg("serve").process_group(0);
+        let mut child = spawn_retrying_busy(&mut command)
+            .expect("the binary runs once the writer lets go of it");
+        assert!(child.id() > 0);
+        let _ = child.kill();
+        let _ = child.wait();
+        releaser.join().unwrap();
     }
 
     #[cfg(not(windows))]

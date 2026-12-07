@@ -10,7 +10,7 @@ use super::model::{
     RuntimeSource,
 };
 use super::output::{classify, last_meaningful_line};
-use super::process::{command_for, kill_tree};
+use super::process::{command_for, kill_tree, spawn_retrying_busy};
 use super::store::{owner_only, read_desktop_bin};
 
 fn now_secs() -> u64 {
@@ -115,15 +115,15 @@ pub fn version_of(bin: &Path) -> Result<String, RuntimeError> {
     const DEADLINE: Duration = Duration::from_secs(10);
     /// Output that has stopped changing for this long belongs to a waiting child.
     const QUIET_AFTER: Duration = Duration::from_millis(1_500);
-    let mut child = command_for(bin)
+    let mut command = command_for(bin);
+    command
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| RuntimeError::NotRunnable {
-            detail: format!("{}: {e}", bin.display()),
-        })?;
+        .stderr(Stdio::piped());
+    let mut child = spawn_retrying_busy(&mut command).map_err(|e| RuntimeError::NotRunnable {
+        detail: format!("{}: {e}", bin.display()),
+    })?;
     fn drain_into<R: Read + Send + 'static>(
         mut stream: R,
         slot: Arc<Mutex<Vec<u8>>>,

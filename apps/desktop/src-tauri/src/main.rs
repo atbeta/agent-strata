@@ -33,8 +33,9 @@ use std::time::{Duration, Instant};
 use embed::{
     child_env, cleanup_stale_opencode, cleanup_stale_service, command_for, detect_runtime,
     health_probe, plan_with_port, previous_port, random_password, read_api_version, read_mode,
-    reap_opencode_on_port, resolve_bin, resolve_mode, serve_args, service_env, supervise,
-    write_pid, write_pid_plain, write_runtime, write_status, write_status_with_generation,
+    reap_opencode_on_port, resolve_bin, resolve_mode, serve_args, service_env,
+    spawn_retrying_busy, supervise, write_pid, write_pid_plain, write_runtime, write_status,
+    write_status_with_generation,
     Attention, OpencodeApiVersion, OpencodeMode, OpencodePlan, OpencodeState, Probe, Spawned,
     AUTH_PROMPT,
     AUTH_REFUSED,
@@ -573,7 +574,7 @@ fn spawn_with(
     }
     // The console is already hidden: the command comes from embed's
     // `command_for`, which starts every one of them without a window.
-    match cmd.spawn() {
+    match spawn_retrying_busy(&mut cmd) {
         Ok(mut child) => {
             if let Some(stdout) = child.stdout.take() {
                 match &scan {

@@ -22,8 +22,8 @@ pub(crate) use plan::{
 #[cfg(windows)]
 pub(crate) use process::kill_tree;
 pub(crate) use process::{
-    cleanup_stale_opencode, cleanup_stale_service, command_for, reap_opencode_on_port, write_pid,
-    write_pid_plain,
+    cleanup_stale_opencode, cleanup_stale_service, command_for, reap_opencode_on_port,
+    spawn_retrying_busy, write_pid, write_pid_plain,
 };
 pub(crate) use runtime::{detect_runtime, resolve_bin, write_runtime};
 pub(crate) use store::{
