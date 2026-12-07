@@ -6,6 +6,7 @@ import { Icon } from "./icons";
 import { t } from "./i18n";
 import { cn } from "./lib/utils";
 import { openOpencodeLog } from "./opencode-runtime";
+import { runtimeFaultText } from "./runtime-error";
 import { hostsTrafficLights, inDesktopShell } from "./shell";
 import { startupDisplayedStage, type StartupStage } from "./startup";
 import { endpointHost } from "./use-connections";
@@ -146,6 +147,27 @@ export function StartupGate(props: {
     }
   });
 
+  /**
+   * Why the launch failed, when the shell wrote down a reason.
+   *
+   * The runtime error is the shell's own note about the binary it would run.
+   * It names the fault the reader can act on — this build is not supported,
+   * there is no binary, it will not run — and the launch screen is where they
+   * stand when the app does not come up. Without it they are told OpenCode
+   * did not connect and sent to Settings to find out why.
+   *
+   * Only the embedded binary's own fault counts: in external mode every
+   * OpenCode address belongs to somebody else's process, and a fault in this
+   * app's binary says nothing about theirs.
+   */
+  const fault = createMemo(() => {
+    const l = launch();
+    if (!l || l.mode !== "embed") return undefined;
+    // A server that is up has no fault to report, whatever the last probe said.
+    if (l.state === "running") return undefined;
+    return runtimeFaultText(l.runtime?.error);
+  });
+
   const targets = createMemo(() =>
     props.attempts
       .filter((attempt) => attempt.phase === "failed")
@@ -173,7 +195,14 @@ export function StartupGate(props: {
           </div>
 
           <h1 class="mt-6 text-lg font-medium">{copy().title}</h1>
-          <p class="mt-1.5 text-sm leading-6 text-muted-foreground">{copy().hint}</p>
+          <p
+            class={cn(
+              "mt-1.5 text-sm leading-6",
+              fault() ? "text-destructive" : "text-muted-foreground",
+            )}
+          >
+            {fault() ?? copy().hint}
+          </p>
 
           <ol class="mt-7 space-y-3" aria-label={t("startup.steps")}>
             <StageRow label={t("startup.step.service")} state={serviceStep(shown())} />
