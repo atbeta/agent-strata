@@ -130,6 +130,7 @@ function MessageMenu(props: {
   onEdit?: () => void;
   onRevert?: () => void;
   onFork?: () => void;
+  onCancel?: () => void;
   children: JSX.Element;
 }) {
   /** What the right-click actually landed on — an image asks for image
@@ -204,7 +205,7 @@ function MessageMenu(props: {
             {t("message.copy")}
           </ContextMenuItem>
         </Show>
-        <Show when={props.onEdit || props.onRevert || props.onFork}>
+        <Show when={props.onEdit || props.onRevert || props.onFork || props.onCancel}>
           <ContextMenuSeparator />
         </Show>
         <Show when={props.onEdit}>
@@ -212,6 +213,14 @@ function MessageMenu(props: {
             <ContextMenuItem onSelect={() => edit()()}>
               <Icon name="pencil" class="size-3.5 text-muted-foreground" />
               {t("message.edit")}
+            </ContextMenuItem>
+          )}
+        </Show>
+        <Show when={props.onCancel}>
+          {(cancel) => (
+            <ContextMenuItem onSelect={() => cancel()()}>
+              <Icon name="x" class="size-3.5 text-muted-foreground" />
+              {t("message.queued.cancel")}
             </ContextMenuItem>
           )}
         </Show>
@@ -1419,6 +1428,16 @@ export function TurnBlock(props: {
   onRevert?: (turnId: string) => void;
   onFork?: (turnId: string) => void;
   /**
+   * What a queued message can still do: take it back, or take it back and
+   * write it again.
+   *
+   * Both are the backend's own inbox, not this app's copy — the message is
+   * already in the session. A queued message has no turn in the record to
+   * revert or fork, so those two are withheld while it is only queued.
+   */
+  onEditQueued?: (turnId: string, text: string) => void;
+  onCancelQueued?: (turnId: string) => void;
+  /**
    * Focus moved, the row did not. A static `onEdit` is captured when the row
    * mounts, so a pane that becomes focused would keep a read-only menu until
    * its rows happened to remount. Read at render time instead.
@@ -1427,6 +1446,8 @@ export function TurnBlock(props: {
     onEdit?: (turnId: string, text: string) => void;
     onRevert?: (turnId: string) => void;
     onFork?: (turnId: string) => void;
+    onEditQueued?: (turnId: string, text: string) => void;
+    onCancelQueued?: (turnId: string) => void;
   };
 }) {
   /**
@@ -1444,7 +1465,23 @@ export function TurnBlock(props: {
       onEdit: props.onEdit,
       onRevert: props.onRevert,
       onFork: props.onFork,
+      onEditQueued: props.onEditQueued,
+      onCancelQueued: props.onCancelQueued,
     };
+  /**
+   * What this turn's own message can do, which depends on whether the agent
+   * has reached it.
+   *
+   * A queued message is in the session already but has no turn in the record
+   * behind it, so revert and fork have nothing to act on and are withheld; what
+   * is left is taking it back out of the backend's inbox, alone or to write it
+   * again. Once the agent reaches it, the ordinary gestures are all there is.
+   */
+  const queuedNow = () => props.queued?.() === true;
+  const editAction = () => (queuedNow() ? gesture().onEditQueued : gesture().onEdit);
+  const revertAction = () => (queuedNow() ? undefined : gesture().onRevert);
+  const forkAction = () => (queuedNow() ? undefined : gesture().onFork);
+  const cancelAction = () => (queuedNow() ? gesture().onCancelQueued : undefined);
   const flow = createMemo(() => {
     const msgs = props.turn.assistant;
     // Attribution is a property of the turn, not of a segment of it: a call's
@@ -1482,13 +1519,10 @@ export function TurnBlock(props: {
           return (
             <MessageMenu
               text={text}
-              onEdit={
-                gesture().onEdit
-                  ? () => gesture().onEdit!(props.turn.turn_id, text())
-                  : undefined
-              }
-              onRevert={gesture().onRevert ? () => gesture().onRevert!(props.turn.turn_id) : undefined}
-              onFork={gesture().onFork ? () => gesture().onFork!(props.turn.turn_id) : undefined}
+              onEdit={editAction() ? () => editAction()!(props.turn.turn_id, text()) : undefined}
+              onRevert={revertAction() ? () => revertAction()!(props.turn.turn_id) : undefined}
+              onFork={forkAction() ? () => forkAction()!(props.turn.turn_id) : undefined}
+              onCancel={cancelAction() ? () => cancelAction()!(props.turn.turn_id) : undefined}
             >
               <div class="transcript-message flex w-full flex-col items-end" data-message-role="user">
                 <Show when={props.turn.reverted}>
@@ -1524,21 +1558,19 @@ export function TurnBlock(props: {
                 <Show
                   when={
                     text().trim() !== "" ||
-                    gesture().onEdit ||
-                    gesture().onRevert ||
-                    gesture().onFork
+                    editAction() ||
+                    revertAction() ||
+                    forkAction() ||
+                    cancelAction()
                   }
                 >
                   <MessageActions
                     text={text()}
                     align="end"
-                    onEdit={
-                      gesture().onEdit
-                        ? () => gesture().onEdit!(props.turn.turn_id, text())
-                        : undefined
-                    }
-                    onRevert={gesture().onRevert ? () => gesture().onRevert!(props.turn.turn_id) : undefined}
-                    onFork={gesture().onFork ? () => gesture().onFork!(props.turn.turn_id) : undefined}
+                    onEdit={editAction() ? () => editAction()!(props.turn.turn_id, text()) : undefined}
+                    onRevert={revertAction() ? () => revertAction()!(props.turn.turn_id) : undefined}
+                    onFork={forkAction() ? () => forkAction()!(props.turn.turn_id) : undefined}
+                    onCancel={cancelAction() ? () => cancelAction()!(props.turn.turn_id) : undefined}
                   />
                 </Show>
               </div>

@@ -33,6 +33,7 @@ const CODE_TEXT: Record<string, MessageKey> = {
   "not-local": "path.err.notLocal",
   "vscode-missing": "files.err.vscodeMissing",
   "cursor-missing": "files.err.cursorMissing",
+  "inbox-gone": "message.queued.gone",
 };
 
 /** The browser's fetch failure is "Load failed" — say what is actually unreachable. */

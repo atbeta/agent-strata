@@ -445,6 +445,8 @@ export default {
   "message.reverted": "Reverted",
   "message.queued": "Queued",
   "message.queued.tip": "The agent picks this up when its current step ends",
+  "message.queued.cancel": "Withdraw",
+  "message.queued.gone": "The agent has already picked this message up",
   "message.compacted": "Conversation compacted",
   "message.compacted.auto": "automatic",
   "message.compacted.manual": "manual",

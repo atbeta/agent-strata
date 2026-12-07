@@ -69,6 +69,9 @@ export async function connectOpencodeDriver(opts: {
       fork: true,
       summarize: true,
       share: opts.apiVersion !== "v2",
+      // A message sent into a running session sits in the server's inbox
+      // until the agent reaches it, and only the v2 API can take one back.
+      inbox: opts.apiVersion === "v2",
     },
     extension: opencodeExtension({
       baseUrl: opts.baseUrl,
@@ -112,6 +115,7 @@ export async function connectOpencodeDriver(opts: {
     mcpAuthFinish: (name, code, directory, signal) => conn.mcpAuthFinish(name, code, directory, signal),
     revert: (nativeId, messageId, directory) => conn.revert(nativeId, messageId, directory),
     unrevert: (nativeId, directory) => conn.unrevert(nativeId, directory),
+    cancelInbox: (nativeId, inboxId) => conn.cancelInbox(nativeId, inboxId),
     replyPermission: (requestId, reply, directory) => conn.replyPermission(requestId, reply, directory),
     replyQuestion: (requestId, answers, directory) => conn.replyQuestion(requestId, answers, directory),
     rejectQuestion: (requestId, directory) => conn.rejectQuestion(requestId, directory),

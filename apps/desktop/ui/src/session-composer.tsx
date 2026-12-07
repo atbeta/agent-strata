@@ -13,6 +13,7 @@ import {
 } from "solid-js";
 import {
   abortSession,
+  cancelQueued,
   findFiles,
   revertSession,
   runCommand,
@@ -26,7 +27,7 @@ import {
 } from "./api";
 import { Icon } from "./icons";
 import { num, t, tn } from "./i18n";
-import { fadeSignal } from "./errors";
+import { explain, fadeSignal } from "./errors";
 import { displayTitle } from "./session-title";
 import { Tip } from "./tip";
 import { DevRunningMark } from "./dev-mark";
@@ -660,6 +661,29 @@ export function useSessionComposer(args: {
     return { model, agent: agentSel() || undefined, variant: variantSel() || undefined };
   };
 
+  /**
+   * The messages this composer has handed to the backend, by the id each one
+   * carries.
+   *
+   * That id is the turn the message becomes and the inbox item it sits in
+   * while the agent is busy, so a queued message can be taken back by it — and
+   * taking one back to write it again needs what went out with it, not just
+   * the words the transcript shows.
+   */
+  const sent = new Map<string, Outgoing>();
+  /** How many sends stay remembered. One sitting in a queue is never older than the newest few. */
+  const SENT_KEPT = 40;
+  const rememberSent = (out: Outgoing) => {
+    if (!out.messageId) return;
+    sent.delete(out.messageId);
+    sent.set(out.messageId, out);
+    while (sent.size > SENT_KEPT) {
+      const oldest = sent.keys().next().value;
+      if (oldest === undefined) break;
+      sent.delete(oldest);
+    }
+  };
+
   const deliver = async (out: Outgoing) => {
     // The session this message was written for. A queued message carries its
     // own; a direct send has none and means the one on screen.
@@ -733,6 +757,7 @@ export function useSessionComposer(args: {
       onSuccess: () => {
         inflightSessions.delete(target);
         if (composerClosed) return;
+        rememberSent(out);
         armAcceptedWatch(target);
         if (onScreen()) {
           // The backend has it now. The handover that mattered — "the reader gave
@@ -1101,6 +1126,69 @@ export function useSessionComposer(args: {
     });
   };
 
+  /**
+   * Take a message back out of the backend's own queue.
+   *
+   * True only when the message is really gone. A message the agent has already
+   * picked up is refused by the backend, and the reader is told that rather
+   * than shown a withdrawal that did not happen.
+   */
+  const withdrawQueued = async (turnId: string): Promise<boolean> => {
+    if (!writable()) return false;
+    const sessionId = untrack(args.sessionId);
+    try {
+      await cancelQueued(sessionId, turnId);
+    } catch (err) {
+      if (!composerClosed) setSendErr(explain(err));
+      return false;
+    }
+    sent.delete(turnId);
+    // Nothing is going to become of this sentence now, so the accept watch
+    // must stop waiting for its turn — otherwise it reports a message that
+    // was withdrawn on purpose as one the backend lost.
+    clearAcceptedWatch(sessionId);
+    if (!composerClosed) {
+      setSendErr("");
+      void args.refreshView(false);
+    }
+    return true;
+  };
+
+  const cancelQueuedTurn = (turnId: string) => {
+    void withdrawQueued(turnId);
+  };
+
+  /**
+   * Take a queued message back and write it again.
+   *
+   * A message the backend is holding cannot be edited in place — it can be
+   * taken back or left alone — so this is a withdrawal plus the words, the
+   * attachments and the picked files it went out with. Nothing is reverted:
+   * the message was never in the record, so there is no turn to revert.
+   */
+  const editQueuedTurn = (turnId: string, text: string) => {
+    const out = sent.get(turnId);
+    void withdrawQueued(turnId).then((gone) => {
+      if (!gone || composerClosed) return;
+      const back = restoreFailed(
+        out ?? { text, picked: [], attachments: [] },
+        { text: draft(), picked: picked(), attachments: attachments() },
+      );
+      setDraft(back.draft.text);
+      setPicked(back.draft.picked);
+      setAttachments(back.draft.attachments);
+      // A new message, not a retry: the id it carried has been withdrawn, and
+      // these are the reader's words to change.
+      setRetryOf(undefined);
+      setAttachErr(back.dropped ? t("composer.attach.too_many", { n: MAX_ATTACHMENTS }) : "");
+      setTrigger(undefined);
+      queueMicrotask(() => {
+        autogrow();
+        draftEl?.focus();
+      });
+    });
+  };
+
   // Drafts persist lazily — a full-string storage write per keystroke is the
   // composer's biggest per-key cost once the text is heavy. The shared writer
   // answers readDraft with what is still queued, so readers like the
@@ -1413,6 +1501,8 @@ export function useSessionComposer(args: {
     citeLine,
     editTurn,
     editQueued,
+    editQueuedTurn,
+    cancelQueuedTurn,
     contextSlot,
     modelAvailable,
     modelSlot,

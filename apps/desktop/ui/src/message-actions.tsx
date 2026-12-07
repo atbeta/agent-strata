@@ -20,6 +20,8 @@ export function MessageActions(props: {
   onEdit?: () => void;
   onRevert?: () => void;
   onFork?: () => void;
+  /** Take a message back out of a running session's queue. */
+  onCancel?: () => void;
   disabled?: boolean;
   /** ISO timestamp of the message; shown at the row's end when set. */
   time?: string;
@@ -143,6 +145,22 @@ export function MessageActions(props: {
                   onClick={() => edit()()}
                 >
                   <Icon name="pencil" class={props.persistent ? "size-3.5" : "size-3"} />
+                </Button>
+              </Tip>
+            )}
+          </Show>
+          <Show when={props.onCancel}>
+            {(cancel) => (
+              <Tip label={t("message.queued.cancel")}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-2xs"
+                  class={props.persistent ? quiet : btn}
+                  aria-label={t("message.queued.cancel")}
+                  onClick={() => cancel()()}
+                >
+                  <Icon name="x" class={props.persistent ? "size-3.5" : "size-3"} />
                 </Button>
               </Tip>
             )}

@@ -72,6 +72,30 @@ export class UnknownCommandError extends Error {
   }
 }
 
+/**
+ * A message that can no longer be withdrawn.
+ *
+ * It has been delivered out of the session's inbox, so it is an ordinary
+ * message in the record now: only a revert undoes it, and this build says so
+ * rather than pretending the withdrawal worked. The `code` is what the service
+ * puts on the wire, so the reader gets a translated sentence instead of this
+ * English one.
+ */
+export class InboxGoneError extends Error {
+  readonly code = "inbox-gone";
+  constructor() {
+    super("the agent has already picked this message up");
+    this.name = "InboxGoneError";
+  }
+}
+
+/** The id of one inbox item, whatever shape the server wrapped it in. */
+function inboxIdOf(item: unknown): string | undefined {
+  if (!item || typeof item !== "object") return undefined;
+  const id = (item as { id?: unknown }).id;
+  return typeof id === "string" ? id : undefined;
+}
+
 function mcpAuthFailure(text: string, secret = ""): string {
   const trimmed = text.trim();
   if (!trimmed || trimmed.length > 200 || (secret.length >= 8 && trimmed.includes(secret))) return "mcp auth failed";
@@ -229,6 +253,13 @@ export async function connectOpencode(opts: {
   mcpAuthFinish: (name: string, code: string, directory: string | undefined, signal: AbortSignal) => Promise<void>;
   revert: (sessionID: string, messageID: string, directory?: string) => Promise<void>;
   unrevert: (sessionID: string, directory?: string) => Promise<void>;
+  /**
+   * Take a message back out of the session's inbox — one the agent has not
+   * reached yet. The id is the one the prompt was sent with. A message that
+   * has already been delivered is refused with `InboxGoneError`; a server
+   * without an inbox at all fails with a plain error.
+   */
+  cancelInbox: (sessionID: string, inboxID: string) => Promise<void>;
   fork: (sessionID: string, messageID: string | undefined, directory?: string) => Promise<{ id: string }>;
   summarize: (
     sessionID: string,
@@ -1007,6 +1038,75 @@ export async function connectOpencode(opts: {
         directory: directory ?? opts.directory,
       });
       if (legacy.error) throw new Error(errorMessage(legacy.error));
+    },
+    /**
+     * Take a message back out of the session's inbox.
+     *
+     * A message sent while the agent is writing is already in the session: the
+     * runner picks it up at the next loop boundary, and until then it is an
+     * inbox item the reader can still withdraw. Once it has been delivered it
+     * is an ordinary message and only a revert can undo it.
+     *
+     * The server answers 204 for an item that is not there, so the delete alone
+     * cannot tell the two apart — and saying "withdrawn" for a message the
+     * agent has already taken would be a lie the transcript then acts on. The
+     * inbox is read first; a message that has left it is refused with
+     * {@link InboxGoneError}.
+     *
+     * The bus announces a real cancellation as `session.inbox.cancelled`, and
+     * the turn goes when that arrives. It is written here as well: a reader who
+     * pressed the button is not served by a turn that stays until the stream
+     * catches up, and the same removal under the same id is one event.
+     */
+    async cancelInbox(sessionID: string, inboxID: string) {
+      const base = opts.baseUrl.replace(/\/+$/, "");
+      const inbox = `${base}${opts.apiVersion === "v2" ? "/api" : ""}/session/${encodeURIComponent(sessionID)}/inbox`;
+      const headers: Record<string, string> =
+        opts.username !== undefined || opts.password !== undefined
+          ? { authorization: `Basic ${btoa(`${opts.username ?? ""}:${opts.password ?? ""}`)}` }
+          : {};
+      // A server that cannot list the inbox is not asked to: it either has no
+      // inbox at all — the delete below says so — or is one whose list this
+      // build does not know the shape of, and the delete is then the only
+      // word it has.
+      let queued: boolean | undefined;
+      try {
+        const listed = await rawFetch(new Request(inbox, { headers, signal: AbortSignal.timeout(DELETE_REQUEST_MS) }));
+        if (listed.ok) {
+          const body: unknown = await listed.json().catch(() => undefined);
+          const items = Array.isArray(body)
+            ? body
+            : Array.isArray((body as { data?: unknown } | undefined)?.data)
+              ? ((body as { data: unknown[] }).data)
+              : undefined;
+          if (items) queued = items.some((item) => inboxIdOf(item) === inboxID);
+        }
+      } catch {
+        // Reading the inbox is a way to be sure, not a precondition: the
+        // delete below still runs and still fails loudly when it cannot.
+      }
+      if (queued === false) throw new InboxGoneError();
+      const res = await rawFetch(
+        new Request(`${inbox}/${encodeURIComponent(inboxID)}`, {
+          method: "DELETE",
+          headers,
+          signal: AbortSignal.timeout(DELETE_REQUEST_MS),
+        }),
+      );
+      if (!res.ok) {
+        const text = (await res.text()).trim();
+        if (res.status === 404) throw new Error("this server cannot withdraw a queued message");
+        throw new Error(text && text.length <= 300 ? text : `withdrawing the queued message failed (${res.status})`);
+      }
+      // Only a message this build saw in the inbox is retired here. Without
+      // the list the deletion may have been a no-op on a delivered message,
+      // and the stream's own cancellation event is what says which it was.
+      if (queued !== true) return;
+      ingestor.handle({
+        id: `inbox-cancel:${sessionID}:${inboxID}`,
+        type: "message.removed",
+        properties: { sessionID, messageID: inboxID },
+      } as Event);
     },
     async unrevert(sessionID: string, directory?: string) {
       const cleared = await client.v2.session.revert.clear({ sessionID });

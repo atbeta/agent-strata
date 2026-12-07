@@ -676,6 +676,43 @@ describe("v2 inbox text", () => {
     expect(before).toBeGreaterThan(0);
   });
 
+  test("a cancelled inbox item takes its turn with it", () => {
+    const pending = new Map<string, { id: string; messageID: string; sessionID: string; type: string; text: string }[]>();
+    const enqueued = normalizeV2Events(
+      {
+        id: "enqueued",
+        type: "session.inbox.enqueued",
+        created: 2,
+        data: {
+          sessionID: info.id,
+          inboxID: user.id,
+          item: { type: "user", payload: { text: user.text } },
+        },
+      },
+      pending as never,
+    );
+    expect(pending.get(user.id)?.[0]?.text).toBe(user.text);
+    const mapper = new OpencodeMapper({ directory: "/repo" });
+    const out = enqueued.flatMap((event) => mapper.handle(event));
+    expect(out.some((event) => event.type === "turn.user")).toBe(true);
+    const cancelled = normalizeV2Events(
+      { id: "cancelled", type: "session.inbox.cancelled", created: 3, data: { sessionID: info.id, inboxID: user.id } },
+      pending as never,
+    );
+    expect(cancelled.map((event) => event.type)).toEqual(["message.removed"]);
+    // The payload goes too: a delivery frame that was already on its way must
+    // not put a withdrawn sentence back on screen.
+    expect(pending.has(user.id)).toBe(false);
+    const removed = cancelled.flatMap((event) => mapper.handle(event));
+    expect(removed.some((event) => event.type === "message.removed")).toBe(true);
+    // And a delivery for the cancelled item has nothing left to say.
+    const delivered = normalizeV2Events(
+      { id: "delivered", type: "session.inbox.delivered", created: 4, data: { sessionID: info.id, inboxID: user.id } },
+      pending as never,
+    );
+    expect(delivered.flatMap((event) => mapper.handle(event)).some((event) => event.type === "turn.user")).toBe(false);
+  });
+
   test("a delivered message lets its text go, and keeps the id the reply is attributed to", () => {
     const pending = new Map<string, { id: string; messageID: string; sessionID: string; type: string; text: string }[]>();
     normalizeV2Events(
@@ -706,6 +743,100 @@ describe("v2 inbox text", () => {
     expect(pending.get(user.id)?.[0]?.text).toBe("");
     expect(pending.get(user.id)?.[0]?.messageID).toBe(user.id);
     expect(pending.get(user.id)?.[0]?.sessionID).toBe(info.id);
+  });
+});
+
+describe("withdrawing a queued message", () => {
+  /** A connection whose server answers the inbox routes the way `inbox` says. */
+  async function connect(
+    inbox: (path: string, method: string) => Response,
+    calls: string[],
+  ): Promise<{ conn: Awaited<ReturnType<typeof connectOpencode>>; store: ReturnType<typeof openStore> }> {
+    const enc = new TextEncoder();
+    const fakeFetch = async (input: Request | URL | string) => {
+      const req = requestOf(input);
+      const path = new URL(req.url).pathname;
+      if (path === "/api/event") {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ id: "connected", type: "server.connected", data: {} })}\n\n`));
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      if (path.startsWith(`/api/session/${info.id}/inbox`)) {
+        calls.push(`${req.method} ${path}`);
+        return inbox(path, req.method);
+      }
+      if (path === `/api/session/${info.id}/message`) {
+        return Response.json({ data: [user], cursor: { previous: null, next: null } });
+      }
+      if (path === `/api/session/${info.id}`) return Response.json({ data: info });
+      if (path === "/api/session") return Response.json({ data: [info], cursor: { next: null } });
+      return Response.json({ data: [] });
+    };
+    const store = openStore(":memory:");
+    const conn = await connectOpencode({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      directory: "/repo",
+      sink: store,
+      fetch: fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+    });
+    return { conn, store };
+  }
+
+  test("a message still in the inbox is deleted and its turn retired", async () => {
+    const calls: string[] = [];
+    const { conn, store } = await connect((path, method) => {
+      if (method === "GET") {
+        return Response.json({ data: [{ id: user.id, type: "user", payload: { text: user.text }, delivery: "steer" }] });
+      }
+      return new Response(null, { status: 204 });
+    }, calls);
+    try {
+      await conn.cancelInbox(info.id, user.id);
+      expect(calls).toEqual([`GET /api/session/${info.id}/inbox`, `DELETE /api/session/${info.id}/inbox/${user.id}`]);
+      const removed = store.read({ session_id: `opencode:${info.id}` }).filter((event) => event.type === "message.removed");
+      expect(removed).toHaveLength(1);
+      expect(removed[0]!.data).toMatchObject({ message_id: user.id });
+    } finally {
+      conn.stop();
+      store.close();
+    }
+  });
+
+  test("a message the agent already reached is refused, and nothing is deleted", async () => {
+    const calls: string[] = [];
+    const { conn, store } = await connect((_path, method) => {
+      // The server answers a delete of an absent item as if it had worked, so
+      // the list is the only thing that can tell the two apart.
+      if (method === "GET") return Response.json({ data: [] });
+      return new Response(null, { status: 204 });
+    }, calls);
+    try {
+      await expect(conn.cancelInbox(info.id, user.id)).rejects.toMatchObject({ code: "inbox-gone" });
+      expect(calls).toEqual([`GET /api/session/${info.id}/inbox`]);
+      expect(store.read({ session_id: `opencode:${info.id}` }).some((event) => event.type === "message.removed")).toBe(false);
+    } finally {
+      conn.stop();
+      store.close();
+    }
+  });
+
+  test("a server without an inbox says so instead of claiming a withdrawal", async () => {
+    const calls: string[] = [];
+    const { conn, store } = await connect(() => new Response("not found", { status: 404 }), calls);
+    try {
+      await expect(conn.cancelInbox(info.id, user.id)).rejects.toThrow("cannot withdraw");
+      expect(store.read({ session_id: `opencode:${info.id}` }).some((event) => event.type === "message.removed")).toBe(false);
+    } finally {
+      conn.stop();
+      store.close();
+    }
   });
 });
 

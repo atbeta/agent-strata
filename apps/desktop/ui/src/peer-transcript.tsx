@@ -51,6 +51,9 @@ export function PeerSessionTranscript(props: {
   decorateTurns?: (turns: SessionView["turns"]) => SessionView["turns"];
   onEdit?: (turnId: string, text: string) => void;
   onRevert?: (turnId: string) => void;
+  /** Take a message the agent has not reached back out of the session's queue. */
+  onEditQueued?: (turnId: string, text: string) => void;
+  onCancelQueued?: (turnId: string) => void;
   onOpenPath?: (rel: string) => void;
   registerApi?: (api: TranscriptApi) => void;
 }) {
@@ -366,7 +369,14 @@ const turns = () => shown().turns;
           childOf={childOf}
           onOpenChild={props.onOpenChild}
           actions={() =>
-            props.active ? { onEdit: props.onEdit, onRevert: props.onRevert } : {}
+            props.active
+              ? {
+                  onEdit: props.onEdit,
+                  onRevert: props.onRevert,
+                  onEditQueued: props.onEditQueued,
+                  onCancelQueued: props.onCancelQueued,
+                }
+              : {}
           }
         />
       )}

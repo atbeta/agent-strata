@@ -340,6 +340,8 @@ export interface SessionCapabilities {
   fork?: boolean;
   summarize?: boolean;
   share?: boolean;
+  /** take a message back out of a running session's queue */
+  inbox?: boolean;
   extension?: "opencode";
 }
 
@@ -1116,6 +1118,22 @@ export async function revertSession(id: string, messageId: string): Promise<void
 
 export async function unrevertSession(id: string): Promise<void> {
   await throwOnError(await apiFetch(`/sessions/${encodeURIComponent(id)}/unrevert`, { method: "POST" }));
+}
+
+/**
+ * Take a message back out of a running session's queue.
+ *
+ * `inboxId` is the id the message was sent with, which is also the id of the
+ * turn it became. A message the agent has already picked up is refused with a
+ * `ServiceError` carrying `inbox-gone`, so the caller can say so instead of
+ * showing a withdrawn message that is still going to be answered.
+ */
+export async function cancelQueued(sessionId: string, inboxId: string): Promise<void> {
+  await throwOnError(
+    await apiFetch(`/sessions/${encodeURIComponent(sessionId)}/inbox/${encodeURIComponent(inboxId)}/cancel`, {
+      method: "POST",
+    }),
+  );
 }
 
 /** Opens a session on the chosen connection, with this briefing and prompt choice as its first turn. */

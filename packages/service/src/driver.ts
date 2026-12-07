@@ -121,6 +121,14 @@ export interface BackendCapabilities {
   revert?: boolean;
   fork?: boolean;
   summarize?: boolean;
+  /**
+   * Take a message back out of a running session's queue.
+   *
+   * A message sent while the agent is writing is in the session already; until
+   * the agent reaches it, the backend still holds it as something that can be
+   * withdrawn. Without this the only way out is to stop the whole run.
+   */
+  inbox?: boolean;
   /** publish a session to the backend's share service and take it down again */
   share?: boolean;
 }
@@ -229,6 +237,15 @@ export interface BackendDriver {
   mcpAuthFinish?(name: string, code: string, directory: string | undefined, signal: AbortSignal): Promise<void>;
   revert?(nativeId: string, messageId: string, directory?: string): Promise<void>;
   unrevert?(nativeId: string, directory?: string): Promise<void>;
+  /**
+   * Withdraw a message the agent has not reached yet.
+   *
+   * `inboxId` is the id the message was sent with. A message the agent has
+   * already picked up is refused — the driver reads the inbox to tell the two
+   * apart, because the backend answers a delete of an absent item as if it had
+   * worked.
+   */
+  cancelInbox?(nativeId: string, inboxId: string): Promise<void>;
   /**
    * Answer a question the backend asked, by the id it gave it.
    *

@@ -446,6 +446,8 @@ export default {
   "message.reverted": "已撤回",
   "message.queued": "排队中",
   "message.queued.tip": "智能体会在当前步骤结束后处理这条消息",
+  "message.queued.cancel": "撤回",
+  "message.queued.gone": "智能体已经读到这条消息，撤不回来了",
   "message.compacted": "对话已压缩",
   "message.compacted.auto": "自动",
   "message.compacted.manual": "手动",

@@ -514,6 +514,21 @@ export function normalizeV2Event(raw: unknown, pendingUsers: PendingUsers): Even
       } as Event;
     }
   }
+  if (type === "session.inbox.cancelled") {
+    // The reader took the message back before the agent reached it. The turn
+    // was only ever ours — the backend never wrote it into its record — so
+    // the removal is what retires it, and the payload this client kept goes
+    // with it: a later delivery frame for a cancelled item must not bring the
+    // sentence back.
+    const inboxID = text(data.inboxID);
+    pendingUsers.delete(inboxID);
+    if (!inboxID) return undefined;
+    return {
+      id: text(envelope.id),
+      type: "message.removed",
+      properties: { sessionID, messageID: inboxID },
+    } as unknown as Event;
+  }
   const withInfo = (eventType: string) => {
     const info = legacySession({
       ...object(data.info),

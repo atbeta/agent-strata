@@ -210,8 +210,43 @@ export async function sessionRoute(
       ...(caps.fork ? { fork: true } : {}),
       ...(caps.summarize ? { summarize: true } : {}),
       ...(caps.share ? { share: true } : {}),
+      ...(caps.inbox ? { inbox: true } : {}),
       ...(conn.extension ? { extension: conn.extension.kind } : {}),
     });
+  }
+
+  /**
+   * Withdraw a message the agent has not reached yet.
+   *
+   * A message sent into a running session is in the session already; until the
+   * agent picks it up the backend still holds it as an inbox item, and this is
+   * the only way to take it back without stopping the run. A message that has
+   * already been delivered answers 409 with `inbox-gone`: it is an ordinary
+   * message in the record now, and only a revert undoes it.
+   */
+  const inboxMatch = path.match(/^\/sessions\/([^/]+)\/inbox\/([^/]+)\/cancel$/);
+  if (inboxMatch && req.method === "POST") {
+    const sessionId = decodeURIComponent(inboxMatch[1]!);
+    const inboxId = decodeURIComponent(inboxMatch[2]!);
+    const conn = deps.driverFor(sessionId);
+    if (!conn) return Response.json({ error: "no backend connected" }, { status: 400 });
+    const native = conn.nativeId(sessionId);
+    if (!native) {
+      return Response.json({ error: "session is not owned by a connected backend" }, { status: 400 });
+    }
+    if (!conn.capabilities.inbox || !conn.cancelInbox) {
+      return Response.json({ error: "backend cannot withdraw a queued message" }, { status: 400 });
+    }
+    connections.own(sessionId, conn.id);
+    try {
+      await conn.cancelInbox(native, inboxId);
+      return Response.json({ ok: true });
+    } catch (error) {
+      const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+      const message = error instanceof Error ? error.message : String(error);
+      if (code === "inbox-gone") return Response.json({ error: message, code }, { status: 409 });
+      return Response.json({ error: message }, { status: 502 });
+    }
   }
 
   const commandMatch = path.match(

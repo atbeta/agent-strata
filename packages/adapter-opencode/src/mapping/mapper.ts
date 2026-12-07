@@ -126,6 +126,10 @@ export class OpencodeMapper extends TurnsRuntime {
    * OpenCode deletes the boundary message and everything after it when the
    * next prompt is accepted, one `message.removed` per message. The id is
    * the user turn or the assistant reply.
+   *
+   * The same frame is what a cancelled inbox item becomes: a message the
+   * agent never reached, taken back. Its state goes with it, so a frame that
+   * was already on its way — a delivery, a late part — cannot put it back.
    */
   protected messageRemoved(evt: Event): EventInput[] | undefined {
     if ((evt.type as string) !== "message.removed") return undefined;
@@ -137,6 +141,11 @@ export class OpencodeMapper extends TurnsRuntime {
     const messageID = typeof props?.messageID === "string" ? props.messageID : undefined;
     if (!sessionID || !messageID) return [];
     const { s, out } = this.ensureSession(sessionID);
+    this.held.delete(messageID);
+    s.messages.delete(messageID);
+    s.pendingUserMsgs.delete(messageID);
+    s.liveMsgs?.delete(messageID);
+    s.resolvedUsers?.delete(messageID);
     out.push(
       this.ev(
         s,

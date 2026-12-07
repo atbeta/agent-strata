@@ -356,6 +356,19 @@ export function SessionDetail(props: {
   const queuedTurns = () => marks().queued;
 
   /**
+   * Whether a queued message can be taken back.
+   *
+   * Two things have to hold. The backend must still be holding it — only a v2
+   * server has an inbox to withdraw from — and the session must be one this
+   * app may write to: a child session is driven by its parent, and an archived
+   * one takes no input at all.
+   */
+  const canWithdraw = createMemo(() => {
+    const v = settled(view);
+    return caps()?.inbox === true && !v?.parent_session_id && v?.archived !== true;
+  });
+
+  /**
    * The column the reader is looking at, and which of its turns may move in.
    *
    * Both come from one memo on purpose. The ledger advances as this runs, so
@@ -853,6 +866,8 @@ export function SessionDetail(props: {
                     decorateTurns={composer.decorateTurns}
                     onEdit={composer.editTurn}
                     onRevert={caps()?.revert ? revertTurn : undefined}
+                    onEditQueued={canWithdraw() ? composer.editQueuedTurn : undefined}
+                    onCancelQueued={canWithdraw() ? composer.cancelQueuedTurn : undefined}
                     onOpenPath={(rel) => {
                       if (paneWorkspace().focusedPaneId !== paneId || props.id !== sessionId) {
                         panes.focus(paneId, sessionId);
@@ -933,6 +948,8 @@ export function SessionDetail(props: {
                         onOpenChild={openChild}
                         onEdit={composer.editTurn}
                         onRevert={caps()?.revert ? revertTurn : undefined}
+                        onEditQueued={canWithdraw() ? composer.editQueuedTurn : undefined}
+                        onCancelQueued={canWithdraw() ? composer.cancelQueuedTurn : undefined}
                       />
                     )}
                     api={(a) => {

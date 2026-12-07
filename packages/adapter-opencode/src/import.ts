@@ -8,14 +8,27 @@ import type { OpencodeSyncGuard, Sink } from "./types";
  * yet. A rebuild deletes every `turn.user` and writes the record back; these
  * rows go with that write until the record includes the same turn id. A turn
  * that is not marked was the backend's own, and a revert still removes it.
+ *
+ * One held turn is not waiting for the record — it is gone. A message the
+ * reader took back out of the inbox never reached the agent, so the record
+ * will never include it, and keeping it here would bring a cancelled message
+ * back on the next rebuild.
  */
 export function withHeldUserTurns(fresh: readonly EventInput[], prior: readonly EventInput[]): EventInput[] {
   const present = new Set<string>();
   for (const event of fresh) {
     if (event.type === "turn.user") present.add(event.data.turn_id);
   }
+  const removed = new Set<string>();
+  for (const event of prior) {
+    if (event.type === "message.removed") removed.add(event.data.message_id);
+  }
   const kept = prior.filter(
-    (event) => event.type === "turn.user" && event.data.held === true && !present.has(event.data.turn_id),
+    (event) =>
+      event.type === "turn.user" &&
+      event.data.held === true &&
+      !present.has(event.data.turn_id) &&
+      !removed.has(event.data.turn_id),
   );
   return kept.length === 0 ? [...fresh] : [...fresh, ...kept];
 }
