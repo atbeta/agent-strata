@@ -467,6 +467,91 @@ describe("what the user sent", () => {
     store.close();
   });
 
+  test("a picture queued behind another run is released once, after the parts settle", () => {
+    let t = 0;
+    const m = new OpencodeMapper({ now: () => t });
+    const tokens = { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } };
+    const image = (id: string, messageID: string) =>
+      partUpdated({
+        id, sessionID: sid, messageID, type: "file", mime: "image/png",
+        filename: `${id}.png`, url: "data:image/png;base64,QQ==",
+      });
+    const withImages = <T extends { type: string; data: unknown }>(evs: readonly T[]) =>
+      evs.filter(
+        (e) => e.type === "turn.user" && (e.data as { content: { type: string }[] }).content.some((b) => b.type === "image"),
+      );
+
+    t = 1_000;
+    m.handle(sessionCreated());
+    m.handle(msgUpdated({ id: "u1", sessionID: sid, role: "user", time: { created: 1 } }));
+    m.handle(partUpdated({ id: "t1", sessionID: sid, messageID: "u1", type: "text", text: "go" }));
+    m.handle(msgUpdated({
+      id: "a1", sessionID: sid, role: "assistant", parentID: "u1",
+      time: { created: 2 }, providerID: "p", modelID: "m", cost: 0, tokens,
+    }));
+
+    t = 1_100;
+    const queued = [
+      m.handle(msgUpdated({ id: "u2", sessionID: sid, role: "user", time: { created: 3 } })),
+      m.handle(partUpdated({ id: "t2", sessionID: sid, messageID: "u2", type: "text", text: "and this" })),
+      m.handle(image("f2", "u2")),
+      m.handle(image("f3", "u2")),
+    ].flat();
+    // The words are already on screen. The picture waits for the sibling file.
+    expect(queued.some((e) => e.type === "turn.user")).toBe(true);
+    expect(withImages(queued)).toHaveLength(0);
+    expect(m.hasHeldStreams()).toBe(true);
+
+    t = 1_140;
+    expect(withImages(m.flushStreaming())).toHaveLength(0);
+    expect(m.hasHeldStreams()).toBe(true);
+
+    t = 1_160;
+    const flushed = m.flushStreaming();
+    const released = withImages(flushed);
+    expect(released).toHaveLength(1);
+    expect((released[0]!.data as { turn_id: string }).turn_id).toBe("u2");
+    expect(
+      (released[0]!.data as { content: { type: string }[] }).content.filter((b) => b.type === "image"),
+    ).toHaveLength(2);
+    expect(m.hasHeldStreams()).toBe(false);
+
+    // A bookkeeping touch must not arm another release. The run that then
+    // reaches the message may emit the same id again; the store keeps one.
+    const store = openStore(":memory:");
+    store.append(flushed);
+    t = 2_000;
+    m.handle(msgUpdated({ id: "u2", sessionID: sid, role: "user", time: { created: 3 } }));
+    expect(m.hasHeldStreams()).toBe(false);
+    const started = m.handle(msgUpdated({
+      id: "a2", sessionID: sid, role: "assistant", parentID: "u2",
+      time: { created: 4 }, providerID: "p", modelID: "m", cost: 0, tokens,
+    }));
+    const again = withImages(started);
+    expect(again).toHaveLength(1);
+    expect(again[0]!.id).toBe(released[0]!.id);
+    store.append(started);
+    expect(withImages(store.read({ session_id: `opencode:${sid}` }))).toHaveLength(1);
+    store.close();
+  });
+
+  test("a picture on the message being answered still waits to be stored once", () => {
+    let t = 0;
+    const m = new OpencodeMapper({ now: () => t });
+    t = 1_000;
+    m.handle(sessionCreated());
+    m.handle(msgUpdated({ id: "u1", sessionID: sid, role: "user", time: { created: 1 } }));
+    m.handle(partUpdated({ id: "t1", sessionID: sid, messageID: "u1", type: "text", text: "look" }));
+    const image = m.handle(partUpdated({
+      id: "f1", sessionID: sid, messageID: "u1", type: "file", mime: "image/png",
+      filename: "a.png", url: "data:image/png;base64,QQ==",
+    }));
+    expect(image.filter((e) => e.type === "turn.user" && JSON.stringify(e.data).includes('"image"'))).toHaveLength(0);
+    t = 2_000;
+    expect(m.flushStreaming()).toEqual([]);
+    expect(m.hasHeldStreams()).toBe(false);
+  });
+
   test("a user message that is only OpenCode's own text leaves no bubble, and its reply still lands", () => {
     const store = openStore(":memory:");
     const m = new OpencodeMapper();

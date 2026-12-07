@@ -280,6 +280,70 @@ test("a scheduled prompt keeps its source in the user bubble, not its wire text"
   dispose();
 });
 
+function actionLabels(host: HTMLElement) {
+  return [...host.querySelectorAll(".message-actions [aria-label]")].map((el) => el.getAttribute("aria-label"));
+}
+
+test("a queued turn without an inbox keeps edit, revert, and fork", () => {
+  setLocale("en");
+  const turn: Turn = {
+    turn_id: "queued-v1",
+    user: [{ type: "text", text: "follow up" }],
+    assistant: [],
+    tool_calls: [],
+  };
+  const host = document.createElement("div");
+  const dispose = render(
+    () => (
+      <TurnBlock
+        turn={turn}
+        queued={() => true}
+        onEdit={() => {}}
+        onRevert={() => {}}
+        onFork={() => {}}
+      />
+    ),
+    host,
+  );
+  const labels = actionLabels(host);
+  expect(labels).toContain("Edit");
+  expect(labels).toContain("Revert");
+  expect(labels).toContain("Fork");
+  expect(labels).not.toContain("Withdraw");
+  dispose();
+});
+
+test("a queued turn that can be withdrawn offers that, and withholds revert and fork", () => {
+  setLocale("en");
+  const turn: Turn = {
+    turn_id: "queued-v2",
+    user: [{ type: "text", text: "follow up" }],
+    assistant: [],
+    tool_calls: [],
+  };
+  const host = document.createElement("div");
+  const dispose = render(
+    () => (
+      <TurnBlock
+        turn={turn}
+        queued={() => true}
+        onEdit={() => {}}
+        onRevert={() => {}}
+        onFork={() => {}}
+        onEditQueued={() => {}}
+        onCancelQueued={() => {}}
+      />
+    ),
+    host,
+  );
+  const labels = actionLabels(host);
+  expect(labels).toContain("Edit");
+  expect(labels).toContain("Withdraw");
+  expect(labels).not.toContain("Revert");
+  expect(labels).not.toContain("Fork");
+  dispose();
+});
+
 test("a queued turn shows its badge, and an unqueued one does not", () => {
   setLocale("zh");
   const turn: Turn = {

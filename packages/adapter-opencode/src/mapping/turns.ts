@@ -81,7 +81,36 @@ export class TurnsRuntime {
   }
 
   hasHeldStreams(): boolean {
-    return this.held.size > 0;
+    return this.held.size > 0 || this.hasQueuedUserImage();
+  }
+
+  /**
+   * A user message whose picture is waiting behind a different run.
+   * v1 never marks the last part of a prompt, so the picture cannot go
+   * out with the part that carried it — a sibling may still be on the
+   * wire, and the store keeps every version. The stream window is the
+   * batch end that protocol does not have. The message this run is
+   * already answering stays out of here: its assistant frame flushes it
+   * once, whole.
+   */
+  protected hasQueuedUserImage(): boolean {
+    for (const s of this.sessions.values()) {
+      for (const id of s.pendingUserMsgs) {
+        const m = s.messages.get(id);
+        if (m?.userImageHold && this.waitingBehind(s, id)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Another assistant is open, and it is not this message's own reply. */
+  protected waitingBehind(s: SessionState, messageID: string): boolean {
+    const live = s.liveMsgs;
+    if (!live?.size) return false;
+    for (const parent of live.values()) {
+      if (parent === messageID) return false;
+    }
+    return true;
   }
 
   /** Frames the window held back, for the ones whose window has passed. */
@@ -90,6 +119,15 @@ export class TurnsRuntime {
     for (const messageID of [...this.held.keys()]) {
       const snap = this.streamSnapshot(messageID);
       if (snap) out.push(snap);
+    }
+    const now = this.now();
+    for (const s of this.sessions.values()) {
+      for (const id of [...s.pendingUserMsgs]) {
+        const m = s.messages.get(id);
+        if (!m?.userImageHold || !this.waitingBehind(s, id)) continue;
+        if (m.userImageAt !== undefined && now - m.userImageAt < STREAM_SNAPSHOT_MS) continue;
+        this.flushUser(s, out, id);
+      }
     }
     return out;
   }
@@ -260,6 +298,9 @@ export class TurnsRuntime {
     if (!s.pendingUserMsgs.delete(msgID)) return;
     const m = s.messages.get(msgID);
     if (!m) return;
+    // The picture is in this turn, or there was nothing to store. Either
+    // way a later touch of the same message must not send it again.
+    m.userImageHold = false;
     const content = [...m.parts.values()].filter((b) => b.type !== "thinking");
     if (!content.length) return;
     out.push(
@@ -329,6 +370,17 @@ export class TurnsRuntime {
       info.role === "user" ? (s.resolvedUsers?.has(info.id) ?? false) : m.emittedAssistant;
     if (info.role === "user") {
       if (!resolved) s.pendingUserMsgs.add(info.id);
+      // A file part can land before its message. The part path is what
+      // usually arms the hold; this covers the other order, and only
+      // while the picture has never gone out — a later touch of the
+      // same message must not arm it again.
+      if (
+        m.userImageHold === undefined &&
+        [...m.parts.values()].some((b) => b.type === "image")
+      ) {
+        m.userImageAt = this.now();
+        m.userImageHold = true;
+      }
       // Queued or running, this message is a turn in flight — and the
       // status frame that would say so may never come, so say it here.
       if (!resolved && !evt.id.startsWith("import:")) this.noteWork(s, out, `msg:${info.id}`);
@@ -607,16 +659,23 @@ export class TurnsRuntime {
     //   snapshots so the UI streams during generation
     if (m.role === "user") {
       const content = [...m.parts.values()].filter((b) => b.type !== "thinking");
-      // The one exception to waiting: an inbox frame is a whole message at
-      // once, and it says which of its parts is the last. A queued message's
-      // picture would otherwise stay off screen until the run in front of it
-      // ends — which for a message the agent has not reached can be minutes.
+      // An inbox frame is a whole message at once, and it says which of
+      // its parts is the last, so that picture can go out immediately.
+      // v1 has no such marker. The parts still wait — a second file may
+      // be on the wire, and each version would store the image again.
+      // A message sitting behind another run would otherwise keep its
+      // picture until that run ends; `userImageHold` lets the stream
+      // window release one whole copy. The message this run is answering
+      // is not behind anything, so it still waits for the assistant frame.
       const batchEnd = (evt.properties as { batchEnd?: unknown }).batchEnd === true;
       const imageWaiting = content.some((b) => b.type === "image") && !batchEnd;
       if (imageWaiting) {
         s.pendingUserMsgs.add(part.messageID);
+        m.userImageAt = this.now();
+        m.userImageHold = true;
       } else if (content.length) {
         s.pendingUserMsgs.delete(part.messageID);
+        m.userImageHold = false;
         out.push(
           this.ev(
             s,

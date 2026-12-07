@@ -162,6 +162,16 @@ export interface MsgState {
   /** one entry per model call this message ran, keyed by the step part's id */
   steps?: Map<string, AssistantStep>;
   /**
+   * When the latest image part of this user message arrived, and whether
+   * that picture is still waiting to be stored. v1 sends each part as its
+   * own event and never marks the last one. A message waiting behind
+   * another run is released one snapshot window after the stamp; the hold
+   * drops when the turn goes out, so a later bookkeeping frame cannot
+   * release the same picture again.
+   */
+  userImageAt?: number;
+  userImageHold?: boolean;
+  /**
    * A close path (idle or error) already wrote this message's durable final
    * with `stop_reason: "interrupted"`. A real completion may still arrive and
    * replace it — unlike an ordinary final, an interrupted one is not the last

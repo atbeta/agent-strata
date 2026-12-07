@@ -1469,19 +1469,23 @@ export function TurnBlock(props: {
       onCancelQueued: props.onCancelQueued,
     };
   /**
-   * What this turn's own message can do, which depends on whether the agent
-   * has reached it.
+   * What this turn's own message can do.
    *
-   * A queued message is in the session already but has no turn in the record
-   * behind it, so revert and fork have nothing to act on and are withheld; what
-   * is left is taking it back out of the backend's inbox, alone or to write it
-   * again. Once the agent reaches it, the ordinary gestures are all there is.
+   * Inbox gestures are only passed for a backend that can take a message
+   * back out of the queue. That message is not in the record yet, so
+   * revert and fork have nothing to act on, and edit means withdraw it
+   * and write it again. A queued message on a backend without an inbox
+   * is already in the record — the prompt and its parts landed as
+   * ordinary events — so edit, revert, and fork stay.
    */
   const queuedNow = () => props.queued?.() === true;
-  const editAction = () => (queuedNow() ? gesture().onEditQueued : gesture().onEdit);
-  const revertAction = () => (queuedNow() ? undefined : gesture().onRevert);
-  const forkAction = () => (queuedNow() ? undefined : gesture().onFork);
-  const cancelAction = () => (queuedNow() ? gesture().onCancelQueued : undefined);
+  const withdraw = () =>
+    queuedNow() &&
+    (gesture().onCancelQueued !== undefined || gesture().onEditQueued !== undefined);
+  const editAction = () => (withdraw() ? gesture().onEditQueued : gesture().onEdit);
+  const revertAction = () => (withdraw() ? undefined : gesture().onRevert);
+  const forkAction = () => (withdraw() ? undefined : gesture().onFork);
+  const cancelAction = () => (withdraw() ? gesture().onCancelQueued : undefined);
   const flow = createMemo(() => {
     const msgs = props.turn.assistant;
     // Attribution is a property of the turn, not of a segment of it: a call's
