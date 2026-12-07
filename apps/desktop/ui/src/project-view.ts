@@ -204,10 +204,12 @@ export function offPageClosed(held: number | undefined, rows: number, revealed: 
  * never held one cannot answer it, so it leaves with the rest. One whose
  * sessions are off the page cannot answer it either.
  *
- * A managed group is the exception: its header is a thing of its own — a
- * linked checkout, with the button that removes it — and not a session. A
- * search for sessions cannot answer for it, so it stays and only its rows go.
- * The query is the reader's own words about a place, and it still applies.
+ * A managed group is a thing of its own — a linked checkout, with the button
+ * that removes it — and not a session. Hiding empty places does not take it
+ * away, and the query is the reader's own words about a place, so it still
+ * applies. A search for sessions does take it away: with every row filtered
+ * out, its header is an empty header like any other, and a status filter that
+ * finds no session in a checkout is not answered by the checkout existing.
  */
 export function groupVisible(
   lens: ProjectLens,
@@ -217,18 +219,23 @@ export function groupVisible(
 ): boolean {
   if (group.rows > 0) return true;
   const q = lens.query.trim().toLowerCase();
-  if (managed === true) return !q || group.path.toLowerCase().includes(q);
+  const searching = lens.status !== "all" || lens.period !== "all" || lens.type !== "";
+  if (managed === true) {
+    // The place the reader is standing in stays, as it does everywhere else.
+    if (searching && !(keep && group.path === keep)) return false;
+    return !q || group.path.toLowerCase().includes(q);
+  }
   if (group.total > 0) return false;
   if (keep && group.path === keep) return true;
   // Off the page, not absent. A search for sessions cannot answer it — the
   // rows are not here — but hiding empty places does not apply, and the
   // reader's own words about the path still do.
   if ((group.held ?? 0) > 0) {
-    if (lens.status !== "all" || lens.period !== "all" || lens.type !== "") return false;
+    if (searching) return false;
     return !q || group.path.toLowerCase().includes(q);
   }
   if (lens.hideEmpty) return false;
-  if (lens.status !== "all" || lens.period !== "all" || lens.type !== "") return false;
+  if (searching) return false;
   if (!q) return true;
   return group.path.toLowerCase().includes(q);
 }
