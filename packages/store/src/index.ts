@@ -321,6 +321,23 @@ export function openStore(path: string | ":memory:"): Store {
   // ~/.agent-strata fails with SQLITE_CANTOPEN. Create it up front.
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path === ":memory:" ? ":memory:" : path);
+  // Whether the store has been closed.
+  //
+  // A write that arrives after the close is dropped, not thrown. The
+  // service closes the store while a backend it started may still be
+  // finishing a turn, and Bun answers a write on a closed database with an
+  // internal RangeError. Inside a detached promise that becomes an
+  // unhandled rejection, and an unhandled rejection can take the whole
+  // service process down - which leaves the reader with a red "cannot
+  // reach the service" page and no way back. The events have nowhere to
+  // go anyway: the store is closed and the service is going away.
+  let closed = false;
+  let closedNotice = false;
+  const noteClosed = (what: string) => {
+    if (closedNotice) return;
+    closedNotice = true;
+    console.error(`store is closed; dropped a late ${what}`);
+  };
   db.exec("PRAGMA busy_timeout=5000");
   if (path !== ":memory:") db.exec("PRAGMA journal_mode=WAL");
   db.exec(`
@@ -673,6 +690,10 @@ export function openStore(path: string | ":memory:"): Store {
 
   const store: Store = {
     append(inputs, opts) {
+      if (closed) {
+        noteClosed("append");
+        return [];
+      }
       const parsed = parseAll(inputs);
       const result = writeTransaction(() => insertAll(parsed, opts))();
       notify(result.inserted);
@@ -680,6 +701,10 @@ export function openStore(path: string | ":memory:"): Store {
     },
 
     replaceSession(session_id, inputs, { replaceTypes, mapper, origin }) {
+      if (closed) {
+        noteClosed("rebuild");
+        return 0;
+      }
       for (const i of inputs) {
         if (i.session_id !== session_id) {
           throw new Error(`event for ${i.session_id} in a rebuild of ${session_id}`);
@@ -815,6 +840,10 @@ export function openStore(path: string | ":memory:"): Store {
     },
 
     markMapper(session_id, mapper) {
+      if (closed) {
+        noteClosed("mapper mark");
+        return;
+      }
       db.query("UPDATE sessions SET mapper=? WHERE session_id=? AND mapper IS NULL").run(mapper, session_id);
     },
 
@@ -826,6 +855,10 @@ export function openStore(path: string | ":memory:"): Store {
     },
 
     markRevision(session_id, rev) {
+      if (closed) {
+        noteClosed("revision mark");
+        return;
+      }
       db.query(
         "INSERT INTO session_rev(session_id,rev) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET rev=excluded.rev",
       ).run(session_id, rev);
@@ -1322,6 +1355,7 @@ export function openStore(path: string | ":memory:"): Store {
     },
 
     close() {
+      closed = true;
       db.close();
     },
   };

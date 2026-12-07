@@ -1319,3 +1319,32 @@ describe("store locking", () => {
     }
   });
 });
+
+describe("a store that has been closed", () => {
+  test("a write that arrives afterwards is dropped, not thrown", () => {
+    const s = openStore(":memory:");
+    s.close();
+    // The service closes its store while a backend it started may still be
+    // finishing a turn. Bun answers a write on a closed database with an
+    // internal RangeError, and inside a detached promise that becomes an
+    // unhandled rejection - which can take the whole service process down
+    // and leave the reader with a red "cannot reach the service" page.
+    const late = [mk("late", "session.started", { workspace: "/late" })];
+    expect(() => s.append(late)).not.toThrow();
+    expect(s.append(late)).toEqual([]);
+    expect(() =>
+      s.replaceSession("late", late, { replaceTypes: ["session.started"] }),
+    ).not.toThrow();
+    expect(() => s.markMapper("late", "opencode-3")).not.toThrow();
+    expect(() => s.markRevision("late", 1)).not.toThrow();
+  });
+
+  test("a read of a closed store still says so", () => {
+    const s = openStore(":memory:");
+    s.append([mk("gone", "session.started", { workspace: "/gone" })]);
+    s.close();
+    // A read is a deliberate question about what was stored, so it still
+    // fails loudly. Only a late write is dropped.
+    expect(() => s.read({ session_id: "gone" })).toThrow();
+  });
+});
