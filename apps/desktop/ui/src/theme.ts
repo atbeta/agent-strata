@@ -1,16 +1,20 @@
 import { inDesktopShell } from "./shell";
 
 /**
- * Two independent choices make the window's colours:
+ * Three independent choices make the window's look:
  *
  * - the color scheme says how much light the window has (dark, light, or the
- *   OS's answer), and
- * - the theme says which palette paints it.
+ *   OS's answer),
+ * - the theme says which palette paints it, and
+ * - the shape says how corners and edges are drawn.
  *
  * They are separate on purpose. A theme is a palette with a dark and a light
  * rendering — Catppuccin's Mocha and Latte, Dracula and Alucard — so switching
  * the scheme does not throw the reader's theme away, and switching the theme
- * does not change whether the window is dark.
+ * does not change whether the window is dark. Shape is separate from both for
+ * the same reason: someone who wants square corners wants them in the palette
+ * they already read in, and a palette that carried its own geometry would ask
+ * them to change colour to get it.
  */
 export type ColorScheme = "dark" | "light" | "system";
 export type ResolvedScheme = "dark" | "light";
@@ -35,7 +39,8 @@ export type ThemeId =
   | "ocean-vivid"
   | "candy-vivid"
   | "forest-vivid"
-  | "midnight-vivid";
+  | "midnight-vivid"
+  | "ink";
 
 /** Three marks that identify a palette in a picker: page, surface, accent. */
 export type ThemeSwatch = {
@@ -170,6 +175,14 @@ export const THEMES: readonly Theme[] = [
     },
   },
   {
+    id: "ink",
+    name: "Ink",
+    swatch: {
+      dark: { background: "#121110", surface: "#1a1917", accent: "#e8633a" },
+      light: { background: "#fbfaf6", surface: "#ffffff", accent: "#b23a1e" },
+    },
+  },
+  {
     id: "aurora-vivid",
     name: "Aurora Vivid",
     swatch: {
@@ -229,14 +242,34 @@ export const SCHEME_KEY = "strata.scheme";
  */
 export const LEGACY_SCHEME_KEY = "strata.theme";
 export const THEME_KEY = "strata.palette";
+export const SHAPE_KEY = "strata.shape";
+
+/**
+ * How corners and edges are drawn, independent of the palette.
+ *
+ * `soft` is the app's own: the radius ladder in `@theme` and the chrome in
+ * `:root`. Every other value is one `html[data-shape="<value>"]` block in
+ * theme.css that restates geometry and the edge recipes — and never a colour,
+ * so one recipe serves every palette. `theme.test.ts` holds that block to
+ * geometry.
+ */
+export type Shape = "soft" | "angular";
+
+export const SHAPES: readonly Shape[] = ["soft", "angular"];
+export const DEFAULT_SHAPE: Shape = "soft";
 
 export type Appearance = {
   scheme: ColorScheme;
   theme: ThemeId;
+  shape: Shape;
 };
 
 function isScheme(value: unknown): value is ColorScheme {
   return value === "dark" || value === "light" || value === "system";
+}
+
+function isShape(value: unknown): value is Shape {
+  return typeof value === "string" && (SHAPES as readonly string[]).includes(value);
 }
 
 export function isThemeId(value: unknown): value is ThemeId {
@@ -264,8 +297,18 @@ export function readTheme(): ThemeId {
   return DEFAULT_THEME;
 }
 
+export function readShape(): Shape {
+  try {
+    const stored = localStorage.getItem(SHAPE_KEY);
+    if (isShape(stored)) return stored;
+  } catch {
+    // private mode can reject storage; stay on the app's own corners
+  }
+  return DEFAULT_SHAPE;
+}
+
 export function readAppearance(): Appearance {
-  return { scheme: readScheme(), theme: readTheme() };
+  return { scheme: readScheme(), theme: readTheme(), shape: readShape() };
 }
 
 export function themeMeta(id: ThemeId): Theme {
@@ -283,6 +326,9 @@ export function applyAppearance(appearance: Appearance) {
   const root = document.documentElement;
   root.dataset.theme = theme.id;
   root.dataset.scheme = scheme;
+  // Stamped even for the default, so the attribute always says which recipe is
+  // in force and a stylesheet never has to guess from its absence.
+  root.dataset.shape = appearance.shape;
   root.style.colorScheme = scheme;
   // xterm bakes its colours into the canvas, like mermaid bakes them into an
   // SVG, so it needs to be told when the tokens behind it changed.
@@ -296,5 +342,6 @@ export function applyAppearance(appearance: Appearance) {
 export function saveAppearance(appearance: Appearance) {
   localStorage.setItem(SCHEME_KEY, appearance.scheme);
   localStorage.setItem(THEME_KEY, appearance.theme);
+  localStorage.setItem(SHAPE_KEY, appearance.shape);
   applyAppearance(appearance);
 }

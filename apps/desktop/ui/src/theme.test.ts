@@ -3,13 +3,17 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   applyAppearance,
+  DEFAULT_SHAPE,
   DEFAULT_THEME,
   readAppearance,
   readScheme,
+  readShape,
   readTheme,
   resolvedScheme,
   saveAppearance,
   SCHEME_KEY,
+  SHAPE_KEY,
+  SHAPES,
   THEMES,
   THEME_KEY,
   themeMeta,
@@ -54,6 +58,7 @@ function install(options: {
   scheme?: string;
   legacyScheme?: string;
   theme?: string;
+  shape?: string;
   light?: boolean;
   denied?: boolean;
 } = {}) {
@@ -65,6 +70,7 @@ function install(options: {
   if (options.scheme !== undefined) store.set(SCHEME_KEY, options.scheme);
   if (options.legacyScheme !== undefined) store.set("strata.theme", options.legacyScheme);
   if (options.theme !== undefined) store.set(THEME_KEY, options.theme);
+  if (options.shape !== undefined) store.set(SHAPE_KEY, options.shape);
   const localStorage = {
     getItem(key: string) {
       if (options.denied) throw new Error("storage denied");
@@ -138,33 +144,61 @@ describe("theme palette", () => {
     expect(readTheme()).toBe(DEFAULT_THEME);
   });
 
-  test("the theme id and scheme are one appearance", () => {
+  test("the theme id, scheme and shape are one appearance", () => {
     install({ theme: "dracula", scheme: "system", light: true });
-    expect(readAppearance()).toEqual({ theme: "dracula", scheme: "system" });
+    expect(readAppearance()).toEqual({ theme: "dracula", scheme: "system", shape: "soft" });
   });
 
-  test("applying an appearance stamps both attributes", () => {
+  test("applying an appearance stamps all three attributes", () => {
     const { root, events } = install();
-    applyAppearance({ theme: "solarized", scheme: "light" });
+    applyAppearance({ theme: "solarized", scheme: "light", shape: "angular" });
     expect(root.dataset.theme).toBe("solarized");
     expect(root.dataset.scheme).toBe("light");
+    expect(root.dataset.shape).toBe("angular");
     expect(root.style.colorScheme).toBe("light");
     expect(events).toContain("strata-appearance");
-    applyAppearance({ theme: "one", scheme: "system" });
+    applyAppearance({ theme: "one", scheme: "system", shape: "soft" });
     expect(root.dataset.theme).toBe("one");
     expect(root.dataset.scheme).toBe("dark");
+    expect(root.dataset.shape).toBe("soft");
   });
 
-  test("saving persists both choices and applies them", () => {
+  test("saving persists all three choices and applies them", () => {
     const { root, store } = install();
-    saveAppearance({ theme: "catppuccin", scheme: "system" });
+    saveAppearance({ theme: "catppuccin", scheme: "system", shape: "angular" });
     expect(store.get(SCHEME_KEY)).toBe("system");
     expect(store.get(THEME_KEY)).toBe("catppuccin");
+    expect(store.get(SHAPE_KEY)).toBe("angular");
     expect(root.dataset.theme).toBe("catppuccin");
+    expect(root.dataset.shape).toBe("angular");
   });
 
   test("an unknown id still resolves to a theme", () => {
     expect(themeMeta("missing" as ThemeId).id).toBe(DEFAULT_THEME);
+  });
+});
+
+describe("shape", () => {
+  test("the app's own corners are the default, including when storage is unavailable", () => {
+    install();
+    expect(readShape()).toBe(DEFAULT_SHAPE);
+    install({ denied: true });
+    expect(readShape()).toBe(DEFAULT_SHAPE);
+  });
+
+  test("an unknown shape falls back to the app's own corners", () => {
+    install({ shape: "angular" });
+    expect(readShape()).toBe("angular");
+    install({ shape: "brutalist" });
+    expect(readShape()).toBe(DEFAULT_SHAPE);
+  });
+
+  test("a shape is stamped even when it is the default", () => {
+    // An absent attribute would make every stylesheet guess which recipe is in
+    // force; the default says so in the same place the others do.
+    const { root } = install();
+    applyAppearance({ theme: "default", scheme: "dark", shape: DEFAULT_SHAPE });
+    expect(root.dataset.shape).toBe(DEFAULT_SHAPE);
   });
 });
 
@@ -257,6 +291,30 @@ describe("theme.css", () => {
   ]);
   const palette = [...dark.keys()].filter((token) => !shared.has(token)).sort();
   const themes = [...css.matchAll(/html\[data-theme="([a-z-]+)"\]\[data-scheme="(dark|light)"\]/g)];
+  // A shape recipe is qualified by neither a theme nor a scheme: it is its own
+  // axis, and none of what it says depends on the amount of light.
+  const shapes = [...css.matchAll(/html\[data-shape="([a-z-]+)"\] \{/g)].map((match) => match[1]!);
+
+  /**
+   * What a recipe may restate. Everything else in this file is a colour, and a
+   * colour belongs to the palette — a shape that could set `--primary` would
+   * have two places to keep in step and one of them unchecked by the contrast
+   * tests below.
+   */
+  const SHAPE_TOKENS = new Set([
+    "--radius-sm",
+    "--radius-md",
+    "--radius-lg",
+    "--radius-xl",
+    "--radius-2xl",
+    "--border",
+    "--input",
+    "--scrollbar",
+    "--popover-shadow",
+    "--dialog-shadow",
+    "--composer-shadow",
+    "--action-shadow",
+  ]);
 
   test("the default light rendering defines every dark token", () => {
     expect([...light.keys()].sort()).toEqual([...dark.keys()].sort());
@@ -273,6 +331,51 @@ describe("theme.css", () => {
     for (const pair of expected) {
       const [id, scheme] = pair.split("/") as [ThemeId, ResolvedScheme];
       expect([...valuesFor(id, scheme).keys()].sort(), pair).toEqual(palette);
+    }
+  });
+
+  test("every shape but the default has a recipe, and nothing else has one", () => {
+    // The axis is what the settings row offers and the block is what the
+    // browser reads. A shape offered without a block would be a switch that
+    // changes nothing, and a block nobody offered would redraw the corners of
+    // every palette without a word anywhere saying so.
+    expect([...shapes].sort()).toEqual(SHAPES.filter((shape) => shape !== DEFAULT_SHAPE).sort());
+  });
+
+  test("a palette block never carries geometry", () => {
+    // The reason shape is its own axis: a recipe on a theme would mean a
+    // reader who wants square corners has to change colour to get them, and
+    // every palette would need a second copy of itself to offer both.
+    expect([...css.matchAll(/html\[data-theme="([a-z-]+)"\] \{/g)].map((match) => match[1]!)).toEqual(
+      [],
+    );
+  });
+
+  test("a shape recipe restates geometry and chrome, never a palette colour", () => {
+    for (const id of shapes) {
+      const recipe = tokens(block(`html[data-shape="${id}"]`));
+      expect([...recipe.keys()].filter((token) => !SHAPE_TOKENS.has(token)), id).toEqual([]);
+    }
+  });
+
+  test("a shape recipe takes its colours from the palette, never from a literal", () => {
+    // Chrome is written once per scheme so a theme cannot fork a hue, and one
+    // recipe has to serve every palette in the file. A recipe may say how much
+    // ink an edge gets, and it has to say it in terms of a token the active
+    // palette already defines — otherwise the light rendering of some theme
+    // would be drawn in a colour its palette never chose, and none of the
+    // contrast tests above would see it.
+    for (const id of shapes) {
+      const recipe = tokens(block(`html[data-shape="${id}"]`));
+      for (const [token, value] of recipe) {
+        if (token.startsWith("--radius-")) {
+          expect(value, `${id} ${token}`).toMatch(/^(0|none|[\d.]+(px|rem|em))$/);
+          continue;
+        }
+        if (value === "none") continue;
+        expect(value, `${id} ${token}`).toContain("var(--");
+        expect(value, `${id} ${token}`).not.toMatch(/#[0-9a-f]{3,8}\b|\bhsl\(|\brgb\(|\boklch\(/i);
+      }
     }
   });
 
@@ -410,9 +513,11 @@ describe("theme.css", () => {
     }
     expect(html).toContain("root.dataset.theme = theme");
     expect(html).toContain("root.dataset.scheme = mode");
+    expect(html).toContain("root.dataset.shape = shape");
     expect(html).toContain('localStorage.getItem("strata.palette")');
     expect(html).toContain('localStorage.getItem("strata.scheme")');
     expect(html).toContain('localStorage.getItem("strata.theme")');
+    expect(html).toContain('localStorage.getItem("strata.shape")');
 
     // Tauri's static default is the default theme's dark backdrop.
     const conf = JSON.parse(read("..", "..", "src-tauri", "tauri.conf.json"));

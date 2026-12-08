@@ -11,6 +11,7 @@ import { fadeSignal } from "./errors";
 import { Icon } from "./icons";
 import {
   readScheme,
+  readShape,
   readTheme,
   resolvedScheme,
   saveAppearance,
@@ -18,6 +19,7 @@ import {
   themeMeta,
   type ColorScheme,
   type ResolvedScheme,
+  type Shape,
   type Theme,
   type ThemeId,
 } from "./theme";
@@ -215,10 +217,20 @@ const SCHEMES = (): { id: ColorScheme; label: string }[] => [
   { id: "system", label: t("settings.scheme.system") },
 ];
 
+/** How corners and edges are drawn. Its own row, because it is not a palette:
+ *  a reader who wants square corners wants them in the colours they already
+ *  read in, and a theme that carried its own geometry would ask them to change
+ *  colour to get it. */
+const SHAPE_OPTIONS = (): { id: Shape; label: string }[] => [
+  { id: "soft", label: t("settings.shape.soft") },
+  { id: "angular", label: t("settings.shape.angular") },
+];
+
 export function SettingsPage(props: { section?: string; plugin?: string; skill?: string; conns: ConnectionsCtl }) {
   const section = () => settingsSection(props.section);
   const [scheme, setScheme] = createSignal<ColorScheme>(readScheme());
   const [theme, setTheme] = createSignal<ThemeId>(readTheme());
+  const [shape, setShape] = createSignal<Shape>(readShape());
   const [diagNote, setDiagNote] = fadeSignal("");
   const [diagErr, setDiagErr] = fadeSignal("");
   const [diagKey, setDiagKey] = createSignal("");
@@ -309,12 +321,17 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
 
   const pickScheme = (next: ColorScheme) => {
     setScheme(next);
-    saveAppearance({ theme: theme(), scheme: next });
+    saveAppearance({ theme: theme(), scheme: next, shape: shape() });
   };
 
   const pickTheme = (next: ThemeId) => {
     setTheme(next);
-    saveAppearance({ theme: next, scheme: scheme() });
+    saveAppearance({ theme: next, scheme: scheme(), shape: shape() });
+  };
+
+  const pickShape = (next: Shape) => {
+    setShape(next);
+    saveAppearance({ theme: theme(), scheme: scheme(), shape: next });
   };
 
   const sectionItems: HTMLButtonElement[] = [];
@@ -387,6 +404,15 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
               value={theme()}
               scheme={resolvedScheme(scheme())}
               onChange={pickTheme}
+            />
+          </Row>
+
+          <Row label={t("settings.shape")} hint={t("settings.shape.hint")}>
+            <Segmented
+              label={t("settings.shape")}
+              value={shape()}
+              onChange={(id) => pickShape(id as Shape)}
+              options={SHAPE_OPTIONS()}
             />
           </Row>
 

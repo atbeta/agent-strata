@@ -31,10 +31,12 @@
           "ocean-vivid": { "dark": "#071b2a", "light": "#f4fbff" },
           "candy-vivid": { "dark": "#211020", "light": "#fff7fc" },
           "forest-vivid": { "dark": "#111c14", "light": "#f6fbf2" },
-          "midnight-vivid": { "dark": "#0a1024", "light": "#f5f7ff" }
+          "midnight-vivid": { "dark": "#0a1024", "light": "#f5f7ff" },
+          "ink": { "dark": "#121110", "light": "#fbfaf6" }
         };
         var theme = "default";
         var scheme = "dark";
+        var shape = "soft";
         try {
           var storedTheme = localStorage.getItem("strata.palette");
           if (Object.prototype.hasOwnProperty.call(themes, storedTheme)) theme = storedTheme;
@@ -44,6 +46,10 @@
             localStorage.getItem("strata.scheme") ||
             localStorage.getItem("strata.theme") ||
             "dark";
+          // Stamped here as well as in theme.ts: corners are the first thing a
+          // frame shows, and a first paint in the wrong shape is a visible jump.
+          var storedShape = localStorage.getItem("strata.shape");
+          if (storedShape === "soft" || storedShape === "angular") shape = storedShape;
         } catch (e) {}
         if (scheme !== "dark" && scheme !== "light" && scheme !== "system") scheme = "dark";
         var light =
@@ -53,6 +59,7 @@
         var root = document.documentElement;
         root.dataset.theme = theme;
         root.dataset.scheme = mode;
+        root.dataset.shape = shape;
         root.style.colorScheme = mode;
         root.style.backgroundColor = themes[theme][mode];
         try {

@@ -1943,6 +1943,143 @@ html[data-theme="monokai"][data-scheme="light"] {
   --diagram-note-border: #c6c09a;
 }
 
+/* Ink is paper and ink: a warm near-black and a warm paper, one vermilion
+   accent, and semantics kept standard enough that a green running session
+   still reads as running. It is a palette and nothing else — the square corners
+   it was first drawn with now belong to the shape axis below, so anyone who
+   wants them gets them in the palette they already read in. */
+html[data-theme="ink"][data-scheme="dark"] {
+  --background: #121110;
+  --sidebar: #121110;
+  --foreground: #ebe8e1;
+  --card: #1a1917;
+  --card-foreground: #ebe8e1;
+  --popover: #1c1b19;
+  --popover-foreground: #ebe8e1;
+  --primary: #e8633a;
+  --primary-foreground: #2a0f06;
+  --secondary: #26241f;
+  --secondary-foreground: #ebe8e1;
+  --muted: #201f1c;
+  --muted-foreground: #a9a49a;
+  --faint-foreground: #8a857b;
+  --accent: #2c2a25;
+  --accent-foreground: #ebe8e1;
+  --destructive: #ee5a5f;
+  --destructive-foreground: #2b0909;
+  --ring: #e8633a;
+  --status-active: #5fbf7f;
+  --status-completed: #6c9ef0;
+  --status-error: #ee5a5f;
+  --status-cancelled: #d99b3c;
+  --status-pending: #8a857b;
+  --event-user: #6c9ef0;
+  --event-assistant: #5fbf7f;
+  --event-tool: #b08bf0;
+  --event-permission: #d99b3c;
+  --event-file: #4fb3c8;
+  --cost-up: #ee5a5f;
+  --cost-down: #5fbf7f;
+  --cost-flat: #a9a49a;
+  --chart-1: #6c9ef0;
+  --chart-2: #5fbf7f;
+  --chart-3: #d99b3c;
+  --chart-4: #4fb3c8;
+  --chart-5: #b08bf0;
+  --diff-add-fg: #5fbf7f;
+  --diff-add-bg: #5fbf7f24;
+  --diff-del-fg: #ee5a5f;
+  --diff-del-bg: #ee5a5f24;
+  --code-surface: #171614;
+  --code-header: #201f1c;
+  --syntax-comment: #8a857b;
+  --syntax-string: #5fbf7f;
+  --syntax-number: #d99b3c;
+  --syntax-keyword: #b08bf0;
+  --syntax-function: #6c9ef0;
+  --syntax-property: #4fb3c8;
+  --syntax-type: #57c2b0;
+  --syntax-punctuation: #a9a49a;
+  --diagram-node: #201f1c;
+  --diagram-node-text: #ebe8e1;
+  --diagram-node-border: #3a3731;
+  --diagram-line: #8a857b;
+  --diagram-secondary: #26241f;
+  --diagram-tertiary: #201f1c;
+  --diagram-cluster: #171614;
+  --diagram-cluster-border: #2c2a25;
+  --diagram-label-bg: #171614;
+  --diagram-note-bg: #33290f;
+  --diagram-note-text: #f0dfae;
+  --diagram-note-border: #6b5a2a;
+}
+
+html[data-theme="ink"][data-scheme="light"] {
+  --background: #fbfaf6;
+  --sidebar: #f3f1ea;
+  --foreground: #1b1a17;
+  --card: #ffffff;
+  --card-foreground: #1b1a17;
+  --popover: #ffffff;
+  --popover-foreground: #1b1a17;
+  --primary: #b23a1e;
+  --primary-foreground: #ffffff;
+  --secondary: #ece9df;
+  --secondary-foreground: #1b1a17;
+  --muted: #f3f1ea;
+  --muted-foreground: #5d594f;
+  --faint-foreground: #6f6a60;
+  --accent: #e4e0d4;
+  --accent-foreground: #1b1a17;
+  --destructive: #b3202a;
+  --destructive-foreground: #ffffff;
+  --ring: #b23a1e;
+  --status-active: #0b6e3f;
+  --status-completed: #1f5fd0;
+  --status-error: #b3202a;
+  --status-cancelled: #8a5a00;
+  --status-pending: #6f6a60;
+  --event-user: #1f5fd0;
+  --event-assistant: #0b6e3f;
+  --event-tool: #6b3fa0;
+  --event-permission: #8a5a00;
+  --event-file: #00666e;
+  --cost-up: #b3202a;
+  --cost-down: #0b6e3f;
+  --cost-flat: #5d594f;
+  --chart-1: #1f5fd0;
+  --chart-2: #0b6e3f;
+  --chart-3: #8a5a00;
+  --chart-4: #00666e;
+  --chart-5: #6b3fa0;
+  --diff-add-fg: #0b6e3f;
+  --diff-add-bg: #0b6e3f1f;
+  --diff-del-fg: #b3202a;
+  --diff-del-bg: #b3202a1f;
+  --code-surface: #f6f4ee;
+  --code-header: #ece9df;
+  --syntax-comment: #6f6a60;
+  --syntax-string: #0b6e3f;
+  --syntax-number: #8a5a00;
+  --syntax-keyword: #6b3fa0;
+  --syntax-function: #1f5fd0;
+  --syntax-property: #00666e;
+  --syntax-type: #0f6b60;
+  --syntax-punctuation: #5d594f;
+  --diagram-node: #ffffff;
+  --diagram-node-text: #1b1a17;
+  --diagram-node-border: #d5d0c2;
+  --diagram-line: #6f6a60;
+  --diagram-secondary: #ece9df;
+  --diagram-tertiary: #f3f1ea;
+  --diagram-cluster: #fbfaf6;
+  --diagram-cluster-border: #e4e0d4;
+  --diagram-label-bg: #fbfaf6;
+  --diagram-note-bg: #fdf3d0;
+  --diagram-note-text: #6b4a00;
+  --diagram-note-border: #d8b65a;
+}
+
 html[data-theme="aurora-vivid"][data-scheme="dark"] {
   --background: #151126;
   --sidebar: #100d1f;
@@ -2733,6 +2870,45 @@ html[data-theme="midnight-vivid"][data-scheme="light"] {
   --diagram-note-bg: #fff0c2;
   --diagram-note-text: #6c4500;
   --diagram-note-border: #d5ae52;
+}
+
+/* --- shape recipes -------------------------------------------------------
+   One block per shape, and none of them belongs to a palette. It is not
+   qualified by a scheme either, because none of geometry depends on the
+   amount of light — and it may not restate a colour. Every colour below is
+   derived from whatever palette is on, so the scheme still supplies the ink
+   and a recipe only says how much of it an edge gets. That is what lets one
+   recipe serve every palette in the file, and what keeps "chrome is written
+   once per scheme" true in the only sense that mattered: a recipe cannot fork
+   a hue, it can only ask for more or less of the one the palette already
+   chose.
+
+   theme.test.ts holds the allow-list, rejects a literal colour in a recipe,
+   and fails if a palette block ever carries geometry — which would quietly
+   turn one axis back into two. */
+
+html[data-shape="angular"] {
+  /* Drawn, not rounded: a corner is where two rules meet. The ladder is the
+     whole shape of the app — 144 call sites name a step — so zeroing it is
+     what makes this theme look like a different product rather than a
+     different colour. */
+  --radius-sm: 0;
+  --radius-md: 0;
+  --radius-lg: 0;
+  --radius-xl: 0;
+  --radius-2xl: 0;
+  /* A rule you can see. The scheme's hairline is ~7% of the ink, which is
+     right for a lifted surface and too quiet for a drawn one: with no shadow
+     and no radius, the line is the only thing separating two surfaces. */
+  --border: color-mix(in srgb, var(--foreground) 20%, transparent);
+  --input: color-mix(in srgb, var(--foreground) 28%, transparent);
+  --scrollbar: color-mix(in srgb, var(--foreground) 26%, transparent);
+  /* A floating surface is drawn with an edge instead of lifted off the page:
+     no drop, no inner highlight, no glow. */
+  --popover-shadow: 0 0 0 1px var(--border);
+  --dialog-shadow: 0 0 0 1px var(--border);
+  --composer-shadow: 0 0 0 1px var(--border);
+  --action-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 34%, transparent);
 }
 
 @theme inline {
