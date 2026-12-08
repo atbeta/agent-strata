@@ -17,10 +17,9 @@ export function PageSectionHeader(props: { label: string; count?: number; class?
  * A sidebar group header: a label, how many rows it holds, and an optional
  * right-aligned hint (a path, in mono).
  *
- * Two shapes, one element. Expanded it is a section divider — a small label
- * with air above it separating this group from the last. Collapsed it is a
- * compact row the same height as the sessions it hides, so a run of folded
- * groups reads as a tidy list instead of sparse drifting labels.
+ * Two shapes, one element. A group in the list is a row the same height as
+ * the sessions under it, open or folded, so opening one does not change the
+ * list's beat. A lane above the list stays a small label instead.
  *
  * `onToggle` makes the whole row a collapse control with a chevron; without
  * it the header stays inert text.
@@ -33,25 +32,53 @@ export function SectionHeader(props: {
   title?: string;
   open?: boolean;
   onToggle?: () => void;
-  /** `onToggle` normally draws a chevron; a group whose icon already says
-      open/closed (the project folder) can skip it. */
+  /** `onToggle` normally draws a chevron. A group with a leading icon keeps
+      that arrow quiet instead: the icon is the row at rest, and the arrow
+      replaces it under the pointer. */
   chevron?: boolean;
-  /** A glyph before the label — a folder for project groups, which can swap
-      between its open and closed shapes as `open` changes. */
+  /** A glyph before the label — a folder for project groups. When the row
+      folds, the fold arrow replaces this glyph under the pointer. */
   icon?: Name;
   /** An inline control at the row's right edge — a group-level action that is
       not part of the fold toggle (a "+" to start a session in this project). */
   action?: JSX.Element;
-  /** Open, but with nothing under the label. The air above an expanded
-      section exists to separate it from the sessions of the group before
-      it; an empty folder has no sessions to separate, so it stays a row. */
-  tight?: boolean;
+  /**
+   * A lane above the list, not one of a run of groups. It keeps the label
+   * shape when folded, and says it folds with a chevron that appears beside
+   * the label on hover rather than a permanent one in front of it: a folded
+   * lane drawn as a row reads as a fourth nav item stacked on the section
+   * label below, and a leading glyph pushes its label out of line with that
+   * section's.
+   */
+  lane?: boolean;
   class?: string;
 }) {
+  /** A folder or branch glyph is the row's quiet face; the fold arrow is the
+      face it shows under the pointer. Both live in the same fixed square, so
+      the label never moves when one replaces the other. */
+  const foldsOnIcon = () =>
+    props.onToggle !== undefined && !props.lane && props.chevron === false && props.icon !== undefined;
   const inner = () => (
     <>
       <Show when={props.icon}>
-        {(name) => <Icon name={name()} class="size-3.5 shrink-0 text-muted-foreground" />}
+        {(name) => (
+          <span class="relative flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
+            <Icon
+              name={name()}
+              class={cn(
+                "size-3.5",
+                foldsOnIcon() &&
+                  "transition-opacity group-hover/hdr:opacity-0 group-focus-visible/hdr:opacity-0",
+              )}
+            />
+            <Show when={foldsOnIcon()}>
+              <Icon
+                name={props.open ? "chevron" : "chevron-right"}
+                class="absolute inset-0 size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover/hdr:opacity-100 group-focus-visible/hdr:opacity-100"
+              />
+            </Show>
+          </span>
+        )}
       </Show>
       <span class="shrink-0 truncate text-xs font-medium text-muted-foreground">
         {props.label}
@@ -75,8 +102,10 @@ export function SectionHeader(props: {
   return (
     <h2
       class={cn(
-        "flex items-baseline gap-1.5 px-2",
-        props.onToggle && (props.open === false || props.tight) ? "py-0.5" : "pt-2.5 pb-1",
+        "flex gap-1.5 px-2",
+        props.onToggle && !props.lane
+          ? "h-8 items-center rounded-md transition-colors hover:bg-secondary/70 focus-within:bg-secondary/70"
+          : "items-baseline pt-2.5 pb-1",
         props.class,
       )}
       title={props.title ?? props.hint}
@@ -84,20 +113,37 @@ export function SectionHeader(props: {
       <Show when={props.onToggle !== undefined} fallback={inner()}>
         <button
           type="button"
-          class="group/hdr flex h-6 min-w-0 flex-1 items-center gap-1.5 text-left"
+          class={cn(
+            "group/hdr flex min-w-0 flex-1 items-center gap-2 text-left",
+            props.lane ? "h-6" : "h-full",
+          )}
           aria-expanded={props.open}
           onClick={() => props.onToggle!()}
         >
-          <Show when={props.chevron !== false}>
+          <Show when={props.chevron !== false && !props.lane}>
+            <span class="flex size-3.5 shrink-0 items-center justify-center">
+              <Icon
+                name="chevron"
+                class={cn(
+                  "size-3 shrink-0 text-faint-foreground transition-transform group-hover/hdr:text-muted-foreground",
+                  props.open === false && "-rotate-90",
+                )}
+              />
+            </span>
+          </Show>
+          {inner()}
+          <Show when={props.chevron !== false && props.lane}>
+            {/* The lane is a label at rest, so the chevron waits for the
+                pointer instead of sitting in front of the label — it still
+                takes its space, so nothing jumps when it appears. */}
             <Icon
               name="chevron"
               class={cn(
-                "size-3 shrink-0 text-faint-foreground transition-transform group-hover/hdr:text-muted-foreground",
+                "size-3 shrink-0 text-faint-foreground opacity-0 transition-all group-hover/hdr:opacity-100 group-focus-visible/hdr:opacity-100",
                 props.open === false && "-rotate-90",
               )}
             />
           </Show>
-          {inner()}
         </button>
       </Show>
       <Show when={props.action}>{(a) => a()}</Show>

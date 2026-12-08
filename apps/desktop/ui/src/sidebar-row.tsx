@@ -149,13 +149,15 @@ export function SessionListItem(props: {
               a session that had ended in an error drew exactly what a session that
               had ended cleanly drew: nothing. `sessionStatus()` decides, this
               draws. */}
-          <SessionStatusMark status={props.status} />
+          <SessionStatusMark status={props.status} class="w-3.5 justify-center" />
           <Show when={props.shell}>
             {(shell) => <ShellMark command={shell().command} detail={shell().detail} />}
           </Show>
-          <Show when={props.pinned && !editing()}>
-            <Icon name="pin" class="size-3 shrink-0 rotate-45 text-muted-foreground" />
-          </Show>
+          {/* No pin on the row. A pinned row only ever renders inside the 置顶
+              group, whose header already says so, and a mark here pushed its
+              title 20px right of every other row's — the one line a list of
+              titles has to keep straight. Projects do the same: the folder is
+              on the header, the rows carry nothing. */}
           <Show
             when={editing()}
             fallback={<span class="min-w-0 flex-1 truncate pr-[4.75rem] text-sm leading-none">{props.title}</span>}

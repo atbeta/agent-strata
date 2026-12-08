@@ -358,10 +358,6 @@ export function Sidebar(props: {
       );
     const open = () =>
       !collapsed().has(key) && !offPageClosed(group().held, group().rows.length, revealed().has(key));
-    // An expanded header keeps air above it so the section separates from the
-    // sessions of the one before. An empty folder has nothing underneath, so
-    // that air is just a gap between two labels.
-    const tight = () => open() && group().rows.length === 0;
     // The label stays the worktree's slug — its own name; what it cannot say
     // is which repo it answers to, so the hint names that repo.
     const wt = () => props.ws.worktreeOf(group().dir);
@@ -373,10 +369,7 @@ export function Sidebar(props: {
         extra,
       );
     return (
-      <section
-        data-group={key}
-        class={cn("group/section", open() && !tight() ? "mb-2" : "mb-0")}
-      >
+      <section data-group={key} class="group/section">
         <SectionHeader
           label={group().label}
           count={
@@ -401,8 +394,8 @@ export function Sidebar(props: {
               : undefined
           }
           chevron={group().dir === undefined}
+          lane={group().key === "__pinned__"}
           open={open()}
-          tight={tight()}
           onToggle={() => {
             if (offPageClosed(group().held, group().rows.length, revealed().has(key))) {
               setRevealed((s) => {
@@ -411,6 +404,7 @@ export function Sidebar(props: {
                 next.add(key);
                 return next;
               });
+              setCollapsed((s) => foldGroups([key], s, false));
               const dir = group().dir;
               if (dir) list().loadDirectory(dir);
               return;

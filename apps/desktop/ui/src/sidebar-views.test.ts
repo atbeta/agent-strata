@@ -64,6 +64,26 @@ describe("the views at the top of the rail", () => {
     expect(sidebar).toContain('class="flex items-center gap-0.5"');
   });
 
+  test("an open project does not buy extra air around its rows", () => {
+    // The folder row is the boundary. A section margin after its last session
+    // made the list alternate between a 32px beat inside the group and a 46px
+    // beat across it, which read as a spacing accident rather than hierarchy.
+    const render = sidebar.slice(sidebar.indexOf("const renderGroup"), sidebar.indexOf("let observer"));
+    expect(render).toContain('class="group/section"');
+    expect(render).not.toContain("mb-2");
+  });
+
+  test("opening an off-page project lifts its manual fold in the same click", () => {
+    // A project whose sessions were outside the first page used to spend the
+    // first click only revealing them. If the reader had also folded it, the
+    // fold stayed on, so the screen answered the click with nothing at all.
+    const toggle = sidebar.slice(
+      sidebar.indexOf("if (offPageClosed"),
+      sidebar.indexOf("setCollapsed((s) => flip(s, key))"),
+    );
+    expect(toggle).toContain("foldGroups([key], s, false)");
+  });
+
   test("the permission policy sits in the footer, beside the gear", () => {
     expect(footer).toContain('t("sidebar.permission.policy")');
     expect(footer).toContain('location.hash = "/settings/permission"');

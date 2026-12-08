@@ -65,7 +65,45 @@ test("session actions keep editing together and separate removal from navigation
   expect(items[5]!.classList.contains("text-destructive")).toBe(true);
 });
 
-test("the pinned marker shares the menu icon's angle", () => {
+test("a pinned row draws no mark of its own, so its title cannot shift", () => {
+  // A pinned row only ever renders inside the 置顶 group, whose header already
+  // says so. The pin here repeated that and pushed the title 20px right of
+  // every other row's. jsdom has no layout to measure, so compare what each
+  // row draws instead: the same children, and no rotated mark among them.
+  const drawn = (pinned: boolean) => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    dispose = render(
+      () => (
+        <SessionListItem
+          id="session-1"
+          title="Nightly"
+          active={false}
+          status={sessionStatus({})}
+          time="12:00"
+          onOpen={() => {}}
+          onRename={async () => {}}
+          onArchive={async () => {}}
+          onDelete={() => {}}
+          pinned={pinned}
+          onTogglePin={() => {}}
+        />
+      ),
+      host,
+    );
+    const row = host.querySelector<HTMLElement>('[role="button"]')!;
+    return {
+      kids: [...row.children].map((child) => `${child.tagName}|${child.getAttribute("class") ?? ""}`),
+      rotatedMarks: host.querySelectorAll("svg.rotate-45").length,
+    };
+  };
+
+  const pinnedRow = drawn(true);
+  expect(pinnedRow.rotatedMarks).toBe(0);
+  expect(pinnedRow.kids).toEqual(drawn(false).kids);
+});
+
+test("the status mark keeps a fixed icon column so titles line up with their folder", () => {
   const host = document.createElement("div");
   document.body.appendChild(host);
   dispose = render(
@@ -80,16 +118,16 @@ test("the pinned marker shares the menu icon's angle", () => {
         onRename={async () => {}}
         onArchive={async () => {}}
         onDelete={() => {}}
-        pinned={true}
+        pinned={false}
         onTogglePin={() => {}}
       />
     ),
     host,
   );
 
-  const marker = host.querySelector("svg.rotate-45");
-  expect(marker).not.toBeNull();
-  expect(marker?.querySelector("path")?.getAttribute("d")).toBe("M12 17v5");
+  const mark = host.querySelector<HTMLElement>('[role="button"]')!.firstElementChild!;
+  expect(mark.className).toContain("w-3.5");
+  expect(mark.className).toContain("justify-center");
 });
 
 test("a deleting row stays visible but cannot be opened or changed", () => {
