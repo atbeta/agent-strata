@@ -218,6 +218,7 @@ export default {
   "fleet.hint.disconnected": "接入正在运行的代理服务器。服务器上的会话会在数据流连接后立即显示。",
   "fleet.hint.connecting": "代理服务器正在启动，接上之后会话会自动出现。这里不需要你做任何事。",
   "fleet.hint.failed": "可以改连一个还在运行的。",
+  "fleet.notice.local": "当前只显示本地记录。",
 
   // Launch
   "startup.service": "正在启动本地服务",

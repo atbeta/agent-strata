@@ -34,7 +34,7 @@ import { useSessionList } from "./use-session-list";
 import { refreshPlugins } from "./plugin-registry";
 import { PluginBackground } from "./plugin-background";
 import { installProgressListener } from "./plugin-progress";
-import { ConnectionEmpty, useConnections } from "./use-connections";
+import { ConnectionEmpty, ConnectionNotice, useConnections } from "./use-connections";
 import { watchLocalService } from "./service-watch";
 import { useWorkspace } from "./use-workspace";
 import { useSessionSwitcher } from "./use-switcher";
@@ -941,9 +941,29 @@ export function App() {
             <Show
               when={conns.phase() === "connected"}
               fallback={
-                <div class="flex h-full items-center justify-center">
-                  <ConnectionEmpty conns={conns} />
-                </div>
+                // Local history is still a page. Only a window with nothing
+                // stored gets the full-page state, because there that state is
+                // the whole answer; everywhere else it is one row above the
+                // usage, the sessions and the processes that are all readable
+                // without a backend.
+                <Show
+                  when={Boolean(settled(list.data)) && list.sessions().length > 0}
+                  fallback={
+                    <div class="flex h-full items-center justify-center">
+                      <ConnectionEmpty conns={conns} />
+                    </div>
+                  }
+                >
+                  <FleetView
+                    sessions={list.sessions()}
+                    now={clock()}
+                    refreshKey={usageKey()}
+                    live={false}
+                    notice={<ConnectionNotice conns={conns} />}
+                    onOpen={openSession}
+                    onOpenProject={(dir) => setFocusDir(dir)}
+                  />
+                </Show>
               }
             >
               <FleetView

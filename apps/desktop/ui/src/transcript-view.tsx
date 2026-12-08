@@ -426,7 +426,11 @@ export function TranscriptView(props: {
                     variant="secondary"
                     size="icon"
                     aria-label={t("nav.latest")}
-                    class="surface-popover absolute bottom-4 left-1/2 z-20 -translate-x-1/2"
+                    // Over the gutter, not over the column. Centred, this sat
+                    // on the middle of a paragraph the reader had scrolled
+                    // back to read; the outline rail already owns the left
+                    // edge, so the right is the one free corner.
+                    class="surface-popover absolute bottom-4 right-4 z-20"
                     onClick={() => {
                       wheel?.cancel();
                       owner.toLatest();

@@ -108,6 +108,15 @@ export function FleetView(props: {
   now: number;
   /** Changes after a sync: the usage buckets are stale even when the rows are not. */
   refreshKey?: number;
+  /**
+   * False while no backend is attached. `busy` and `needs_input` are the last
+   * tick the store holds, and with nothing to run, a session cannot be either —
+   * so the status card would report a stale tick as a live one. Everything else
+   * on this page is local and stays.
+   */
+  live?: boolean;
+  /** A row above the cards, for a page-level fact that is not a card of its own. */
+  notice?: JSX.Element;
   onOpen: (id: string) => void;
   onOpenProject: (directory: string) => void;
 }) {
@@ -187,8 +196,10 @@ export function FleetView(props: {
     <div class="flex h-full min-h-0 flex-col overflow-hidden">
       <div class="min-h-0 flex-1 overflow-y-auto">
         <div class="mx-auto flex w-full max-w-6xl flex-col gap-7 px-6 py-6">
+          {props.notice}
           <Show
             when={
+              props.live !== false &&
               status().waiting.length + status().running.length + attentionSchedules().length > 0
             }
           >

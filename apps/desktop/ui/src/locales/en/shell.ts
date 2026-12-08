@@ -222,6 +222,7 @@ export default {
   "fleet.hint.connecting":
     "The agent server is starting. Sessions appear on its own once it is up — nothing to do here.",
   "fleet.hint.failed": "Connect one that is still running.",
+  "fleet.notice.local": "Showing local records only.",
 
   // Launch
   "startup.service": "Starting the local service",

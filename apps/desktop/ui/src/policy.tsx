@@ -390,17 +390,14 @@ export function PolicyEditor() {
           <Show
             when={draft.rules.length > 0}
             fallback={
+              /* No action here: the group's own header carries 「添加规则」
+                 right above, and two identical buttons a hand's width apart
+                 read as two different things. */
               <EmptyState
                 icon="shield"
                 class="py-10"
                 title={t("policy.rules.emptyTitle")}
                 description={t("policy.rules.empty")}
-                action={
-                  <Button type="button" size="sm" onClick={addRule}>
-                    <Icon name="plus" class="size-3.5" />
-                    {t("policy.action.addRule")}
-                  </Button>
-                }
               />
             }
           >

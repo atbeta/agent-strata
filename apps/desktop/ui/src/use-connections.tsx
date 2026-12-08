@@ -17,6 +17,7 @@ import { shortStamp, t } from "./i18n";
 import { Icon } from "./icons";
 import { Tip } from "./tip";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 
 const NEW_CONN_KEY = "strata.newSessionConnection";
@@ -493,6 +494,21 @@ export function ConnectionsFooter(props: { conns: ConnectionsCtl }) {
 
 
 /**
+ * The phase as both of its renderings need it: the full-page state and the row
+ * above a page that has something to show anyway.
+ */
+function connectionState(conns: ConnectionsCtl) {
+  const phase = () => conns.phase();
+  return {
+    phase,
+    connecting: () => phase() === "pending" || phase() === "attaching",
+    failed: () => phase() === "failed",
+    missing: () => phase() === "missing",
+    unreachable: () => phase() === "unreachable",
+  };
+}
+
+/**
  * The fleet page when nothing is connected yet.
  *
  * Same phase as the footer. The connect button appears once we know a person
@@ -500,11 +516,7 @@ export function ConnectionsFooter(props: { conns: ConnectionsCtl }) {
  * while a backend is still being dialed.
  */
 export function ConnectionEmpty(props: { conns: ConnectionsCtl }) {
-  const phase = () => props.conns.phase();
-  const connecting = () => phase() === "pending" || phase() === "attaching";
-  const failed = () => phase() === "failed";
-  const missing = () => phase() === "missing";
-  const unreachable = () => phase() === "unreachable";
+  const { phase, connecting, failed, missing, unreachable } = connectionState(props.conns);
   const title = () =>
     connecting()
       ? t("action.attachingBackend")
@@ -552,5 +564,55 @@ export function ConnectionEmpty(props: { conns: ConnectionsCtl }) {
         ) : undefined
       }
     />
+  );
+}
+
+/**
+ * The same fact as `ConnectionEmpty`, as a row above a page that has something
+ * to show anyway.
+ *
+ * The startup gate offers 「先进入（仅本地历史）」, and the sessions, the usage
+ * and the background processes on this machine are all readable without a
+ * backend. Answering that offer with the full-page state hid every one of them
+ * behind a screen about the thing the reader had just declined to wait for —
+ * a window with hundreds of sessions in the sidebar and nothing in the main
+ * pane. So the state moves into the page instead of replacing it, and only a
+ * window with no local history at all still gets the full-page version.
+ */
+export function ConnectionNotice(props: { conns: ConnectionsCtl }) {
+  const { connecting, failed, missing, unreachable } = connectionState(props.conns);
+  const label = () =>
+    connecting()
+      ? t("action.attachingBackend")
+      : failed()
+        ? t("sidebar.backend.failed")
+        : missing()
+          ? t("sidebar.backend.missing")
+          : unreachable()
+            ? t("error.serviceUnreachable")
+            : t("sidebar.backend.none");
+  return (
+    <Card
+      class="flex items-center justify-between gap-3 px-3 py-2 text-xs text-muted-foreground"
+      role="status"
+    >
+      <span class="flex min-w-0 items-center gap-2">
+        <Icon name={failed() || unreachable() ? "alert" : "plug"} class="size-3.5 shrink-0" />
+        <span class="min-w-0">{`${label()} · ${t("fleet.notice.local")}`}</span>
+      </span>
+      {/* Nothing to press while a backend is still being dialed: the footer
+          already says the same thing and the read is not over yet. */}
+      <Show when={!connecting()}>
+        <Button
+          variant="quiet"
+          size="xs"
+          onClick={() => {
+            location.hash = "/settings/backends";
+          }}
+        >
+          {t("action.connect")}
+        </Button>
+      </Show>
+    </Card>
   );
 }

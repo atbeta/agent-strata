@@ -328,7 +328,10 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
     // reads as unfinished. The rail takes the space the measure used to waste.
     <div class="flex w-full flex-col items-start gap-6 px-5 py-6 @min-[880px]/main:flex-row @min-[880px]/main:gap-10 @min-[880px]/main:px-8 @min-[880px]/main:py-10">
       <div class="w-full shrink-0 @min-[880px]/main:w-44">
-        <nav class="flex gap-1 overflow-x-auto @min-[880px]/main:sticky @min-[880px]/main:top-0 @min-[880px]/main:block" role="tablist" aria-label={t("settings.title")}>
+        {/* Wraps rather than scrolls. Nine tabs in a row overflow the window
+            every desktop is actually opened at, and a scroll container that
+            clips its last tab says nothing about the one that is missing. */}
+        <nav class="flex flex-wrap gap-1 @min-[880px]/main:sticky @min-[880px]/main:top-0 @min-[880px]/main:block" role="tablist" aria-label={t("settings.title")}>
           <For each={SETTINGS_SECTIONS}>
             {(item, index) => (
               <RowButton
