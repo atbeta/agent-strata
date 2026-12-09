@@ -1,15 +1,8 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor } from "solid-js";
 import type { SessionView } from "./api";
 import { liveKind } from "./live";
-import {
-  clearRunStart,
-  lastEventOf,
-  lastFrameAt,
-  noteRunStart,
-  runStartOf,
-  streamAlive,
-} from "./activity-clock";
-import { phaseShows, runFacts, runPhase, type RunPhaseInput, type RunStatus } from "./run-phase";
+import { lastEventOf, lastFrameAt, streamAlive } from "./activity-clock";
+import { phaseShows, runFacts, runPhase, type RunPhase, type RunPhaseInput, type RunStatus } from "./run-phase";
 import { readRunStatusPref, RUN_STATUS_EVENT } from "./run-status-pref";
 
 /**
@@ -29,17 +22,47 @@ import { readRunStatusPref, RUN_STATUS_EVENT } from "./run-status-pref";
  * is not changing — a memo recomputes when its inputs change, so one reading
  * `Date.now()` would sit on a stale instant for the whole silence it exists to
  * report. It runs only while a run is in progress.
+ *
+ * Two things here are about cost on the generation path, where a streaming
+ * reply is a frame every few tens of milliseconds:
+ *
+ *   - **The line is the same object from one frame to the next** while what it
+ *     would draw is unchanged. A pane watching a reply being written recomputes
+ *     this memo as its view moves, and without that the tail row would redraw
+ *     at the frame rate with the same three words on it. The evidence behind
+ *     the line is a function instead of a value, so a status that is reused
+ *     still reports the numbers as they are now.
+ *   - **Nothing here walks the transcript per frame.** The working turn is a
+ *     memo of the pane's own marks, and the clocks are coarse.
  */
 export function useRunStatus(deps: {
   id: Accessor<string>;
   /** the pane's own settled view; undefined while it is still loading */
   view: Accessor<SessionView | undefined>;
+  /** true while this pane's view is in flight */
+  loading: Accessor<boolean>;
   /** whether this window believes a run is in progress, handover included */
   generating: Accessor<boolean>;
   marks: Accessor<{ working?: string; queued: Set<string> }>;
 }): Accessor<RunStatus | undefined> {
   const [tick, setTick] = createSignal(Date.now());
-  const runActive = () => deps.generating() || deps.view()?.busy === true;
+  const [pref, setPref] = createSignal(readRunStatusPref());
+
+  /**
+   * The view this pane may speak for.
+   *
+   * A resource keeps the previous session until the next fetch resolves and
+   * the route changes before that fetch does, so a view can be a different
+   * conversation from the id it is read under. Everything below — the phase,
+   * the run's start, the queue — is a statement about the session the pane is
+   * showing, so a view for another session is no view at all.
+   */
+  const own = createMemo(() => {
+    const v = deps.view();
+    return v && v.session_id === deps.id() ? v : undefined;
+  });
+
+  const runActive = () => deps.generating() || own()?.busy === true;
   createEffect(() => {
     if (!runActive()) return;
     const id = setInterval(() => setTick(Date.now()), 1_000);
@@ -47,7 +70,6 @@ export function useRunStatus(deps: {
   });
 
   /** How much of this the reader asked to be told. See `run-status-pref.ts`. */
-  const [pref, setPref] = createSignal(readRunStatusPref());
   onMount(() => {
     const onPref = () => setPref(readRunStatusPref());
     window.addEventListener(RUN_STATUS_EVENT, onPref);
@@ -55,33 +77,54 @@ export function useRunStatus(deps: {
   });
 
   /**
-   * Mark the moment a run was first seen, once.
+   * When this pane first saw a run, and for which session.
    *
    * A prompt going out is not an event on the stream, so a session that takes
    * it and says nothing at all would have no clock to count from — and that is
    * the longest silence there is. Without this the line would have to stay
    * quiet in exactly the case it was built for.
+   *
+   * It is the pane's own, and nothing clears it except the run being over. An
+   * earlier version kept this in a window-wide store and cleared it from an
+   * effect's cleanup, so every re-run of that effect — a view swapping under a
+   * live run — put the start back to "just now" and the silence started
+   * counting again from zero.
+   *
+   * "Over" is deliberately the same question the line itself asks, and it is
+   * asked only of a view that has landed: the composer's handover can run out
+   * while the projection still says the session is busy, and a view in flight
+   * says nothing about either. Either one still calling it a run is enough to
+   * keep the clock where it is.
    */
+  const [started, setStarted] = createSignal<{ id: string; at: number } | undefined>(undefined);
   createEffect(() => {
     const id = deps.id();
-    if (deps.generating()) noteRunStart(id);
-    else clearRunStart(id);
-    onCleanup(() => clearRunStart(id));
+    const v = own();
+    if (!v || deps.loading()) return;
+    const running = deps.generating() || v.busy === true;
+    const prev = untrack(started);
+    if (prev?.id !== id) {
+      setStarted(running ? { id, at: Date.now() } : undefined);
+      return;
+    }
+    if (!running) {
+      if (prev) setStarted(undefined);
+      return;
+    }
+    if (!prev) setStarted({ id, at: Date.now() });
   });
 
   /** The working turn's own rows, so the per-second memo never walks the transcript. */
   const workingTurn = createMemo(() => {
     const id = deps.marks().working;
     if (id === undefined) return undefined;
-    return deps.view()?.turns.find((turn) => turn.turn_id === id);
+    return own()?.turns.find((turn) => turn.turn_id === id);
   });
 
-  return createMemo<RunStatus | undefined>(() => {
-    const p = pref();
-    if (p.mode === "off") return undefined;
-    const v = deps.view();
-    if (!v) return undefined;
+  /** The facts as they are right now; the phase and the popover both read this. */
+  const input = (): RunPhaseInput => {
     const id = deps.id();
+    const v = own();
     const generating = deps.generating();
     const turn = workingTurn();
     const live = turn ? liveKind(turn) : undefined;
@@ -92,12 +135,12 @@ export function useRunStatus(deps: {
     const seen = lastEventOf(id);
     const frame = lastFrameAt();
     const alive = streamAlive();
-    const started = runStartOf(id);
-    const input: RunPhaseInput = {
-      busy: generating || v.busy === true,
-      ...(v.retry ? { retry: v.retry } : {}),
-      compacting: v.compacting === true,
-      needsInput: v.pending_permissions.length > 0 || v.pending_questions.length > 0,
+    const run = started();
+    return {
+      busy: generating || v?.busy === true,
+      ...(v?.retry ? { retry: v.retry } : {}),
+      compacting: v?.compacting === true,
+      needsInput: (v?.pending_permissions.length ?? 0) > 0 || (v?.pending_questions.length ?? 0) > 0,
       liveText: live === "text",
       liveThinking: live === "thinking",
       ...(pending ? { runningTool: pending.tool } : {}),
@@ -106,11 +149,43 @@ export function useRunStatus(deps: {
       ...(seen ? { lastEventAt: seen.at, lastEventType: seen.type } : {}),
       ...(frame !== undefined ? { lastFrameAt: frame } : {}),
       ...(alive !== undefined ? { streamAlive: alive } : {}),
-      ...(started !== undefined ? { runStartedAt: started } : {}),
-      stallAfterMs: p.stallAfterMs,
+      ...(run && run.id === id ? { runStartedAt: run.at } : {}),
+      stallAfterMs: pref().stallAfterMs,
     };
-    const phase = runPhase(input);
+  };
+
+  /**
+   * Everything the line draws, as one string.
+   *
+   * The figure is drawn in whole seconds, so a silence that has not reached the
+   * next second is the same picture as the one before it — and a phase with no
+   * figure at all is the same picture for as long as it lasts. Two statuses
+   * with the same key draw the same pixels, which is what lets the memo below
+   * hand back the object it already made.
+   */
+  const keyOf = (p: RunPhase): string =>
+    [
+      p.kind,
+      p.label,
+      p.tone,
+      p.quiet ? "q" : "",
+      p.loud ? "l" : "",
+      p.quietMs === undefined ? "" : String(Math.floor(p.quietMs / 1000)),
+      JSON.stringify(p.vars ?? null),
+    ].join("|");
+
+  let lastKey: string | undefined;
+  let last: RunStatus | undefined;
+  return createMemo<RunStatus | undefined>(() => {
+    const p = pref();
+    if (p.mode === "off") return undefined;
+    if (!own()) return undefined;
+    const phase = runPhase(input());
     if (!phaseShows(phase, p.mode)) return undefined;
-    return { phase, facts: runFacts(input) };
+    const key = keyOf(phase);
+    if (key === lastKey && last) return last;
+    lastKey = key;
+    last = { phase, facts: () => runFacts(input()) };
+    return last;
   });
 }

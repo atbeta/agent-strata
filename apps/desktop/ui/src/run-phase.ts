@@ -90,6 +90,20 @@ export const STALL_AFTER_MS = 20_000;
 /** Silence long enough to be worth a colour the reader has to look at. */
 export const STALL_DANGER_MS = 90_000;
 /**
+ * How long after the stream's last frame an error still reads as a reconnect.
+ *
+ * `onerror` is the only proof this window gets that the wire is down, and the
+ * browser fires it for every blip it is about to repair by itself: a laptop
+ * waking, a service restarting, a socket dropped and reopened. The gap between
+ * the two is a second or two, and a red line naming a broken connection inside
+ * it is wrong — the transcript is still there and the backend is still
+ * running. A frame this recently means the wire was delivering moments ago, so
+ * the error is being repaired; an error with nothing since is a connection
+ * that has really been down for that long, and saying so is the whole point of
+ * the phase.
+ */
+export const RECONNECT_GRACE_MS = 3_000;
+/**
  * Under this the figure is noise: it changes every second and says nothing a
  * glance would not. A stall is always past it — the threshold is never lower.
  */
@@ -140,7 +154,8 @@ function retryIn(retry: SessionRetry | undefined, now: number): number | undefin
  *   - not busy: nothing is waiting, so there is nothing to say;
  *   - the stream is down: whatever the backend is doing, this window is not
  *     being told, and every other answer would be a guess drawn from a frozen
- *     view;
+ *     view. An error the browser is still repairing is not that — see
+ *     `RECONNECT_GRACE_MS`;
  *   - waiting on a person: a permission that has sat for two minutes is not a
  *     stall, and calling it one blames the backend for the reader's pause;
  *   - retrying / compacting: the backend named what it is doing, and it outranks
@@ -160,7 +175,12 @@ export function runPhase(input: RunPhaseInput): RunPhase {
 
   if (input.busy !== true) return phase("idle", "run.phase.idle", "muted", false, false);
 
-  if (input.streamAlive === false) {
+  // An error with a frame behind it is a reconnect: the wire was delivering a
+  // moment ago, and the browser is already trying again. Only an error with
+  // nothing since — or with no frame at all, which is a stream that never
+  // delivered — is a connection this window can call broken.
+  const frameAgo = input.lastFrameAt !== undefined ? Math.max(0, now - input.lastFrameAt) : undefined;
+  if (input.streamAlive === false && (frameAgo === undefined || frameAgo >= RECONNECT_GRACE_MS)) {
     return phase("offline", "run.phase.offline", "danger", true, true, { quietMs: figure });
   }
 
@@ -264,8 +284,16 @@ export function phaseShows(p: RunPhase, mode: "off" | "silent" | "always"): bool
   return mode === "always" ? p.loud : p.quiet;
 }
 
-/** What the line draws: the word, and the evidence behind it. */
+/**
+ * What the line draws: the word, and the evidence behind it.
+ *
+ * `facts` is read only by the popover, so the numbers behind a line nobody has
+ * opened are never computed — and because the line itself can stay the same
+ * object from one frame to the next, a pane watching a streaming reply redraws
+ * nothing while the text it would draw is unchanged.
+ */
 export interface RunStatus {
   phase: RunPhase;
-  facts: RunFacts;
+  /** the evidence, computed when it is asked for */
+  facts: () => RunFacts;
 }

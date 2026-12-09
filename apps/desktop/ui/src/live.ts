@@ -142,11 +142,15 @@ export function mergeViewTail(view: SessionView, tail: ViewTail): SessionView | 
   };
 }
 
-export function isStreamingSnapshotMessage(raw: string): boolean {
-  try {
-    const e = JSON.parse(raw) as { type?: unknown; data?: { partial?: unknown } };
-    return e.type === "turn.assistant" && e.data?.partial === true;
-  } catch {
-    return false;
-  }
+/**
+ * Whether a frame is a message still being written.
+ *
+ * It takes the frame the stream handler has already parsed. That handler used
+ * to parse the same string once for the clock, once here and once for itself,
+ * on the one path a streaming reply runs at frame rate — so the clock's cost
+ * was not the clock's own. A frame nothing could parse is `undefined`, which is
+ * not a snapshot.
+ */
+export function isStreamingSnapshot(evt: { type?: string; data?: unknown } | undefined): boolean {
+  return evt?.type === "turn.assistant" && (evt.data as { partial?: unknown } | undefined)?.partial === true;
 }

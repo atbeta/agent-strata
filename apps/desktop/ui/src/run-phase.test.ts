@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   phaseShows,
   QUIET_FIGURE_MS,
+  RECONNECT_GRACE_MS,
   runFacts,
   runPhase,
   STALL_AFTER_MS,
@@ -38,6 +39,29 @@ describe("naming the wait", () => {
     expect(p.kind).toBe("offline");
     expect(p.tone).toBe("danger");
     expect(phaseShows(p, "silent")).toBe(true);
+  });
+
+  test("an error the browser is still repairing is not a dead connection", () => {
+    // A laptop waking, a service restarting, a socket dropped and reopened:
+    // `onerror` fires for all of them, and the transcript is still there. A red
+    // line in that gap is the one thing this phase must not do.
+    const p = runPhase(
+      base({ streamAlive: false, lastFrameAt: NOW - (RECONNECT_GRACE_MS - 1), liveText: true }),
+    );
+    expect(p.kind).toBe("streaming");
+  });
+
+  test("an error with no frame since is a connection that really is down", () => {
+    const p = runPhase(base({ streamAlive: false, lastFrameAt: NOW - RECONNECT_GRACE_MS }));
+    expect(p.kind).toBe("offline");
+  });
+
+  test("a stream that never delivered a frame is dead the moment it errors", () => {
+    expect(runPhase(base({ streamAlive: false })).kind).toBe("offline");
+  });
+
+  test("a live stream is never called broken, however long it has been quiet", () => {
+    expect(runPhase(base({ streamAlive: true, lastFrameAt: NOW - 10 * 60_000 })).kind).toBe("awaiting");
   });
 
   test("an unknown stream is not a dead one", () => {

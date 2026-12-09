@@ -97,7 +97,10 @@ function Fact(props: { label: string; value: string; mono?: boolean }) {
 
 export function RunStatusLine(props: { status: () => RunStatus }) {
   const phase = () => props.status().phase;
-  const facts = () => props.status().facts;
+  // The evidence is asked for, not handed over: a line nobody has opened never
+  // pays for the numbers behind it, and a status the pane is still reusing
+  // still reports them as they are now.
+  const facts = () => props.status().facts();
   const label = () => t(phase().label, phase().vars);
 
   const lastEvent = () => {

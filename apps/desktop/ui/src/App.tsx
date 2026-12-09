@@ -24,8 +24,8 @@ import { canCollapseSidebar, usesCustomCaption } from "./shell";
 import { readSidebarOpen, writeSidebarOpen } from "./sidebar-visibility";
 import { t } from "./i18n";
 import { displayTitle } from "./session-title";
-import { isStreamingSnapshotMessage } from "./live";
-import { noteStreamFrame, noteStreamRaw, setStreamAlive } from "./activity-clock";
+import { isStreamingSnapshot } from "./live";
+import { noteFrame, setStreamAlive } from "./activity-clock";
 import { parseHash, sameRoute, sessionBackHref, type Route } from "./routes";
 import { explain } from "./errors";
 import { createFreshSessions } from "./fresh-session";
@@ -414,60 +414,70 @@ export function App() {
       }
       playSound(kind);
     };
+    /** One frame of the stream, parsed once and shared by everything below. */
+    type StreamFrame = {
+      type?: string;
+      session_id?: string;
+      connection_id?: string;
+      done?: number;
+      total?: number;
+      data?: unknown;
+    };
     const onStreamMessage = (m: MessageEvent) => {
-      // The clock that names a silence reads frames, so it has to see every one
-      // — including the partials this handler hands straight on below.
-      noteStreamFrame();
-      noteStreamRaw(m.data);
-      if (isStreamingSnapshotMessage(m.data)) return;
-      let type: string | undefined;
+      // One parse per frame. The clock that names a silence has to see every
+      // frame — including the partials this handler hands straight on below —
+      // and so does the snapshot test and every branch under it. Parsing the
+      // same string once for each of them is what put three extra parses on
+      // the one path a streaming reply runs at frame rate.
+      let evt: StreamFrame | undefined;
+      try {
+        evt = JSON.parse(m.data) as StreamFrame;
+      } catch {
+        // a heartbeat, or a frame split across chunks
+      }
+      noteFrame(evt);
+      if (isStreamingSnapshot(evt)) return;
+      const type = evt?.type;
       // The project list costs a round trip to every backend, and only a
       // session appearing, moving or going away can change it.
       try {
-        const evt = JSON.parse(m.data) as {
-          type?: string;
-          session_id?: string;
-          connection_id?: string;
-          done?: number;
-          total?: number;
-          data?: unknown;
-        };
-        type = evt.type;
-        // Sync ticks update the progress strip and nothing else; the session.*
-        // events a sync produces already drive the refetch.
-        if (evt.type?.startsWith("sync.")) {
-          conns.onSyncEvent(evt);
-          // A refetch already queued by the last event would land in the
-          // middle of this sync; the finish does the reread instead. The
-          // finish clears its own queued copy so the reread happens once.
-          if (evt.type === "sync.started" || evt.type === "sync.finished") clearTimeout(timer);
-          return;
-        }
-        announceSound(evt);
-        if (evt.type === "session.started" || evt.type === "session.updated" || evt.type === "session.deleted") wsStale = true;
-        // A finished turn is when the usage buckets move. They were read
-        // again after every sync, and a sync is no longer every few seconds.
-        if (
-          evt.type === "session.ended" ||
-          (evt.type === "session.status" && (evt.data as { state?: string } | undefined)?.state === "idle")
-        ) {
-          usageStale = true;
-        }
-        // A session that is gone cannot stay on screen: the transcript behind
-        // it no longer exists, whether this window deleted it or another did.
-        if (evt.type === "session.deleted" && evt.session_id) {
-          fresh.unmark(evt.session_id);
-          if (compareWith() === evt.session_id) setCompareWith(undefined);
-          const r = route();
+        if (evt) {
+          // Sync ticks update the progress strip and nothing else; the session.*
+          // events a sync produces already drive the refetch.
+          if (evt.type?.startsWith("sync.")) {
+            conns.onSyncEvent(evt);
+            // A refetch already queued by the last event would land in the
+            // middle of this sync; the finish does the reread instead. The
+            // finish clears its own queued copy so the reread happens once.
+            if (evt.type === "sync.started" || evt.type === "sync.finished") clearTimeout(timer);
+            return;
+          }
+          announceSound(evt);
+          if (evt.type === "session.started" || evt.type === "session.updated" || evt.type === "session.deleted") wsStale = true;
+          // A finished turn is when the usage buckets move. They were read
+          // again after every sync, and a sync is no longer every few seconds.
           if (
-            (r.name === "session" && r.id === evt.session_id) ||
-            (r.name === "compare" && (r.a === evt.session_id || r.b === evt.session_id))
+            evt.type === "session.ended" ||
+            (evt.type === "session.status" && (evt.data as { state?: string } | undefined)?.state === "idle")
           ) {
-            leaveToOverview();
+            usageStale = true;
+          }
+          // A session that is gone cannot stay on screen: the transcript behind
+          // it no longer exists, whether this window deleted it or another did.
+          if (evt.type === "session.deleted" && evt.session_id) {
+            fresh.unmark(evt.session_id);
+            if (compareWith() === evt.session_id) setCompareWith(undefined);
+            const r = route();
+            if (
+              (r.name === "session" && r.id === evt.session_id) ||
+              (r.name === "compare" && (r.a === evt.session_id || r.b === evt.session_id))
+            ) {
+              leaveToOverview();
+            }
           }
         }
       } catch {
-        // heartbeats
+        // a frame this handler could not act on is still a frame the clock saw
       }
       // A sync emits a transcript event per imported message. Re-projecting
       // the whole list for each one is what made the overview's token total
@@ -485,13 +495,9 @@ export function App() {
       if (type === "permission.waiting") return;
       if (type === "tool.progress") {
         // Live-only: a tool row may want it, the session list never does. The
-        // payload was parsed above, so the raw string is re-read here rather
-        // than kept alive for the one consumer that wants it.
-        try {
-          window.dispatchEvent(new CustomEvent("strata-stream-event", { detail: JSON.parse(m.data) }));
-        } catch {
-          // a heartbeat or a frame split across chunks; there is nothing to show
-        }
+        // frame is already parsed, so the one consumer that wants it is handed
+        // the object rather than a second parse of the same string.
+        window.dispatchEvent(new CustomEvent("strata-stream-event", { detail: evt }));
         return;
       }
       if (type === "plugins.changed") {

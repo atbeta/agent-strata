@@ -17,7 +17,7 @@ beforeAll(() => {
 /** Real clocks, because the figure counts from the reader's own `Date.now()`. */
 function statusOf(over: Partial<RunPhaseInput> = {}): RunStatus {
   const input: RunPhaseInput = { busy: true, now: Date.now(), ...over };
-  return { phase: runPhase(input), facts: runFacts(input) };
+  return { phase: runPhase(input), facts: () => runFacts(input) };
 }
 
 function mount(status: RunStatus) {

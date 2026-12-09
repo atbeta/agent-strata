@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   applyStreamingSnapshot,
-  isStreamingSnapshotMessage,
+  isStreamingSnapshot,
   liveKind,
   mergeViewTail,
   runInProgress,
@@ -132,10 +132,11 @@ describe("streaming snapshots in the reader's view", () => {
     expect(next.turns[1]).not.toBe(v.turns[1]);
   });
 
-  test("only streaming snapshot messages are recognised", () => {
-    expect(isStreamingSnapshotMessage(JSON.stringify({ type: "turn.assistant", data: { partial: true } }))).toBe(true);
-    expect(isStreamingSnapshotMessage(JSON.stringify({ type: "turn.assistant", data: {} }))).toBe(false);
-    expect(isStreamingSnapshotMessage("not json")).toBe(false);
+  test("only streaming snapshot frames are recognised", () => {
+    expect(isStreamingSnapshot({ type: "turn.assistant", data: { partial: true } })).toBe(true);
+    expect(isStreamingSnapshot({ type: "turn.assistant", data: {} })).toBe(false);
+    // A heartbeat, or a frame split across chunks: the handler parsed nothing.
+    expect(isStreamingSnapshot(undefined)).toBe(false);
   });
 });
 

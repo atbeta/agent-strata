@@ -334,6 +334,7 @@ const turns = () => shown().turns;
   const runStatus = useRunStatus({
     id: () => props.sessionId,
     view: () => settled(view),
+    loading: () => view.loading,
     generating: peerGenerating,
     marks,
   });

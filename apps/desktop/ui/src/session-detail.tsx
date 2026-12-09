@@ -365,6 +365,7 @@ export function SessionDetail(props: {
   const runStatus = useRunStatus({
     id: () => props.id,
     view: () => settled(view),
+    loading: () => view.loading,
     generating: () => composer.generating(),
     marks,
   });
