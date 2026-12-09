@@ -93,8 +93,8 @@ export default {
   // moving. Every word is a fact that was received, and even not-knowing has a
   // word of its own — that is the reason the line exists.
   "run.phase.idle": "Idle",
-  "run.phase.offline": "Connection to the service is down",
-  "run.phase.needsInput": "Waiting for you",
+  "run.phase.offline": "Service connection lost",
+  "run.phase.needsInput": "Waiting for your answer",
   "run.phase.retry": "Retry {n}",
   "run.phase.retrying": "Retrying",
   "run.phase.compacting": "Compacting context",
@@ -102,19 +102,23 @@ export default {
   "run.phase.tool": "Running {tool}",
   "run.phase.streaming": "Writing",
   "run.phase.thinking": "Thinking",
-  "run.phase.awaiting": "Waiting for the model",
+  // It says only that nothing has come back, not who owes it: the model, a
+  // backend queue and a lagging view look the same from here.
+  "run.phase.awaiting": "Waiting for a response",
 
   // The evidence behind the line, for whoever is debugging. Every row is a
   // value that was received; what was never received says so rather than 0.
-  "run.detail.open": "Show run status details",
+  "run.detail.open": "Show run status",
   "run.detail.phase": "Phase",
   "run.detail.lastEvent": "Last backend event",
-  "run.detail.lastEvent.none": "No event received yet",
+  "run.detail.lastEvent.none": "No event received",
   "run.detail.ago": "{what} · {ago} ago",
   "run.detail.stream": "Event stream",
-  "run.detail.stream.ok": "Healthy · frame {ago} ago",
+  // Only the frame that arrived. "Healthy" is a conclusion: a stream can sit
+  // half-open without an error, and the app cannot prove otherwise.
+  "run.detail.stream.ok": "Last frame · {ago} ago",
   "run.detail.stream.down": "Disconnected",
-  "run.detail.stream.unknown": "No frame received yet",
+  "run.detail.stream.unknown": "No frame received",
   "run.detail.session": "Session",
   "run.detail.busy.yes": "Running",
   "run.detail.busy.no": "Idle",

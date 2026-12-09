@@ -43,6 +43,7 @@ const ICON: Record<RunPhaseKind, Name> = {
   retry: "replay",
   compacting: "archive",
   stalled: "clock",
+  "no-response": "clock",
   tool: "terminal",
   streaming: "activity",
   thinking: "brain",
@@ -52,9 +53,11 @@ const ICON: Record<RunPhaseKind, Name> = {
 /**
  * Which phases may animate.
  *
- * Waiting on the model and work in flight are alive; a retry is a countdown, a
+ * Waiting for a response and work in flight are alive; a retry is a countdown, a
  * permission is a person, and a stall is silence. Pulsing the last three would
- * say something is moving when the line exists to say the opposite.
+ * say something is moving when the line exists to say the opposite. A run that
+ * has not been answered at all is silence too — only the wait before the
+ * threshold is alive.
  */
 const MOVES: Record<RunPhaseKind, boolean> = {
   idle: false,
@@ -63,6 +66,7 @@ const MOVES: Record<RunPhaseKind, boolean> = {
   retry: false,
   compacting: true,
   stalled: false,
+  "no-response": false,
   tool: true,
   streaming: true,
   thinking: true,

@@ -544,13 +544,13 @@ export default {
   "settings.thinking.hint": "Whether a thought starts open. Each one can still be collapsed.",
   "settings.runStatus.title": "Run status line",
   "settings.runStatus.hint":
-    "When a session stops moving, one line at the end of the transcript says what the agent is doing. Click it for the evidence: the last backend event, whether the stream is still delivering, what is queued or retrying.",
+    "A one-line status note at the end of the transcript; click it for the evidence behind it. By default it appears only while the transcript is not updating.",
   "settings.runStatus.mode.off": "Off",
   "settings.runStatus.mode.silent": "Only when silent",
   "settings.runStatus.mode.always": "Always",
-  "settings.runStatus.stall.title": "How long counts as silence",
+  "settings.runStatus.stall.title": "Silence threshold",
   "settings.runStatus.stall.hint":
-    "How long the backend has to send nothing before the line says there is no new output. Too short and ordinary slowness reads as a stall.",
+    "Silence is counted from this long without a new event: the line switches to a still clock and keeps counting, and its colour deepens as the silence grows.",
   "settings.quitConfirm.title": "Confirm before quitting",
   "settings.quitConfirm.hint":
     "Ask before the window closes or the app quits, so a slip cannot interrupt a turn the local engine is still running.",

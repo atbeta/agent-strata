@@ -100,15 +100,28 @@ describe("naming the wait", () => {
 });
 
 describe("the silence", () => {
-  test("nothing for longer than the threshold is named as nothing", () => {
-    const p = runPhase(base({ lastEventAt: NOW - STALL_AFTER_MS }));
+  test("a run that put something on screen and went quiet is named as nothing", () => {
+    const p = runPhase(base({ lastEventAt: NOW - STALL_AFTER_MS, produced: true }));
     expect(p.kind).toBe("stalled");
     expect(p.tone).toBe("pending");
     expect(p.quietMs).toBe(STALL_AFTER_MS);
     expect(phaseShows(p, "silent")).toBe(true);
   });
 
+  test("a run that has produced nothing yet is not called a stall", () => {
+    // There is no output for "no new output" to be true of, so it keeps the
+    // words it had while it was waiting. What it may not do is name the
+    // model's state: the app cannot see that.
+    const p = runPhase(base({ lastEventAt: NOW - STALL_AFTER_MS }));
+    expect(p.kind).toBe("no-response");
+    expect(p.label).toBe("run.phase.awaiting");
+    expect(p.tone).toBe("pending");
+    expect(p.quietMs).toBe(STALL_AFTER_MS);
+    expect(phaseShows(p, "silent")).toBe(true);
+  });
+
   test("a long silence earns the colour the reader has to look at", () => {
+    expect(runPhase(base({ lastEventAt: NOW - STALL_DANGER_MS, produced: true })).tone).toBe("danger");
     expect(runPhase(base({ lastEventAt: NOW - STALL_DANGER_MS })).tone).toBe("danger");
   });
 
@@ -123,9 +136,9 @@ describe("the silence", () => {
     expect(p.quietMs).toBeUndefined();
   });
 
-  test("a stall is measured from the run's start when no event ever came", () => {
+  test("the silence is measured from the run's start when no event ever came", () => {
     const p = runPhase(base({ runStartedAt: NOW - 30_000 }));
-    expect(p.kind).toBe("stalled");
+    expect(p.kind).toBe("no-response");
     expect(p.quietMs).toBe(30_000);
   });
 
@@ -137,7 +150,7 @@ describe("the silence", () => {
 
   test("the threshold is the reader's", () => {
     expect(runPhase(base({ lastEventAt: NOW - 30_000, stallAfterMs: 60_000 })).kind).toBe("awaiting");
-    expect(runPhase(base({ lastEventAt: NOW - 30_000, stallAfterMs: 10_000 })).kind).toBe("stalled");
+    expect(runPhase(base({ lastEventAt: NOW - 30_000, stallAfterMs: 10_000, produced: true })).kind).toBe("stalled");
   });
 
   test("a figure under five seconds is noise and is left off", () => {
@@ -166,8 +179,9 @@ describe("work that is visibly happening", () => {
 
   test("a silent tool call is still a stall, because the row cannot say so", () => {
     // The tool row's ticker counts the call; only this line can say that
-    // nothing has arrived.
-    const p = runPhase(base({ runningTool: "bash", lastEventAt: NOW - 60_000 }));
+    // nothing has arrived. A call in flight means the turn has a call, so this
+    // run has put something on screen.
+    const p = runPhase(base({ runningTool: "bash", lastEventAt: NOW - 60_000, produced: true }));
     expect(p.kind).toBe("stalled");
   });
 

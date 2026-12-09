@@ -37,7 +37,7 @@ beforeAll(() => {
 });
 
 test("a stall says so, counts it, and does not animate", () => {
-  const { host, dispose } = mount(statusOf({ lastEventAt: Date.now() - 45_000 }));
+  const { host, dispose } = mount(statusOf({ lastEventAt: Date.now() - 45_000, produced: true }));
   expect(host.textContent).toContain("没有新输出");
   expect(host.textContent).toContain("45s");
   // An animation on a line whose message is that nothing is moving is the one
@@ -46,14 +46,25 @@ test("a stall says so, counts it, and does not animate", () => {
   dispose();
 });
 
+test("a run that has produced nothing is not called a stall", () => {
+  const { host, dispose } = mount(statusOf({ lastEventAt: Date.now() - 45_000 }));
+  // The same words it had while it was waiting, and no claim about the model.
+  expect(host.textContent).toContain("等待响应");
+  expect(host.textContent).not.toContain("没有新输出");
+  expect(host.textContent).toContain("45s");
+  // Past the threshold nothing is moving, so it must not pulse.
+  expect(host.querySelector('[class*="animate-pulse"]')).toBeNull();
+  dispose();
+});
+
 test("a wait that is still short draws no figure", () => {
   const { host, dispose } = mount(statusOf({ lastEventAt: Date.now() - 2_000 }));
-  expect(host.textContent).toContain("等待模型响应");
+  expect(host.textContent).toContain("等待响应");
   expect(host.querySelector(".tabular-nums")).toBeNull();
   dispose();
 });
 
-test("waiting on the model is alive, so it keeps the pulse", () => {
+test("a wait that is still short is alive, so it keeps the pulse", () => {
   const { host, dispose } = mount(statusOf({ lastEventAt: Date.now() - 2_000 }));
   expect(host.querySelector('[class*="animate-pulse"]')).not.toBeNull();
   dispose();
@@ -79,7 +90,7 @@ test("the evidence is one click away, and says what was never received", () => {
   trigger().click();
   const body = document.body.textContent ?? "";
   expect(body).toContain("上次后端事件");
-  expect(body).toContain("还没有收到事件");
+  expect(body).toContain("未收到事件");
   expect(body).toContain("事件流");
   expect(body).toContain("静默阈值");
   dispose();
@@ -99,7 +110,7 @@ test("the evidence names the event it did receive", () => {
   trigger().click();
   const body = document.body.textContent ?? "";
   expect(body).toContain("tool.call");
-  expect(body).toContain("正常");
+  expect(body).toContain("最近一帧");
   expect(body).toContain("本次运行开始");
   expect(body).toContain("排队消息");
   dispose();
@@ -107,7 +118,7 @@ test("the evidence names the event it did receive", () => {
 
 test("a dead stream is said plainly, and is not animated", () => {
   const { host, dispose } = mount(statusOf({ streamAlive: false }));
-  expect(host.textContent).toContain("与服务端的连接中断");
+  expect(host.textContent).toContain("与服务端连接中断");
   expect(host.querySelector('[class*="animate-pulse"]')).toBeNull();
   dispose();
 });

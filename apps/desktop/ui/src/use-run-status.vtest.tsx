@@ -92,10 +92,10 @@ test("a view swapping under a live run does not restart the silence", () => {
   vi.setSystemTime(NOW);
   saveRunStatusMode("silent");
   const p = pane();
-  // Nothing has arrived for half a minute: the run is a stall.
+  // Nothing has arrived for half a minute: the silence is past the threshold.
   vi.setSystemTime(NOW + 30_000);
   vi.advanceTimersByTime(1_000);
-  expect(p.status()?.phase.kind).toBe("stalled");
+  expect(p.status()?.phase.kind).toBe("no-response");
   // A refresh swaps the view under the run, and the next one is still in
   // flight. Neither may put the run's start back to "just now": the silence
   // has been thirty seconds long and it still is.
@@ -105,8 +105,36 @@ test("a view swapping under a live run does not restart the silence", () => {
   p.setLoading(false);
   p.setView(viewOf());
   vi.advanceTimersByTime(1_000);
-  expect(p.status()?.phase.kind).toBe("stalled");
+  expect(p.status()?.phase.kind).toBe("no-response");
   p.dispose();
+});
+
+test("what the run has put on screen decides which silence it is", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  saveRunStatusMode("silent");
+  // A prompt that has not been answered: nothing of the agent's is on screen,
+  // so there is no output for "no new output" to be true of.
+  const unanswered = pane({ view: viewOf({ turns: [{ turn_id: "t1", user: [{ type: "text", text: "hi" }], assistant: [], tool_calls: [] }] }) });
+  // The same session once the agent has written something.
+  const answered = pane({
+    view: viewOf({
+      turns: [
+        {
+          turn_id: "t1",
+          user: [{ type: "text", text: "hi" }],
+          assistant: [{ content: [{ type: "text", text: "done" }] }],
+          tool_calls: [],
+        },
+      ],
+    }),
+  });
+  vi.setSystemTime(NOW + 30_000);
+  vi.advanceTimersByTime(1_000);
+  expect(unanswered.status()?.phase.kind).toBe("no-response");
+  expect(answered.status()?.phase.kind).toBe("stalled");
+  unanswered.dispose();
+  answered.dispose();
 });
 
 test("a view still in flight cannot end a run, and a new run inherits nothing", () => {
@@ -114,11 +142,11 @@ test("a view still in flight cannot end a run, and a new run inherits nothing", 
   vi.setSystemTime(NOW);
   saveRunStatusMode("silent");
   const p = pane();
-  // Thirty seconds of nothing: the run is a stall, and its start is the only
-  // clock behind that.
+  // Thirty seconds of nothing: the silence is past the threshold, and the run's
+  // start is the only clock behind that.
   vi.setSystemTime(NOW + 30_000);
   vi.advanceTimersByTime(1_000);
-  expect(p.status()?.phase.kind).toBe("stalled");
+  expect(p.status()?.phase.kind).toBe("no-response");
   // A refresh is in flight, and the view it has not replaced yet is one this
   // pane can no longer call a run: the composer's handover has run out and the
   // stale view says the session is idle. A view in flight settles nothing, so
@@ -135,7 +163,7 @@ test("a view still in flight cannot end a run, and a new run inherits nothing", 
     p.setLoading(false);
   });
   vi.advanceTimersByTime(1_000);
-  expect(p.status()?.phase.kind).toBe("stalled");
+  expect(p.status()?.phase.kind).toBe("no-response");
   // The run ends, and nothing calls it a run any more.
   batch(() => {
     p.setGenerating(false);

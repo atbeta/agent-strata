@@ -132,6 +132,11 @@ export function useRunStatus(deps: {
     // is live; otherwise it is unfinished work, exactly as the tool row says.
     const pending =
       generating && turn ? turn.tool_calls.find((call) => call.status === "pending") : undefined;
+    // Whether this run has put anything on screen. The turn it is working on is
+    // the one to ask; with nothing in flight it is the newest turn, which is
+    // where a prompt that has not been answered yet sits.
+    const runTurn = turn ?? v?.turns.at(-1);
+    const produced = runTurn ? runTurn.assistant.length > 0 || runTurn.tool_calls.length > 0 : false;
     const seen = lastEventOf(id);
     const frame = lastFrameAt();
     const alive = streamAlive();
@@ -144,6 +149,7 @@ export function useRunStatus(deps: {
       liveText: live === "text",
       liveThinking: live === "thinking",
       ...(pending ? { runningTool: pending.tool } : {}),
+      produced,
       queued: deps.marks().queued.size,
       now: tick(),
       ...(seen ? { lastEventAt: seen.at, lastEventType: seen.type } : {}),

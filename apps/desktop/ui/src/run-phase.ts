@@ -34,6 +34,7 @@ export type RunPhaseKind =
   | "retry"
   | "compacting"
   | "stalled"
+  | "no-response"
   | "tool"
   | "streaming"
   | "thinking"
@@ -55,6 +56,18 @@ export interface RunPhaseInput {
   liveThinking?: boolean;
   /** the tool whose call is running right now, when one is */
   runningTool?: string;
+  /**
+   * This run has already put something on screen: prose, a thought or a tool
+   * call in the turn it is working on.
+   *
+   * It only chooses between two sentences the app can stand behind. A run that
+   * has produced nothing has no output for "no new output" to be true of, so
+   * it keeps saying that it is waiting; a run that produced something and then
+   * stopped is the stall this line exists to name. Neither sentence says what
+   * the model is doing inside the silence — the app cannot see that, and a
+   * status line that guesses it is worse than one that stays vague.
+   */
+  produced?: boolean;
   /** messages the agent has been told about and has not reached */
   queued?: number;
   now: number;
@@ -160,8 +173,12 @@ function retryIn(retry: SessionRetry | undefined, now: number): number | undefin
  *     stall, and calling it one blames the backend for the reader's pause;
  *   - retrying / compacting: the backend named what it is doing, and it outranks
  *     the silence that follows from it;
- *   - stalled: nothing at all has arrived for longer than the threshold — the
- *     honest answer when the app knows nothing else;
+ *   - stalled / no response: nothing at all has arrived for longer than the
+ *     threshold — the honest answer when the app knows nothing else. Which of
+ *     the two depends on whether this run has put anything on screen yet: a
+ *     run that never produced a word has no output for "no new output" to be
+ *     true of, so it keeps the words it had while it was merely waiting. The
+ *     kind, not the label, is what stops it pulsing and starts the colour;
  *   - a tool, prose or a thought in flight: work that is visibly happening,
  *     which the transcript already draws and only 「总是」 repeats;
  *   - awaiting: busy, and nothing has started yet.
@@ -200,13 +217,23 @@ export function runPhase(input: RunPhaseInput): RunPhase {
     return phase("compacting", "run.phase.compacting", "live", true, true, { quietMs: figure });
   }
 
-  // The one phase that exists because the app knows nothing. It needs a clock
-  // it can stand behind: a cold open of a running session has neither an event
-  // nor a run start, and claiming a stall there would be inventing one.
+  // The phases that exist because the app knows nothing. They need a clock it
+  // can stand behind: a cold open of a running session has neither an event nor
+  // a run start, and claiming a stall there would be inventing one.
   if (quietMs !== undefined && quietMs >= stallAfter) {
-    return phase("stalled", "run.phase.stalled", quietMs >= STALL_DANGER_MS ? "danger" : "pending", true, true, {
-      quietMs,
-    });
+    const tone = quietMs >= STALL_DANGER_MS ? "danger" : "pending";
+    // Nothing has been put on screen in this run, so there is no output for
+    // "no new output" to be true of. It keeps the words it already had — the
+    // app can prove that it is waiting, and for how long, and nothing at all
+    // about what the model is doing inside that wait — and says the rest with
+    // the clock, the icon and the colour. A sentence about the model's own
+    // state would be a guess: the view can lag, a queued message can be the
+    // one unanswered, and the wait may be the backend's rather than the
+    // model's. Vague and true beats specific and wrong.
+    if (input.produced !== true) {
+      return phase("no-response", "run.phase.awaiting", tone, true, true, { quietMs });
+    }
+    return phase("stalled", "run.phase.stalled", tone, true, true, { quietMs });
   }
 
   if (input.runningTool) {
