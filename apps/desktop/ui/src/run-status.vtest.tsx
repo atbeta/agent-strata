@@ -1,6 +1,6 @@
 import { beforeAll, expect, test } from "vitest";
 import { render } from "solid-js/web";
-import { RunStatusLine } from "./run-status";
+import { RunStatusLine, RUN_ICON } from "./run-status";
 import { runFacts, runPhase, type RunPhaseInput, type RunStatus } from "./run-phase";
 import { setLocale } from "./i18n";
 
@@ -68,6 +68,22 @@ test("a wait that is still short is alive, so it keeps the pulse", () => {
   const { host, dispose } = mount(statusOf({ lastEventAt: Date.now() - 2_000 }));
   expect(host.querySelector('[class*="animate-pulse"]')).not.toBeNull();
   dispose();
+});
+
+test("a wait and a thought are not the same picture", () => {
+  // The glyph is all that tells the two apart before the threshold, and the
+  // change of glyph at the threshold is the signal the line exists to give —
+  // a wait that already drew the clock would have nothing left to change to.
+  expect(RUN_ICON.awaiting).not.toBe(RUN_ICON.thinking);
+  expect(RUN_ICON.awaiting).not.toBe(RUN_ICON["no-response"]);
+
+  const waiting = mount(statusOf({ lastEventAt: Date.now() - 2_000 }));
+  const thinking = mount(statusOf({ liveThinking: true, lastEventAt: Date.now() - 1_000 }));
+  expect(waiting.host.querySelector("svg")?.innerHTML).not.toBe(
+    thinking.host.querySelector("svg")?.innerHTML,
+  );
+  waiting.dispose();
+  thinking.dispose();
 });
 
 test("a retry names its attempt", () => {

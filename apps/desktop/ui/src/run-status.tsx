@@ -36,7 +36,16 @@ const TONE: Record<RunTone, string> = {
   danger: "text-status-error",
 };
 
-const ICON: Record<RunPhaseKind, Name> = {
+/**
+ * One glyph per phase, and no two phases that mean different things share one.
+ *
+ * Waiting for a response used to draw the reasoning glyph, which made an
+ * ordinary wait and a thought being written the same pixels — and it made the
+ * change to the clock at the threshold invisible, because the reader had no
+ * earlier icon to see it change from. Three dots say "nothing yet"; the clock
+ * says "this has gone on too long".
+ */
+export const RUN_ICON: Record<RunPhaseKind, Name> = {
   idle: "brain",
   offline: "alert",
   "needs-input": "info",
@@ -47,7 +56,7 @@ const ICON: Record<RunPhaseKind, Name> = {
   tool: "terminal",
   streaming: "activity",
   thinking: "brain",
-  awaiting: "brain",
+  awaiting: "more",
 };
 
 /**
@@ -144,7 +153,7 @@ export function RunStatusLine(props: { status: () => RunStatus }) {
         aria-label={t("run.detail.open")}
       >
         <Icon
-          name={ICON[phase().kind]}
+          name={RUN_ICON[phase().kind]}
           class={`size-3.5 shrink-0 ${TONE[phase().tone]} ${MOVES[phase().kind] ? "motion-safe:animate-pulse" : ""}`}
         />
         <span>{label()}</span>

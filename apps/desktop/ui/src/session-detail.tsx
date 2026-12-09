@@ -39,6 +39,7 @@ import { TurnBlock } from "./transcript";
 import { TranscriptView, type TranscriptApi } from "./transcript-view";
 import { turnMarks, type StreamingSnapshot } from "./live";
 import { useRunStatus } from "./use-run-status";
+import { RUN_ICON } from "./run-status";
 import { createScrollDeferral, deferTranscriptWrite } from "./scroll-defer";
 import { ChildBoard } from "./child-board";
 import { outlineIsPartial } from "./view-cache";
@@ -380,6 +381,18 @@ export function SessionDetail(props: {
   const silentTitle = createMemo(() => {
     const s = runStatus();
     return s ? t(s.phase.label, s.phase.vars) : t("transcript.thinking");
+  });
+
+  /**
+   * The glyph that goes with that word, from the table the line itself uses.
+   *
+   * A phase that drew one glyph on the line and another here would be the same
+   * sentence written in two hands — and the empty state is where a brand-new
+   * session spends the whole of its first wait.
+   */
+  const silentIcon = createMemo(() => {
+    const s = runStatus();
+    return s ? RUN_ICON[s.phase.kind] : "brain";
   });
 
   /**
@@ -928,7 +941,7 @@ export function SessionDetail(props: {
                         fallback={
                           <div class="flex justify-center">
                             <EmptyState
-                              icon="brain"
+                              icon={silentIcon()}
                               title={silentTitle()}
                               class="py-10"
                             />
