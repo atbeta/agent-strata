@@ -52,6 +52,28 @@ export function turnStreaming(turn: Turn): boolean {
 }
 
 /**
+ * What a turn's live message is writing right now: prose, a thought, or
+ * nothing yet.
+ *
+ * `turnStreaming` says the agent is mid-answer; this says what kind, because
+ * the two are different waits for the reader. Prose is visible, a thought is a
+ * collapsed row with a preview, and a message that has started but written
+ * neither is still the wait for the first token. The run status line names all
+ * three, and only the last one is silence.
+ */
+export function liveKind(turn: Turn): "text" | "thinking" | undefined {
+  let thinking = false;
+  for (const entry of turn.assistant) {
+    if (entry.partial !== true) continue;
+    for (const block of entry.content) {
+      if (block.type === "text" && block.text.trim() !== "") return "text";
+      if (block.type === "thinking" && block.text.trim() !== "") thinking = true;
+    }
+  }
+  return thinking ? "thinking" : undefined;
+}
+
+/**
  * What the run marks in the transcript.
  *
  * `settledTurnId` is where the last finished run ended. Calls still open at or

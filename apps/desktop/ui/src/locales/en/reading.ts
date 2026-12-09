@@ -88,4 +88,42 @@ export default {
   // mermaid source", so what follows is the engine's reason rather than a second
   // statement that rendering failed — a reader needs the why, not the what.
   "diagram.failed": "This is mermaid source that could not be drawn:",
+
+  // The run status line: what the agent is doing while the transcript stops
+  // moving. Every word is a fact that was received, and even not-knowing has a
+  // word of its own — that is the reason the line exists.
+  "run.phase.idle": "Idle",
+  "run.phase.offline": "Connection to the service is down",
+  "run.phase.needsInput": "Waiting for you",
+  "run.phase.retry": "Retry {n}",
+  "run.phase.retrying": "Retrying",
+  "run.phase.compacting": "Compacting context",
+  "run.phase.stalled": "No new output",
+  "run.phase.tool": "Running {tool}",
+  "run.phase.streaming": "Writing",
+  "run.phase.thinking": "Thinking",
+  "run.phase.awaiting": "Waiting for the model",
+
+  // The evidence behind the line, for whoever is debugging. Every row is a
+  // value that was received; what was never received says so rather than 0.
+  "run.detail.open": "Show run status details",
+  "run.detail.phase": "Phase",
+  "run.detail.lastEvent": "Last backend event",
+  "run.detail.lastEvent.none": "No event received yet",
+  "run.detail.ago": "{what} · {ago} ago",
+  "run.detail.stream": "Event stream",
+  "run.detail.stream.ok": "Healthy · frame {ago} ago",
+  "run.detail.stream.down": "Disconnected",
+  "run.detail.stream.unknown": "No frame received yet",
+  "run.detail.session": "Session",
+  "run.detail.busy.yes": "Running",
+  "run.detail.busy.no": "Idle",
+  "run.detail.busy.compacting": "Compacting",
+  "run.detail.tools": "Tool in flight",
+  "run.detail.retry": "Retry",
+  "run.detail.retry.count": "Attempt {n}",
+  "run.detail.retry.next": "Attempt {n} · in {in}",
+  "run.detail.queued": "Queued messages",
+  "run.detail.started": "This run started",
+  "run.detail.threshold": "Silence threshold",
 } as const;

@@ -25,6 +25,7 @@ import { readSidebarOpen, writeSidebarOpen } from "./sidebar-visibility";
 import { t } from "./i18n";
 import { displayTitle } from "./session-title";
 import { isStreamingSnapshotMessage } from "./live";
+import { noteStreamFrame, noteStreamRaw, setStreamAlive } from "./activity-clock";
 import { parseHash, sameRoute, sessionBackHref, type Route } from "./routes";
 import { explain } from "./errors";
 import { createFreshSessions } from "./fresh-session";
@@ -414,6 +415,10 @@ export function App() {
       playSound(kind);
     };
     const onStreamMessage = (m: MessageEvent) => {
+      // The clock that names a silence reads frames, so it has to see every one
+      // — including the partials this handler hands straight on below.
+      noteStreamFrame();
+      noteStreamRaw(m.data);
       if (isStreamingSnapshotMessage(m.data)) return;
       let type: string | undefined;
       // The project list costs a round trip to every backend, and only a
@@ -526,9 +531,13 @@ export function App() {
       // good. The browser reconnects on its own; ask the service who is
       // still syncing at once rather than waiting for the next poll.
       es.onerror = () => {
+        // The one proof this window gets that the wire is down: the service's
+        // heartbeat is an SSE comment and never reaches `onmessage`.
+        setStreamAlive(false);
         void conns.reconcileTicks();
       };
       es.onopen = () => {
+        setStreamAlive(true);
         void conns.reconcileTicks();
         // Whatever the stream said while it was down never arrived, and the
         // pull that used to cover for it is minutes away now.

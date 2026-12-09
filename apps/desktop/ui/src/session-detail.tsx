@@ -38,8 +38,8 @@ import { TerminalPane } from "./terminal";
 import { TurnBlock } from "./transcript";
 import { TranscriptView, type TranscriptApi } from "./transcript-view";
 import { turnMarks, type StreamingSnapshot } from "./live";
+import { useRunStatus } from "./use-run-status";
 import { createScrollDeferral, deferTranscriptWrite } from "./scroll-defer";
-import { ECHO_TURN_ID } from "./prompt-echo";
 import { ChildBoard } from "./child-board";
 import { outlineIsPartial } from "./view-cache";
 import { registerCommand } from "./commands";
@@ -354,6 +354,32 @@ export function SessionDetail(props: {
   });
   const workingTurn = () => marks().working;
   const queuedTurns = () => marks().queued;
+
+  /**
+   * The line that says what the agent is doing while nothing moves.
+   *
+   * A pane can be watching a session that has stopped moving whether or not it
+   * is the focused one, so the judgement lives in a hook both panes share and
+   * only the clock is common to them.
+   */
+  const runStatus = useRunStatus({
+    id: () => props.id,
+    view: () => settled(view),
+    generating: () => composer.generating(),
+    marks,
+  });
+
+  /**
+   * The word for a transcript with nothing in it yet.
+   *
+   * A brand-new session has no tail to hang the line on, so the centred empty
+   * state carries it — and it must not fall back to a guess the line itself
+   * refuses to make.
+   */
+  const silentTitle = createMemo(() => {
+    const s = runStatus();
+    return s ? t(s.phase.label, s.phase.vars) : t("transcript.thinking");
+  });
 
   /**
    * Whether a queued message can be taken back.
@@ -902,7 +928,7 @@ export function SessionDetail(props: {
                           <div class="flex justify-center">
                             <EmptyState
                               icon="brain"
-                              title={t("transcript.thinking")}
+                              title={silentTitle()}
                               class="py-10"
                             />
                           </div>
@@ -938,12 +964,7 @@ export function SessionDetail(props: {
                         tailTurn={() => turn().turn_id === turns().at(-1)?.turn_id}
                         ended={() => displayed()?.status !== "active"}
                         queued={() => queuedTurns().has(turn().turn_id)}
-                        awaiting={() =>
-                          turn().turn_id === ECHO_TURN_ID ||
-                          (lastSilentTurn() === turn() &&
-                            !queuedTurns().has(turn().turn_id) &&
-                            workingTurn() === undefined)
-                        }
+                        runStatus={runStatus}
                         childOf={childOf}
                         onOpenChild={openChild}
                         onEdit={composer.editTurn}

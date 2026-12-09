@@ -7,16 +7,27 @@ import {
   type NotifyKind,
 } from "./notify";
 import { readThinkingOpen, saveThinkingOpen } from "./thinking";
+import {
+  readRunStatusMode,
+  readStallAfterMs,
+  RUN_STATUS_MODES,
+  saveRunStatusMode,
+  saveStallAfterMs,
+  STALL_CHOICES,
+  type RunStatusMode,
+} from "./run-status-pref";
 import { readConfirmQuit, saveConfirmQuit } from "./quit-confirm";
 import { inDesktopShell } from "./shell";
 import { fadeSignal } from "./errors";
 import { t } from "./i18n";
 import { Icon } from "./icons";
-import { Card, Group, Row } from "./settings-blocks";
+import { Card, Group, Row, Segmented } from "./settings-blocks";
 import { SoundSettings } from "./sound-settings";
 
 export function NotificationSettings() {
   const [thinkingOpen, setThinkingOpen] = createSignal(readThinkingOpen());
+  const [runMode, setRunMode] = createSignal<RunStatusMode>(readRunStatusMode());
+  const [stallAfter, setStallAfter] = createSignal(readStallAfterMs());
   // The shell's file is the truth here, not the page: the toggle reads it back
   // rather than trusting a copy the webview keeps.
   const [confirmQuit, { mutate: setConfirmQuit }] = createResource(readConfirmQuit);
@@ -76,6 +87,42 @@ export function NotificationSettings() {
               }}
             />
           </Row>
+          <Row label={t("settings.runStatus.title")} hint={t("settings.runStatus.hint")}>
+            <Segmented
+              label={t("settings.runStatus.title")}
+              value={runMode()}
+              options={RUN_STATUS_MODES.map((mode) => ({
+                id: mode,
+                label: t(`settings.runStatus.mode.${mode}`),
+              }))}
+              onChange={(id) => {
+                const mode = id as RunStatusMode;
+                setRunMode(mode);
+                saveRunStatusMode(mode);
+              }}
+            />
+          </Row>
+          {/* The threshold only means anything while the line is drawn at all. */}
+          <Show when={runMode() !== "off"}>
+            <Row
+              label={t("settings.runStatus.stall.title")}
+              hint={t("settings.runStatus.stall.hint")}
+            >
+              <Segmented
+                label={t("settings.runStatus.stall.title")}
+                value={String(stallAfter())}
+                options={STALL_CHOICES.map((ms) => ({
+                  id: String(ms),
+                  label: t("latency.s", { n: ms / 1000 }),
+                }))}
+                onChange={(id) => {
+                  const ms = Number(id);
+                  setStallAfter(ms);
+                  saveStallAfterMs(ms);
+                }}
+              />
+            </Row>
+          </Show>
           {notifyRow("done", notifyDone)}
           {notifyRow("question", notifyQuestion)}
           {/* Quitting is a shell affair — a browser tab has no close request

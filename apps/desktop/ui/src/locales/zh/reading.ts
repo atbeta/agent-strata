@@ -85,4 +85,42 @@ export default {
   // mermaid 画不出来时的说明。句子本身已经说了"这是一段源码"，所以后面接的
   // 是引擎给的原因，不再重复"渲染失败"——读者要的是为什么，不是发生了什么。
   "diagram.failed": "这是一段 mermaid 源码，未能绘制：",
+
+  // 运行状态行。转录不动的时候，这一行说 agent 在干什么——每个词都对应一件
+  // 已经收到的事实，没有一件是猜的；连"不知道"也有自己的词（没有新输出），
+  // 因为那才是这一行存在的理由。
+  "run.phase.idle": "空闲",
+  "run.phase.offline": "与服务端的连接中断",
+  "run.phase.needsInput": "等待你回答",
+  "run.phase.retry": "第 {n} 次重试",
+  "run.phase.retrying": "重试中",
+  "run.phase.compacting": "正在压缩上下文",
+  "run.phase.stalled": "没有新输出",
+  "run.phase.tool": "正在运行 {tool}",
+  "run.phase.streaming": "正在输出",
+  "run.phase.thinking": "思考中",
+  "run.phase.awaiting": "等待模型响应",
+
+  // 点开这一行看到的依据。排障的人读的是这里，所以每一条都是收到的原值，
+  // 没收到的就写"还没有"，不填 0。
+  "run.detail.open": "查看运行状态详情",
+  "run.detail.phase": "阶段",
+  "run.detail.lastEvent": "上次后端事件",
+  "run.detail.lastEvent.none": "还没有收到事件",
+  "run.detail.ago": "{what} · {ago} 前",
+  "run.detail.stream": "事件流",
+  "run.detail.stream.ok": "正常 · {ago} 前有帧",
+  "run.detail.stream.down": "已中断",
+  "run.detail.stream.unknown": "还没有收到帧",
+  "run.detail.session": "会话",
+  "run.detail.busy.yes": "运行中",
+  "run.detail.busy.no": "空闲",
+  "run.detail.busy.compacting": "压缩中",
+  "run.detail.tools": "运行中的工具",
+  "run.detail.retry": "重试",
+  "run.detail.retry.count": "第 {n} 次",
+  "run.detail.retry.next": "第 {n} 次 · {in} 后",
+  "run.detail.queued": "排队消息",
+  "run.detail.started": "本次运行开始",
+  "run.detail.threshold": "静默阈值",
 } as const;

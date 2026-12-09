@@ -532,6 +532,15 @@ export default {
     "系统没有允许通知。桌面端不会单独弹权限申请；看不到横幅时，请在系统通知设置里允许本应用。",
   "settings.thinking.title": "思考过程",
   "settings.thinking.hint": "新的思考过程默认展开还是收起。每条仍可单独折叠。",
+  "settings.runStatus.title": "运行状态提示",
+  "settings.runStatus.hint":
+    "会话停下来不动时，转录末尾用一行说明 agent 正在做什么。点开这一行可以看到依据：上次后端事件、事件流是否还在送达、排队与重试。",
+  "settings.runStatus.mode.off": "关",
+  "settings.runStatus.mode.silent": "仅静默时",
+  "settings.runStatus.mode.always": "总是",
+  "settings.runStatus.stall.title": "多久算没有动静",
+  "settings.runStatus.stall.hint":
+    "后端这么久没有发来任何事件，状态行才说“没有新输出”。太短会把正常的慢读成卡住。",
   "settings.quitConfirm.title": "退出前确认",
   "settings.quitConfirm.hint": "关闭窗口或退出应用前先确认，避免误操作中断本机引擎正在生成的回合。",
   "quit.confirm.title": "确定退出应用？",

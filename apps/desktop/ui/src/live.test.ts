@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   applyStreamingSnapshot,
   isStreamingSnapshotMessage,
+  liveKind,
   mergeViewTail,
   runInProgress,
   SEND_GRACE_MS,
@@ -296,5 +297,41 @@ describe("a message waiting for the agent", () => {
     const marks = turnMarks(turns, "u1");
     expect(marks.working).toBe("u2");
     expect([...marks.queued]).toEqual(["u3"]);
+  });
+});
+
+describe("what a live message is writing", () => {
+  const withContent = (content: Turn["assistant"][number]["content"], partial = true): Turn => ({
+    turn_id: "u1",
+    user: [{ type: "text", text: "hi" }],
+    assistant: [{ content, msg_id: "a1", ...(partial ? { partial: true } : {}) }],
+    tool_calls: [],
+  });
+
+  test("prose is what the reader can see", () => {
+    expect(liveKind(withContent([{ type: "text", text: "hello" }]))).toBe("text");
+  });
+
+  test("a thought with no prose yet is a different wait", () => {
+    expect(liveKind(withContent([{ type: "thinking", text: "hmm" }]))).toBe("thinking");
+  });
+
+  test("prose outranks a thought beside it", () => {
+    expect(
+      liveKind(withContent([{ type: "thinking", text: "hmm" }, { type: "text", text: "hi" }])),
+    ).toBe("text");
+  });
+
+  test("a message that has started and written nothing is still the first-token wait", () => {
+    expect(liveKind(withContent([]))).toBeUndefined();
+    expect(liveKind(withContent([{ type: "text", text: "   " }]))).toBeUndefined();
+  });
+
+  test("a closed message is not live, whatever it holds", () => {
+    expect(liveKind(withContent([{ type: "text", text: "done" }], false))).toBeUndefined();
+  });
+
+  test("a turn with no assistant message says nothing", () => {
+    expect(liveKind({ turn_id: "u1", assistant: [], tool_calls: [] })).toBeUndefined();
   });
 });

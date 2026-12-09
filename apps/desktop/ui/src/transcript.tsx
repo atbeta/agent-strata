@@ -55,6 +55,8 @@ import {
 } from "./transcript-format";
 import { MessageActions } from "./message-actions";
 import { clearProgress, progressLabel } from "./plugin-progress";
+import { RunStatusLine } from "./run-status";
+import type { RunStatus } from "./run-phase";
 import type { TurnPart } from "./turn-segments";
 
 /**
@@ -1408,8 +1410,12 @@ export function TurnBlock(props: {
    * still. See `entrance.ts`.
    */
   entering?: () => boolean;
-  /** the agent has been asked but has said nothing yet */
-  awaiting?: () => boolean;
+  /**
+   * What the agent is doing while nothing moves, when the reader asked to be
+   * told. Drawn once, at the tail of the transcript — the place the next thing
+   * would have appeared.
+   */
+  runStatus?: () => RunStatus | undefined;
   /**
    * The agent has been told about this message and has not reached it yet.
    * The message is in the session; it is answered at the next loop boundary.
@@ -1617,11 +1623,8 @@ export function TurnBlock(props: {
           );
         }}
       </For>
-      <Show when={lastPart() && props.awaiting?.()}>
-        <div class="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-          <Icon name="brain" class="size-3.5 shrink-0 text-status-active motion-safe:animate-pulse" />
-          {t("transcript.thinking")}
-        </div>
+      <Show when={lastPart() && props.tailTurn?.() ? props.runStatus?.() : undefined}>
+        {(status) => <RunStatusLine status={status} />}
       </Show>
       <Show when={lastPart() ? props.turn.compaction : undefined}>
         {(c) => (
