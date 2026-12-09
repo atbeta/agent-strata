@@ -123,6 +123,10 @@ export default {
   "connect.form.name": "Name",
   "connect.form.user": "Username",
   "connect.form.password": "Password",
+  "connect.form.auth": "Server has an access password?",
+  "connect.form.authFilled": "filled",
+  "connect.form.authHint":
+    "The access pair opencode serve was started with — not your company account. Leave both blank if it has none.",
   "connect.form.url": "Address",
   "connect.kind.opencode": "OpenCode server",
   "connect.kind.acp": "ACP agent",

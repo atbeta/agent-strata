@@ -228,3 +228,40 @@ test("the add form warns about a remote address before it is connected", async (
   setConnUrl("http://127.0.0.1:4096");
   await vi.waitFor(() => expect(host.textContent).not.toContain(t("connect.remoteNotice")));
 });
+
+async function authFold(conns: ConnectionsCtl) {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(() => <BackendSettings conns={conns} />, host);
+  const fold = await vi.waitFor(() => {
+    const found = [...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) =>
+      b.textContent?.includes(t("connect.form.auth")),
+    );
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  return { fold, host };
+}
+
+test("the access pair is folded away, and says what it is not once asked for", async () => {
+  launchIs(running);
+  const { ctl: c } = ctl([engine]);
+  const { fold, host } = await authFold(c);
+  expect(fold.getAttribute("aria-expanded")).toBe("false");
+  expect(host.textContent).not.toContain(t("connect.form.authHint"));
+  expect(host.querySelector("#connect-user")).toBeNull();
+  expect(host.querySelector("#connect-pass")).toBeNull();
+  fold.click();
+  await vi.waitFor(() => expect(host.querySelector("#connect-user")).not.toBeNull());
+  expect(host.querySelector("#connect-pass")).not.toBeNull();
+  expect(host.textContent).toContain(t("connect.form.authHint"));
+  expect(fold.getAttribute("aria-expanded")).toBe("true");
+});
+
+test("a pair that is filled in says so on the fold instead of hiding", async () => {
+  launchIs(running);
+  const base = ctl([engine]);
+  const { fold, host } = await authFold({ ...base.ctl, connUser: () => "someone" } as unknown as ConnectionsCtl);
+  expect(fold.textContent).toContain(t("connect.form.authFilled"));
+  expect(host.querySelector("#connect-user")).toBeNull();
+});

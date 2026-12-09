@@ -138,6 +138,8 @@ export function BackendSettings(props: { conns: ConnectionsCtl }) {
   const pending = () =>
     c().attempts().filter((attempt) => !live().some((conn) => conn.baseUrl === attempt.endpoint));
   const [shellDefault, setShellDefault] = createSignal(readTerminalShell());
+  const [authOpen, setAuthOpen] = createSignal(false);
+  const hasAuth = () => c().connUser() !== "" || c().connPass() !== "";
   const remoteNotice = () => {
     if (c().connKind() !== "opencode") return false;
     const raw = c().connUrl().trim();
@@ -286,44 +288,71 @@ export function BackendSettings(props: { conns: ConnectionsCtl }) {
                       placeholder="http://127.0.0.1:4096"
                     />
                   </div>
-                  <div class="grid grid-cols-3 gap-2 @max-[560px]/main:grid-cols-1">
-                    <div>
-                      <label class={fieldLabel} for="connect-name">
-                        {t("connect.form.name")}
-                      </label>
-                      <TextFieldInput
-                        id="connect-name"
-                        size="sm"
-                        value={c().connName()}
-                        onInput={(e) => c().setConnName(e.currentTarget.value)}
-                        class="bg-background"
-                      />
-                    </div>
-                    <div>
-                      <label class={fieldLabel} for="connect-user">
-                        {t("connect.form.user")}
-                      </label>
-                      <TextFieldInput
-                        id="connect-user"
-                        size="sm"
-                        value={c().connUser()}
-                        onInput={(e) => c().setConnUser(e.currentTarget.value)}
-                        class="bg-background"
-                      />
-                    </div>
-                    <div>
-                      <label class={fieldLabel} for="connect-pass">
-                        {t("connect.form.password")}
-                      </label>
-                      <TextFieldInput
-                        id="connect-pass"
-                        size="sm"
-                        type="password"
-                        value={c().connPass()}
-                        onInput={(e) => c().setConnPass(e.currentTarget.value)}
-                        class="bg-background"
-                      />
-                    </div>
+                  <div>
+                    <label class={fieldLabel} for="connect-name">
+                      {t("connect.form.name")}
+                    </label>
+                    <TextFieldInput
+                      id="connect-name"
+                      size="sm"
+                      value={c().connName()}
+                      onInput={(e) => c().setConnName(e.currentTarget.value)}
+                      class="bg-background"
+                    />
+                  </div>
+                  {/* The pair belongs to `opencode serve`, not to the reader:
+                      hardly any server sets one, and a login-shaped form is
+                      where a company account gets typed by mistake. It stays
+                      folded until it is asked for, and says what it is not. */}
+                  <div>
+                    <Button
+                      type="button"
+                      variant="quiet"
+                      size="xs"
+                      class="-ml-2 gap-1.5"
+                      aria-expanded={authOpen()}
+                      onClick={() => setAuthOpen((open) => !open)}
+                    >
+                      <Icon name="chevron" class={`size-2.5 transition-transform ${authOpen() ? "" : "-rotate-90"}`} />
+                      {t("connect.form.auth")}
+                      <Show when={!authOpen() && hasAuth()}>
+                        <span class="text-muted-foreground">{t("connect.form.authFilled")}</span>
+                      </Show>
+                    </Button>
+                    <Show when={authOpen()}>
+                      <p class="mt-1 text-2xs leading-4 text-muted-foreground">
+                        {t("connect.form.authHint")}
+                      </p>
+                      <div class="mt-2 grid grid-cols-2 gap-2 @max-[560px]/main:grid-cols-1">
+                        <div>
+                          <label class={fieldLabel} for="connect-user">
+                            {t("connect.form.user")}
+                          </label>
+                          <TextFieldInput
+                            id="connect-user"
+                            size="sm"
+                            autocomplete="off"
+                            value={c().connUser()}
+                            onInput={(e) => c().setConnUser(e.currentTarget.value)}
+                            class="bg-background"
+                          />
+                        </div>
+                        <div>
+                          <label class={fieldLabel} for="connect-pass">
+                            {t("connect.form.password")}
+                          </label>
+                          <TextFieldInput
+                            id="connect-pass"
+                            size="sm"
+                            type="password"
+                            autocomplete="off"
+                            value={c().connPass()}
+                            onInput={(e) => c().setConnPass(e.currentTarget.value)}
+                            class="bg-background"
+                          />
+                        </div>
+                      </div>
+                    </Show>
                   </div>
                   <Show when={remoteNotice()}>
                     <p class="flex items-start gap-1.5 text-2xs text-muted-foreground">
