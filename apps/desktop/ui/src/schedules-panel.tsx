@@ -341,10 +341,10 @@ export function SchedulesPanel(props: {
                   <For each={[0, 1]}>
                     {() => (
                       <div class="h-32 rounded-lg border border-border bg-card p-3">
-                        <div class="h-3.5 w-2/5 rounded bg-secondary/70" />
-                        <div class="mt-2 h-3 w-1/3 rounded bg-secondary/50" />
-                        <div class="mt-4 h-3 w-11/12 rounded bg-secondary/40" />
-                        <div class="mt-2 h-3 w-3/5 rounded bg-secondary/40" />
+                        <div class="h-3.5 w-2/5 rounded-sm bg-secondary/70" />
+                        <div class="mt-2 h-3 w-1/3 rounded-sm bg-secondary/50" />
+                        <div class="mt-4 h-3 w-11/12 rounded-sm bg-secondary/40" />
+                        <div class="mt-2 h-3 w-3/5 rounded-sm bg-secondary/40" />
                       </div>
                     )}
                   </For>

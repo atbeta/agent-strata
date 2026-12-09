@@ -562,7 +562,7 @@ export function PluginSettings(props: {
                                   <div class="flex flex-wrap gap-1.5">
                                     <For each={plugin().tools}>
                                       {(tool) => (
-                                        <code class="rounded bg-secondary/70 px-1.5 py-0.5 font-mono text-2xs">
+                                        <code class="rounded-sm bg-secondary/70 px-1.5 py-0.5 font-mono text-2xs">
                                           {plugin().id}_{tool.name}
                                         </code>
                                       )}
