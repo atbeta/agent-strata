@@ -286,6 +286,9 @@ export async function runOpencodeStream(opts: {
             const r = await readNext(iter, seen);
             if (r === SILENT) {
               wedged = true;
+              console.error(
+                `opencode event stream for ${directory} went silent for ${SILENCE_MS} ms`,
+              );
               break;
             }
             if (r === INTERRUPTED) break;
@@ -412,7 +415,14 @@ export async function runOpencodeStream(opts: {
   ) => {
     for (;;) {
       const r = await readNext(iter, seen, interrupt);
-      if (r === SILENT || r === INTERRUPTED || r.done || abort.signal.aborted) return;
+      if (r === SILENT) {
+        // A wedged socket is invisible otherwise: no error, no event, and the
+        // reader watches a session that never moves while other heartbeats
+        // make the connection look alive.
+        console.error(`opencode event stream went silent for ${SILENCE_MS} ms; reopening it`);
+        return;
+      }
+      if (r === INTERRUPTED || r.done || abort.signal.aborted) return;
       seen.at = Date.now();
       dispatch(r.value);
     }

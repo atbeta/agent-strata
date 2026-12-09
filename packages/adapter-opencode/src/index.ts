@@ -117,6 +117,14 @@ export const PROMPT_NOT_ACCEPTED = "prompt was not accepted";
 
 const ABORT_REQUEST_MS = 5_000;
 const DELETE_REQUEST_MS = 15_000;
+/** A call to the server that takes this long earns a line in the log. */
+const SLOW_REQUEST_MS = 2_000;
+/**
+ * A call that has not answered by now is hung, and nothing else will ever say
+ * so: the request has no timeout, so a socket that never replies leaves no
+ * trace at all. The watchdog only writes a line — it never ends the call.
+ */
+const IN_FLIGHT_MS = 10_000;
 
 /**
  * How long a stop's status re-read may take before it stops mattering.
@@ -287,32 +295,66 @@ export async function connectOpencode(opts: {
   const rawFetch = opts.fetch ?? globalThis.fetch;
   let openReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   const abortingFetch = async (request: Request): Promise<Response> => {
-    if (abort.signal.aborted) return new Promise<Response>(() => {});
+    const url = new URL(request.url);
+    if (abort.signal.aborted) {
+      // A call that is never made is the one cause of "the send just stopped"
+      // that leaves no other trace: the promise below never settles, so the
+      // caller waits out its own timeout and reports that instead.
+      console.log(
+        `opencode request dropped, the connection is closed: ${request.method} ${url.pathname}`,
+      );
+      return new Promise<Response>(() => {});
+    }
     // Bun cuts a request quiet for 5 minutes, and a command answers only when its run is done
     const signal = request.signal ? AbortSignal.any([abort.signal, request.signal]) : abort.signal;
-    const res = await rawFetch(new Request(request, { signal }), { timeout: false } as RequestInit);
-    const mime = res.headers.get("content-type") ?? "";
-    if (res.ok && mime.includes("text/html") && new URL(request.url).pathname.endsWith("/event")) {
-      throw new OpencodeApiMismatch();
+    // The event stream is a socket held open for the life of the connection;
+    // every other call is a question the server owes an answer to, and how
+    // long it took is the only way to tell a slow server from a wedged app.
+    const timed = !url.pathname.endsWith("/event");
+    const started = performance.now();
+    const hung = timed
+      ? setTimeout(
+          () =>
+            console.log(
+              `opencode request still in flight after ${IN_FLIGHT_MS} ms: ${request.method} ${url.pathname} (${url.host})`,
+            ),
+          IN_FLIGHT_MS,
+        )
+      : undefined;
+    (hung as unknown as { unref?: () => void } | undefined)?.unref?.();
+    try {
+      const res = await rawFetch(new Request(request, { signal }), { timeout: false } as RequestInit);
+      const mime = res.headers.get("content-type") ?? "";
+      if (res.ok && mime.includes("text/html") && url.pathname.endsWith("/event")) {
+        throw new OpencodeApiMismatch();
+      }
+      if (!res.body) return res;
+      const real = res.body.getReader();
+      openReader = real;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(ctrl) {
+          const { done, value } = await real.read();
+          if (done) ctrl.close();
+          else ctrl.enqueue(value);
+        },
+        cancel() {
+          void real.cancel();
+        },
+      });
+      return new Response(body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers: res.headers,
+      });
+    } finally {
+      if (hung !== undefined) clearTimeout(hung);
+      const took = performance.now() - started;
+      if (timed && took >= SLOW_REQUEST_MS) {
+        console.log(
+          `opencode slow request: ${request.method} ${url.pathname} took ${Math.round(took)} ms (${url.host})`,
+        );
+      }
     }
-    if (!res.body) return res;
-    const real = res.body.getReader();
-    openReader = real;
-    const body = new ReadableStream<Uint8Array>({
-      async pull(ctrl) {
-        const { done, value } = await real.read();
-        if (done) ctrl.close();
-        else ctrl.enqueue(value);
-      },
-      cancel() {
-        void real.cancel();
-      },
-    });
-    return new Response(body, {
-      status: res.status,
-      statusText: res.statusText,
-      headers: res.headers,
-    });
   };
   abort.signal.addEventListener("abort", () => {
     try {
@@ -741,6 +783,7 @@ export async function connectOpencode(opts: {
       }
       let sent: Awaited<ReturnType<typeof client.session.promptAsync>>;
       const timeout = AbortSignal.timeout(promptAcceptMs);
+      const started = performance.now();
       try {
         sent = await client.session.promptAsync(
           {
@@ -758,14 +801,28 @@ export async function connectOpencode(opts: {
           { signal: promptOpts?.signal ? AbortSignal.any([timeout, promptOpts.signal]) : timeout },
         );
       } catch (err) {
+        // `promptFailure` collapses every cause into one sentence for the
+        // reader. The log keeps the cause: without it a send that never landed
+        // and a send the server refused are the same line, and the one thing
+        // that would tell them apart — a timeout against a refusal — is gone.
+        const why = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        console.error(
+          `opencode prompt not accepted after ${Math.round(performance.now() - started)} ms: ${why}`,
+        );
         throw new Error(promptFailure(err, said));
       }
-      if ("error" in sent && sent.error) throw new Error(promptFailure(sent.error, said));
+      if ("error" in sent && sent.error) {
+        console.error(`opencode prompt refused: ${errorMessage(sent.error)}`);
+        throw new Error(promptFailure(sent.error, said));
+      }
       // A refusal that answers with an empty body carries no error object, and
       // the prompt then reads as sent: the composer waits for a turn that is
       // never going to come, with nothing on screen to show for it.
       const status = sent.response?.status;
-      if (status !== undefined && status >= 400) throw new Error(promptFailure(status, said));
+      if (status !== undefined && status >= 400) {
+        console.error(`opencode prompt refused with status ${status}`);
+        throw new Error(promptFailure(status, said));
+      }
     },
     async command(
       sessionID: string,
@@ -940,11 +997,15 @@ export async function connectOpencode(opts: {
     },
     async abort(sessionID: string, directory?: string) {
       const dir = directory ?? opts.directory;
+      const started = performance.now();
       const res = await client.session.abort(
         { sessionID, directory: dir },
         { signal: AbortSignal.timeout(opts.abortTimeoutMs ?? ABORT_REQUEST_MS) },
       );
-      if (res.error) throw new Error(errorMessage(res.error));
+      if (res.error) {
+        console.error(`opencode abort refused: ${errorMessage(res.error)}`);
+        throw new Error(errorMessage(res.error));
+      }
       // The official client clears its synced todo store on stop: the queued
       // next steps belong to the run that just ended. Same move here — the
       // projector folds it into an empty plan and the strip goes away until
@@ -986,6 +1047,11 @@ export async function connectOpencode(opts: {
           properties: { sessionID },
         } as Event);
       }
+      // Whether anyone asked for this stop at all is the first question a
+      // reader has when a reply ends as "stopped", and nothing else records it.
+      console.log(
+        `opencode abort of ${sessionID} accepted in ${Math.round(performance.now() - started)} ms; server still running: ${running}`,
+      );
     },
     async mcpConnect(name: string, directory?: string) {
       await client.mcp.connect({ name, directory: directory ?? opts.directory });
