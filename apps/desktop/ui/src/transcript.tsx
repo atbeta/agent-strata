@@ -564,6 +564,19 @@ function SubtaskBlock(props: { block: Extract<ContentBlock, { type: "subtask" }>
   );
 }
 
+/**
+ * A thought with nothing in it draws nothing.
+ *
+ * A backend can hold a thought open before it has written a word, and it can
+ * describe one thought twice — the row that arrives empty is not a second
+ * thought, and a row that says nothing is a row the reader has to read past.
+ * An empty thought is never the live one either: the block it follows has
+ * finished, and painting that finished row as still thinking would be a lie.
+ */
+function blankThought(block: ContentBlock): boolean {
+  return block.type === "thinking" && block.text.trim() === "";
+}
+
 export function BlockText(props: {
   blocks: ContentBlock[];
   tight?: boolean;
@@ -572,16 +585,23 @@ export function BlockText(props: {
   /** What the reader typed is shown as typed, never parsed as markdown. */
   plain?: boolean;
 }) {
+  /** the last block is drawn, so it may be the live one */
+  const liveLast = () => {
+    const last = props.blocks[props.blocks.length - 1];
+    return last !== undefined && !blankThought(last);
+  };
   return (
     <Index each={props.blocks}>
       {(block, index) => (
-        <TranscriptBlock
-          block={block()}
-          tight={props.tight}
-          plain={props.plain}
-          live={props.live === true && index === props.blocks.length - 1}
-          scope={props.scope === undefined ? undefined : `${props.scope}:${index}`}
-        />
+        <Show when={!blankThought(block())}>
+          <TranscriptBlock
+            block={block()}
+            tight={props.tight}
+            plain={props.plain}
+            live={props.live === true && liveLast() && index === props.blocks.length - 1}
+            scope={props.scope === undefined ? undefined : `${props.scope}:${index}`}
+          />
+        </Show>
       )}
     </Index>
   );

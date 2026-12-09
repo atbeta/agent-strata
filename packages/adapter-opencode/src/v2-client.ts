@@ -589,10 +589,14 @@ export function normalizeV2Event(raw: unknown, pendingUsers: PendingUsers): Even
           ...partBase(messageID, sessionID, partID),
           type: type.startsWith("session.reasoning") ? "reasoning" : "text",
           text: text(data.text),
+          // This id is synthesised from the ordinal the frame carries. A v2
+          // server also sends the block under the backend's own part id, and
+          // the mapper needs to tell the two apart to show the block once.
+          ordinalFamily: true,
         },
         time: number(envelope.created),
       },
-    } as Event;
+    } as unknown as Event;
   }
   if (type === "session.text.delta" || type === "session.reasoning.delta") {
     const messageID = text(data.assistantMessageID);

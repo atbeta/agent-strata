@@ -122,6 +122,136 @@ export const OPENCODE_REBUILT_TYPES: EventType[] = [...REBUILDABLE_EVENT_TYPES];
 
 export type ToolPart = Extract<Part, { type: "tool" }>;
 
+/**
+ * Which family of frames wrote a part id.
+ *
+ * A v2 server can describe one block through more than one family: its own
+ * `message.part.*` frames carry the block under the backend's part id, while
+ * `session.text.*` / `session.reasoning.*` describe the same block by its
+ * ordinal and get an id synthesised here. An import replays the stored record
+ * under a third id. Each family keys the same block differently, so a message
+ * that hears two of them holds that block twice.
+ */
+export type PartSource = "part" | "session" | "import";
+
+/** A block that is its text: text and thinking, and nothing else. */
+type TextBlock = Extract<ContentBlock, { type: "text" | "thinking" }>;
+
+function mergeTextBlocks(a: TextBlock, b: TextBlock): TextBlock {
+  const [long, short] = a.text.length >= b.text.length ? [a, b] : [b, a];
+  return {
+    ...long,
+    ...(long.started_ms === undefined && short.started_ms !== undefined
+      ? { started_ms: short.started_ms }
+      : {}),
+    ...(long.ended_ms === undefined && short.ended_ms !== undefined
+      ? { ended_ms: short.ended_ms }
+      : {}),
+  };
+}
+
+/**
+ * One block per logical part.
+ *
+ * Two text-bearing blocks of one type that came from different families and
+ * stand in a prefix relation are the same block seen twice — one family
+ * streams it while the other only brackets it, so the shorter is the longer
+ * mid-write. They are paired by how well their texts agree, best match first,
+ * and a family contributes at most one block to a group: a model that writes
+ * the same words twice writes two parts, and two parts of one family are never
+ * merged. Pairing by position within the type instead would mis-pair whenever
+ * one family missed a part — a live bus that carries only the second of two
+ * thoughts would pair it with the first, and the reader would see the same
+ * words twice. A pair whose texts do not line up is left alone — a duplicate
+ * that cannot be recognised costs a row, a sentence that disappears costs the
+ * reader the answer.
+ */
+export function collapseRepeatedBlocks(
+  entries: readonly { id: string; block: ContentBlock }[],
+  sources?: Map<string, PartSource>,
+): ContentBlock[] {
+  const rows = entries.map(({ id, block }) => ({
+    block,
+    source: sources?.get(id) ?? ("part" as PartSource),
+  }));
+  const texts = rows
+    .map((row, index) => ({ index, source: row.source, block: row.block }))
+    .filter((row): row is { index: number; source: PartSource; block: TextBlock } =>
+      row.block.type === "text" || row.block.type === "thinking",
+    );
+  const byIndex = new Map(texts.map((row) => [row.index, row]));
+
+  /** Every text block starts in a group of its own; a pair joins two groups. */
+  const group = new Map<number, number>();
+  const members = new Map<number, number[]>();
+  for (const row of texts) {
+    group.set(row.index, row.index);
+    members.set(row.index, [row.index]);
+  }
+
+  const pairs: { a: number; b: number; score: number; exact: boolean }[] = [];
+  for (let i = 0; i < texts.length; i++) {
+    for (let j = i + 1; j < texts.length; j++) {
+      const a = texts[i]!;
+      const b = texts[j]!;
+      if (a.source === b.source || a.block.type !== b.block.type) continue;
+      const [short, long] = a.block.text.length <= b.block.text.length ? [a, b] : [b, a];
+      if (!long.block.text.startsWith(short.block.text)) continue;
+      pairs.push({
+        a: a.index,
+        b: b.index,
+        score: short.block.text.length,
+        exact: short.block.text.length === long.block.text.length,
+      });
+    }
+  }
+  // The texts that agree most are the likeliest to be one block; an exact
+  // match beats a longer prefix of something else.
+  pairs.sort(
+    (x, y) => y.score - x.score || Number(y.exact) - Number(x.exact) || x.a - y.a || x.b - y.b,
+  );
+
+  for (const pair of pairs) {
+    const ga = group.get(pair.a)!;
+    const gb = group.get(pair.b)!;
+    if (ga === gb) continue;
+    const inA = new Set(members.get(ga)!.map((index) => byIndex.get(index)!.source));
+    const inB = new Set(members.get(gb)!.map((index) => byIndex.get(index)!.source));
+    // One family describes a part once: two of its blocks are two parts.
+    if ([...inA].some((source) => inB.has(source))) continue;
+    const joined = members.get(ga)!;
+    for (const index of members.get(gb)!) {
+      joined.push(index);
+      group.set(index, ga);
+    }
+    members.delete(gb);
+  }
+
+  /** A group whose texts do not all line up is left exactly as it was. */
+  const merged = new Map<number, TextBlock>();
+  for (const [id, list] of members) {
+    if (list.length < 2) continue;
+    const blocks = list.map((index) => byIndex.get(index)!.block);
+    const longest = blocks.reduce((a, b) => (a.text.length >= b.text.length ? a : b));
+    if (!blocks.every((block) => longest.text.startsWith(block.text))) continue;
+    merged.set(id, blocks.reduce(mergeTextBlocks));
+  }
+
+  const done = new Set<number>();
+  const out: ContentBlock[] = [];
+  for (let index = 0; index < rows.length; index++) {
+    const id = group.get(index);
+    if (id === undefined || !merged.has(id)) {
+      out.push(rows[index]!.block);
+      continue;
+    }
+    if (done.has(id)) continue;
+    done.add(id);
+    out.push(merged.get(id)!);
+  }
+  return out;
+}
+
 export interface ToolTrack {
   emittedCall: boolean;
   emittedResult: boolean;
@@ -140,6 +270,12 @@ export interface MsgState {
   created?: number;
   completed?: number;
   parts: Map<string, ContentBlock>;
+  /**
+   * Which family of frames wrote each part id, so a block two families
+   * described can be recognised as one when the content is built. Ids written
+   * before this was kept read as the backend's own `message.part.*` frames.
+   */
+  partSources?: Map<string, PartSource>;
   toolParts: Map<string, ToolTrack>;
   emittedAssistant: boolean;
   streamRetired?: boolean;

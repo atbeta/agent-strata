@@ -1,10 +1,12 @@
 import type { Event, Part } from "@opencode-ai/sdk/v2";
-import type { EventInput, SessionRetry } from "@agent-strata/schema";
+import type { ContentBlock, EventInput, SessionRetry } from "@agent-strata/schema";
 import {
   assistantFailure,
+  collapseRepeatedBlocks,
   contentTimes,
   type MapperOptions,
   type MsgState,
+  type PartSource,
   pathKey,
   recoveryAction,
   sessionDiagnostic,
@@ -45,6 +47,25 @@ export class TurnsRuntime {
     return this.opts.now?.() ?? Date.now();
   }
 
+  /**
+   * A message's content: its parts, one block per logical part.
+   *
+   * The parts map is keyed by part id, and a v2 server can describe one block
+   * under two ids — its own `message.part.*` frames and the ordinal
+   * `session.text` / `session.reasoning` family. Left as they are, the reader
+   * sees the thought twice: an empty row while the other one streams, then the
+   * same words again. `collapseRepeatedBlocks` pairs them. Nothing leaves the
+   * map, so a delta that lands later still extends the part it names.
+   */
+  protected contentOf(
+    m: MsgState,
+    keep: (b: ContentBlock) => boolean = (b) => b.type !== "file_ref",
+  ): ContentBlock[] {
+    const entries: { id: string; block: ContentBlock }[] = [];
+    for (const [id, block] of m.parts) if (keep(block)) entries.push({ id, block });
+    return collapseRepeatedBlocks(entries, m.partSources);
+  }
+
   /** A snapshot of a held message, unless the last one went out inside the window. */
   protected streamSnapshot(messageID: string): EventInput | undefined {
     const held = this.held.get(messageID);
@@ -57,7 +78,7 @@ export class TurnsRuntime {
     const now = this.now();
     if (now - (m.lastStreamAt ?? 0) < STREAM_SNAPSHOT_MS) return undefined;
     this.held.delete(messageID);
-    const content = [...m.parts.values()].filter((b) => b.type !== "file_ref");
+    const content = this.contentOf(m);
     if (!content.length) return undefined;
     m.lastStreamAt = now;
     return this.ev(
@@ -232,7 +253,7 @@ export class TurnsRuntime {
           {
             turn_id: turnID,
             msg_id: msgID,
-            content: [...m.parts.values()].filter((b) => b.type !== "file_ref"),
+            content: this.contentOf(m),
             stop_reason: reason,
             ...(m.summary ? { summary: true } : {}),
             ...(m.steps?.size ? { steps: [...m.steps.values()] } : {}),
@@ -301,7 +322,7 @@ export class TurnsRuntime {
     // The picture is in this turn, or there was nothing to store. Either
     // way a later touch of the same message must not send it again.
     m.userImageHold = false;
-    const content = [...m.parts.values()].filter((b) => b.type !== "thinking");
+    const content = this.contentOf(m, (b) => b.type !== "thinking");
     if (!content.length) return;
     out.push(
       this.ev(
@@ -443,7 +464,7 @@ export class TurnsRuntime {
         m.interrupted = undefined;
         if (info.parentID) (s.resolvedUsers ??= new Set()).add(info.parentID);
         this.held.delete(info.id);
-        const content = [...m.parts.values()].filter((b) => b.type !== "file_ref");
+        const content = this.contentOf(m);
         const failure = assistantFailure(info.error);
         const u = info.tokens;
         // Providers occasionally report a negative count (usually output);
@@ -495,6 +516,18 @@ export class TurnsRuntime {
     const part: Part = evt.properties.part;
     const m = this.ensureMsg(s, part.messageID);
     if (m.pruned) return out;
+    // Which family this frame belongs to, kept per part id: a v2 server can
+    // describe one block under two ids, and only the pairing of two families
+    // says the two blocks are one. The first writer of an id names it.
+    const source: PartSource = evt.id.startsWith("import:")
+      ? "import"
+      : (part as { ordinalFamily?: boolean }).ordinalFamily === true
+        ? "session"
+        : "part";
+    const noteSource = (id: string) => {
+      const sources = (m.partSources ??= new Map());
+      if (!sources.has(id)) sources.set(id, source);
+    };
     const streamContent = part.type === "text" || part.type === "reasoning" || part.type === "file" || part.type === "subtask";
     // Idle stops publishing partials. A part already on the message stays
     // as it was. A part that has not arrived yet is the reply itself:
@@ -522,9 +555,11 @@ export class TurnsRuntime {
       if (part.synthetic || part.ignored) m.parts.delete(part.id);
       else {
         if (partHeld(part)) m.inboxHeld = true;
+        noteSource(part.id);
         m.parts.set(part.id, { type: "text", text: part.text, ...contentTimes(part.time) });
       }
     } else if (part.type === "reasoning") {
+      noteSource(part.id);
       m.parts.set(part.id, { type: "thinking", text: part.text, ...contentTimes(part.time) });
     } else if (part.type === "file") {
       if (partHeld(part)) m.inboxHeld = true;
@@ -658,7 +693,7 @@ export class TurnsRuntime {
     // — assistant messages emit throttled partial turn.assistant
     //   snapshots so the UI streams during generation
     if (m.role === "user") {
-      const content = [...m.parts.values()].filter((b) => b.type !== "thinking");
+      const content = this.contentOf(m, (b) => b.type !== "thinking");
       // An inbox frame is a whole message at once, and it says which of
       // its parts is the last, so that picture can go out immediately.
       // v1 has no such marker. The parts still wait — a second file may
