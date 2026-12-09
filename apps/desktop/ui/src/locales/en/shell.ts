@@ -544,7 +544,7 @@ export default {
   "settings.thinking.hint": "Whether a thought starts open. Each one can still be collapsed.",
   "settings.runStatus.title": "Run status line",
   "settings.runStatus.hint":
-    "A one-line status note at the end of the transcript; click it for the evidence behind it. By default it appears only while the transcript is not updating.",
+    "A one-line status note at the end of the transcript; click it for the evidence behind it. By default it appears only while the session has no new response.",
   "settings.runStatus.mode.off": "Off",
   "settings.runStatus.mode.silent": "Only when silent",
   "settings.runStatus.mode.always": "Always",

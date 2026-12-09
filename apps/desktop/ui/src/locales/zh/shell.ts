@@ -533,7 +533,7 @@ export default {
   "settings.thinking.title": "思考过程",
   "settings.thinking.hint": "新的思考过程默认展开还是收起。每条仍可单独折叠。",
   "settings.runStatus.title": "运行状态提示",
-  "settings.runStatus.hint": "转录末尾的一行状态说明，点击可查看判定依据。默认仅在转录未更新时显示。",
+  "settings.runStatus.hint": "会话记录末尾的一行状态说明，点击可查看判定依据。默认仅在会话没有新回应时显示。",
   "settings.runStatus.mode.off": "关闭",
   "settings.runStatus.mode.silent": "仅静默时",
   "settings.runStatus.mode.always": "始终",
