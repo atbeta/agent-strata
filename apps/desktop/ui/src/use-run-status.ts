@@ -133,9 +133,10 @@ export function useRunStatus(deps: {
     const pending =
       generating && turn ? turn.tool_calls.find((call) => call.status === "pending") : undefined;
     // Whether this run has put anything on screen. The turn it is working on is
-    // the one to ask; with nothing in flight it is the newest turn, which is
-    // where a prompt that has not been answered yet sits.
-    const runTurn = turn ?? v?.turns.at(-1);
+    // the one to ask; with nothing in flight it is the newest turn, unless that
+    // is only where the last finished run ended.
+    const last = v?.turns.at(-1);
+    const runTurn = turn ?? (last && last.turn_id !== v?.settled_turn_id ? last : undefined);
     const produced = runTurn ? runTurn.assistant.length > 0 || runTurn.tool_calls.length > 0 : false;
     const seen = lastEventOf(id);
     const frame = lastFrameAt();

@@ -137,6 +137,42 @@ test("what the run has put on screen decides which silence it is", () => {
   answered.dispose();
 });
 
+test("the last finished turn is not output of the run that just started", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  saveRunStatusMode("silent");
+  const finished = {
+    turn_id: "done",
+    user: [{ type: "text", text: "earlier" }],
+    assistant: [{ content: [{ type: "text", text: "earlier answer" }] }],
+    tool_calls: [],
+  };
+  const previousOnly = pane({
+    view: viewOf({ turns: [finished], settled_turn_id: "done" } as Partial<SessionView>),
+  });
+  const newTurn = pane({
+    view: viewOf({
+      turns: [
+        finished,
+        {
+          turn_id: "new",
+          user: [{ type: "text", text: "next" }],
+          assistant: [{ content: [{ type: "text", text: "answering" }] }],
+          tool_calls: [],
+        },
+      ],
+      settled_turn_id: "done",
+    } as Partial<SessionView>),
+  });
+  vi.setSystemTime(NOW + 30_000);
+  vi.advanceTimersByTime(1_000);
+  expect(previousOnly.status()?.phase.kind).toBe("no-response");
+  expect(previousOnly.status()?.phase.label).toBe("run.phase.awaiting");
+  expect(newTurn.status()?.phase.kind).toBe("stalled");
+  previousOnly.dispose();
+  newTurn.dispose();
+});
+
 test("a view still in flight cannot end a run, and a new run inherits nothing", () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
