@@ -272,6 +272,7 @@ export default {
   "crash.title": "这一块出错了",
   "crash.body.app": "窗口在更新时抛出了异常。重新加载会重建整个界面。",
   "crash.body.sidebar": "会话列表在更新时抛出了异常，这一块已停用；右侧内容照常工作。",
+  "crash.body.main": "这一页在更新时抛出了异常，这一块已停用；会话列表照常工作。",
   "crash.retry": "重新加载",
 
   // Command search

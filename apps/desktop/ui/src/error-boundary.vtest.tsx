@@ -86,3 +86,33 @@ test("a caught failure is recorded with the scope it came from", async () => {
   expect(entry?.where).toBe("sidebar");
   expect(entry?.message).toBe("TypeError: x is not a function");
 });
+
+test("changing resetOn rebuilds the crashed subtree; an unrelated update does not", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const [n, setN] = createSignal(0);
+  const [place, setPlace] = createSignal("here");
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(
+    () => (
+      <Guarded scope="main" resetOn={place}>
+        <Boom n={n} />
+      </Guarded>
+    ),
+    host,
+  );
+
+  setN(1);
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toBeTruthy());
+  expect(host.querySelector("[data-boom]")).toBeNull();
+
+  setN(2);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(host.querySelector('[role="alert"]')).toBeTruthy();
+  expect(host.querySelector("[data-boom]")).toBeNull();
+
+  setPlace("there");
+  await vi.waitFor(() => expect(host.querySelector("[data-boom]")).toBeTruthy());
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector("[data-boom]")?.textContent).toBe("boom 2");
+});

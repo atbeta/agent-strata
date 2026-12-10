@@ -951,6 +951,7 @@ export function App() {
       </Show>
 
       <main class="@container/main relative min-w-0 flex-1">
+        <Guarded scope="main" resetOn={route}>
         <Show when={route().name === "fleet"}>
           <PageShell
             title={t("fleet.nav")}
@@ -1048,6 +1049,7 @@ export function App() {
             />
           </PageShell>
         </Show>
+        </Guarded>
       </main>
       </div>
       <CommandPalette

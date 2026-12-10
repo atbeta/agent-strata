@@ -1,14 +1,15 @@
-import { ErrorBoundary, type JSX } from "solid-js";
+import { createEffect, ErrorBoundary, on, type JSX } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { t } from "./i18n";
 import { describeError, recordError } from "./error-log";
 
 /** Which part of the window a guard stands in front of. */
-export type GuardScope = "app" | "sidebar";
+export type GuardScope = "app" | "sidebar" | "main";
 
 const BODY_KEY = {
   app: "crash.body.app",
   sidebar: "crash.body.sidebar",
+  main: "crash.body.main",
 } as const;
 
 /**
@@ -55,7 +56,7 @@ function CrashPanel(props: { scope: GuardScope; error: unknown; onRetry: () => v
  * runs. The subtree is disposed and replaced by the panel; `reset` rebuilds it,
  * which is also the only cure for a binding that has already gone dead.
  */
-export function Guarded(props: { scope: GuardScope; children: JSX.Element }) {
+export function Guarded(props: { scope: GuardScope; resetOn?: () => unknown; children: JSX.Element }) {
   return (
     <ErrorBoundary
       fallback={(error, reset) => {
@@ -63,6 +64,7 @@ export function Guarded(props: { scope: GuardScope; children: JSX.Element }) {
         // failure is known, and an effect under an errored boundary is exactly
         // the thing that has just stopped being notified.
         recordError({ kind: "boundary", error, where: props.scope });
+        if (props.resetOn) createEffect(on(props.resetOn, () => reset(), { defer: true }));
         return <CrashPanel scope={props.scope} error={error} onRetry={reset} />;
       }}
     >

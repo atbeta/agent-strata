@@ -8,6 +8,7 @@ import { inDesktopShell } from "./shell";
 import { logoutWeb, webSession } from "./web-auth";
 import { LOCALES, LOCALE_LABEL, locale, setLocale, t, type Locale } from "./i18n";
 import { fadeSignal } from "./errors";
+import { readLoggedErrors } from "./error-log";
 import { Icon } from "./icons";
 import {
   readScheme,
@@ -316,6 +317,16 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
       `error: ${report?.error ?? "—"}`,
       `checked_at: ${report?.checked_at ? new Date(report.checked_at * 1000).toISOString() : "—"}`,
     ];
+    const uiErrors = readLoggedErrors().slice(-5).reverse();
+    if (uiErrors.length === 0) {
+      lines.push("ui_errors: —");
+    } else {
+      lines.push("ui_errors:");
+      for (const entry of uiErrors) {
+        const where = entry.where ? ` (${entry.where})` : "";
+        lines.push(`  ${new Date(entry.at).toISOString()} ${entry.kind}${where} ${entry.message.slice(0, 300)}`);
+      }
+    }
     if (await copyText(lines.join("\n"))) setDiagNote(t("settings.about.diagnosticsCopied"));
   };
 

@@ -281,6 +281,7 @@ export default {
   "crash.title": "This part stopped",
   "crash.body.app": "The window threw while updating. Reloading rebuilds the whole interface.",
   "crash.body.sidebar": "The session list threw while updating and is off; the pane beside it keeps working.",
+  "crash.body.main": "This page threw while updating and is off; the session list keeps working.",
   "crash.retry": "Reload",
 
   // Command search
