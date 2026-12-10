@@ -365,9 +365,11 @@ export function createSessionImport(args: {
    * every session a row, then a concurrent import of only what moved.
    */
   const refreshSessions = async (guard?: OpencodeSyncGuard, { catchUp = false } = {}) => {
-    const directories = knownDirectories;
-    directories.clear();
-    directories.add(opts.directory);
+    // Built here, not in the shared set: a catch-up and a sync can be out at
+    // once, and one clearing the set the other is about to crawl would drop
+    // its directories mid-pass. The shared set is replaced in one pass below,
+    // so a concurrent reader sees the old list or the new one, never half.
+    const directories = new Set<string | undefined>([opts.directory]);
     try {
       const projects = await client.project.list();
       for (const project of projects.data ?? []) {
@@ -377,6 +379,8 @@ export function createSessionImport(args: {
     } catch (err) {
       console.error("opencode project list failed:", err);
     }
+    knownDirectories.clear();
+    for (const directory of directories) knownDirectories.add(directory);
     await restorePendingPrompts(directories);
     const seen = new Set<string>();
     const found: { info: Session; directory: string | undefined }[] = [];
