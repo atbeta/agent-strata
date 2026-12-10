@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Event } from "@opencode-ai/sdk/v2";
-import { OpencodeMapper } from "../src/index";
-import { normalizeV2Event } from "../src/v2-client";
+import { OpencodeMapper, snapshotEvents } from "../src/index";
+import { legacyMessage, normalizeV2Event } from "../src/v2-client";
 import { freshId, msgUpdated, partUpdated, sessionCreated, sid } from "./helpers";
 
 /**
@@ -225,6 +225,100 @@ describe("nothing a model wrote is merged away", () => {
     expect(written.at(-1)!.content).toEqual([
       { type: "thinking", text: "the earlier thought" },
       { type: "thinking", text: "something else" },
+    ]);
+  });
+});
+
+/** The stored v2 record, through the same compatibility import the client uses. */
+function importedSnapshot(
+  content: { type: "reasoning" | "text"; text: string }[],
+  completed: boolean,
+): Event[] {
+  const mapped = legacyMessage(
+    {
+      id: "a1",
+      type: "assistant",
+      time: { created: 2, ...(completed ? { completed: 90 } : {}) },
+      model: { providerID: "p", id: "m" },
+      agent: "build",
+      cost: 0,
+      tokens: { input: 1, output: 1, reasoning: 1, cache: { read: 0, write: 0 } },
+      ...(completed ? { finish: "stop" } : {}),
+      content,
+    },
+    sid,
+    "u1",
+  );
+  return snapshotEvents(sid, { id: sid, directory: "/repo", time: { created: 1, updated: 2 } }, [mapped as never]).filter(
+    (evt) => evt.type !== "session.created",
+  );
+}
+
+function liveTextAndReasoning(feed: (evt: Event) => void) {
+  feed(v2("session.reasoning.started", { assistantMessageID: "a1", ordinal: 0 }));
+  feed(v2("session.reasoning.delta", { assistantMessageID: "a1", ordinal: 0, delta: "think" }));
+  feed(v2("session.text.started", { assistantMessageID: "a1", ordinal: 0 }));
+  feed(v2("session.text.delta", { assistantMessageID: "a1", ordinal: 0, delta: "answer" }));
+}
+
+describe("stored v2 content keyed like the live ordinal frames", () => {
+  const midstream = (
+    importedReasoning: string,
+    importedText: string,
+  ): { frames: Frame[] } => {
+    let t = 0;
+    const m = streaming(() => t);
+    const frames: Frame[] = [];
+    const feed = (evt: Event) => frames.push(...snaps(m.handle(evt)));
+    t = 1000;
+    liveTextAndReasoning(feed);
+    t = 1400;
+    for (const evt of importedSnapshot([
+      { type: "reasoning", text: importedReasoning },
+      { type: "text", text: importedText },
+    ], false)) feed(evt);
+    t = 1500;
+    feed(v2("session.reasoning.delta", { assistantMessageID: "a1", ordinal: 0, delta: " live" }));
+    t = 1600;
+    feed(v2("session.text.delta", { assistantMessageID: "a1", ordinal: 0, delta: " live" }));
+    return { frames };
+  };
+
+  test("a mid-stream import stays one block each and the delta-built text wins", () => {
+    const { frames } = midstream("think", "answer");
+    expect(frames.at(-1)?.content).toEqual([
+      { type: "thinking", text: "think live" },
+      { type: "text", text: "answer live" },
+    ]);
+  });
+
+  test("a mid-stream import whose text differs is still one block each", () => {
+    const { frames } = midstream("stored thought", "stored answer");
+    expect(frames.at(-1)?.content).toEqual([
+      { type: "thinking", text: "think live" },
+      { type: "text", text: "answer live" },
+    ]);
+  });
+
+  test("an import after completion keeps one block each with the final text", () => {
+    let t = 0;
+    const m = streaming(() => t);
+    const frames: Frame[] = [];
+    const feed = (evt: Event) => frames.push(...snaps(m.handle(evt)));
+    t = 1000;
+    liveTextAndReasoning(feed);
+    t = 1400;
+    feed(v2("session.reasoning.ended", { assistantMessageID: "a1", ordinal: 0, text: "think" }));
+    feed(v2("session.text.ended", { assistantMessageID: "a1", ordinal: 0, text: "answer" }));
+    t = 1600;
+    for (const evt of importedSnapshot([
+      { type: "reasoning", text: "think" },
+      { type: "text", text: "answer" },
+    ], true)) feed(evt);
+    const final = frames.filter((frame) => frame.partial !== true).at(-1);
+    expect(final?.content).toEqual([
+      { type: "thinking", text: "think" },
+      { type: "text", text: "answer" },
     ]);
   });
 });

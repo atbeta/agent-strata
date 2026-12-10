@@ -462,6 +462,7 @@ describe("v2 message shape", () => {
       content: [
         { type: "reasoning", text: "thinking it through" },
         { type: "text", text: "Hello" },
+        { type: "text", text: "Again" },
       ],
       finish: "stop",
       cost: 0,
@@ -481,7 +482,11 @@ describe("v2 message shape", () => {
     });
     const messages = await client.session.messages({ sessionID: info.id });
     const parts = messages.data?.find((message) => message.info.role === "assistant")?.parts ?? [];
-    expect(parts.map((part) => part.id)).toEqual(["msg_assistant:0", "msg_assistant:1"]);
+    expect(parts.map((part) => part.id)).toEqual([
+      "msg_assistant:reasoning:0",
+      "msg_assistant:text:0",
+      "msg_assistant:text:1",
+    ]);
     const mapper = new OpencodeMapper({ directory: "/repo" });
     const events = snapshotEvents(info.id, { ...info, directory: "/repo" }, messages.data!).flatMap((event) =>
       mapper.handle(event),
@@ -489,6 +494,7 @@ describe("v2 message shape", () => {
     const reply = events.find((event) => event.type === "turn.assistant");
     expect(JSON.stringify(reply?.data)).toContain("thinking it through");
     expect(JSON.stringify(reply?.data)).toContain("Hello");
+    expect(JSON.stringify(reply?.data)).toContain("Again");
   });
 
   test("a missing history route does not fail the import", async () => {

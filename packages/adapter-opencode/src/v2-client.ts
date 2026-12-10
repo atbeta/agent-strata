@@ -178,7 +178,7 @@ function legacyTool(raw: Obj, messageID: string, sessionID: string, index = 0): 
   } as unknown as Part;
 }
 
-function legacyMessage(raw: unknown, sessionID: string, parentID?: string) {
+export function legacyMessage(raw: unknown, sessionID: string, parentID?: string) {
   const message = object(raw);
   const id = text(message.id);
   const type = text(message.type);
@@ -200,9 +200,13 @@ function legacyMessage(raw: unknown, sessionID: string, parentID?: string) {
   if (type === "assistant") {
     const model = object(message.model);
     const content = Array.isArray(message.content) ? message.content : [];
+    const ordinals = new Map<string, number>();
     const parts = content.map((rawPart, index) => {
       const part = object(rawPart);
-      const partID = ident(part.id, `${id}:${index}`);
+      const kind = part.type === "reasoning" || part.type === "text" ? part.type : undefined;
+      const ordinal = kind === undefined ? 0 : (ordinals.get(kind) ?? 0);
+      if (kind !== undefined) ordinals.set(kind, ordinal + 1);
+      const partID = ident(part.id, kind === undefined ? `${id}:${index}` : `${id}:${kind}:${ordinal}`);
       if (part.type === "tool") return legacyTool(part, id, sessionID, index);
       return {
         ...partBase(id, sessionID, partID),
