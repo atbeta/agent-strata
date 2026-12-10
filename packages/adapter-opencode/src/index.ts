@@ -7,6 +7,7 @@ import type { PolicySource } from "@agent-strata/policy";
 import { createVersionedOpencodeClient } from "./v2-client";
 import { createSessionImport, listRootSessions } from "./import";
 import { createIngestor } from "./ingest";
+import { singleFlight } from "./single-flight";
 import { OpencodeMapper } from "./map";
 import { OpencodeApiMismatch, runOpencodeStream } from "./stream";
 import type { OnAsk, OnQuestion, OpencodePromptPart, OpencodeSyncGuard, Sink } from "./types";
@@ -61,20 +62,6 @@ function providerEnv(row: { id: string }): string[] {
 
 /** How often the connection re-reads the backend's own pending asks. */
 export const RESTORE_POLL_MS = 30_000;
-
-/**
- * How long a guarded run may hold its lock before the next ask starts beside it.
- *
- * The calls under those guards go through `abortingFetch`, which passes
- * `timeout: false`, and a connection that is already closed answers with a
- * promise that never settles at all. A run held by such a socket would never
- * end, so a lock released only when it does would be held for good — and every
- * later catch-up and pending-ask poll would be skipped from then on. Before
- * the locks, each trigger started its own run and the first one after the
- * server came back covered the gap; a window keeps that recovery while still
- * collapsing the pile-up to at most one extra run per window.
- */
-const GUARD_RELEASE_MS = 120_000;
 
 /** How long a command may take to fail before it counts as started. */
 export const COMMAND_START_MS = 1_500;
@@ -131,6 +118,12 @@ export const PROMPT_NOT_ACCEPTED = "prompt was not accepted";
 
 const ABORT_REQUEST_MS = 5_000;
 const DELETE_REQUEST_MS = 15_000;
+/**
+ * How long one background read may take, body download included. Generous
+ * because a big session's messages can cross a slow remote link; prompts,
+ * commands and the event stream never go through it.
+ */
+export const READ_REQUEST_MS = 120_000;
 /** A call to the server that takes this long earns a line in the log. */
 const SLOW_REQUEST_MS = 2_000;
 /**
@@ -205,6 +198,8 @@ export async function connectOpencode(opts: {
    * never answers holds every candidate behind it open.
    */
   reconcileRequestMs?: number;
+  /** How long one background read may take, body download included. */
+  readRequestMs?: number;
   fetch?: typeof fetch;
 }): Promise<{
   stop: () => void;
@@ -377,7 +372,7 @@ export async function connectOpencode(opts: {
       // reader may already be released
     }
   });
-  const client: OpencodeClient = createVersionedOpencodeClient({
+  const clientConfig = {
     baseUrl: opts.baseUrl,
     apiVersion: opts.apiVersion,
     directory: opts.directory,
@@ -396,7 +391,16 @@ export async function connectOpencode(opts: {
     onSseError: (error: unknown) => {
       if (error instanceof OpencodeApiMismatch) throw error;
     },
-  } as Parameters<typeof createVersionedOpencodeClient>[0]);
+  } as Parameters<typeof createVersionedOpencodeClient>[0];
+  const client: OpencodeClient = createVersionedOpencodeClient(clientConfig);
+  const readRequestMs = opts.readRequestMs ?? READ_REQUEST_MS;
+  const readClient: OpencodeClient = createVersionedOpencodeClient({
+    ...clientConfig,
+    fetch: ((request: Request) => {
+      const deadline = AbortSignal.timeout(readRequestMs);
+      return abortingFetch(new Request(request, { signal: AbortSignal.any([request.signal, deadline]) }));
+    }) as typeof fetch,
+  });
   const mapper = new OpencodeMapper({
     directory: opts.directory,
     // A screenshot past the inline cap goes to the sink rather than being
@@ -446,7 +450,7 @@ export async function connectOpencode(opts: {
    */
   const carried = new Set<string>();
   const sessionImport = createSessionImport({
-    client,
+    client: readClient,
     directory: opts.directory,
     sink: opts.sink,
     ingestor,
@@ -495,47 +499,19 @@ export async function connectOpencode(opts: {
     }, Math.max(0, state.notBefore - Date.now()));
   };
 
-  let catchUpRunning: Promise<unknown> | undefined;
-  let catchUpAgain = false;
-  let catchUpAt = 0;
   /**
-   * One catch-up crawl at a time, for as long as one can reasonably take.
-   *
-   * A reconnect has to end in a crawl that *starts* after it, or the gap it
-   * opened is never read back. A stream that flaps while a crawl is already
-   * out would otherwise start a full project-and-session sweep per reconnect;
-   * the asks in between collapse into one more run after the current one.
-   *
-   * A crawl that outlasts `GUARD_RELEASE_MS` is treated as hung and the next
-   * ask starts another beside it: the calls under it have no timeout, so
-   * waiting for it to end would skip every later catch-up for good. The
-   * overlap costs duplicate work and nothing worse — each crawl builds its
-   * own directory set — and it is capped at one extra run per window.
+   * One catch-up crawl at a time. A reconnect has to end in a crawl that
+   * *starts* after it, or the gap it opened is never read back. A stream that
+   * flaps while a crawl is already out queues exactly one more run; the lock
+   * is safe because every read under it now has a deadline.
    */
-  const catchUp = () => {
-    if (catchUpRunning && Date.now() - catchUpAt < GUARD_RELEASE_MS) {
-      catchUpAgain = true;
-      return;
-    }
-    if (catchUpRunning) {
-      console.error(`opencode catch-up is still running after ${GUARD_RELEASE_MS} ms; starting another`);
-    }
-    catchUpAt = Date.now();
-    catchUpAgain = false;
-    const at = catchUpAt;
-    catchUpRunning = sessionImport
-      .refreshSessions(undefined, { catchUp: true })
-      .catch((err) => console.error("opencode catch-up failed:", err))
-      .finally(() => {
-        // A newer run owns the lock now, and clears it when it ends.
-        if (catchUpAt !== at) return;
-        catchUpRunning = undefined;
-        catchUpAt = 0;
-        if (!catchUpAgain) return;
-        catchUpAgain = false;
-        catchUp();
-      });
-  };
+  const catchUp = singleFlight(
+    () =>
+      sessionImport
+        .refreshSessions(undefined, { catchUp: true })
+        .catch((err) => console.error("opencode catch-up failed:", err)),
+    { again: true },
+  );
   await runOpencodeStream({
     client,
     abort,
@@ -617,32 +593,6 @@ export async function connectOpencode(opts: {
     }
   };
 
-  let reconciling: Promise<void> | undefined;
-  let reconcileAgain = false;
-  /**
-   * One sweep at a time.
-   *
-   * Three things ask for one — the first connect, a reconnect, and the quiet
-   * timer — and a server that answers slowly turns them into overlapping
-   * sweeps, each probing up to `RECONCILE_PROBES_MAX` sessions in sequence.
-   * A trigger that lands while one is out queues exactly one more: the
-   * running sweep read the store before this ask, so dropping it would leave
-   * a finished run marked running until the next probe window, and every
-   * trigger in between collapses into that single extra run.
-   */
-  const reconcileIdle = (): Promise<void> => {
-    if (reconciling) {
-      reconcileAgain = true;
-      return reconciling;
-    }
-    reconciling = sweep().finally(() => {
-      reconciling = undefined;
-      if (!reconcileAgain) return;
-      reconcileAgain = false;
-      void reconcileIdle();
-    });
-    return reconciling;
-  };
   const sweep = async () => {
     const all = opts.sink.runningSessions?.();
     if (!all || all.length === 0) return;
@@ -672,14 +622,14 @@ export async function connectOpencode(opts: {
       try {
         requests += 1;
         let res = await bounded(
-          client.session.get({
+          readClient.session.get({
             sessionID: native,
             ...(stored ? { directory: stored } : {}),
           }),
         );
         if (!res?.data && stored !== undefined) {
           requests += 1;
-          res = await bounded(client.session.get({ sessionID: native }));
+          res = await bounded(readClient.session.get({ sessionID: native }));
         }
         if (!res?.data) continue;
         const fromServer = (res.data as { directory?: string }).directory;
@@ -702,7 +652,7 @@ export async function connectOpencode(opts: {
     for (const [directory, sessions] of byDirectory) {
       try {
         const statuses = await bounded(
-          client.session.status({
+          readClient.session.status({
             ...(directory ? { directory } : {}),
           }),
         );
@@ -734,6 +684,14 @@ export async function connectOpencode(opts: {
       ingestor.append(events, { ifUnchanged: expectedSeq });
     }
   };
+
+  /**
+   * One sweep at a time. The first connect, a reconnect and the quiet timer
+   * can all ask while one is out; those asks collapse into exactly one more
+   * because the running sweep read the store before them. The lock is safe
+   * because every read under it now has a deadline.
+   */
+  const reconcileIdle = singleFlight(sweep, { again: true });
 
   // The first connect is the one that matters most: it is where a restarted
   // service meets a projection written by the process before it. `onReconnect`
@@ -1365,36 +1323,18 @@ export async function connectOpencode(opts: {
    * owns the truth about its pending prompts, so it polls for them itself;
    * the ingestor's inflight set makes a re-poll of an ask already handled a
    * no-op.
+   *
+   * One read at a time. Skipping a poll while one is out costs nothing — the
+   * next poll reads the same server-side list — and the lock is safe because
+   * every read under it now has a deadline.
    */
-  let restoring: Promise<void> | undefined;
-  let restoreAt = 0;
-  const restorePending = () => {
-    // One read at a time, for as long as one can reasonably take: a poll that
-    // outlasts its own interval would otherwise stack a fresh sweep of every
-    // directory's pending asks every `RESTORE_POLL_MS` — the load a slow
-    // server least needs. Skipping costs nothing while the read is healthy:
-    // the next poll reads the same server-side list, and an ask already
-    // handled is a no-op. A read that never answers is different — the calls
-    // under it have no timeout, so holding the lock would stop the poll for
-    // good where before it restarted by itself.
-    if (restoring && Date.now() - restoreAt < GUARD_RELEASE_MS) return;
-    if (restoring) {
-      console.error(
-        `opencode pending prompt restore is still running after ${GUARD_RELEASE_MS} ms; starting another`,
-      );
-    }
-    restoreAt = Date.now();
-    const at = restoreAt;
-    restoring = sessionImport
-      .restorePendingPrompts(sessionImport.knownDirectories)
-      .catch((err) => console.error("opencode pending prompt restore failed:", err))
-      .finally(() => {
-        // A newer read owns the lock now, and clears it when it ends.
-        if (restoreAt !== at) return;
-        restoring = undefined;
-        restoreAt = 0;
-      });
-  };
+  const restorePending = singleFlight(
+    () =>
+      sessionImport
+        .restorePendingPrompts(sessionImport.knownDirectories)
+        .catch((err) => console.error("opencode pending prompt restore failed:", err)),
+    { again: false },
+  );
   // Once at startup, not one interval period in. The gap this closes is not
   // theoretical: a question someone left unanswered is invisible for the first
   // 30 seconds of every launch, which reads as the question never being asked

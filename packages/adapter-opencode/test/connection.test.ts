@@ -322,6 +322,87 @@ describe("connectOpencode lifecycle", () => {
     conn.stop();
     store.close();
   });
+
+  test("a background read that never answers is aborted at readRequestMs", async () => {
+    const { connectOpencode } = await import("../src/index");
+    const enc = new TextEncoder();
+    let pendingRead = false;
+    let abortedAt: number | undefined;
+    const fakeFetch = async (input: Request | URL | string) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const signal = input instanceof Request ? input.signal : undefined;
+      if (url.includes("/global/event") || url.endsWith("/event")) {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              ctrl.enqueue(enc.encode('data: {"type":"server.connected","properties":{}}\n\n'));
+            },
+          }),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      if (url.includes("/permission") || url.includes("/question")) {
+        pendingRead = true;
+        return new Promise<Response>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => {
+            abortedAt ??= Date.now();
+            reject(new DOMException("timed out", "TimeoutError"));
+          });
+        });
+      }
+      return Response.json([]);
+    };
+    const store = openStore(":memory:");
+    const started = Date.now();
+    const conn = await connectOpencode({
+      baseUrl: "http://fake",
+      sink: store,
+      fetch: fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+      readRequestMs: 50,
+    });
+    const deadline = Date.now() + 1_000;
+    while (abortedAt === undefined && Date.now() < deadline) await Bun.sleep(5);
+    expect(pendingRead).toBe(true);
+    expect(abortedAt).toBeDefined();
+    expect(abortedAt! - started).toBeLessThan(500);
+    conn.stop();
+    store.close();
+  });
+
+  test("a prompt slower than readRequestMs still succeeds", async () => {
+    const { connectOpencode } = await import("../src/index");
+    const enc = new TextEncoder();
+    const fakeFetch = async (input: Request | URL | string) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes("/global/event") || url.endsWith("/event")) {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              ctrl.enqueue(enc.encode('data: {"type":"server.connected","properties":{}}\n\n'));
+            },
+          }),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      if (url.includes("prompt_async")) {
+        await Bun.sleep(200);
+        return Response.json({});
+      }
+      return Response.json([]);
+    };
+    const store = openStore(":memory:");
+    const conn = await connectOpencode({
+      baseUrl: "http://fake",
+      sink: store,
+      fetch: fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+      readRequestMs: 50,
+    });
+    await expect(conn.prompt("ses", [{ type: "text", text: "hello" }])).resolves.toBeUndefined();
+    conn.stop();
+    store.close();
+  });
 });
 
 
