@@ -40,6 +40,7 @@ import { watchLocalService } from "./service-watch";
 import { useWorkspace } from "./use-workspace";
 import { useSessionSwitcher } from "./use-switcher";
 import { Sidebar } from "./sidebar";
+import { Guarded } from "./error-boundary";
 import { installExternalLinkHandler } from "./external-open";
 import { requestSearchTarget } from "./search-target";
 import { installNotifyActions } from "./notify";
@@ -903,27 +904,33 @@ export function App() {
       <>
       <div class="flex min-h-0 flex-1">
       <Show when={sidebarOpen()}>
-        <Sidebar
-          list={list}
-          ws={ws}
-          conns={conns}
-          sidebarOpen={sidebarOpen()}
-          onToggleSidebar={toggleSidebar}
-          onOpenPalette={openPalette}
-          fleetActive={route().name === "fleet"}
-          compareWith={compareWith()}
-          onCompare={setCompareWith}
-          onCloseCompare={() => setCompareWith(undefined)}
-          onPickCompare={openUsageCompare}
-          activeId={activeId}
-          clock={clock}
-          onOpenSession={openSession}
-          onNewSession={requestNewSession}
-          worktreeJob={worktreeJob}
-          onOpenFleet={openFleet}
-          focusDir={focusDir}
-          clearFocusDir={() => setFocusDir(undefined)}
-        />
+        {/* Its own guard: the list is the part that used to freeze, and a
+            failure in it should cost the list, not the transcript beside it.
+            Reset rebuilds the column — which is also the only cure for a
+            binding that has already stopped being notified. */}
+        <Guarded scope="sidebar">
+          <Sidebar
+            list={list}
+            ws={ws}
+            conns={conns}
+            sidebarOpen={sidebarOpen()}
+            onToggleSidebar={toggleSidebar}
+            onOpenPalette={openPalette}
+            fleetActive={route().name === "fleet"}
+            compareWith={compareWith()}
+            onCompare={setCompareWith}
+            onCloseCompare={() => setCompareWith(undefined)}
+            onPickCompare={openUsageCompare}
+            activeId={activeId}
+            clock={clock}
+            onOpenSession={openSession}
+            onNewSession={requestNewSession}
+            worktreeJob={worktreeJob}
+            onOpenFleet={openFleet}
+            focusDir={focusDir}
+            clearFocusDir={() => setFocusDir(undefined)}
+          />
+        </Guarded>
       </Show>
       {/* The folded column leaves a strip behind, so the switch that unfolds it
           is still on screen. Windows does not need one: its caption strip

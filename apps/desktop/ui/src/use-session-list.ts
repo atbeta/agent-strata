@@ -43,6 +43,7 @@ import {
   waitingSessions,
 } from "./notify";
 import { playSound } from "./sound";
+import { recordError } from "./error-log";
 
 export type SidebarGroup = {
   key: string;
@@ -251,7 +252,15 @@ export function useSessionList(opts: {
   const busySeen = new Map<string, boolean>();
   const waitingSeen = new Map<string, boolean>();
   let noticesReady = false;
-  createEffect(() => {
+  /**
+   * What the list has to say about finished turns and questions.
+   *
+   * Split out of the effect only so the effect can answer for it: this runs in
+   * the batch a refetch opens, ahead of every sidebar row, and a throw in here
+   * used to discard that whole queue — the bindings behind it never ran again,
+   * which is the frozen list. Nothing a notice does is worth that.
+   */
+  const notices = () => {
     // A parent carries its subagent's wait; notifying the child as well would
     // announce the same approval twice under a title the sidebar hides.
     const next = (settled(data)?.sessions ?? [])
@@ -269,22 +278,39 @@ export function useSessionList(opts: {
       noticesReady = true;
       return;
     }
-    const doneOn = readNotify("done");
-    const questionOn = readNotify("question");
-    const waiting = waitingSessions(waitingSeen, next);
-    const waitingIds = new Set(waiting.map((row) => row.id));
-    for (const row of finishedSessions(busySeen, next)) {
-      // A turn that stops on a question is waiting, not finished. Announcing
-      // both would put two notices on the same pause.
-      if (waitingIds.has(row.id) || row.needsInput === true) continue;
-      if (!row.failed) playSound("agent");
-      if (doneOn) announceFinished(row.title, row.id);
+    try {
+      const doneOn = readNotify("done");
+      const questionOn = readNotify("question");
+      const waiting = waitingSessions(waitingSeen, next);
+      const waitingIds = new Set(waiting.map((row) => row.id));
+      for (const row of finishedSessions(busySeen, next)) {
+        // A turn that stops on a question is waiting, not finished. Announcing
+        // both would put two notices on the same pause.
+        if (waitingIds.has(row.id) || row.needsInput === true) continue;
+        if (!row.failed) playSound("agent");
+        if (doneOn) announceFinished(row.title, row.id);
+      }
+      if (questionOn) {
+        for (const row of waiting) announceNeedsInput(row.title, row.id);
+      }
+    } finally {
+      // Remembered even when an announce threw: `busySeen` is what stops the
+      // next refetch from announcing the same finished turns again, and a
+      // throw here would otherwise repeat every poll until it stopped. The
+      // price is that a row behind the thrower is not announced at all — one
+      // missed notice beats a notice storm on every refetch.
+      rememberBusy(busySeen, next);
+      rememberWaiting(waitingSeen, next);
     }
-    if (questionOn) {
-      for (const row of waiting) announceNeedsInput(row.title, row.id);
+  };
+  createEffect(() => {
+    try {
+      notices();
+    } catch (err) {
+      // Recorded, not rethrown: the effect finishes, so it stays subscribed
+      // and the next refetch tries again instead of leaving the list dead.
+      recordError({ kind: "error", error: err, where: "session-list:notices" });
     }
-    rememberBusy(busySeen, next);
-    rememberWaiting(waitingSeen, next);
   });
 
   /**

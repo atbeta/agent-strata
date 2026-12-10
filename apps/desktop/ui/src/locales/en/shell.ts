@@ -278,6 +278,10 @@ export default {
   // Failures
   "error.serviceUnreachable": "Can't reach the local service",
   "error.createSession": "could not create a session",
+  "crash.title": "This part stopped",
+  "crash.body.app": "The window threw while updating. Reloading rebuilds the whole interface.",
+  "crash.body.sidebar": "The session list threw while updating and is off; the pane beside it keeps working.",
+  "crash.retry": "Reload",
 
   // Command search
   "search.searching": "Searching…",

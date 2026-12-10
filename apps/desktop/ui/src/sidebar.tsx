@@ -64,6 +64,15 @@ export type SidebarSearch = {
 };
 
 /**
+ * A group the list does not hold. `renderGroup` draws a key `<For>` has just
+ * read, and the frame between that read and the section's first run is the one
+ * place the key can be missing — where the section's memo used to answer
+ * `undefined` and the first read of it threw. One shared object, so a section
+ * that falls back to it does not rebuild its rows around a fresh identity.
+ */
+const EMPTY_GROUP: SidebarGroup = { key: "", label: "", rows: [], total: 0 };
+
+/**
  * A count of the sessions that want something from the reader.
  *
  * The number comes from the whole list, not from what the list is showing: a
@@ -349,8 +358,13 @@ export function Sidebar(props: {
 
   const renderGroup = (key: string) => {
     // The last known shape outlives the key by the frame `<For>` takes to
-    // dispose a section that just left.
-    const group = createMemo<SidebarGroup>((prev) => groupsByKey().get(key) ?? prev!);
+    // dispose a section that just left. A key that was never in the list at
+    // all gets an empty shape instead of `undefined`: `prev` is `undefined` on
+    // a first run, and the first `group().rows` then threw — inside the
+    // `<For>`'s own pass, which discards the rest of the update batch and
+    // leaves every binding queued behind it dead for good. Nothing draws from
+    // the empty shape; the `<For>` disposes the section on the same pass.
+    const group = createMemo<SidebarGroup>((prev) => groupsByKey().get(key) ?? prev ?? EMPTY_GROUP);
     const byId = createMemo(() => new Map(group().rows.map((s) => [s.summary.session_id, s])));
     const rowIds = () =>
       (expanded().has(key) ? group().rows : group().rows.slice(0, PAGE)).map(
@@ -503,29 +517,44 @@ export function Sidebar(props: {
         <Show when={open()}>
           <For each={rowIds()}>
             {(id) => {
-              const s = createMemo<SessionRow>((prev) => byId().get(id) ?? prev!);
+              // A row the group does not hold has nothing to draw. `prev!`
+              // used to answer `undefined` on a first run, and the first
+              // `s().title` threw — inside the `<For>`'s own pass, which costs
+              // the list its reconciliation and every binding queued behind it
+              // its next run. Skipping the row says the true thing; the
+              // `<For>` disposes it on the same pass anyway.
+              const s = createMemo<SessionRow | undefined>((prev) => byId().get(id) ?? prev);
               return (
-                <SessionListItem
-                  id={id}
-                  title={displayTitle(s().title ?? s().summary.title) ?? t("common.untitled")}
-                  active={props.activeId() === id}
-                  status={sessionStatus(s())}
-                  time={relTime(s().summary.last_ts, props.clock())}
-                  onOpen={() => props.onOpenSession(id)}
-                  onRename={(title) => list().runAction(id, () => renameSession(id, title), false)}
-                  onArchive={() => list().runAction(id, () => archiveSession(id), true)}
-                  onDelete={() => askDeleteSession(id, displayTitle(s().title ?? s().summary.title) ?? t("common.untitled"))}
-                  deleting={list().isDeleting(id)}
-                  pinned={list().pins().includes(id)}
-                  onTogglePin={() => list().togglePinned(id)}
-                  onCompare={
-                    list().sessions().length >= 2 ? () => props.onCompare(id) : undefined
-                  }
-                  onSplitOpen={() => openSessionInSplit(id, "row")}
-                  source={s().source}
-                  showSource={mixedSources()}
-                  shell={s().shell}
-                />
+                <Show when={s()}>
+                  {(row) => (
+                    <SessionListItem
+                      id={id}
+                      title={displayTitle(row().title ?? row().summary.title) ?? t("common.untitled")}
+                      active={props.activeId() === id}
+                      status={sessionStatus(row())}
+                      time={relTime(row().summary.last_ts, props.clock())}
+                      onOpen={() => props.onOpenSession(id)}
+                      onRename={(title) => list().runAction(id, () => renameSession(id, title), false)}
+                      onArchive={() => list().runAction(id, () => archiveSession(id), true)}
+                      onDelete={() =>
+                        askDeleteSession(
+                          id,
+                          displayTitle(row().title ?? row().summary.title) ?? t("common.untitled"),
+                        )
+                      }
+                      deleting={list().isDeleting(id)}
+                      pinned={list().pins().includes(id)}
+                      onTogglePin={() => list().togglePinned(id)}
+                      onCompare={
+                        list().sessions().length >= 2 ? () => props.onCompare(id) : undefined
+                      }
+                      onSplitOpen={() => openSessionInSplit(id, "row")}
+                      source={row().source}
+                      showSource={mixedSources()}
+                      shell={row().shell}
+                    />
+                  )}
+                </Show>
               );
             }}
           </For>

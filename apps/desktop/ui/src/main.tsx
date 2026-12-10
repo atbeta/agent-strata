@@ -3,8 +3,17 @@ import { App } from "./App";
 import { inDesktopShell } from "./shell";
 import "./theme.css";
 import { WebGate } from "./web-gate";
+import { Guarded } from "./error-boundary";
+import { installErrorLog } from "./error-log";
 
-render(() => (inDesktopShell() ? <App /> : <WebGate />), document.getElementById("root")!);
+// Before the first render: a failure in the window's own setup has nowhere
+// else to go, and the console is not a place this window lets the reader open.
+installErrorLog();
+
+render(
+  () => <Guarded scope="app">{inDesktopShell() ? <App /> : <WebGate />}</Guarded>,
+  document.getElementById("root")!,
+);
 
 // The window is created hidden. Showing it before this paint is what put a
 // native title bar on a black webview, and then took the title bar away once

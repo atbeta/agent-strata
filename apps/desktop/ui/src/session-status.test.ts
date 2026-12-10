@@ -198,7 +198,9 @@ describe("lists draw status through one primitive", () => {
   });
 
   test("a session row names the server its shell is still on", () => {
-    expect(read("sidebar.tsx")).toContain("shell={s().shell}");
+    // The row is read through the `<Show>` that skips one the group does not
+    // hold, so the accessor is `row()` rather than the memo it came from.
+    expect(read("sidebar.tsx")).toContain("shell={row().shell}");
     expect(read("sidebar-row.tsx")).toContain("<ShellMark");
     expect(read("shell-mark.tsx")).toContain("session.shell.running");
   });

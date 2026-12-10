@@ -1,0 +1,184 @@
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { createSignal } from "solid-js";
+import { render } from "solid-js/web";
+import { Sidebar } from "./sidebar";
+import { NO_LENS } from "./project-view";
+import type { SessionRow } from "./api";
+import type { SessionListCtl, SidebarGroup } from "./use-session-list";
+import type { WorkspaceCtl } from "./use-workspace";
+import type { ConnectionsCtl } from "./use-connections";
+
+/**
+ * The list as the reader meets it: rows in a project group, a route that moves
+ * the selection, and a group whose rows change under a live `<For>`. The
+ * selection is the part that used to stop moving — a binding that has thrown
+ * is never notified again, and the row keeps the highlight it had.
+ */
+
+let dispose: (() => void) | undefined;
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  HTMLElement.prototype.setPointerCapture ??= () => {};
+});
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  localStorage.clear();
+  document.body.innerHTML = "";
+});
+
+function session(id: string, title: string): SessionRow {
+  return {
+    summary: {
+      session_id: id,
+      backend: "opencode",
+      workspace: "/tmp/proj",
+      title,
+      started_at: "2026-12-10T00:00:00.000Z",
+      last_ts: "2026-12-10T00:00:00.000Z",
+      last_seq: 1,
+    },
+    status: "active",
+    totals: { input: 0, output: 0, cost_usd: 0, tool_calls: 0, cache_read: 0, cache_write: 0 },
+  };
+}
+
+function mountSidebar(initial: SessionRow[]) {
+  const [rows, setRows] = createSignal(initial);
+  const [active, setActive] = createSignal<string | undefined>(undefined);
+  const opened: string[] = [];
+  const groups = (): SidebarGroup[] => [
+    {
+      key: "/tmp/proj",
+      label: "proj",
+      title: "/tmp/proj",
+      dir: "/tmp/proj",
+      rows: rows(),
+      total: rows().length,
+    },
+  ];
+  const data = Object.assign(() => ({ sessions: rows(), more: false }), { error: undefined });
+  const list = {
+    data,
+    sessions: () => rows(),
+    archived: () => [],
+    groups,
+    pins: () => [],
+    lens: () => NO_LENS,
+    lensActive: () => false,
+    actionErr: () => "",
+    setActionErr: () => {},
+    more: () => false,
+    isDeleting: () => false,
+    runAction: async () => {},
+    runDelete: async () => {},
+    loadDirectory: () => {},
+    togglePinned: () => {},
+    refetch: () => {},
+  } as unknown as SessionListCtl;
+  const ws = {
+    worktreeOf: () => undefined,
+    repoOf: () => undefined,
+    isBookmark: () => false,
+    dirOpen: () => false,
+    dirDraft: () => "",
+  } as unknown as WorkspaceCtl;
+  const connectionData = Object.assign(
+    () => ({ connections: [], attempts: [] }),
+    { error: undefined },
+  );
+  const conns = {
+    conns: connectionData,
+    phase: () => "idle",
+    connected: () => false,
+    connErr: () => "",
+    syncShown: () => false,
+    syncTicks: () => new Map(),
+  } as unknown as ConnectionsCtl;
+
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(
+    () => (
+      <Sidebar
+        list={list}
+        ws={ws}
+        conns={conns}
+        sidebarOpen={true}
+        onToggleSidebar={() => {}}
+        onOpenPalette={() => {}}
+        fleetActive={false}
+        compareWith={undefined}
+        onCompare={() => {}}
+        onCloseCompare={() => {}}
+        onPickCompare={() => {}}
+        activeId={active}
+        clock={() => 0}
+        onOpenSession={(id) => opened.push(id)}
+        onNewSession={() => {}}
+        worktreeJob={() => undefined}
+        onOpenFleet={() => {}}
+        focusDir={() => undefined}
+        clearFocusDir={() => {}}
+      />
+    ),
+    host,
+  );
+  const rowEl = (title: string) =>
+    [...host.querySelectorAll<HTMLElement>('[role="button"]')].find((el) =>
+      el.textContent?.includes(title),
+    );
+  const highlighted = () => host.querySelector<HTMLElement>('[role="button"][aria-current="true"]');
+  return { host, setActive, setRows, opened, rowEl, highlighted };
+}
+
+test("the highlighted row follows the session on screen", async () => {
+  const { host, setActive, highlighted } = mountSidebar([
+    session("ses_a", "alpha"),
+    session("ses_b", "beta"),
+  ]);
+  await vi.waitFor(() => expect(host.textContent).toContain("alpha"));
+  expect(highlighted()).toBeNull();
+
+  setActive("ses_a");
+  await vi.waitFor(() => expect(highlighted()?.textContent).toContain("alpha"));
+
+  // The move is the whole point: the row that was selected gives the mark up,
+  // and the one the route names takes it.
+  setActive("ses_b");
+  await vi.waitFor(() => expect(highlighted()?.textContent).toContain("beta"));
+  expect(host.querySelectorAll('[aria-current="true"]')).toHaveLength(1);
+
+  setActive(undefined);
+  await vi.waitFor(() => expect(highlighted()).toBeNull());
+});
+
+test("a press on a row opens that session", async () => {
+  const { opened, rowEl } = mountSidebar([session("ses_a", "alpha"), session("ses_b", "beta")]);
+  await vi.waitFor(() => expect(rowEl("beta")).toBeTruthy());
+  rowEl("beta")!.click();
+  expect(opened).toEqual(["ses_b"]);
+});
+
+test("a row the group drops leaves the list, and the rest keep drawing", async () => {
+  const { host, setRows, setActive, highlighted } = mountSidebar([
+    session("ses_a", "alpha"),
+    session("ses_b", "beta"),
+  ]);
+  setActive("ses_b");
+  await vi.waitFor(() => expect(highlighted()?.textContent).toContain("beta"));
+
+  setRows([session("ses_a", "alpha")]);
+  await vi.waitFor(() => expect(host.textContent).not.toContain("beta"));
+  expect(host.textContent).toContain("alpha");
+  // Nothing is selected any more, and the row that stayed still answers.
+  expect(highlighted()).toBeNull();
+  setActive("ses_a");
+  await vi.waitFor(() => expect(highlighted()?.textContent).toContain("alpha"));
+});
