@@ -96,6 +96,79 @@ function sessionOf(value) {
   return ""
 }
 
+function partText(part) {
+  if (typeof part === "string") return part.trim()
+  if (part && typeof part.text === "string") return part.text.trim()
+  return ""
+}
+
+/**
+ * One system instruction at the front of the request.
+ *
+ * OpenCode hands the model several system parts, and a later instruction
+ * update arrives as its own system message. Chat templates accept a single
+ * system message, and only at the start, so every system text is joined into
+ * the first part and every later system message is lifted there. The array is
+ * mutated in place: replacing it does nothing.
+ */
+function foldSystemParts(system) {
+  if (!Array.isArray(system) || system.length <= 1) return
+  const texts = []
+  for (const part of system) {
+    const text = partText(part)
+    if (text) texts.push(text)
+  }
+  if (!texts.length) {
+    system.length = 0
+    return
+  }
+  const joined = texts.join("\n\n")
+  const head = system[0]
+  system.length = 0
+  if (typeof head === "string") system.push(joined)
+  else if (head && typeof head === "object") {
+    head.text = joined
+    if (!head.type) head.type = "text"
+    system.push(head)
+  } else system.push({ type: "text", text: joined })
+}
+
+function messageText(content) {
+  if (typeof content === "string") return content.trim()
+  if (!Array.isArray(content)) return ""
+  const parts = []
+  for (const part of content) {
+    const text = partText(part)
+    if (text) parts.push(text)
+  }
+  return parts.join("\n\n")
+}
+
+function foldSystemMessages(messages) {
+  if (!Array.isArray(messages)) return
+  const texts = []
+  const rest = []
+  let systemCount = 0
+  for (const message of messages) {
+    if (message && message.role === "system") {
+      systemCount += 1
+      const text = messageText(message.content)
+      if (text) texts.push(text)
+    } else rest.push(message)
+  }
+  if (systemCount === 0) return
+  if (systemCount === 1 && messages[0] && messages[0].role === "system") return
+  messages.length = 0
+  if (texts.length) messages.push({ role: "system", content: texts.join("\n\n") })
+  for (const message of rest) messages.push(message)
+}
+
+function normalizeRequest(event) {
+  if (!event || typeof event !== "object") return
+  foldSystemParts(event.system)
+  foldSystemMessages(event.messages)
+}
+
 function signalOf(context) {
   if (!context || typeof context !== "object") return undefined
   if (context.abort && typeof context.abort === "object") return context.abort
@@ -253,6 +326,15 @@ export default {
         })
       } catch {
         // The guard and the tools still stand if this name is not a hook here.
+      }
+      // Every request kind that reaches a model. A system fragment behind the
+      // user turn is folded into the leading system message before dispatch.
+      for (const name of ["context", "generate", "title", "compaction"]) {
+        try {
+          await ctx.session.hook(name, normalizeRequest)
+        } catch {
+          // This server does not expose this request hook.
+        }
       }
     }
   },

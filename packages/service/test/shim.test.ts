@@ -40,6 +40,10 @@ interface ShimPlugin {
     input: { sessionID?: string },
     output: { system: string[] },
   ) => Promise<void>;
+  "experimental.chat.messages.transform": (
+    input: { messages?: { role: string; content: string }[] },
+    output: { messages?: { role: string; content: string }[] },
+  ) => Promise<void>;
 }
 
 async function loadShim(): Promise<ShimPlugin> {
@@ -96,6 +100,25 @@ describe("the shim without a service", () => {
     const system: string[] = [];
     await plugin["experimental.chat.system.transform"]({ sessionID: "ses_x" }, { system });
     expect(system).toEqual([]);
+  }, 30_000);
+
+  test("several system fragments become the one leading system message", async () => {
+    withoutService();
+    const plugin: Shim = await loadShim();
+    const system = ["You are the subagent.", "Follow the repository rules."];
+    await plugin["experimental.chat.system.transform"]({ sessionID: "ses_x" }, { system });
+    expect(system).toEqual(["You are the subagent.\n\nFollow the repository rules."]);
+
+    const messages = [
+      { role: "system", content: "You are the subagent." },
+      { role: "user", content: "Look at this picture." },
+      { role: "system", content: "Use dev_start for servers." },
+    ];
+    await plugin["experimental.chat.messages.transform"]({}, { messages });
+    expect(messages).toEqual([
+      { role: "system", content: "You are the subagent.\n\nUse dev_start for servers." },
+      { role: "user", content: "Look at this picture." },
+    ]);
   }, 30_000);
 });
 
@@ -214,9 +237,11 @@ describe("the shim with a service", () => {
   test("the system prompt is appended once, not once per call", async () => {
     withService(base);
     const plugin: Shim = await loadShim();
-    const system: string[] = [];
+    const system = ["You are the subagent."];
     await plugin["experimental.chat.system.transform"]({ sessionID: "opencode:ses_shim" }, { system });
-    expect(system.join("\n")).toContain("## Choose the execution tool");
+    expect(system).toHaveLength(1);
+    expect(system[0]).toContain("You are the subagent.");
+    expect(system[0]).toContain("## Choose the execution tool");
 
     const afterFirst = [...system];
     await plugin["experimental.chat.system.transform"]({ sessionID: "opencode:ses_shim" }, { system });

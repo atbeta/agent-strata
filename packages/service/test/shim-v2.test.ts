@@ -43,8 +43,13 @@ async function loadShim(): Promise<V2Shim> {
  * The editor OpenCode 2 hands the shim: a place to add tools, and a place to
  * hang a hook. What is added is what the model can call.
  */
-function fakeEditor(): { ctx: unknown; tools: V2Tool[] } {
+function fakeEditor(): {
+  ctx: unknown;
+  tools: V2Tool[];
+  hooks: Map<string, (event: unknown) => void>;
+} {
   const tools: V2Tool[] = [];
+  const hooks = new Map<string, (event: unknown) => void>();
   const ctx = {
     tool: {
       async transform(fn: (editor: { add: (tool: V2Tool) => void }) => void) {
@@ -53,10 +58,12 @@ function fakeEditor(): { ctx: unknown; tools: V2Tool[] } {
       async hook() {},
     },
     session: {
-      async hook() {},
+      async hook(name: string, fn: (event: unknown) => void) {
+        hooks.set(name, fn);
+      },
     },
   };
-  return { ctx, tools };
+  return { ctx, tools, hooks };
 }
 
 const originalUrl = process.env.STRATA_SERVICE_URL;
@@ -155,6 +162,32 @@ describe("the OpenCode 2 shim", () => {
     expect(typeof answer).not.toBe("string");
     expect(typeof (answer as { output?: unknown }).output).toBe("string");
   }, 60_000);
+
+  test("a request keeps a single system message at the start", async () => {
+    withService("http://127.0.0.1:1");
+    const shim = await loadShim();
+    const { ctx, hooks } = fakeEditor();
+    await shim.setup(ctx);
+    const normalize = hooks.get("context");
+    expect(normalize).toBeTypeOf("function");
+    const event = {
+      system: [
+        { type: "text", text: "You are the subagent." },
+        { type: "text", text: "Use dev_start for servers." },
+      ],
+      messages: [
+        { role: "system", content: "You are the subagent." },
+        { role: "user", content: "Look at this picture." },
+        { role: "system", content: "Instructions updated." },
+      ],
+    };
+    normalize!(event);
+    expect(event.system).toEqual([{ type: "text", text: "You are the subagent.\n\nUse dev_start for servers." }]);
+    expect(event.messages).toEqual([
+      { role: "system", content: "You are the subagent.\n\nInstructions updated." },
+      { role: "user", content: "Look at this picture." },
+    ]);
+  }, 30_000);
 
   test("a service that cannot answer is an object with an output, not a crash", async () => {
     withService("http://127.0.0.1:1");
