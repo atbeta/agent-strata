@@ -327,7 +327,7 @@ const turns = () => shown().turns;
   const needsInput = () => Boolean(row()?.needs_input);
   const marks = createMemo(() => {
     const v = displayed();
-    return turnMarks(v?.turns ?? [], v?.settled_turn_id);
+    return turnMarks(v?.turns ?? [], v?.settled_turn_id, peerGenerating() || v?.busy === true);
   });
 
   /** A pane nobody is typing into still watches a session that can stop moving. */

@@ -18,6 +18,7 @@ import {
 } from "./api";
 import { builtinCommands, handoffTargets, resolveHandoff } from "./composer-input";
 import { copyText } from "./clipboard";
+import { turnMarks } from "./live";
 import { userMessageText } from "./transcript-format";
 import { settled } from "./resource";
 import { t } from "./i18n";
@@ -122,10 +123,25 @@ export function useSlashCommands(
         // The CLI's undo: stop a run in flight first so the revert lands on a
         // settled session, then hand the text back to the composer rather than
         // resending it — editing before resend is the whole point.
-        const last = [...(settled(view)?.turns ?? [])]
+        // A message still waiting behind that run is not this. Taking it back
+        // removes that one inbox item and leaves the generation where it is.
+        const current = settled(view);
+        const turns = current?.turns ?? [];
+        const last = [...turns]
           .reverse()
           .find((turn) => !turn.reverted && turn.user && userMessageText(turn.user).trim() !== "");
         if (!last) throw new Error(t("cmd.undo.none"));
+        const queued =
+          caps()?.inbox === true &&
+          !current?.parent_session_id &&
+          current?.archived !== true &&
+          turnMarks(turns, current?.settled_turn_id, composer.generating() || current?.busy === true).queued.has(
+            last.turn_id,
+          );
+        if (queued) {
+          composer.cancelQueuedTurn(last.turn_id);
+          return;
+        }
         if (composer.generating()) await abortSession(props.id);
         await revertSession(props.id, last.turn_id);
         composer.setDraft(userMessageText(last.user ?? []));

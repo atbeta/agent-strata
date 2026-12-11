@@ -351,7 +351,7 @@ export function SessionDetail(props: {
    */
   const marks = createMemo(() => {
     const v = settled(view);
-    return turnMarks(v?.turns ?? [], v?.settled_turn_id);
+    return turnMarks(v?.turns ?? [], v?.settled_turn_id, composer.generating() || v?.busy === true);
   });
   const workingTurn = () => marks().working;
   const queuedTurns = () => marks().queued;
@@ -710,7 +710,19 @@ export function SessionDetail(props: {
   };
 
   const revertTurn = (turnId: string) => {
-    const turn = (settled(view)?.turns ?? []).find((item) => item.turn_id === turnId);
+    const v = settled(view);
+    const turns = v?.turns ?? [];
+    // A message still waiting in the inbox comes back by itself. Revert would
+    // stop the run and put the sentence in the composer, which also drops
+    // every message queued behind the one the reader pointed at.
+    if (
+      canWithdraw() &&
+      turnMarks(turns, v?.settled_turn_id, composer.generating() || v?.busy === true).queued.has(turnId)
+    ) {
+      composer.cancelQueuedTurn(turnId);
+      return;
+    }
+    const turn = turns.find((item) => item.turn_id === turnId);
     const text = turn?.user ? userMessageText(turn.user) : "";
     void (async () => {
       // A busy session refuses the stage. Stop it first, the same way /undo does,

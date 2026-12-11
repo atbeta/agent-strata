@@ -73,6 +73,11 @@ export function liveKind(turn: Turn): "text" | "thinking" | undefined {
   return thinking ? "thinking" : undefined;
 }
 
+/** A user message the agent has not opened: no reply and no call yet. */
+function waitingTurn(turn: Turn): boolean {
+  return (turn.user?.length ?? 0) > 0 && turn.assistant.length === 0 && turn.tool_calls.length === 0;
+}
+
 /**
  * What the run marks in the transcript.
  *
@@ -81,8 +86,17 @@ export function liveKind(turn: Turn): "text" | "thinking" | undefined {
  * answered; work after it is the run now. Everything after that work that is
  * only a user message is queued: the agent has been told about it and has not
  * reached it yet.
+ *
+ * `busy` covers the gap where the session is still running and no turn is
+ * streaming. A follow-up sent there is in the inbox, the same as one sent
+ * over a partial. The transcript has to mark it queued, so withdraw takes
+ * that one message back and leaves the run going.
  */
-export function turnMarks(turns: Turn[], settledTurnId?: string): { working?: string; queued: Set<string> } {
+export function turnMarks(
+  turns: Turn[],
+  settledTurnId?: string,
+  busy?: boolean,
+): { working?: string; queued: Set<string> } {
   let settledAt = -1;
   if (settledTurnId !== undefined) {
     settledAt = turns.findIndex((turn) => turn.turn_id === settledTurnId);
@@ -100,13 +114,41 @@ export function turnMarks(turns: Turn[], settledTurnId?: string): { working?: st
     }
   }
   const queued = new Set<string>();
-  if (workingAt < 0) return { queued };
-  for (const turn of turns.slice(workingAt + 1)) {
-    if ((turn.user?.length ?? 0) > 0 && turn.assistant.length === 0 && turn.tool_calls.length === 0) {
-      queued.add(turn.turn_id);
+  const queueAfter = (index: number) => {
+    for (const turn of turns.slice(index + 1)) {
+      if (waitingTurn(turn)) queued.add(turn.turn_id);
+    }
+  };
+  if (workingAt >= 0) {
+    queueAfter(workingAt);
+    return { working: turns[workingAt]!.turn_id, queued };
+  }
+  if (busy) {
+    let answeredAt = -1;
+    for (let i = turns.length - 1; i >= 0 && i >= settledAt; i -= 1) {
+      const turn = turns[i]!;
+      if (turn.assistant.length > 0 || turn.tool_calls.length > 0) {
+        answeredAt = i;
+        break;
+      }
+    }
+    if (answeredAt >= 0) {
+      queueAfter(answeredAt);
+    } else {
+      // The run is opening its first message. That one stays the current
+      // prompt; every user message behind it is still waiting.
+      let opening = true;
+      for (const turn of turns.slice(Math.max(settledAt, -1) + 1)) {
+        if (!waitingTurn(turn)) continue;
+        if (opening) {
+          opening = false;
+          continue;
+        }
+        queued.add(turn.turn_id);
+      }
     }
   }
-  return { working: turns[workingAt]!.turn_id, queued };
+  return { queued };
 }
 
 /** Lay a message still being written over its turn when only queued messages follow; finished and older turns are left alone. */

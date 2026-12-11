@@ -245,6 +245,24 @@ describe("a message waiting for the agent", () => {
     expect(turnMarks(turns).queued.size).toBe(0);
   });
 
+  test("a busy session queues every message waiting behind a finished answer", () => {
+    const turns = [{ ...turn("u1"), assistant: [{ content: [], msg_id: "a1" }] }, turn("u2"), turn("u3")];
+    expect([...turnMarks(turns, undefined, true).queued]).toEqual(["u2", "u3"]);
+  });
+
+  test("an idle session leaves a message behind a finished answer unqueued", () => {
+    const turns = [{ ...turn("u1"), assistant: [{ content: [], msg_id: "a1" }] }, turn("u2"), turn("u3")];
+    expect(turnMarks(turns, undefined, false).queued.size).toBe(0);
+  });
+
+  test("while a run is opening its first message, only the ones behind it are queued", () => {
+    expect([...turnMarks([turn("u1"), turn("u2"), turn("u3")], undefined, true).queued]).toEqual(["u2", "u3"]);
+  });
+
+  test("the single message a busy session is opening is not queued", () => {
+    expect(turnMarks([turn("u1")], undefined, true).queued.size).toBe(0);
+  });
+
   test("a call still running keeps the turn working and the message behind it queued", () => {
     // The backend closes the assistant message before the call it asked for
     // runs, so the turn is working with nothing partial left in it. OpenCode's
