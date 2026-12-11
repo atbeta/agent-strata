@@ -91,6 +91,10 @@ function waitingTurn(turn: Turn): boolean {
  * streaming. A follow-up sent there is in the inbox, the same as one sent
  * over a partial. The transcript has to mark it queued, so withdraw takes
  * that one message back and leaves the run going.
+ *
+ * Only a backend with an inbox of its own holds one, so the caller passes
+ * `busy` for those alone. Anywhere else a message sent into a busy session is
+ * not waiting where this app can reach it, and revert stays the only way back.
  */
 export function turnMarks(
   turns: Turn[],

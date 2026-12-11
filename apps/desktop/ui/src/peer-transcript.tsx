@@ -55,6 +55,8 @@ export function PeerSessionTranscript(props: {
   /** Take a message the agent has not reached back out of the session's queue. */
   onEditQueued?: (turnId: string, text: string) => void;
   onCancelQueued?: (turnId: string) => void;
+  /** This backend holds a follow-up in an inbox of its own, so one can be withdrawn. */
+  inbox?: boolean;
   onOpenPath?: (rel: string) => void;
   registerApi?: (api: TranscriptApi) => void;
 }) {
@@ -327,7 +329,11 @@ const turns = () => shown().turns;
   const needsInput = () => Boolean(row()?.needs_input);
   const marks = createMemo(() => {
     const v = displayed();
-    return turnMarks(v?.turns ?? [], v?.settled_turn_id, peerGenerating() || v?.busy === true);
+    return turnMarks(
+      v?.turns ?? [],
+      v?.settled_turn_id,
+      props.inbox === true && (peerGenerating() || v?.busy === true),
+    );
   });
 
   /** A pane nobody is typing into still watches a session that can stop moving. */

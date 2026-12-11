@@ -341,6 +341,16 @@ export function SessionDetail(props: {
   });
 
   /**
+   * Whether this backend holds a follow-up in an inbox of its own.
+   *
+   * Only a v2 server does. Without one, a message sent into a busy session is
+   * not waiting anywhere this app can take it back from, so it is not marked
+   * queued and revert stays the only way to take it back — the same as before
+   * a busy session was read at all.
+   */
+  const inbox = createMemo(() => caps()?.inbox === true);
+
+  /**
    * The turn the agent is working on, and the messages waiting behind it.
    *
    * A message sent while the agent is writing is not held back by the client.
@@ -351,7 +361,7 @@ export function SessionDetail(props: {
    */
   const marks = createMemo(() => {
     const v = settled(view);
-    return turnMarks(v?.turns ?? [], v?.settled_turn_id, composer.generating() || v?.busy === true);
+    return turnMarks(v?.turns ?? [], v?.settled_turn_id, inbox() && (composer.generating() || v?.busy === true));
   });
   const workingTurn = () => marks().working;
   const queuedTurns = () => marks().queued;
@@ -920,6 +930,7 @@ export function SessionDetail(props: {
                     onRevert={caps()?.revert ? revertTurn : undefined}
                     onEditQueued={canWithdraw() ? composer.editQueuedTurn : undefined}
                     onCancelQueued={canWithdraw() ? composer.cancelQueuedTurn : undefined}
+                    inbox={inbox()}
                     onOpenPath={(rel) => {
                       if (paneWorkspace().focusedPaneId !== paneId || props.id !== sessionId) {
                         panes.focus(paneId, sessionId);
