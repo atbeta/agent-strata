@@ -40,10 +40,6 @@ interface ShimPlugin {
     input: { sessionID?: string },
     output: { system: string[] },
   ) => Promise<void>;
-  "experimental.chat.messages.transform": (
-    input: { messages?: { role: string; content: string }[] },
-    output: { messages?: { role: string; content: string }[] },
-  ) => Promise<void>;
 }
 
 async function loadShim(): Promise<ShimPlugin> {
@@ -102,23 +98,15 @@ describe("the shim without a service", () => {
     expect(system).toEqual([]);
   }, 30_000);
 
-  test("several system fragments become the one leading system message", async () => {
+  test("a prompt it did not contribute to is handed back exactly as it was", async () => {
     withoutService();
     const plugin: Shim = await loadShim();
     const system = ["You are the subagent.", "Follow the repository rules."];
     await plugin["experimental.chat.system.transform"]({ sessionID: "ses_x" }, { system });
-    expect(system).toEqual(["You are the subagent.\n\nFollow the repository rules."]);
-
-    const messages = [
-      { role: "system", content: "You are the subagent." },
-      { role: "user", content: "Look at this picture." },
-      { role: "system", content: "Use dev_start for servers." },
-    ];
-    await plugin["experimental.chat.messages.transform"]({}, { messages });
-    expect(messages).toEqual([
-      { role: "system", content: "You are the subagent.\n\nUse dev_start for servers." },
-      { role: "user", content: "Look at this picture." },
-    ]);
+    // No shell, no hooks. This OpenCode never heard of this app, so the prompt
+    // it built is not rewritten — not even into the one entry a chat template
+    // would like better.
+    expect(system).toEqual(["You are the subagent.", "Follow the repository rules."]);
   }, 30_000);
 });
 
@@ -248,6 +236,25 @@ describe("the shim with a service", () => {
     // A transform that runs twice in one request must not double the guidance.
     expect(system).toEqual(afterFirst);
   }, 60_000);
+
+  test("several system fragments become the one leading entry", async () => {
+    // The shell is named but cannot answer, so nothing is contributed and the
+    // fold is the whole of what this turn does.
+    withService("http://127.0.0.1:1");
+    const plugin: Shim = await loadShim();
+    const system = ["You are the subagent.", "Follow the repository rules."];
+    await plugin["experimental.chat.system.transform"]({ sessionID: "opencode:ses_shim" }, { system });
+    expect(system).toEqual(["You are the subagent.\n\nFollow the repository rules."]);
+
+    // An entry that is not a string is a shape this server does not send. It is
+    // left alone rather than dropped, because this shim cannot read it.
+    const mixed = ["You are the subagent.", { type: "text", text: "not a string entry" }];
+    await plugin["experimental.chat.system.transform"](
+      { sessionID: "opencode:ses_shim" },
+      { system: mixed as unknown as string[] },
+    );
+    expect(mixed).toEqual(["You are the subagent.", { type: "text", text: "not a string entry" }]);
+  }, 30_000);
 
   test("a service that cannot answer fails open on the hook", async () => {
     // Between the check and the call the service can go away. The call itself

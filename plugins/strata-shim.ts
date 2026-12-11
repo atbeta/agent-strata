@@ -245,89 +245,46 @@ export default async () => {
      */
     "experimental.chat.system.transform": async (input, output) => {
       if (!output || !Array.isArray(output.system)) return
-      if (await available()) {
-        let contributed = ""
-        try {
-          const answer = await call("/hooks/system-prompt?session=" + encodeURIComponent(input.sessionID ?? ""))
-          contributed = answer && typeof answer.text === "string" ? answer.text : ""
-        } catch {
-          contributed = ""
-        }
-        if (contributed) {
-          // One copy per prompt: a transform that runs twice in one request must
-          // not double the guidance.
-          const marker = contributed.split("\n", 1)[0] || contributed.slice(0, 40)
-          if (!output.system.some((entry) => entry.includes(marker))) output.system.push(contributed)
+      // Inert without the shell. This file runs in every OpenCode on the
+      // machine, including ones that never heard of this app, and one of those
+      // must be handed back exactly the prompt it built.
+      if (!(await available())) return
+      let contributed = ""
+      try {
+        const answer = await call("/hooks/system-prompt?session=" + encodeURIComponent(input.sessionID ?? ""))
+        contributed = answer && typeof answer.text === "string" ? answer.text : ""
+      } catch {
+        contributed = ""
+      }
+      if (contributed) {
+        // One copy per prompt: a transform that runs twice in one request must
+        // not double the guidance.
+        const marker = contributed.split("\n", 1)[0] || contributed.slice(0, 40)
+        if (!output.system.some((entry) => typeof entry === "string" && entry.includes(marker))) {
+          output.system.push(contributed)
         }
       }
       foldSystemList(output.system)
     },
-
-    /**
-     * One system message, and it is first.
-     *
-     * This runs after every plugin has edited the list. A system message that
-     * arrived behind a user turn is lifted into that leading message, in the
-     * order the pieces were written. User, assistant, and tool turns stay put.
-     */
-    "experimental.chat.messages.transform": async (_input, output) => {
-      const messages = Array.isArray(output?.messages)
-        ? output.messages
-        : Array.isArray(_input?.messages)
-          ? _input.messages
-          : Array.isArray(_input)
-            ? _input
-            : undefined
-      if (messages) foldSystemMessages(messages)
-    },
   }
 }
 
-/** Join every system fragment into the first one. The array is mutated in place. */
+/**
+ * Join every system fragment into the first one. The array is mutated in place.
+ *
+ * OpenCode 1 hands this hook `string[]` and joins them itself before the
+ * request goes out, so this is about the shape and not about the text. An entry
+ * that is not a string is a shape this server does not send: the array is left
+ * exactly as it was rather than dropping what cannot be read here.
+ */
 function foldSystemList(system) {
   if (!Array.isArray(system) || system.length <= 1) return
   const texts = []
   for (const entry of system) {
-    if (typeof entry !== "string") continue
+    if (typeof entry !== "string") return
     const text = entry.trim()
     if (text) texts.push(text)
   }
   system.length = 0
   if (texts.length) system.push(texts.join("\n\n"))
-}
-
-function systemText(content) {
-  if (typeof content === "string") return content.trim()
-  if (!Array.isArray(content)) return ""
-  const parts = []
-  for (const part of content) {
-    if (typeof part === "string" && part.trim()) parts.push(part.trim())
-    else if (part && typeof part.text === "string" && part.text.trim()) parts.push(part.text.trim())
-  }
-  return parts.join("\n\n")
-}
-
-/**
- * The portable chat shape: at most one system message, at index 0.
- *
- * Later system messages are appended to it in the order they appeared.
- * Everything else keeps its place.
- */
-function foldSystemMessages(messages) {
-  if (!Array.isArray(messages)) return
-  const texts = []
-  const rest = []
-  let systemCount = 0
-  for (const message of messages) {
-    if (message && message.role === "system") {
-      systemCount += 1
-      const text = systemText(message.content)
-      if (text) texts.push(text)
-    } else rest.push(message)
-  }
-  if (systemCount === 0) return
-  if (systemCount === 1 && messages[0] && messages[0].role === "system") return
-  messages.length = 0
-  if (texts.length) messages.push({ role: "system", content: texts.join("\n\n") })
-  for (const message of rest) messages.push(message)
 }

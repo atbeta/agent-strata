@@ -46,10 +46,10 @@ async function loadShim(): Promise<V2Shim> {
 function fakeEditor(): {
   ctx: unknown;
   tools: V2Tool[];
-  hooks: Map<string, (event: unknown) => void>;
+  hooks: Map<string, (event: unknown) => unknown>;
 } {
   const tools: V2Tool[] = [];
-  const hooks = new Map<string, (event: unknown) => void>();
+  const hooks = new Map<string, (event: unknown) => unknown>();
   const ctx = {
     tool: {
       async transform(fn: (editor: { add: (tool: V2Tool) => void }) => void) {
@@ -58,7 +58,7 @@ function fakeEditor(): {
       async hook() {},
     },
     session: {
-      async hook(name: string, fn: (event: unknown) => void) {
+      async hook(name: string, fn: (event: unknown) => unknown) {
         hooks.set(name, fn);
       },
     },
@@ -71,6 +71,12 @@ const originalToken = process.env.STRATA_API_TOKEN;
 
 function withService(url: string) {
   process.env.STRATA_SERVICE_URL = url;
+  delete process.env.STRATA_API_TOKEN;
+}
+
+/** Drop the environment the shim reads, so the "no shell" path is the real one. */
+function withoutService() {
+  delete process.env.STRATA_SERVICE_URL;
   delete process.env.STRATA_API_TOKEN;
 }
 
@@ -163,7 +169,7 @@ describe("the OpenCode 2 shim", () => {
     expect(typeof (answer as { output?: unknown }).output).toBe("string");
   }, 60_000);
 
-  test("a request keeps a single system message at the start", async () => {
+  test("a request keeps one text system message at the start", async () => {
     withService("http://127.0.0.1:1");
     const shim = await loadShim();
     const { ctx, hooks } = fakeEditor();
@@ -181,12 +187,65 @@ describe("the OpenCode 2 shim", () => {
         { role: "system", content: "Instructions updated." },
       ],
     };
-    normalize!(event);
-    expect(event.system).toEqual([{ type: "text", text: "You are the subagent.\n\nUse dev_start for servers." }]);
+    await normalize!(event);
+    // The system parts are the provider's to join: every converter already
+    // turns them into one system message, so they are left exactly as they are.
+    expect(event.system).toEqual([
+      { type: "text", text: "You are the subagent." },
+      { type: "text", text: "Use dev_start for servers." },
+    ]);
     expect(event.messages).toEqual([
       { role: "system", content: "You are the subagent.\n\nInstructions updated." },
       { role: "user", content: "Look at this picture." },
     ]);
+  }, 30_000);
+
+  test("a system message carrying more than text keeps its place and its fields", async () => {
+    withService("http://127.0.0.1:1");
+    const shim = await loadShim();
+    const { ctx, hooks } = fakeEditor();
+    await shim.setup(ctx);
+    const normalize = hooks.get("generate")!;
+    // What OpenCode 2 puts on a system message besides prose: an effort change
+    // (`Mr.effort`) and a tool update (`Mr.tools`). Both are read by the request
+    // pipeline, so neither may be rebuilt as text.
+    const effort = { role: "system", content: [{ type: "effort", effort: "high", previous: "low" }] };
+    const tools = { role: "system", content: [], tools: { add: [{ name: "dev_start" }], remove: [] } };
+    const cached = { role: "system", content: [{ type: "text", text: "Cached.", cache: { type: "ephemeral" } }] };
+    const messages = [
+      { role: "system", content: "You are the subagent." },
+      { role: "user", content: "Look at this picture." },
+      effort,
+      { role: "assistant", content: "Done." },
+      tools,
+      cached,
+      { role: "system", content: "Instructions updated." },
+    ];
+    await normalize({ messages });
+    expect(messages).toEqual([
+      { role: "system", content: "You are the subagent.\n\nInstructions updated." },
+      { role: "user", content: "Look at this picture." },
+      effort,
+      { role: "assistant", content: "Done." },
+      tools,
+      cached,
+    ]);
+  }, 30_000);
+
+  test("without a shell the request is handed back untouched", async () => {
+    withoutService();
+    const shim = await loadShim();
+    const { ctx, hooks } = fakeEditor();
+    await shim.setup(ctx);
+    const messages = [
+      { role: "system", content: "You are the subagent." },
+      { role: "user", content: "Look at this picture." },
+      { role: "system", content: "Instructions updated." },
+    ];
+    await hooks.get("context")!({ messages });
+    // No shell, no hooks. This OpenCode 2 never heard of this app, so the
+    // request it built is not rewritten.
+    expect(messages).toHaveLength(3);
   }, 30_000);
 
   test("a service that cannot answer is an object with an output, not a crash", async () => {

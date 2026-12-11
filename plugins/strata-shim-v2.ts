@@ -96,76 +96,76 @@ function sessionOf(value) {
   return ""
 }
 
-function partText(part) {
-  if (typeof part === "string") return part.trim()
-  if (part && typeof part.text === "string") return part.text.trim()
-  return ""
+/**
+ * The text of a system message this shim may move — or "" when it must not.
+ *
+ * OpenCode 2 carries more than prose on a system message. `Mr.tools(...)` puts
+ * a tool update on one (`tools`), `Mr.effort(...)` puts an effort change in one
+ * whose only part is `{type:"effort"}`, and a content part can carry a prompt
+ * cache breakpoint. The request pipeline reads every one of those, so a message
+ * that carries one is left exactly where it is and is never rebuilt as text.
+ */
+function foldableSystemText(message) {
+  if (!message || message.role !== "system") return ""
+  if (message.tools !== undefined) return ""
+  const content = message.content
+  if (typeof content === "string") return content.trim()
+  if (!Array.isArray(content)) return ""
+  const texts = []
+  for (const part of content) {
+    if (typeof part === "string") {
+      const text = part.trim()
+      if (text) texts.push(text)
+      continue
+    }
+    if (!part || typeof part !== "object") return ""
+    if (part.type !== "text" || typeof part.text !== "string") return ""
+    if (part.cache !== undefined) return ""
+    const text = part.text.trim()
+    if (text) texts.push(text)
+  }
+  return texts.join("\n\n")
 }
 
 /**
- * One system instruction at the front of the request.
+ * One text system message, and it leads the request.
  *
- * OpenCode hands the model several system parts, and a later instruction
- * update arrives as its own system message. Chat templates accept a single
- * system message, and only at the start, so every system text is joined into
- * the first part and every later system message is lifted there. The array is
- * mutated in place: replacing it does nothing.
+ * A later instruction update arrives as its own system message behind the user
+ * turn, and chat templates reject a second one. Only the plain text messages are
+ * lifted into the leading one, in the order they were written; everything else —
+ * user, assistant and tool turns, and any system message that carries something
+ * other than text — keeps its place and its fields.
+ *
+ * The array is mutated in place: replacing it does nothing.
  */
-function foldSystemParts(system) {
-  if (!Array.isArray(system) || system.length <= 1) return
-  const texts = []
-  for (const part of system) {
-    const text = partText(part)
-    if (text) texts.push(text)
-  }
-  if (!texts.length) {
-    system.length = 0
-    return
-  }
-  const joined = texts.join("\n\n")
-  const head = system[0]
-  system.length = 0
-  if (typeof head === "string") system.push(joined)
-  else if (head && typeof head === "object") {
-    head.text = joined
-    if (!head.type) head.type = "text"
-    system.push(head)
-  } else system.push({ type: "text", text: joined })
-}
-
-function messageText(content) {
-  if (typeof content === "string") return content.trim()
-  if (!Array.isArray(content)) return ""
-  const parts = []
-  for (const part of content) {
-    const text = partText(part)
-    if (text) parts.push(text)
-  }
-  return parts.join("\n\n")
-}
-
 function foldSystemMessages(messages) {
   if (!Array.isArray(messages)) return
   const texts = []
-  const rest = []
-  let systemCount = 0
-  for (const message of messages) {
-    if (message && message.role === "system") {
-      systemCount += 1
-      const text = messageText(message.content)
-      if (text) texts.push(text)
-    } else rest.push(message)
+  let first = -1
+  for (let i = 0; i < messages.length; i += 1) {
+    const text = foldableSystemText(messages[i])
+    if (!text) continue
+    if (first < 0) first = i
+    texts.push(text)
   }
-  if (systemCount === 0) return
-  if (systemCount === 1 && messages[0] && messages[0].role === "system") return
+  if (!texts.length) return
+  // One text system message, and it already leads the request: nothing to fold.
+  if (texts.length === 1 && first === 0) return
+  const rest = []
+  for (let i = 0; i < messages.length; i += 1) {
+    if (foldableSystemText(messages[i])) continue
+    rest.push(messages[i])
+  }
+  const merged = { role: "system", content: texts.join("\n\n") }
+  const head = messages[first]
+  if (head && typeof head.id === "string") merged.id = head.id
   messages.length = 0
-  if (texts.length) messages.push({ role: "system", content: texts.join("\n\n") })
+  messages.push(merged)
   for (const message of rest) messages.push(message)
 }
 
 function normalizeRequest(event) {
   if (!event || typeof event !== "object") return
-  foldSystemParts(event.system)
   foldSystemMessages(event.messages)
 }
 
@@ -327,11 +327,17 @@ export default {
       } catch {
         // The guard and the tools still stand if this name is not a hook here.
       }
-      // Every request kind that reaches a model. A system fragment behind the
-      // user turn is folded into the leading system message before dispatch.
+      // Every request kind that reaches a model. A system message behind the
+      // user turn is folded into the leading one before dispatch.
       for (const name of ["context", "generate", "title", "compaction"]) {
         try {
-          await ctx.session.hook(name, normalizeRequest)
+          await ctx.session.hook(name, async (event) => {
+            // Inert without the shell. This file runs in every OpenCode 2 on
+            // the machine, including ones that never heard of this app, and one
+            // of those must be handed back exactly the request it built.
+            if (!(await available())) return
+            normalizeRequest(event)
+          })
         } catch {
           // This server does not expose this request hook.
         }
