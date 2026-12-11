@@ -36,7 +36,7 @@ export function SkillEditor(props: {
       <h3 class="text-lg font-semibold tracking-tight text-foreground">
         {t(props.draft.mode === "create" ? "skills.new" : "skills.edit")}
       </h3>
-      <div class="mt-5 space-y-4 rounded-lg border border-border bg-card p-4">
+      <div class="mt-5 space-y-4 surface-card rounded-lg border border-border bg-card p-4">
         <Show when={props.draft.mode === "create"}>
           <div>
             <p class="text-sm font-medium text-foreground">{t("skills.form.scope")}</p>

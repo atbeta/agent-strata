@@ -1,20 +1,20 @@
 import { inDesktopShell } from "./shell";
 
 /**
- * Three independent choices make the window's look:
+ * Four independent choices make the window's look:
  *
  * - the color scheme says how much light the window has (dark, light, or the
  *   OS's answer),
- * - the theme says which palette paints it, and
- * - the shape says how corners and edges are drawn.
+ * - the theme says which palette paints it,
+ * - the shape says how corners and edges are drawn, and
+ * - the density says how much room controls and rows take.
  *
  * They are separate on purpose. A theme is a palette with a dark and a light
  * rendering — Catppuccin's Mocha and Latte, Dracula and Alucard — so switching
  * the scheme does not throw the reader's theme away, and switching the theme
- * does not change whether the window is dark. Shape is separate from both for
- * the same reason: someone who wants square corners wants them in the palette
- * they already read in, and a palette that carried its own geometry would ask
- * them to change colour to get it.
+ * does not change whether the window is dark. Shape and density are separate
+ * from both for the same reason: someone who wants square corners or compact
+ * rows wants them in the palette they already read in.
  */
 export type ColorScheme = "dark" | "light" | "system";
 export type ResolvedScheme = "dark" | "light";
@@ -243,6 +243,7 @@ export const SCHEME_KEY = "strata.scheme";
 export const LEGACY_SCHEME_KEY = "strata.theme";
 export const THEME_KEY = "strata.palette";
 export const SHAPE_KEY = "strata.shape";
+export const DENSITY_KEY = "strata.density";
 
 /**
  * How corners and edges are drawn, independent of the palette.
@@ -253,15 +254,21 @@ export const SHAPE_KEY = "strata.shape";
  * so one recipe serves every palette. `theme.test.ts` holds that block to
  * geometry.
  */
-export type Shape = "soft" | "angular";
+export type Shape = "soft" | "lifted" | "outline" | "angular";
 
-export const SHAPES: readonly Shape[] = ["soft", "angular"];
+export const SHAPES: readonly Shape[] = ["soft", "lifted", "outline", "angular"];
 export const DEFAULT_SHAPE: Shape = "soft";
+
+export type Density = "compact" | "standard" | "relaxed";
+
+export const DENSITIES: readonly Density[] = ["compact", "standard", "relaxed"];
+export const DEFAULT_DENSITY: Density = "standard";
 
 export type Appearance = {
   scheme: ColorScheme;
   theme: ThemeId;
   shape: Shape;
+  density: Density;
 };
 
 function isScheme(value: unknown): value is ColorScheme {
@@ -270,6 +277,10 @@ function isScheme(value: unknown): value is ColorScheme {
 
 function isShape(value: unknown): value is Shape {
   return typeof value === "string" && (SHAPES as readonly string[]).includes(value);
+}
+
+function isDensity(value: unknown): value is Density {
+  return typeof value === "string" && (DENSITIES as readonly string[]).includes(value);
 }
 
 export function isThemeId(value: unknown): value is ThemeId {
@@ -307,8 +318,18 @@ export function readShape(): Shape {
   return DEFAULT_SHAPE;
 }
 
+export function readDensity(): Density {
+  try {
+    const stored = localStorage.getItem(DENSITY_KEY);
+    if (isDensity(stored)) return stored;
+  } catch {
+    // private mode can reject storage; stay on the standard spacing
+  }
+  return DEFAULT_DENSITY;
+}
+
 export function readAppearance(): Appearance {
-  return { scheme: readScheme(), theme: readTheme(), shape: readShape() };
+  return { scheme: readScheme(), theme: readTheme(), shape: readShape(), density: readDensity() };
 }
 
 export function themeMeta(id: ThemeId): Theme {
@@ -329,6 +350,7 @@ export function applyAppearance(appearance: Appearance) {
   // Stamped even for the default, so the attribute always says which recipe is
   // in force and a stylesheet never has to guess from its absence.
   root.dataset.shape = appearance.shape;
+  root.dataset.density = appearance.density;
   root.style.colorScheme = scheme;
   // xterm bakes its colours into the canvas, like mermaid bakes them into an
   // SVG, so it needs to be told when the tokens behind it changed.
@@ -343,5 +365,6 @@ export function saveAppearance(appearance: Appearance) {
   localStorage.setItem(SCHEME_KEY, appearance.scheme);
   localStorage.setItem(THEME_KEY, appearance.theme);
   localStorage.setItem(SHAPE_KEY, appearance.shape);
+  localStorage.setItem(DENSITY_KEY, appearance.density);
   applyAppearance(appearance);
 }

@@ -555,7 +555,7 @@ export function PluginSettings(props: {
                           </Show>
 
                           <Show when={detailTab() === "capabilities"}>
-                            <dl class="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-4 gap-y-4 rounded-lg border border-border bg-card p-4 text-xs">
+                            <dl class="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-4 gap-y-4 surface-card rounded-lg border border-border bg-card p-4 text-xs">
                               <dt class="text-muted-foreground">{t("settings.plugins.tools")}</dt>
                               <dd>
                                 <Show when={plugin().tools.length > 0} fallback={t("settings.plugins.none")}>
@@ -588,14 +588,14 @@ export function PluginSettings(props: {
                           </Show>
 
                           <Show when={detailTab() === "about"}>
-                            <dl class="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-4 gap-y-3 rounded-lg border border-border bg-card p-4 text-xs">
+                            <dl class="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-4 gap-y-3 surface-card rounded-lg border border-border bg-card p-4 text-xs">
                               <dt class="text-muted-foreground">{t("settings.plugins.id")}</dt>
                               <dd><code class="font-mono text-2xs">{plugin().id}</code></dd>
                               <dt class="text-muted-foreground">{t("settings.plugins.version")}</dt>
                               <dd class="font-mono text-2xs">{plugin().version}</dd>
                             </dl>
                             <Show when={plugin().state !== "disabled"}>
-                              <div class="mt-4 flex flex-col gap-3 rounded-lg border border-border bg-card p-4 @min-[560px]/main:flex-row @min-[560px]/main:items-center @min-[560px]/main:justify-between">
+                              <div class="mt-4 flex flex-col gap-3 surface-card rounded-lg border border-border bg-card p-4 @min-[560px]/main:flex-row @min-[560px]/main:items-center @min-[560px]/main:justify-between">
                                 <div>
                                   <p class="text-sm font-medium text-foreground">{t("settings.plugins.restart")}</p>
                                   <p class="mt-1 max-w-xl text-2xs leading-4 text-muted-foreground">

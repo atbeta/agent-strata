@@ -22,9 +22,9 @@ export function useDevProcesses(sessionId: () => string, enabled: () => boolean 
     () => (enabled() ? sessionId() : undefined),
     (id) => listDevProcesses(id).then((r) => r.processes),
   );
-  // Read through settled: the route answers 404 when the dev plugin is not
-  // running, and a bare read of an errored resource throws. The throw leaves
-  // the component that owns this memo, and the session page with it.
+  // A missing dev plugin is an empty listing from `listDevProcesses`. Read
+  // through settled for later failures so the session page keeps its last data
+  // instead of unmounting when a refresh fails.
   const running = createMemo(() => (settled(processes) ?? []).filter(devRunning));
   const count = createMemo(() => running().length);
   const commands = createMemo(() => running().map((p) => p.command));

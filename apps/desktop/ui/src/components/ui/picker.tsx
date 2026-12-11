@@ -80,7 +80,7 @@ export function Picker(props: PickerProps) {
       <Tip label={props.showValueInTip ? `${props.label}: ${triggerText()}` : props.label}>
         <DropdownMenuTrigger
           class={cn(
-            "flex h-7 max-w-52 items-center gap-1 truncate rounded-md bg-transparent px-1.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground",
+            "flex h-[var(--control-icon-md)] max-w-52 items-center gap-1 truncate rounded-md bg-transparent px-1.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground",
             props.capitalize && "capitalize",
             props.class,
           )}

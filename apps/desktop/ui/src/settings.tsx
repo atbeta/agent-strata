@@ -11,6 +11,7 @@ import { fadeSignal } from "./errors";
 import { readLoggedErrors } from "./error-log";
 import { Icon } from "./icons";
 import {
+  readDensity,
   readScheme,
   readShape,
   readTheme,
@@ -19,12 +20,15 @@ import {
   THEMES,
   themeMeta,
   type ColorScheme,
+  type Density,
   type ResolvedScheme,
   type Shape,
   type Theme,
   type ThemeId,
 } from "./theme";
 import { openNotificationSettings, sendTestNotification } from "./notify";
+import { contentW, setContentWidth } from "./session-chrome";
+import { CONTENT_W_DEFAULT, CONTENT_W_MAX, CONTENT_W_MIN } from "./content-width";
 import {
   CONTENT_SIZES,
   isInstalled,
@@ -45,6 +49,7 @@ import { Button } from "@/components/ui/button";
 import { RowButton } from "@/components/ui/row-button";
 import { Switch } from "@/components/ui/switch";
 import { TextFieldInput } from "@/components/ui/text-field";
+import { RangeField } from "@/components/ui/range-field";
 import { Card, Group, PillGroup, Row, Segmented, pickerTrigger } from "./settings-blocks";
 import { BackendSettings } from "./backend-settings";
 import type { ConnectionsCtl } from "./use-connections";
@@ -224,7 +229,15 @@ const SCHEMES = (): { id: ColorScheme; label: string }[] => [
  *  colour to get it. */
 const SHAPE_OPTIONS = (): { id: Shape; label: string }[] => [
   { id: "soft", label: t("settings.shape.soft") },
+  { id: "lifted", label: t("settings.shape.lifted") },
+  { id: "outline", label: t("settings.shape.outline") },
   { id: "angular", label: t("settings.shape.angular") },
+];
+
+const DENSITY_OPTIONS = (): { id: Density; label: string }[] => [
+  { id: "compact", label: t("settings.density.compact") },
+  { id: "standard", label: t("settings.density.standard") },
+  { id: "relaxed", label: t("settings.density.relaxed") },
 ];
 
 export function SettingsPage(props: { section?: string; plugin?: string; skill?: string; conns: ConnectionsCtl }) {
@@ -232,6 +245,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
   const [scheme, setScheme] = createSignal<ColorScheme>(readScheme());
   const [theme, setTheme] = createSignal<ThemeId>(readTheme());
   const [shape, setShape] = createSignal<Shape>(readShape());
+  const [density, setDensity] = createSignal<Density>(readDensity());
   const [diagNote, setDiagNote] = fadeSignal("");
   const [diagErr, setDiagErr] = fadeSignal("");
   const [diagKey, setDiagKey] = createSignal("");
@@ -332,17 +346,32 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
 
   const pickScheme = (next: ColorScheme) => {
     setScheme(next);
-    saveAppearance({ theme: theme(), scheme: next, shape: shape() });
+    saveAppearance({ theme: theme(), scheme: next, shape: shape(), density: density() });
   };
 
   const pickTheme = (next: ThemeId) => {
     setTheme(next);
-    saveAppearance({ theme: next, scheme: scheme(), shape: shape() });
+    saveAppearance({ theme: next, scheme: scheme(), shape: shape(), density: density() });
   };
 
   const pickShape = (next: Shape) => {
     setShape(next);
-    saveAppearance({ theme: theme(), scheme: scheme(), shape: next });
+    saveAppearance({ theme: theme(), scheme: scheme(), shape: next, density: density() });
+  };
+
+  const pickDensity = (next: Density) => {
+    setDensity(next);
+    saveAppearance({ theme: theme(), scheme: scheme(), shape: shape(), density: next });
+  };
+
+  const readingWidthText = () => {
+    const boundary =
+      contentW() === CONTENT_W_MIN
+        ? t("settings.readingWidth.min")
+        : contentW() === CONTENT_W_MAX
+          ? t("settings.readingWidth.max")
+          : "";
+    return `${contentW()}px${boundary ? ` · ${boundary}` : ""}`;
   };
 
   const sectionItems: HTMLButtonElement[] = [];
@@ -425,6 +454,35 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
               onChange={(id) => pickShape(id as Shape)}
               options={SHAPE_OPTIONS()}
             />
+          </Row>
+
+          <Row label={t("settings.density")} hint={t("settings.density.hint")}>
+            <Segmented
+              label={t("settings.density")}
+              value={density()}
+              onChange={(id) => pickDensity(id as Density)}
+              options={DENSITY_OPTIONS()}
+            />
+          </Row>
+          <Row label={t("settings.readingWidth")} hint={t("settings.readingWidth.hint")}>
+            <div class="flex w-full items-center gap-2">
+              <RangeField
+                id="reading-width"
+                aria-label={t("settings.readingWidth")}
+                min={CONTENT_W_MIN}
+                max={CONTENT_W_MAX}
+                step={16}
+                value={contentW()}
+                aria-valuetext={readingWidthText()}
+                onInput={(event) => setContentWidth(Number(event.currentTarget.value))}
+              />
+              <output for="reading-width" class="w-20 shrink-0 text-right font-mono text-2xs text-muted-foreground tabular-nums">
+                {readingWidthText()}
+              </output>
+              <Button type="button" variant="quiet" size="xs" onClick={() => setContentWidth(CONTENT_W_DEFAULT)}>
+                {t("settings.font.default")}
+              </Button>
+            </div>
           </Row>
 
           <Row label={t("settings.language")} hint={t("settings.language.hint")}>

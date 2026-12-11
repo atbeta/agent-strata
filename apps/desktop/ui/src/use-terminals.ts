@@ -22,13 +22,9 @@ export function useTerminals(sessionId: () => string, enabled: () => boolean = (
   /**
    * Read through `settled`, never bare.
    *
-   * The list is a `/plugins/terminal/...` call, and that route answers 404
-   * `no such plugin` whenever the terminal plugin is not running — disabled
-   * here, absent on a remote backend, or still starting. A bare read of an
-   * errored resource throws, and the throw lands in the component that owns
-   * this memo: the whole session page unmounts into "无法连接到本地服务",
-   * which is exactly the wrong thing to say about a terminal list. No
-   * terminals is the honest answer, and the pane hides itself.
+   * A missing terminal plugin is already an empty listing from `listTerminals`.
+   * Any later refresh failure still has to keep the last list instead of
+   * throwing through the component that owns this memo.
    */
   const running = createMemo(() =>
     (settled(sessions) ?? []).filter((row) => row.status === "running"),

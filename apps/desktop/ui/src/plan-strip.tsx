@@ -96,8 +96,8 @@ export function PlanStrip(props: {
             when={segments()}
             fallback={
               <div
-                class={`h-full rounded-full bg-status-completed/45 transition-[width] duration-300`}
-                style={{ width: `${percent()}%` }}
+                class="h-full w-full origin-left rounded-full bg-status-completed/45 transition-transform duration-300"
+                style={{ transform: `scaleX(${percent() / 100})` }}
               />
             }
           >
@@ -110,7 +110,7 @@ export function PlanStrip(props: {
                         part.status === "completed"
                           ? "bg-status-completed/45"
                           : part.status === "in_progress"
-                            ? `bg-status-active/45 ${props.generating ? "motion-safe:animate-pulse" : ""}`
+                            ? "bg-status-active/45"
                             : part.status === "cancelled"
                               ? "bg-muted-foreground/25"
                               : "bg-foreground/10"
@@ -135,10 +135,10 @@ export function PlanStrip(props: {
                   </Show>
                   <Show when={item.status === "in_progress"}>
                     {/* The step sits between runs the same as between items —
-                        it pulses only while the session is actually working,
+                        it is filled only while the session is actually working,
                         or a dead session's plan reads as live work. */}
                     <span
-                      class={`size-1.5 rounded-full bg-status-active ${props.generating ? "motion-safe:animate-pulse" : ""}`}
+                      class="size-1.5 rounded-full bg-status-active"
                     />
                   </Show>
                   <Show when={item.status === "cancelled"}>

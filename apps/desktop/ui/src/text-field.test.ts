@@ -13,10 +13,10 @@ import { fieldVariants } from "./components/ui/field";
 const cls = (v: Parameters<typeof fieldVariants>[0]) => fieldVariants(v).split(/\s+/);
 
 describe("field variants", () => {
-  test("the ladder runs 28 → 36", () => {
-    expect(cls({ size: "xs" })).toContain("h-7");
-    expect(cls({ size: "sm" })).toContain("h-8");
-    expect(cls({ size: "default" })).toContain("h-9");
+  test("the standard-density ladder runs 28 → 36", () => {
+    expect(cls({ size: "xs" })).toContain("h-[var(--control-icon-md)]");
+    expect(cls({ size: "sm" })).toContain("h-[var(--control-sm)]");
+    expect(cls({ size: "default" })).toContain("h-[var(--control-md)]");
   });
 
   test("every size keeps the border, the placeholder and the focus ring", () => {
@@ -46,7 +46,7 @@ describe("field variants", () => {
     // command and the OAuth code were each carrying their own `font-mono`.
     const c = cls({ size: "sm", mono: true });
     expect(c).toContain("font-mono");
-    expect(c).toContain("h-8");
+    expect(c).toContain("h-[var(--control-sm)]");
   });
 });
 

@@ -49,7 +49,7 @@ export function ContextRing(props: { percent: number | null }) {
  * prompt, not of the window — and it has its own bar behind the hover card.
  */
 function ContextBar(props: { percent: number | null; label?: string }) {
-  const width = () => `${Math.max(0, Math.min(100, props.percent ?? 0))}%`;
+  const scale = () => Math.max(0, Math.min(100, props.percent ?? 0)) / 100;
   const tone = () =>
     props.percent == null
       ? "bg-border"
@@ -66,8 +66,8 @@ function ContextBar(props: { percent: number | null; label?: string }) {
       tabIndex={props.label ? 0 : undefined}
     >
       <div
-        class={`h-full rounded-full transition-[width] ${tone()}`}
-        style={{ width: width() }}
+        class={`h-full w-full origin-left rounded-full transition-transform ${tone()}`}
+        style={{ transform: `scaleX(${scale()})` }}
       />
     </div>
   );

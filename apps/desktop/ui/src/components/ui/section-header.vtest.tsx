@@ -36,7 +36,7 @@ test("a collapsible group keeps one row height open or closed", () => {
   const closed = mount(false).querySelector("h2")!.className;
 
   for (const cls of [opened, closed]) {
-    expect(cls).toContain("h-8");
+    expect(cls).toContain("h-[var(--list-row-height)]");
     expect(cls).toContain("hover:bg-secondary/70");
     expect(cls).not.toContain("py-0.5");
     expect(cls).not.toContain("pt-2.5");
@@ -73,5 +73,5 @@ test("an open folder's hover arrow points back down", () => {
 test("a lane keeps its label shape rather than becoming a list row", () => {
   const cls = mount(false, true).querySelector("h2")!.className;
   expect(cls).toContain("pt-2.5");
-  expect(cls).not.toContain("h-8");
+  expect(cls).not.toContain("h-[var(--list-row-height)]");
 });

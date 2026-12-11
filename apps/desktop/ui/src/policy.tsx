@@ -568,7 +568,7 @@ export function PolicyEditor() {
 function Disclosure(props: { title: string; hint: string; children: JSX.Element }) {
   const [open, setOpen] = createSignal(false);
   return (
-    <div class="rounded-lg border border-border bg-card">
+    <div class="surface-card rounded-lg border border-border bg-card">
       <Button
         type="button"
         variant="quiet"

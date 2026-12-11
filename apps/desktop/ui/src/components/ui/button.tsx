@@ -11,7 +11,7 @@ const buttonVariants = cva(
      16px no matter what it asked for. Restricting the rule to classless
      svgs keeps it covering raw `<svg>` children (Icon always sets a class)
      while letting an explicit `size-*`/`h-* w-*` do its job. */
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 [&_svg]:pointer-events-none [&_svg:not([class])]:size-4 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium transition-colors motion-safe:active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 [&_svg]:pointer-events-none [&_svg:not([class])]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
@@ -31,21 +31,21 @@ const buttonVariants = cva(
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
-        /* The ladder runs 20 → 44. It exists because the screens already used
+        /* At standard density the ladder runs 20 → 44. It exists because the screens already used
            these heights: tool-card actions sit at h-6, dense toolbars at h-7,
            fields and default buttons at h-8/h-9. Before this scale existed only
            h-7 and up were expressible, so those call sites hand-wrote their own
            buttons instead of using this one — which is how a single screen ended
            up with four different icon-button heights. A size that a screen
            genuinely needs belongs here, not in that screen's className. */
-        default: "h-9 px-3",
-        sm: "h-8 px-2.5",
-        xs: "h-6 px-2 text-2xs",
-        lg: "h-11 px-6",
-        icon: "size-9",
-        "icon-sm": "size-7",
-        "icon-xs": "size-6",
-        "icon-2xs": "size-5",
+        default: "h-[var(--control-md)] px-3",
+        sm: "h-[var(--control-sm)] px-2.5",
+        xs: "h-[var(--control-xs)] px-2 text-2xs",
+        lg: "h-[var(--control-lg)] px-6",
+        icon: "size-[var(--control-icon-lg)]",
+        "icon-sm": "size-[var(--control-icon-md)]",
+        "icon-xs": "size-[var(--control-icon-sm)]",
+        "icon-2xs": "size-[var(--control-icon-xs)]",
       },
     },
     defaultVariants: {

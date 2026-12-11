@@ -80,6 +80,9 @@ describe("the transcript's flow is keyed so motion is possible", () => {
     expect(rule).toContain("transition-duration: 0.01ms !important");
     expect(rule).toContain("animation-duration: 0.01ms !important");
     expect(rule).toContain("animation-iteration-count: 1 !important");
+    expect(rule).toContain("opacity: 0");
+    // Closing layers cannot retain the dismissable layer's inline pointer-events.
+    expect(theme).toContain("pointer-events: none !important");
   });
 
   test("nothing new loops", () => {
@@ -96,12 +99,15 @@ describe("the transcript's flow is keyed so motion is possible", () => {
       const body = theme.slice(at, theme.indexOf("}", at));
       expect(body).not.toContain("infinite");
     }
-    expect(theme).toContain("animation: rise-in 0.16s ease-out both;");
-    // Command overlays are asked for. They finish with the backdrop fade
-    // instead of travelling after it, and they stay shorter than a turn.
-    expect(theme).toContain("animation: dialog-pop 0.08s ease-out;");
-    const dialog = theme.indexOf("@keyframes dialog-pop");
-    expect(theme.slice(dialog, dialog + 180)).toContain("translateY(-3px)");
+    expect(theme).toContain("animation: rise-in var(--motion-base) var(--ease-out) both;");
+    // Overlays use the shared timing tokens and remain mounted for their exit.
+    expect(theme).toContain(".dialog-pop[data-expanded]");
+    expect(theme).toContain("animation: dialog-in var(--motion-slow) var(--ease-out);");
+    expect(theme).toContain(".dialog-pop[data-closed]");
+    expect(theme).toContain("animation: dialog-out var(--motion-fast) var(--ease-in) both;");
+    const dialog = theme.indexOf("@keyframes dialog-in");
+    expect(theme.slice(dialog, dialog + 180)).toContain("translateY(-6px)");
+    expect(theme).toContain("animation: menu-out var(--motion-fast) var(--ease-in) both;");
     // Two pixels. A reader should not be able to catch a block travelling.
     const at = theme.indexOf("@keyframes rise-in");
     expect(theme.slice(at, at + 160)).toContain("translateY(2px)");

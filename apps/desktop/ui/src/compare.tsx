@@ -61,7 +61,7 @@ function TurnPairRow(props: { pair: TurnPair; i: number; diverged: boolean }) {
       <Show when={props.diverged}>
         <p class="px-1 text-xs text-muted-foreground">{t("compare.diverged")}</p>
       </Show>
-      <div class="min-w-0 rounded-lg border border-border bg-card p-4">
+      <div class="min-w-0 surface-card rounded-lg border border-border bg-card p-4">
         <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span class="font-mono">{t("compare.turn", { n: props.i + 1 })}</span>
           <Show when={props.pair.same_prompt}>
@@ -133,7 +133,7 @@ function SideCard(props: {
   const row = () => findSession(props.sessions, props.id);
   return (
     <RowButton
-      class="min-w-0 flex-col items-stretch gap-0 rounded-lg border border-border bg-card p-4 text-foreground hover:bg-secondary/40"
+      class="min-w-0 flex-col items-stretch gap-0 surface-card rounded-lg border border-border bg-card p-4 text-foreground hover:bg-secondary/40"
       onClick={() => {
         location.hash = `/session/${encodeURIComponent(props.id)}`;
       }}

@@ -11,7 +11,7 @@ import { handleRovingKey } from "@/roving-key";
 
 /** The trigger for a picker dropdown: a quiet field that shows the choice. */
 export const pickerTrigger =
-  "h-8 w-full justify-between gap-3 border border-border px-2.5 text-sm hover:bg-secondary/60";
+  "h-[var(--control-sm)] w-full justify-between gap-3 border border-border px-2.5 text-sm hover:bg-secondary/60";
 
 /** The name of a group of settings, quieter than any row inside it. */
 export function Group(props: {
@@ -48,7 +48,7 @@ export function Card(props: { children: JSX.Element; class?: string }) {
   return (
     <div
       class={cn(
-        "divide-y divide-border rounded-lg border border-border bg-card px-4",
+        "divide-y divide-border surface-card rounded-lg border border-border bg-card px-4",
         props.class,
       )}
     >
@@ -86,7 +86,7 @@ export function Row(props: {
   return (
     <div
       class={cn(
-        "flex flex-col gap-3 py-3 @min-[560px]/main:flex-row @min-[560px]/main:justify-between @min-[560px]/main:gap-6",
+        "flex flex-col gap-3 py-[var(--settings-row-y)] @min-[560px]/main:flex-row @min-[560px]/main:justify-between @min-[560px]/main:gap-6",
         single() ? "@min-[560px]/main:items-center" : "@min-[560px]/main:items-start",
       )}
     >
@@ -129,7 +129,7 @@ export function Segmented(props: {
           role="radio"
           aria-checked={props.value === option.id}
           tabIndex={selectedIndex() === index ? 0 : -1}
-          class={`flex shrink-0 items-center whitespace-nowrap rounded-md px-2.5 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+          class={`flex shrink-0 items-center whitespace-nowrap rounded-md px-2.5 py-[var(--list-row-y)] text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
             props.value === option.id
               ? "bg-secondary text-foreground"
               : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"

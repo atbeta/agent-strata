@@ -3,9 +3,13 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   applyAppearance,
+  DEFAULT_DENSITY,
   DEFAULT_SHAPE,
   DEFAULT_THEME,
+  DENSITIES,
+  DENSITY_KEY,
   readAppearance,
+  readDensity,
   readScheme,
   readShape,
   readTheme,
@@ -59,6 +63,7 @@ function install(options: {
   legacyScheme?: string;
   theme?: string;
   shape?: string;
+  density?: string;
   light?: boolean;
   denied?: boolean;
 } = {}) {
@@ -71,6 +76,7 @@ function install(options: {
   if (options.legacyScheme !== undefined) store.set("strata.theme", options.legacyScheme);
   if (options.theme !== undefined) store.set(THEME_KEY, options.theme);
   if (options.shape !== undefined) store.set(SHAPE_KEY, options.shape);
+  if (options.density !== undefined) store.set(DENSITY_KEY, options.density);
   const localStorage = {
     getItem(key: string) {
       if (options.denied) throw new Error("storage denied");
@@ -144,33 +150,37 @@ describe("theme palette", () => {
     expect(readTheme()).toBe(DEFAULT_THEME);
   });
 
-  test("the theme id, scheme and shape are one appearance", () => {
+  test("the theme id, scheme, shape and density are one appearance", () => {
     install({ theme: "dracula", scheme: "system", light: true });
-    expect(readAppearance()).toEqual({ theme: "dracula", scheme: "system", shape: "soft" });
+    expect(readAppearance()).toEqual({ theme: "dracula", scheme: "system", shape: "soft", density: "standard" });
   });
 
-  test("applying an appearance stamps all three attributes", () => {
+  test("applying an appearance stamps all four attributes", () => {
     const { root, events } = install();
-    applyAppearance({ theme: "solarized", scheme: "light", shape: "angular" });
+    applyAppearance({ theme: "solarized", scheme: "light", shape: "angular", density: "compact" });
     expect(root.dataset.theme).toBe("solarized");
     expect(root.dataset.scheme).toBe("light");
     expect(root.dataset.shape).toBe("angular");
+    expect(root.dataset.density).toBe("compact");
     expect(root.style.colorScheme).toBe("light");
     expect(events).toContain("strata-appearance");
-    applyAppearance({ theme: "one", scheme: "system", shape: "soft" });
+    applyAppearance({ theme: "one", scheme: "system", shape: "soft", density: "relaxed" });
     expect(root.dataset.theme).toBe("one");
     expect(root.dataset.scheme).toBe("dark");
     expect(root.dataset.shape).toBe("soft");
+    expect(root.dataset.density).toBe("relaxed");
   });
 
-  test("saving persists all three choices and applies them", () => {
+  test("saving persists all four choices and applies them", () => {
     const { root, store } = install();
-    saveAppearance({ theme: "catppuccin", scheme: "system", shape: "angular" });
+    saveAppearance({ theme: "catppuccin", scheme: "system", shape: "angular", density: "compact" });
     expect(store.get(SCHEME_KEY)).toBe("system");
     expect(store.get(THEME_KEY)).toBe("catppuccin");
     expect(store.get(SHAPE_KEY)).toBe("angular");
+    expect(store.get(DENSITY_KEY)).toBe("compact");
     expect(root.dataset.theme).toBe("catppuccin");
     expect(root.dataset.shape).toBe("angular");
+    expect(root.dataset.density).toBe("compact");
   });
 
   test("an unknown id still resolves to a theme", () => {
@@ -197,8 +207,26 @@ describe("shape", () => {
     // An absent attribute would make every stylesheet guess which recipe is in
     // force; the default says so in the same place the others do.
     const { root } = install();
-    applyAppearance({ theme: "default", scheme: "dark", shape: DEFAULT_SHAPE });
+    applyAppearance({ theme: "default", scheme: "dark", shape: DEFAULT_SHAPE, density: DEFAULT_DENSITY });
     expect(root.dataset.shape).toBe(DEFAULT_SHAPE);
+  });
+});
+
+describe("density", () => {
+  test("standard spacing is the default, including when storage is unavailable", () => {
+    install();
+    expect(readDensity()).toBe(DEFAULT_DENSITY);
+    install({ denied: true });
+    expect(readDensity()).toBe(DEFAULT_DENSITY);
+  });
+
+  test("an unknown density falls back to standard spacing", () => {
+    for (const density of DENSITIES) {
+      install({ density });
+      expect(readDensity()).toBe(density);
+    }
+    install({ density: "dense" });
+    expect(readDensity()).toBe(DEFAULT_DENSITY);
   });
 });
 
@@ -284,6 +312,7 @@ describe("theme.css", () => {
     "--border",
     "--input",
     "--scrollbar",
+    "--shadow-color",
     "--popover-shadow",
     "--dialog-shadow",
     "--composer-shadow",
@@ -294,6 +323,7 @@ describe("theme.css", () => {
   // A shape recipe is qualified by neither a theme nor a scheme: it is its own
   // axis, and none of what it says depends on the amount of light.
   const shapes = [...css.matchAll(/html\[data-shape="([a-z-]+)"\] \{/g)].map((match) => match[1]!);
+  const densities = [...css.matchAll(/html\[data-density="([a-z-]+)"\] \{/g)].map((match) => match[1]!);
 
   /**
    * What a recipe may restate. Everything else in this file is a colour, and a
@@ -307,13 +337,31 @@ describe("theme.css", () => {
     "--radius-lg",
     "--radius-xl",
     "--radius-2xl",
+    "--card-shadow",
+    "--popover-fill",
+    "--popover-blur",
     "--border",
     "--input",
     "--scrollbar",
+    "--shadow-color",
     "--popover-shadow",
     "--dialog-shadow",
     "--composer-shadow",
     "--action-shadow",
+  ]);
+
+  const DENSITY_TOKENS = new Set([
+    "--control-xs",
+    "--control-sm",
+    "--control-md",
+    "--control-lg",
+    "--control-icon-xs",
+    "--control-icon-sm",
+    "--control-icon-md",
+    "--control-icon-lg",
+    "--list-row-height",
+    "--list-row-y",
+    "--settings-row-y",
   ]);
 
   test("the default light rendering defines every dark token", () => {
@@ -340,6 +388,20 @@ describe("theme.css", () => {
     // changes nothing, and a block nobody offered would redraw the corners of
     // every palette without a word anywhere saying so.
     expect([...shapes].sort()).toEqual(SHAPES.filter((shape) => shape !== DEFAULT_SHAPE).sort());
+  });
+
+  test("every density but the default has a recipe, and nothing else has one", () => {
+    expect([...densities].sort()).toEqual(DENSITIES.filter((density) => density !== DEFAULT_DENSITY).sort());
+  });
+
+  test("every density recipe moves the same complete geometry ladder", () => {
+    for (const id of densities) {
+      const recipe = tokens(block(`html[data-density="${id}"]`));
+      expect([...recipe.keys()].sort(), id).toEqual([...DENSITY_TOKENS].sort());
+      for (const [token, value] of recipe) {
+        expect(value, `${id} ${token}`).toMatch(/^[\d.]+rem$/);
+      }
+    }
   });
 
   test("a palette block never carries geometry", () => {
@@ -370,6 +432,10 @@ describe("theme.css", () => {
       for (const [token, value] of recipe) {
         if (token.startsWith("--radius-")) {
           expect(value, `${id} ${token}`).toMatch(/^(0|none|[\d.]+(px|rem|em))$/);
+          continue;
+        }
+        if (token === "--popover-blur") {
+          expect(value, `${id} ${token}`).toMatch(/^[\d.]+px$/);
           continue;
         }
         if (value === "none") continue;
@@ -552,7 +618,7 @@ describe("theme.css", () => {
     // defines a token, and keep what the stylesheet spends.
     const spends = css
       .replace(/:root\s*\{[^}]*\}/g, "")
-      .replace(/html\[[^\]]*\](?:\[[^\]]*\])?\s*\{[^}]*\}/g, "")
+      .replace(/html\[data-(?:theme|scheme)[^\]]*\](?:\[[^\]]*\])?\s*\{[^}]*\}/g, "")
       .replace(/@theme inline\s*\{[^}]*\}/g, "");
 
     const sources = [spends];

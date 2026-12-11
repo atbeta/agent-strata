@@ -60,7 +60,7 @@ export function SkillDetail(props: {
         </Show>
       </header>
 
-      <div class="mt-5 flex items-center justify-between gap-4 rounded-lg border border-border bg-card p-4">
+      <div class="mt-5 flex items-center justify-between gap-4 surface-card rounded-lg border border-border bg-card p-4">
         <div>
           <p class="text-sm font-medium text-foreground">{t("skills.autoinvoke")}</p>
           <p class="mt-0.5 text-2xs leading-4 text-muted-foreground">{t("skills.autoinvokeHint")}</p>
@@ -90,7 +90,7 @@ export function SkillDetail(props: {
           ]}
           onChange={(next) => setTab(next as "content" | "files")}
         />
-        <div class="mt-2 rounded-lg border border-border bg-card p-3">
+        <div class="mt-2 surface-card rounded-lg border border-border bg-card p-3">
           <Show when={tab() === "content"}>
             <pre class="max-h-96 overflow-auto whitespace-pre-wrap break-words font-mono text-2xs leading-5 text-foreground">
               {props.skill.content || t("skills.emptyBody")}

@@ -14,8 +14,8 @@ import type { RunPhaseKind, RunStatus, RunTone } from "./run-phase";
  * conversation, where the next thing would have appeared. So the geometry is
  * the one the tail row has always had: an icon, a word, and a figure on the
  * right in the same faint monospace a tool row uses for its latency. No card,
- * no fill, no new colour: the four tones are the app's own, and the only
- * animation is the pulse that already meant "waiting".
+ * no fill, no new colour: the icon and tone carry the state while the
+ * transcript's streaming caret owns continuous motion.
  *
  * The figure counts from the last thing that actually happened, and a stall
  * does not pulse — an animation on a line whose whole message is that nothing
@@ -57,29 +57,6 @@ export const RUN_ICON: Record<RunPhaseKind, Name> = {
   streaming: "activity",
   thinking: "brain",
   awaiting: "more",
-};
-
-/**
- * Which phases may animate.
- *
- * Waiting for a response and work in flight are alive; a retry is a countdown, a
- * permission is a person, and a stall is silence. Pulsing the last three would
- * say something is moving when the line exists to say the opposite. A run that
- * has not been answered at all is silence too — only the wait before the
- * threshold is alive.
- */
-const MOVES: Record<RunPhaseKind, boolean> = {
-  idle: false,
-  offline: false,
-  "needs-input": false,
-  retry: false,
-  compacting: true,
-  stalled: false,
-  "no-response": false,
-  tool: true,
-  streaming: true,
-  thinking: true,
-  awaiting: true,
 };
 
 /**
@@ -154,7 +131,7 @@ export function RunStatusLine(props: { status: () => RunStatus }) {
       >
         <Icon
           name={RUN_ICON[phase().kind]}
-          class={`size-3.5 shrink-0 ${TONE[phase().tone]} ${MOVES[phase().kind] ? "motion-safe:animate-pulse" : ""}`}
+          class={`size-3.5 shrink-0 ${TONE[phase().tone]}`}
         />
         <span>{label()}</span>
         <Show when={figure(phase().quietMs)}>

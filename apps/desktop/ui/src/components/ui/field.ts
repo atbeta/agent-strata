@@ -14,15 +14,15 @@ export const fieldVariants = cva(
   "w-full rounded-md border border-border px-2.5 text-foreground placeholder:text-muted-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40",
   {
     variants: {
-      /* Two densities, because the app has two kinds of place a field goes.
+      /* Three sizes, because fields sit in different kinds of container.
          The policy editor and the MCP and provider forms sit inside panels that
          are already dense; a 36px field there made the form read as settings
          rather than as part of the surface it belongs to. The ladder runs 28 →
          36 for the same reason `Button` runs 20 → 44. */
       size: {
-        xs: "h-7 text-xs",
-        sm: "h-8 text-sm",
-        default: "h-9 bg-secondary/40 text-sm",
+        xs: "h-[var(--control-icon-md)] text-xs",
+        sm: "h-[var(--control-sm)] text-sm",
+        default: "h-[var(--control-md)] bg-secondary/40 text-sm",
       },
       /* `bare` has no border and no fill: the field is already sitting inside a
          bordered, filled shell — the global search overlay, the command

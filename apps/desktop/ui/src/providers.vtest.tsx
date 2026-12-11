@@ -4,6 +4,7 @@ import { ProviderSettings } from "./providers";
 import { t } from "./i18n";
 import type { ConnectionsCtl } from "./use-connections";
 import type { Connection } from "./api";
+import { Guarded } from "./error-boundary";
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -53,6 +54,16 @@ test("one server shows its list with no switch", async () => {
   const host = await mount(ctl([engine], "eng"));
   expect(host.querySelector('[role="radiogroup"]')).toBeNull();
   expect(host.textContent).toContain("anthropic");
+});
+
+test("a missing providers route reports the row error without unmounting the page", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({ error: "not found" }, { status: 404 }));
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(() => <Guarded scope="main"><ProviderSettings conns={ctl([engine], "eng")} /></Guarded>, host);
+  await vi.waitFor(() => expect(host.textContent).toContain(t("settings.provider.failed")));
+  expect(host.textContent).toContain(t("settings.provider.title"));
+  expect(host.textContent).not.toContain(t("crash.title"));
 });
 
 test("several servers show one list at a time, starting on the one new sessions go to", async () => {

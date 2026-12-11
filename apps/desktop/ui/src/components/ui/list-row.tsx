@@ -39,7 +39,7 @@ export function ListRow(props: {
       aria-current={props.active ? "true" : undefined}
       aria-expanded={props.expanded}
       class={cn(
-        "relative flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left",
+        "relative flex h-[var(--list-row-height)] w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left",
         "transition-colors",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         props.active

@@ -538,6 +538,16 @@ export async function streamUrlFor(p: string): Promise<string> {
 
 export async function getJson<T>(p: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(p, init);
+  if (!res.ok) throw new Error(`${t("api.err.service", { status: res.status })} · ${p}`);
+  return (await res.json()) as T;
+}
+
+async function getPluginJson<T>(p: string, fallback: T, init?: RequestInit): Promise<T> {
+  const res = await apiFetch(p, init);
+  // Collection routes on an optional plugin mean "no contribution" when the
+  // plugin itself is absent. Keeping that answer out of a Solid resource's
+  // error channel stops an optional pane from unmounting the session page.
+  if (res.status === 404) return fallback;
   if (!res.ok) throw new Error(t("api.err.service", { status: res.status }));
   return (await res.json()) as T;
 }
@@ -1452,7 +1462,11 @@ export interface PtyListing {
 
 export function listTerminals(sessionId: string): Promise<PtyListing> {
   const query = new URLSearchParams({ session: sessionId });
-  return getJson(`/plugins/terminal/terminals?${query}`, { signal: AbortSignal.timeout(10_000) });
+  return getPluginJson(
+    `/plugins/terminal/terminals?${query}`,
+    { sessions: [], shells: [] },
+    { signal: AbortSignal.timeout(10_000) },
+  );
 }
 
 /**
@@ -1671,6 +1685,7 @@ export async function listSchedules(
   const res = await apiFetch(
     `/plugins/schedule/resources/schedules?session=${encodeURIComponent(sessionId)}`,
   );
+  if (res.status === 404) return { schedules: [], candidates: [] };
   if (!res.ok) await throwOnError(res);
   const parsed = (await res.json().catch(() => null)) as
     | { schedules?: ScheduleRow[]; candidates?: ScheduleCandidate[] }
@@ -1745,9 +1760,11 @@ export async function setPluginSettings(id: string, values: Record<string, unkno
 export function listDevProcesses(sessionId: string): Promise<{ processes: DevProcess[] }> {
   // The dev commands are the "dev" plugin's private routes now. The paths moved
   // with the capability; nothing else about this read changed.
-  return getJson(`/plugins/dev/processes?session=${encodeURIComponent(sessionId)}`, {
-    signal: AbortSignal.timeout(10_000),
-  });
+  return getPluginJson(
+    `/plugins/dev/processes?session=${encodeURIComponent(sessionId)}`,
+    { processes: [] },
+    { signal: AbortSignal.timeout(10_000) },
+  );
 }
 
 /**
@@ -1758,7 +1775,7 @@ export function listDevProcesses(sessionId: string): Promise<{ processes: DevPro
  * table and a reader with four sessions should not have to ask four times.
  */
 export function listAllDevProcesses(): Promise<{ processes: DevProcess[] }> {
-  return getJson(`/plugins/dev/processes`, { signal: AbortSignal.timeout(10_000) });
+  return getPluginJson(`/plugins/dev/processes`, { processes: [] }, { signal: AbortSignal.timeout(10_000) });
 }
 
 export async function readDevLogs(

@@ -7,14 +7,9 @@ const read = (name: string) => readFileSync(join(import.meta.dir, name), "utf8")
 /**
  * A plugin that is not running answers 404 on its routes.
  *
- * The session page reads plugin-backed resources. A bare read of an errored
- * Solid resource throws, and the throw leaves the component that owns the
- * memo — which takes the whole session page down and shows the reader
- * 无法连接到本地服务 over a session that was perfectly fine.
- *
- * Every one of those reads must go through `settled`, which reads an errored
- * resource as nothing here. The panes that want to say so read `.error`
- * themselves.
+ * Optional plugin collections answer with an empty listing when their plugin
+ * is absent. Every later resource failure still has to go through `settled`,
+ * which keeps the last answer instead of throwing through the owning pane.
  *
  * This asserts the shape of the reads rather than running them: `bun test`
  * resolves solid-js to its server build, which cannot create a resource, and

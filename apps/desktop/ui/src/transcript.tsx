@@ -303,7 +303,7 @@ function ThinkingBlock(props: {
       <RowButton class="text-xs focus-visible:ring-inset" aria-expanded={open()} onClick={toggle}>
         <Icon
           name="brain"
-          class={`size-3.5 shrink-0 ${props.live ? "text-status-active motion-safe:animate-pulse" : "text-muted-foreground"}`}
+          class={`size-3.5 shrink-0 ${props.live ? "text-status-active" : "text-muted-foreground"}`}
         />
         <span class="shrink-0 text-xs font-medium text-muted-foreground">
           {props.live ? t("transcript.thinking") : t("transcript.thought")}
@@ -922,7 +922,7 @@ function ToolCallCard(props: {
                   class="shrink-0 font-mono text-2xs tabular-nums text-status-active"
                   aria-label={t("status.running")}
                 >
-                  <span class="mr-1 inline-block size-1.5 motion-safe:animate-pulse rounded-full bg-status-active align-middle" />
+                  <span class="mr-1 inline-block size-1.5 rounded-full bg-status-active align-middle" />
                   {s()}
                 </span>
               </Tip>
@@ -941,7 +941,7 @@ function ToolCallCard(props: {
               }`}
             >
               <Show when={(running() && !awaitingPermission()) || childBusy()}>
-                <span class="mr-1 inline-block size-1.5 motion-safe:animate-pulse rounded-full bg-status-active align-middle" />
+                <span class="mr-1 inline-block size-1.5 rounded-full bg-status-active align-middle" />
               </Show>
               {status()?.text}
             </span>

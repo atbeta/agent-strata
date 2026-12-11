@@ -37,7 +37,7 @@ function mount(blocks: ContentBlock[], live?: boolean) {
     dispose,
     /** one row per thought — the row is the only thing that expands */
     thoughts: () => host.querySelectorAll("button[aria-expanded]").length,
-    pulsing: () => host.querySelector('[class*="animate-pulse"]') !== null,
+    active: () => host.querySelector(".text-status-active") !== null,
   };
 }
 
@@ -56,19 +56,19 @@ test("a thought with words still draws its row", () => {
 });
 
 test("an empty thought after a finished one does not make that one live", () => {
-  const { host, dispose, thoughts, pulsing } = mount([thought("mull it over"), thought("")], true);
+  const { host, dispose, thoughts, active } = mount([thought("mull it over"), thought("")], true);
   expect(thoughts()).toBe(1);
   expect(host.textContent).toContain("思考");
   expect(host.textContent).not.toContain("思考中");
-  expect(pulsing()).toBe(false);
+  expect(active()).toBe(false);
   dispose();
 });
 
 test("a thought still being written is the live row", () => {
-  const { host, dispose, thoughts, pulsing } = mount([thought("mull it over")], true);
+  const { host, dispose, thoughts, active } = mount([thought("mull it over")], true);
   expect(thoughts()).toBe(1);
   expect(host.textContent).toContain("思考中");
-  expect(pulsing()).toBe(true);
+  expect(active()).toBe(true);
   dispose();
 });
 

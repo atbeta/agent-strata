@@ -12,11 +12,9 @@ export function useSchedules(sessionId: () => string, enabled: () => boolean = (
     () => (enabled() ? sessionId() : undefined),
     (id) => listSchedules(id),
   );
-  // Read through `settled`: the route is `/plugins/schedule/...`, which answers
-  // 404 when the schedule plugin is not running. A bare read throws, and the
-  // throw unmounts the session page into "无法连接到本地服务" over what is
-  // really "this session has no schedules". `loadState` below still reports the
-  // failure to the panel that wants to show it.
+  // A missing schedule plugin is an empty listing from `listSchedules`. Read
+  // through `settled` for every later failure so a refresh cannot unmount the
+  // session page. `loadState` still reports other errors to the panel.
   const rows = createMemo<ScheduleRow[]>(() => settled(data)?.schedules ?? []);
   const candidates = createMemo<ScheduleCandidate[]>(() => settled(data)?.candidates ?? []);
   const loadState = (): "loading" | "ready" | "error" => {

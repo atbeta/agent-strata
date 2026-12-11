@@ -389,7 +389,7 @@ test("the main transcript uses category colour without hiding a failed tool", ()
   disposeFailed();
 });
 
-test("a permission wait is amber and still, while real work keeps its pulse", () => {
+test("a permission wait is amber and still, while real work keeps its active signal", () => {
   const waiting: Turn = {
     turn_id: "waiting",
     assistant: [],
@@ -413,7 +413,7 @@ test("a permission wait is amber and still, while real work keeps its pulse", ()
   waiting.tool_calls[0]!.permission = undefined;
   const runningHost = document.createElement("div");
   const disposeRunning = render(() => <TurnBlock turn={waiting} live={() => true} />, runningHost);
-  expect(runningHost.querySelector('[class*="animate-pulse"]')).not.toBeNull();
+  expect(runningHost.querySelector(".tool-dot")).not.toBeNull();
   disposeRunning();
 });
 

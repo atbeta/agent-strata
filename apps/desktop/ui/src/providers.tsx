@@ -488,7 +488,7 @@ function ProviderList(props: { connectionId: string }) {
   let wait: AbortController | undefined;
   onCleanup(() => wait?.abort());
 
-  const all = () => rows()?.providers ?? [];
+  const all = () => settled(rows)?.providers ?? [];
   const visible = (): ApiProvider[] => {
     const needle = query().trim().toLowerCase();
     if (!needle) return all();

@@ -66,8 +66,8 @@ function TerminalShellPicker(props: { label: string; value: string; onChange: (n
     async (sessionId) => (sessionId ? ((await listTerminals(sessionId)).shells ?? []) : []),
   );
 
-  // settled, never a bare read: the terminal route answers 404 when the
-  // terminal plugin is not running, and reading an errored resource throws.
+  // A missing terminal plugin is an empty listing. `settled` keeps a later
+  // refresh failure from throwing through the picker.
   const available = () => shellChoices(settled(shells) ?? []);
   const chosen = () => (props.value === "" ? t("terminal.shellBackend") : props.value);
   const missing = () =>

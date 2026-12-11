@@ -64,9 +64,10 @@ test("a wait that is still short draws no figure", () => {
   dispose();
 });
 
-test("a wait that is still short is alive, so it keeps the pulse", () => {
+test("a wait that is still short stays still", () => {
   const { host, dispose } = mount(statusOf({ lastEventAt: Date.now() - 2_000 }));
-  expect(host.querySelector('[class*="animate-pulse"]')).not.toBeNull();
+  expect(host.querySelector("button")).not.toBeNull();
+  expect(host.querySelector('[class*="animate-pulse"]')).toBeNull();
   dispose();
 });
 

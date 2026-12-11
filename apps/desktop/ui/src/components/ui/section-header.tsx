@@ -104,7 +104,7 @@ export function SectionHeader(props: {
       class={cn(
         "flex gap-1.5 px-2",
         props.onToggle && !props.lane
-          ? "h-8 items-center rounded-md transition-colors hover:bg-secondary/70 focus-within:bg-secondary/70"
+          ? "h-[var(--list-row-height)] items-center rounded-md transition-colors hover:bg-secondary/70 focus-within:bg-secondary/70"
           : "items-baseline pt-2.5 pb-1",
         props.class,
       )}
@@ -139,7 +139,7 @@ export function SectionHeader(props: {
             <Icon
               name="chevron"
               class={cn(
-                "size-3 shrink-0 text-faint-foreground opacity-0 transition-all group-hover/hdr:opacity-100 group-focus-visible/hdr:opacity-100",
+                "size-3 shrink-0 text-faint-foreground opacity-0 transition-[opacity,transform] group-hover/hdr:opacity-100 group-focus-visible/hdr:opacity-100",
                 props.open === false && "-rotate-90",
               )}
             />

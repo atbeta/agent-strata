@@ -103,23 +103,24 @@
   --diagram-note-text: hsl(45 60% 88%);
   --diagram-note-border: hsl(45 40% 40%);
   --scrollbar: hsl(0 0% 100% / 0.12);
+  --shadow-color: hsl(0 0% 0%);
   /* Elevation follows the opencode recipe: the edge of a floating surface is
      a 0.5px ring inside the shadow, not a CSS border, so on retina it reads
      as a hairline. The trailing -0.5px layer lifts the bottom edge. */
   --popover-shadow:
-    0 8px 16px hsl(0 0% 0% / 0.3), 0 4px 8px hsl(0 0% 0% / 0.3),
-    0 0 0 0.5px hsl(0 0% 100% / 0.16), 0 -0.5px 0 hsl(0 0% 100% / 0.06);
+    0 12px 32px hsl(0 0% 0% / 0.22), 0 2px 8px hsl(0 0% 0% / 0.12),
+    0 0 0 0.5px hsl(0 0% 100% / 0.08), 0 -0.5px 0 hsl(0 0% 100% / 0.03);
   --dialog-shadow:
-    0 16px 32px hsl(0 0% 0% / 0.3), 0 8px 16px hsl(0 0% 0% / 0.3),
-    0 0 0 0.5px hsl(0 0% 100% / 0.16), 0 -0.5px 0 hsl(0 0% 100% / 0.06);
+    0 24px 64px hsl(0 0% 0% / 0.28), 0 8px 24px hsl(0 0% 0% / 0.14),
+    0 0 0 0.5px hsl(0 0% 100% / 0.1), 0 -0.5px 0 hsl(0 0% 100% / 0.03);
   --composer-shadow:
-    0 8px 16px hsl(0 0% 0% / 0.3), 0 4px 8px hsl(0 0% 0% / 0.3),
-    0 0 0 0.5px hsl(0 0% 100% / 0.16), 0 -0.5px 0 hsl(0 0% 100% / 0.06);
+    0 6px 20px hsl(0 0% 0% / 0.14), 0 1px 4px hsl(0 0% 0% / 0.08),
+    0 0 0 0.5px hsl(0 0% 100% / 0.08), 0 -0.5px 0 hsl(0 0% 100% / 0.03);
   /* The one contrast action (send, stop): tiny drop, 0.5px edge ring, and an
      inset top highlight — the same three layers opencode gives its submit. */
   --action-shadow:
-    0 1px 2px hsl(0 0% 0% / 0.4), 0 0 0 0.5px hsl(0 0% 0% / 0.35),
-    inset 0 1px 0 hsl(0 0% 100% / 0.16);
+    0 1px 2px hsl(0 0% 0% / 0.3), 0 0 0 0.5px hsl(0 0% 0% / 0.25),
+    inset 0 1px 0 hsl(0 0% 100% / 0.12);
 }
 
 /* The default palette's light rendering. Named themes below override only the
@@ -195,15 +196,16 @@ html[data-scheme="light"] {
   --diagram-note-text: hsl(45 30% 20%);
   --diagram-note-border: hsl(45 50% 72%);
   --scrollbar: hsl(240 6% 12% / 0.12);
+  --shadow-color: hsl(240 10% 20%);
   --popover-shadow:
-    0 8px 16px hsl(240 10% 20% / 0.04), 0 4px 8px hsl(240 10% 20% / 0.08),
-    0 0 0 0.5px hsl(240 6% 12% / 0.12);
+    0 12px 32px hsl(240 10% 20% / 0.06), 0 2px 8px hsl(240 10% 20% / 0.05),
+    0 0 0 0.5px hsl(240 6% 12% / 0.08);
   --dialog-shadow:
-    0 16px 32px hsl(240 10% 20% / 0.04), 0 8px 16px hsl(240 10% 20% / 0.08),
-    0 0 0 0.5px hsl(240 6% 12% / 0.12);
+    0 24px 64px hsl(240 10% 20% / 0.09), 0 8px 24px hsl(240 10% 20% / 0.06),
+    0 0 0 0.5px hsl(240 6% 12% / 0.1);
   --composer-shadow:
-    0 8px 16px hsl(240 10% 20% / 0.04), 0 4px 8px hsl(240 10% 20% / 0.08),
-    0 0 0 0.5px hsl(240 6% 12% / 0.12);
+    0 6px 20px hsl(240 10% 20% / 0.04), 0 1px 4px hsl(240 10% 20% / 0.03),
+    0 0 0 0.5px hsl(240 6% 12% / 0.08);
   --action-shadow:
     0 1px 1.5px hsl(240 10% 20% / 0.18), 0 0 0 0.5px hsl(240 10% 20% / 0.15),
     inset 0 1px 0 hsl(0 0% 100% / 0.3);
@@ -2887,6 +2889,55 @@ html[data-theme="midnight-vivid"][data-scheme="light"] {
    and fails if a palette block ever carries geometry — which would quietly
    turn one axis back into two. */
 
+html[data-shape="lifted"] {
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+  --popover-fill: color-mix(in srgb, var(--popover) 96%, transparent);
+  --popover-blur: 16px;
+  --card-shadow:
+    0 8px 24px color-mix(in srgb, var(--shadow-color) 18%, transparent),
+    0 1px 4px color-mix(in srgb, var(--shadow-color) 12%, transparent);
+  --border: color-mix(in srgb, var(--foreground) 6%, transparent);
+  --input: color-mix(in srgb, var(--foreground) 10%, transparent);
+  --scrollbar: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --popover-shadow:
+    0 12px 32px color-mix(in srgb, var(--shadow-color) 24%, transparent),
+    0 3px 10px color-mix(in srgb, var(--shadow-color) 14%, transparent),
+    0 0 0 1px var(--border);
+  --dialog-shadow:
+    0 24px 64px color-mix(in srgb, var(--shadow-color) 28%, transparent),
+    0 6px 20px color-mix(in srgb, var(--shadow-color) 16%, transparent),
+    0 0 0 1px var(--border);
+  --composer-shadow:
+    0 12px 32px color-mix(in srgb, var(--shadow-color) 24%, transparent),
+    0 3px 10px color-mix(in srgb, var(--shadow-color) 14%, transparent),
+    0 0 0 1px var(--border);
+  --action-shadow:
+    0 3px 8px color-mix(in srgb, var(--shadow-color) 22%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--foreground) 12%, transparent);
+}
+
+html[data-shape="outline"] {
+  --radius-sm: 0.125rem;
+  --radius-md: 0.125rem;
+  --radius-lg: 0.25rem;
+  --radius-xl: 0.25rem;
+  --radius-2xl: 0.375rem;
+  --popover-fill: var(--popover);
+  --popover-blur: 0px;
+  --card-shadow: 0 0 0 1px var(--border);
+  --border: color-mix(in srgb, var(--foreground) 16%, transparent);
+  --input: color-mix(in srgb, var(--foreground) 22%, transparent);
+  --scrollbar: color-mix(in srgb, var(--foreground) 20%, transparent);
+  --popover-shadow: 0 0 0 1px var(--border);
+  --dialog-shadow: 0 0 0 1px var(--border);
+  --composer-shadow: 0 0 0 1px var(--border);
+  --action-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 28%, transparent);
+}
+
 html[data-shape="angular"] {
   /* Drawn, not rounded: a corner is where two rules meet. The ladder is the
      whole shape of the app — 144 call sites name a step — so zeroing it is
@@ -2897,6 +2948,8 @@ html[data-shape="angular"] {
   --radius-lg: 0;
   --radius-xl: 0;
   --radius-2xl: 0;
+  --popover-fill: var(--popover);
+  --popover-blur: 0px;
   /* A rule you can see. The scheme's hairline is ~7% of the ink, which is
      right for a lifted surface and too quiet for a drawn one: with no shadow
      and no radius, the line is the only thing separating two surfaces. */
@@ -3008,6 +3061,58 @@ html[data-shape="angular"] {
   --radius-lg: 0.5rem;
   --radius-xl: 0.625rem;
   --radius-2xl: 0.75rem;
+
+  /* Control and row geometry is a separate axis from the corner recipe. The
+     standard values are the app's original ladder; the two data-density
+     recipes below move the whole control set together. */
+  --control-xs: 1.5rem;
+  --control-sm: 2rem;
+  --control-md: 2.25rem;
+  --control-lg: 2.75rem;
+  --control-icon-xs: 1.25rem;
+  --control-icon-sm: 1.5rem;
+  --control-icon-md: 1.75rem;
+  --control-icon-lg: 2.25rem;
+  --list-row-height: 2rem;
+  --list-row-y: 0.375rem;
+  --settings-row-y: 0.75rem;
+  --card-shadow: none;
+  --popover-fill: color-mix(in srgb, var(--popover) 94%, transparent);
+  --popover-blur: 12px;
+  --motion-fast: 100ms;
+  --motion-base: 160ms;
+  --motion-slow: 200ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --default-transition-duration: var(--motion-fast);
+}
+
+html[data-density="compact"] {
+  --control-xs: 1.25rem;
+  --control-sm: 1.75rem;
+  --control-md: 2rem;
+  --control-lg: 2.5rem;
+  --control-icon-xs: 1.25rem;
+  --control-icon-sm: 1.25rem;
+  --control-icon-md: 1.5rem;
+  --control-icon-lg: 2rem;
+  --list-row-height: 1.75rem;
+  --list-row-y: 0.25rem;
+  --settings-row-y: 0.5rem;
+}
+
+html[data-density="relaxed"] {
+  --control-xs: 1.75rem;
+  --control-sm: 2.25rem;
+  --control-md: 2.5rem;
+  --control-lg: 3rem;
+  --control-icon-xs: 1.5rem;
+  --control-icon-sm: 1.75rem;
+  --control-icon-md: 2rem;
+  --control-icon-lg: 2.5rem;
+  --list-row-height: 2.25rem;
+  --list-row-y: 0.5rem;
+  --settings-row-y: 1rem;
 }
 
 @layer base {
@@ -3109,6 +3214,11 @@ html[data-shape="angular"] {
        */
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
+    }
+    .menu-pop[data-closed],
+    .dialog-pop[data-closed],
+    .fade-in[data-closed] {
+      opacity: 0;
     }
   }
 }
@@ -3248,6 +3358,9 @@ textarea {
 }
 
 @layer components {
+  .surface-card {
+    box-shadow: var(--card-shadow);
+  }
   .surface-popover {
     box-shadow: var(--popover-shadow);
   }
@@ -3265,7 +3378,7 @@ textarea {
    * an alarm rather than an affordance.
    */
   .surface-composer:focus-within {
-    box-shadow: var(--composer-shadow), 0 0 0 1px color-mix(in srgb, var(--ring) 35%, transparent);
+    box-shadow: var(--composer-shadow), 0 0 0 1px color-mix(in srgb, var(--ring) 22%, transparent);
   }
   .surface-action {
     box-shadow: var(--action-shadow);
@@ -3313,6 +3426,12 @@ textarea {
   /* Log levels in plain output: two places to look, not a colour scheme. */
   .tok-log-error { color: var(--destructive); font-weight: 500; }
   .tok-log-warn  { color: var(--event-permission); font-weight: 500; }
+}
+
+.surface-popover {
+  background-color: var(--popover-fill);
+  -webkit-backdrop-filter: blur(var(--popover-blur));
+  backdrop-filter: blur(var(--popover-blur));
 }
 
 /* The busy session mark. OpenCode's spinner: the inner four breathe between
@@ -3478,7 +3597,7 @@ textarea {
   .md .code-copy {
     @apply absolute right-2 top-1.5 inline-flex items-center gap-1 rounded-md border border-border bg-card/95 px-1.5 py-0.5 text-2xs text-muted-foreground shadow-sm select-none;
     opacity: 0;
-    transition: opacity 0.12s ease;
+    transition: opacity var(--motion-fast) ease;
   }
   /* Visible while it is confirming, even after the pointer has moved on: the
      confirmation is the whole reason the click was worth making. */
@@ -3606,15 +3725,16 @@ textarea {
   height: 1.5px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
+  transform-origin: center;
 }
 .prompt-nav .nav-tick:hover .nav-line,
 .prompt-nav .nav-tick:focus-visible .nav-line {
-  width: 14px;
+  transform: scaleX(1.75);
   background: var(--foreground);
   opacity: 0.55;
 }
 .prompt-nav .nav-tick[aria-current] .nav-line {
-  width: 14px;
+  transform: scaleX(1.75);
   background: var(--primary);
   opacity: 1;
 }
@@ -3624,38 +3744,58 @@ textarea {
   height: 3px;
   border-radius: 999px;
   background: currentColor;
-  transition:
-    width 0.15s ease,
-    height 0.15s ease;
+  transform-origin: center;
+  transition: transform 0.15s ease;
 }
 .prompt-nav .nav-end:hover .nav-dot,
 .prompt-nav .nav-end:focus-visible .nav-dot {
-  width: 5px;
-  height: 5px;
+  transform: scale(1.667);
+}
+.menu-pop[data-closed],
+.dialog-pop[data-closed],
+.fade-in[data-closed] {
+  pointer-events: none !important;
 }
 @media (prefers-reduced-motion: no-preference) {
   .prompt-nav .nav-line {
     transition:
-      width 0.15s ease,
+      transform 0.15s ease,
       background-color 0.15s ease;
   }
-  .menu-pop {
-    animation: menu-pop 0.12s ease-out;
+  .menu-pop[data-expanded] {
+    animation: menu-in var(--motion-base) var(--ease-out);
   }
-  @keyframes menu-pop {
+  .menu-pop[data-closed] {
+    animation: menu-out var(--motion-fast) var(--ease-in) both;
+  }
+  @keyframes menu-in {
     from {
       opacity: 0;
-      transform: scale(0.97) translateY(-2px);
+      transform: translateY(-2px) scale(0.98);
     }
   }
-  /* Command overlays (Ctrl+K and the session switcher) share this entrance.
-     The reader asked for the surface, so it arrives with the backdrop rather
-     than sliding in after the scrim is already there. */
-  .dialog-pop {
-    animation: dialog-pop 0.08s ease-out;
+  @keyframes menu-out {
+    to {
+      opacity: 0;
+      transform: translateY(-2px) scale(0.98);
+    }
   }
-  @keyframes dialog-pop {
+  /* Command overlays arrive with their backdrop and leave through the same
+     short path. Kobalte holds the surface until the closing animation ends. */
+  .dialog-pop[data-expanded] {
+    animation: dialog-in var(--motion-slow) var(--ease-out);
+  }
+  .dialog-pop[data-closed] {
+    animation: dialog-out var(--motion-fast) var(--ease-in) both;
+  }
+  @keyframes dialog-in {
     from {
+      opacity: 0;
+      transform: translateY(-6px) scale(0.98);
+    }
+  }
+  @keyframes dialog-out {
+    to {
       opacity: 0;
       transform: translateY(-3px) scale(0.99);
     }
@@ -3663,8 +3803,19 @@ textarea {
   .fade-in {
     animation: fade-in 0.08s ease-out;
   }
+  .fade-in[data-expanded] {
+    animation: fade-in var(--motion-base) var(--ease-out);
+  }
+  .fade-in[data-closed] {
+    animation: fade-out var(--motion-fast) var(--ease-in) both;
+  }
   @keyframes fade-in {
     from {
+      opacity: 0;
+    }
+  }
+  @keyframes fade-out {
+    to {
       opacity: 0;
     }
   }
@@ -3673,7 +3824,7 @@ textarea {
      moves: a short slide with the fade, in and out. The exit holds the mount
      for its duration (session-rail.tsx) before the column is released. */
   .rail-in {
-    animation: rail-in 0.14s ease-out;
+    animation: rail-in var(--motion-base) var(--ease-out);
   }
   @keyframes rail-in {
     from {
@@ -3682,7 +3833,7 @@ textarea {
     }
   }
   .rail-out {
-    animation: rail-out 0.12s ease-in both;
+    animation: rail-out var(--motion-fast) var(--ease-in) both;
     pointer-events: none;
   }
   @keyframes rail-out {
@@ -3692,7 +3843,7 @@ textarea {
     }
   }
   .message-actions-tools {
-    transition: opacity 0.12s ease;
+    transition: opacity var(--motion-fast) ease;
   }
 
   /*
@@ -3722,7 +3873,7 @@ textarea {
    * arrived and not that it moved.
    */
   .rise-in {
-    animation: rise-in 0.16s ease-out both;
+    animation: rise-in var(--motion-base) var(--ease-out) both;
   }
   @keyframes rise-in {
     from {
@@ -3735,7 +3886,7 @@ textarea {
      opened, a tool card's payload, the plan list. Distinct from `rise-in`,
      which is reserved for turns that arrive. */
   .expand-in {
-    animation: expand-in 0.14s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: expand-in var(--motion-base) var(--ease-out) both;
   }
   @keyframes expand-in {
     from {
@@ -3753,7 +3904,7 @@ textarea {
    * one next to it would be two things pulsing in the same glance.
    */
   .tool-live-in {
-    animation: tool-live-in 0.2s ease-out both;
+    animation: tool-live-in var(--motion-slow) var(--ease-out) both;
   }
   @keyframes tool-live-in {
     from {

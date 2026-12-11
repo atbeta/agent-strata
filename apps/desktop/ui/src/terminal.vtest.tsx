@@ -74,7 +74,7 @@ test("terminal tabs have compact mode icons, sharing toggles, and cut-title tips
   const mode = host?.querySelector('[data-terminal-mode="user"]');
   expect(mode?.textContent).toBe("");
   expect(mode?.getAttribute("aria-label")).toContain("Agent 不可见");
-  expect(mode?.className).toContain("size-5");
+  expect(mode?.className).toContain("size-[var(--control-icon-xs)]");
   expect(mode?.querySelector("svg")?.getAttribute("class")).toContain("h-3.5");
   expect(host?.querySelector('[data-terminal-mode="shared"]')?.getAttribute("aria-label")).toContain("都可操作");
 
