@@ -56,6 +56,14 @@ export function SessionListItem(props: {
   const [draft, setDraft] = createSignal(props.title);
   const [hot, setHot] = createSignal(false);
   const [menuOpen, setMenuOpen] = createSignal(false);
+  // A fast session lookup can open the confirmation while the exiting menu
+  // still owns focus. Let the menu restore focus before starting the lookup.
+  let deleteRequested = false;
+  const afterMenuClose = () => {
+    if (!deleteRequested) return;
+    deleteRequested = false;
+    queueMicrotask(() => props.onDelete());
+  };
   // Pointer hover is immediate; group-focus-within below offers the same control
   // to keyboard navigation. An open portal menu also counts as staying on the row.
   const reveal = () => hot() || menuOpen();
@@ -113,7 +121,7 @@ export function SessionListItem(props: {
         <Icon name="archive" class="size-3.5 text-muted-foreground" />
         {t("sidebar.session.archive")}
       </Item>
-      <Item class="text-destructive" onSelect={() => props.onDelete()}>
+      <Item class="text-destructive" onSelect={() => { deleteRequested = true; }}>
         <Icon name="trash" class="size-3.5" />
         {t("sidebar.session.delete")}
       </Item>
@@ -205,14 +213,14 @@ export function SessionListItem(props: {
               >
                 <Icon name="more" class="size-3.5" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent class="min-w-40">
+              <DropdownMenuContent class="min-w-40" onCloseAutoFocus={afterMenuClose}>
                 {menuItems(DropdownMenuItem, DropdownMenuSeparator)}
               </DropdownMenuContent>
             </DropdownMenu>
           </Show>
         </ListRow>
       </ContextMenuTrigger>
-      <ContextMenuContent class="min-w-40">
+      <ContextMenuContent class="min-w-40" onCloseAutoFocus={afterMenuClose}>
         {menuItems(
           ContextMenuItem as unknown as typeof DropdownMenuItem,
           ContextMenuSeparator as unknown as typeof DropdownMenuSeparator,

@@ -15,6 +15,10 @@ afterEach(() => {
 });
 
 test("session actions keep editing together and separate removal from navigation", async () => {
+  // jsdom defaults animationName to an empty string, so solid-presence
+  // otherwise waits for an animationend that will never arrive.
+  document.body.appendChild(document.createElement("style")).textContent = "[role=menu] { animation-name: none }";
+  const requestDelete = vi.fn(() => document.querySelector("[role=menu]"));
   const host = document.createElement("div");
   document.body.appendChild(host);
   dispose = render(
@@ -28,7 +32,7 @@ test("session actions keep editing together and separate removal from navigation
         onOpen={() => {}}
         onRename={async () => {}}
         onArchive={async () => {}}
-        onDelete={() => {}}
+        onDelete={requestDelete}
         pinned={false}
         onTogglePin={() => {}}
         onCompare={() => {}}
@@ -63,6 +67,10 @@ test("session actions keep editing together and separate removal from navigation
   expect(items[1]!.querySelector("svg")?.classList.contains("rotate-45")).toBe(true);
   expect(items[4]!.classList.contains("text-destructive")).toBe(false);
   expect(items[5]!.classList.contains("text-destructive")).toBe(true);
+  items[5]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await vi.waitFor(() => expect(document.querySelector("[role=menu]")).toBeNull());
+  await vi.waitFor(() => expect(requestDelete).toHaveBeenCalledOnce());
+  expect(requestDelete).toHaveReturnedWith(null);
 });
 
 test("a pinned row draws no mark of its own, so its title cannot shift", () => {

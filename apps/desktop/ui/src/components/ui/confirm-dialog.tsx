@@ -1,5 +1,7 @@
 import { Dialog as DialogPrimitive } from "@kobalte/core/dialog";
+import { Show } from "solid-js";
 import { Button } from "@/components/ui/button";
+import { Icon } from "@/icons";
 import { cn } from "@/lib/utils";
 import { shellPlatform } from "@/shell";
 
@@ -40,19 +42,26 @@ export function ConfirmDialog(props: {
         >
           <DialogPrimitive.Content
             aria-label={props.title}
-            class="dialog-pop surface-dialog w-[26rem] max-w-full rounded-xl bg-popover p-5 text-popover-foreground"
+            class="dialog-pop surface-dialog flex max-h-[85vh] w-[27rem] max-w-full flex-col rounded-xl bg-popover p-5 text-popover-foreground"
             onOpenAutoFocus={(event) => {
               event.preventDefault();
               cancelEl?.focus();
             }}
           >
-            <DialogPrimitive.Title class="text-base font-semibold text-foreground">
-              {props.title}
-            </DialogPrimitive.Title>
-            <DialogPrimitive.Description class="mt-2 text-sm leading-6 text-muted-foreground">
-              {props.description}
-            </DialogPrimitive.Description>
-            <div class="mt-5 flex justify-end gap-2">
+            <div class="flex min-h-0 items-start gap-3 overflow-y-auto overscroll-contain">
+              <span class="grid size-8 shrink-0 place-items-center rounded-lg bg-destructive/10 text-destructive" aria-hidden="true">
+                <Icon name="alert" class="size-4" />
+              </span>
+              <div class="min-w-0 pt-1 [overflow-wrap:anywhere]">
+                <DialogPrimitive.Title class="text-base font-semibold leading-6 text-foreground">
+                  {props.title}
+                </DialogPrimitive.Title>
+                <DialogPrimitive.Description class="mt-1.5 text-sm leading-6 text-muted-foreground">
+                  {props.description}
+                </DialogPrimitive.Description>
+              </div>
+            </div>
+            <div class="mt-5 flex shrink-0 flex-wrap justify-end gap-2">
               <Button
                 ref={(el: HTMLButtonElement) => {
                   cancelEl = el;
@@ -60,6 +69,7 @@ export function ConfirmDialog(props: {
                 type="button"
                 size="sm"
                 variant="outline"
+                class="min-w-16"
                 disabled={props.pending}
                 onClick={() => props.onCancel()}
               >
@@ -69,9 +79,14 @@ export function ConfirmDialog(props: {
                 type="button"
                 size="sm"
                 variant="destructive"
+                class="min-w-16"
+                aria-busy={props.pending}
                 disabled={props.pending}
                 onClick={() => props.onConfirm()}
               >
+                <Show when={props.pending}>
+                  <Icon name="loading" class="size-3.5 motion-safe:animate-spin" />
+                </Show>
                 {props.confirmLabel}
               </Button>
             </div>
