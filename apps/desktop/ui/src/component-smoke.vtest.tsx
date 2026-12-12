@@ -7,9 +7,10 @@ import { PlanStrip } from "./plan-strip";
 import { writePlanChoice } from "./plan-progress";
 import { SessionRail } from "./session-rail";
 import { SessionDetail } from "./session-detail";
+import { SessionEmpty } from "./session-empty";
 import { DisclosureContext } from "./disclosure";
 import { Segmented } from "./settings-blocks";
-import { setLocale } from "./i18n";
+import { locale, setLocale } from "./i18n";
 import type { DevProcesses } from "./dev-processes";
 import type { SchedulesController } from "./use-schedules";
 import type { SessionRowSummary } from "./pane-stage";
@@ -417,6 +418,30 @@ test("a closing tool is inert and a quick reopen cancels its exit", () => {
   media.mockRestore();
   dispose();
   host.remove();
+});
+
+test("empty sessions offer localized drafts only where a composer is attached", () => {
+  const previous = locale();
+  const host = document.body.appendChild(document.createElement("div"));
+  const pick = vi.fn();
+  const dispose = render(() => (
+    <SessionEmpty workspace="/work/demo" hints={{ mention: true, command: false }} onPick={pick} />
+  ), host);
+  try {
+    expect(host.querySelectorAll("kbd")).toHaveLength(2);
+    expect(host.querySelectorAll("button")).toHaveLength(3);
+    setLocale("en");
+    host.querySelector("button")!.click();
+    expect(pick).toHaveBeenCalledWith("Explain this project");
+  } finally {
+    dispose();
+    host.remove();
+    setLocale(previous);
+  }
+  const peer = render(() => <SessionEmpty workspace="/work/demo" />, host);
+  expect(host.textContent).toContain("demo");
+  expect(host.querySelector("button, kbd, img")).toBeNull();
+  peer();
 });
 
 test("a live tool settling does not wait for the manual collapse animation", () => {

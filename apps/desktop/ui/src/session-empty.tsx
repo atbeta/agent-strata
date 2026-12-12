@@ -27,46 +27,52 @@ export function SessionEmpty(props: {
   onPick?: (text: string) => void;
 }) {
   const real = () => realWorkspace(props.workspace);
-  const suggestions = () => [
-    t("session.empty.suggest.explain"),
-    t("session.empty.suggest.changes"),
-    t("session.empty.suggest.tests"),
-  ];
+  const suggestions = [
+    { icon: "folder-open", label: "session.empty.suggest.explain" },
+    { icon: "files", label: "session.empty.suggest.changes" },
+    { icon: "terminal", label: "session.empty.suggest.tests" },
+  ] as const;
   return (
     <div
-      class="flex w-full max-w-full flex-col items-center text-center"
+      class="@container flex w-full min-w-0 flex-col items-center text-center"
       role="status"
       aria-live="polite"
     >
-      <p class="text-lg font-medium text-foreground">
+      <Show when={props.hints}>
+        <img src="/favicon.svg" alt="" class="mb-3 size-11 rounded-xl @max-[320px]:hidden" />
+      </Show>
+      <p class="max-w-full truncate text-lg font-medium text-foreground @min-[320px]:text-xl" title={real()}>
         {real() ? folderLabel(real()) : t("session.empty.fresh")}
       </p>
       <Show when={real()}>
         {(ws) => (
-          <p class="mt-1 flex max-w-full items-center gap-2 font-mono text-2xs text-muted-foreground">
-            <span class="min-w-0 truncate" title={ws()}>
+          <p class="mt-1.5 flex max-w-full items-center gap-1.5 font-mono text-2xs text-muted-foreground @max-[360px]:flex-col">
+            <span class="min-w-0 max-w-full truncate" title={ws()}>
               {ws()}
             </span>
             <Show when={props.branch}>
-              <span class="shrink-0 text-faint-foreground">·</span>
-              <Icon name="branch" class="size-3 shrink-0" />
-              <span class="max-w-40 truncate">{props.branch}</span>
+              <span class="shrink-0 text-faint-foreground @max-[360px]:hidden">·</span>
+              <span class="inline-flex min-w-0 max-w-full items-center gap-1" title={props.branch ?? undefined}>
+                <Icon name="branch" class="size-3 shrink-0" />
+                <span class="truncate">{props.branch}</span>
+              </span>
             </Show>
           </p>
         )}
       </Show>
       <Show when={props.onPick}>
-        <div class="mt-6 flex max-w-full flex-wrap items-center justify-center gap-1.5">
-          <For each={suggestions()}>
-            {(text) => (
+        <div class="mt-6 flex max-w-full flex-col gap-2 @min-[480px]:flex-row">
+          <For each={suggestions}>
+            {(item) => (
               <Button
                 type="button"
-                variant="quiet"
-                size="xs"
-                class="h-7 rounded-full border border-border bg-secondary/30 px-3 text-2xs text-muted-foreground hover:bg-accent hover:text-foreground"
-                onClick={() => props.onPick?.(text)}
+                variant="outline"
+                size="sm"
+                class="group h-auto min-h-[var(--control-md)] min-w-0 justify-start whitespace-normal rounded-lg bg-card px-3 py-1.5 text-left text-xs font-normal text-foreground/90 hover:border-input"
+                onClick={() => props.onPick?.(t(item.label))}
               >
-                {text}
+                <Icon name={item.icon} class="size-3.5 text-muted-foreground transition-colors group-hover:text-primary group-focus-visible:text-primary" />
+                {t(item.label)}
               </Button>
             )}
           </For>
@@ -77,7 +83,7 @@ export function SessionEmpty(props: {
         fallback={<p class="mt-3 text-xs text-muted-foreground">{t("session.empty.peer")}</p>}
       >
         {(hints) => (
-          <div class="mt-3 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
+          <div class="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-2xs text-muted-foreground">
             <Show when={hints().mention}>
               <Hint keys="@">{t("session.empty.mention")}</Hint>
             </Show>
