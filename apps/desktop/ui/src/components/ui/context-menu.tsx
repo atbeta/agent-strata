@@ -9,6 +9,7 @@ import type {
 } from "@kobalte/core/context-menu";
 import type { PolymorphicProps } from "@kobalte/core/polymorphic";
 import { cn } from "@/lib/utils";
+import { menuStyles } from "./menu-styles";
 
 const ContextMenu = ContextMenuPrimitive;
 
@@ -32,10 +33,7 @@ function ContextMenuContent(props: ContentProps) {
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
-        class={cn(
-          "surface-popover menu-pop z-50 min-w-48 overflow-hidden rounded-lg bg-popover p-1 text-popover-foreground",
-          local.class,
-        )}
+        class={cn("surface-popover", menuStyles.content, "min-w-48", local.class)}
         {...rest}
       />
     </ContextMenuPrimitive.Portal>
@@ -48,10 +46,7 @@ function ContextMenuItem(props: ItemProps) {
   const [local, rest] = splitProps(props, ["class"]);
   return (
     <ContextMenuPrimitive.Item
-      class={cn(
-        "relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground",
-        local.class,
-      )}
+      class={cn(menuStyles.item, local.class)}
       {...rest}
     />
   );
@@ -61,11 +56,9 @@ type SeparatorProps = PolymorphicProps<"hr", ContextMenuSeparatorProps<"hr">> & 
 
 function ContextMenuSeparator(props: SeparatorProps) {
   const [local, rest] = splitProps(props, ["class"]);
-  // <hr> keeps a currentColor border from the preflight, which paints a dark
-  // groove over the hairline. border-0 leaves only the inset token line.
   return (
     <ContextMenuPrimitive.Separator
-      class={cn("mx-2 my-1 h-px border-0 bg-border", local.class)}
+      class={cn(menuStyles.separator, local.class)}
       {...rest}
     />
   );
@@ -78,7 +71,7 @@ function ContextMenuGroupLabel(props: GroupLabelProps) {
   const [local, rest] = splitProps(props, ["class"]);
   return (
     <ContextMenuPrimitive.GroupLabel
-      class={cn("px-2 py-1 text-2xs font-medium text-muted-foreground", local.class)}
+      class={cn(menuStyles.label, local.class)}
       {...rest}
     />
   );

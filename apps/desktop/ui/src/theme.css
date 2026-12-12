@@ -3544,6 +3544,19 @@ textarea {
 [data-shape="soft"][data-scheme="light"] .surface-popover {
   background-color: color-mix(in srgb, var(--popover-fill) 70%, var(--background));
 }
+/* Menus often cover another list of labels. WebKit can skip the backdrop
+   blur inside a positioned portal, so give the menu its own opaque surface. */
+[data-shape="soft"] .surface-popover[role="menu"] {
+  --popover-fill: var(--popover);
+  --popover-blur: 0px;
+}
+.menu-item[data-highlighted] > svg.text-muted-foreground {
+  color: inherit;
+}
+.menu-item.text-destructive[data-highlighted] {
+  color: var(--destructive);
+  background-color: color-mix(in srgb, var(--destructive) 8%, transparent);
+}
 
 /* The busy session mark. OpenCode's spinner: the inner four breathe between
    a present green and full, the edge between two dimmer steps, and the
