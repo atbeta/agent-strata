@@ -190,4 +190,71 @@ describe("opencode extension", () => {
     expect(await ext.terminal?.shells("/repo")).toEqual([{ name: "zsh", path: "/bin/zsh", acceptable: true }]);
     expect(hits.at(-1)).toContain("/api/config/shell");
   });
+
+  test("v2 providers use integrations for methods and credentials", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const ext = opencodeExtension({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+        if (init?.body) bodies.push(JSON.parse(String(init.body)));
+        if (url.pathname === "/api/provider") {
+          return Response.json({ all: [{ id: "anthropic", name: "Anthropic" }], connected: ["anthropic"] });
+        }
+        if (url.pathname === "/api/integration") {
+          return Response.json([
+            {
+              id: "anthropic",
+              name: "Anthropic",
+              methods: [
+                { type: "key", label: "API key" },
+                { id: "claude", type: "oauth", label: "Claude Max" },
+              ],
+              connections: [{ type: "credential", id: "cred_1", method: "key", label: "main" }],
+            },
+          ]);
+        }
+        if (url.pathname === "/api/integration/oauth/connect") {
+          return Response.json({
+            attemptID: "attempt_1",
+            url: "https://auth.example/start",
+            mode: "code",
+            instructions: "paste the code",
+          });
+        }
+        if (url.pathname === "/api/integration/oauth/status") return Response.json({ status: "complete" });
+        if (url.pathname === "/api/integration/oauth/complete") return Response.json(true);
+        if (url.pathname === "/api/integration/connect/key") return Response.json(true);
+        if (url.pathname === "/api/credential/remove") return Response.json(true);
+        return new Response("no", { status: 404 });
+      }) as typeof fetch,
+    });
+    const providers = ext.providers!;
+    expect(await providers.list()).toEqual([
+      {
+        id: "anthropic",
+        name: "Anthropic",
+        connected: true,
+        methods: [
+          { index: 0, type: "api", label: "API key" },
+          { index: 1, type: "oauth", label: "Claude Max" },
+        ],
+        canKey: true,
+      },
+    ]);
+    expect(await providers.authorize("anthropic", 1, undefined)).toEqual({
+      url: "https://auth.example/start",
+      method: "code",
+      instructions: "paste the code",
+      attempt: "attempt_1",
+    });
+    await providers.callback("anthropic", 1, undefined, undefined, "attempt_1");
+    await providers.callback("anthropic", 1, "code", undefined, "attempt_1");
+    await providers.setKey("anthropic", "secret");
+    await providers.remove("anthropic");
+    expect(bodies).toContainEqual({ attemptID: "attempt_1", code: "code" });
+    expect(bodies).toContainEqual({ key: "secret" });
+    expect(bodies).toContainEqual({ credentialID: "cred_1" });
+  });
 });

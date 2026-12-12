@@ -688,6 +688,7 @@ export default {
     "Hiding changes the model picker only. It keeps the credentials and does not affect sessions already using the provider.",
   "settings.provider.showAll": "Show all",
   "settings.provider.failed": "Could not save the key",
+  "settings.provider.loadFailed": "Could not load providers. Check the server connection and try again.",
   "settings.provider.open": "Open the authorization page",
   "settings.provider.waiting": "Waiting for the browser to finish signing in",
   "settings.provider.code": "Authorization code",

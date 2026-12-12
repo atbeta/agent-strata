@@ -55,6 +55,8 @@ export interface OAuthStart {
   url: string;
   method: "auto" | "code";
   instructions: string;
+  /** v2's OAuth attempt, carried into the callback. */
+  attempt?: string;
 }
 
 export type OpencodeLaunchMode = "embed" | "external";

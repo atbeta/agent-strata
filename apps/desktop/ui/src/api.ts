@@ -1330,13 +1330,14 @@ export async function finishProviderLogin(
   method: number,
   code: string | undefined,
   signal?: AbortSignal,
+  attempt?: string,
 ): Promise<void> {
   const res = await apiFetch(
     `/connections/${encodeURIComponent(connectionId)}/providers/${encodeURIComponent(providerId)}/oauth/callback`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ method, ...(code ? { code } : {}) }),
+      body: JSON.stringify({ method, ...(code ? { code } : {}), ...(attempt ? { attempt } : {}) }),
       signal,
     },
   );

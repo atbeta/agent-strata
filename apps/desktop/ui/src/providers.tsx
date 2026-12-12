@@ -586,7 +586,7 @@ function ProviderList(props: { connectionId: string }) {
       if (start.method !== "auto") return;
       wait?.abort();
       wait = new AbortController();
-      await finishProviderLogin(props.connectionId, row.id, method.index, undefined, wait.signal);
+      await finishProviderLogin(props.connectionId, row.id, method.index, undefined, wait.signal, start.attempt);
       setFlow(undefined);
       refetch();
     } catch (e) {
@@ -604,7 +604,7 @@ function ProviderList(props: { connectionId: string }) {
     setBusy(current.id);
     clearError(current.id);
     try {
-      await finishProviderLogin(props.connectionId, current.id, current.index, value);
+      await finishProviderLogin(props.connectionId, current.id, current.index, value, undefined, current.start.attempt);
       setCode("");
       setFlow(undefined);
       refetch();
@@ -671,7 +671,7 @@ function ProviderList(props: { connectionId: string }) {
         <p class="text-sm text-muted-foreground">{t("settings.provider.loading")}</p>
       </Show>
       <Show when={rows.error}>
-        <p class="text-sm text-destructive">{t("settings.provider.failed")}</p>
+        <p class="text-sm text-destructive">{t("settings.provider.loadFailed")}</p>
       </Show>
       <Show when={!rows.loading && !rows.error && all().length === 0}>
         <p class="text-sm text-muted-foreground">{t("settings.provider.empty")}</p>

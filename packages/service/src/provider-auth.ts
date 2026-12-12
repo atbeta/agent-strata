@@ -52,7 +52,7 @@ export interface ProviderApi {
   remove(id: string): Promise<void>;
   /** `method` is the index in OpenCode's own method list. */
   authorize(id: string, method: number, inputs: Record<string, string> | undefined, signal?: AbortSignal): Promise<OAuthStart>;
-  callback(id: string, method: number, code: string | undefined, signal?: AbortSignal): Promise<void>;
+  callback(id: string, method: number, code: string | undefined, signal?: AbortSignal, attempt?: string): Promise<void>;
 }
 
 export class ProviderAuthError extends Error {
@@ -236,7 +236,7 @@ export function oauthCode(raw: unknown): string | undefined {
 /** The page needs the address and the instructions. Anything else, including a token, stays out. */
 export function oauthStart(raw: unknown): OAuthStart | undefined {
   if (!raw || typeof raw !== "object") return undefined;
-  const row = raw as { url?: unknown; method?: unknown; instructions?: unknown };
+  const row = raw as { url?: unknown; method?: unknown; instructions?: unknown; attempt?: unknown };
   if (typeof row.url !== "string" || (row.method !== "auto" && row.method !== "code")) return undefined;
   if (typeof row.instructions !== "string") return undefined;
   let url: URL;
@@ -246,7 +246,12 @@ export function oauthStart(raw: unknown): OAuthStart | undefined {
     return undefined;
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
-  return { url: row.url, method: row.method, instructions: row.instructions.slice(0, 2000) };
+  return {
+    url: row.url,
+    method: row.method,
+    instructions: row.instructions.slice(0, 2000),
+    ...(typeof row.attempt === "string" && row.attempt ? { attempt: row.attempt } : {}),
+  };
 }
 
 export async function providerRoute(
@@ -285,7 +290,7 @@ export async function providerRoute(
   if (!id) return json({ error: "not found" }, 404);
   if (oauth || callback) {
     if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
-    const body = (await req.json().catch(() => null)) as { method?: unknown; inputs?: unknown; code?: unknown } | null;
+    const body = (await req.json().catch(() => null)) as { method?: unknown; inputs?: unknown; code?: unknown; attempt?: unknown } | null;
     const method = methodIndex(body?.method);
     if (method === undefined) return json({ error: "method required" }, 400);
     try {
@@ -294,7 +299,7 @@ export async function providerRoute(
         return json(start);
       }
       const code = oauthCode(body?.code);
-      await api.callback(id, method, code, req.signal);
+      await api.callback(id, method, code, req.signal, typeof body?.attempt === "string" ? body.attempt : undefined);
       return json({ ok: true });
     } catch (e) {
       return fail(e);

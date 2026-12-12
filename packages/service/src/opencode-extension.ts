@@ -102,6 +102,26 @@ function v2Skills(value: unknown): unknown {
   });
 }
 
+/** v2 describes sign-in methods on integrations. The UI keeps the v1 table. */
+function v2AuthTable(value: unknown): Record<string, unknown> {
+  if (!Array.isArray(value)) return {};
+  const out: Record<string, unknown> = {};
+  for (const row of value) {
+    if (!row || typeof row !== "object") continue;
+    const item = row as { id?: unknown; methods?: unknown };
+    if (typeof item.id !== "string" || !Array.isArray(item.methods)) continue;
+    const methods = item.methods.flatMap((method) => {
+      if (!method || typeof method !== "object") return [];
+      const type = (method as { type?: unknown }).type;
+      if (type === "key") return [{ ...method, type: "api" }];
+      if (type === "oauth") return [method];
+      return [];
+    });
+    if (methods.length > 0) out[item.id] = methods;
+  }
+  return out;
+}
+
 function fileNodes(rows: unknown, directory: string | undefined) {
   if (!Array.isArray(rows)) return [];
   const root = directory ? directory.replace(/[\\/]+$/, "") : "";
@@ -305,24 +325,74 @@ export function opencodeExtension(opts: {
       async list() {
         const [listed, methods] = await Promise.all([
           send("GET", "/provider", opts.directory).then((res) => readJson(res)),
-          send("GET", "/provider/auth", opts.directory).then((res) => readJson(res)),
+          send("GET", opts.apiVersion === "v2" ? "/integration" : "/provider/auth", opts.directory).then((res) => readJson(res)),
         ]);
-        return apiProviders(listed, methods);
+        return apiProviders(listed, opts.apiVersion === "v2" ? v2AuthTable(methods) : methods);
       },
       async setKey(id, key) {
         const provider = providerId(id);
         const credential = apiCredential(key);
         if (!provider || !credential) throw new ProviderAuthError("key required", 400);
+        if (opts.apiVersion === "v2") {
+          await readJson(await send("POST", "/integration/connect/key", opts.directory, { key: credential.key }), credential.key);
+          return;
+        }
         await readJson(await send("PUT", `/auth/${encodeURIComponent(provider)}`, opts.directory, credential), credential.key);
       },
       async remove(id) {
         const provider = providerId(id);
         if (!provider) throw new ProviderAuthError("not found", 404);
+        if (opts.apiVersion === "v2") {
+          const listed = await readJson(await send("GET", "/integration", opts.directory));
+          const integration = Array.isArray(listed)
+            ? listed.find((row) => row && typeof row === "object" && (row as { id?: unknown }).id === provider)
+            : undefined;
+          const connections = integration && typeof integration === "object"
+            ? (integration as { connections?: unknown }).connections
+            : undefined;
+          const credential = Array.isArray(connections)
+            ? connections.find((row) => row && typeof row === "object" && (row as { type?: unknown }).type === "credential")
+            : undefined;
+          const credentialID = credential && typeof credential === "object"
+            ? (credential as { id?: unknown }).id
+            : undefined;
+          if (typeof credentialID !== "string") throw new ProviderAuthError("not found", 404);
+          await readJson(await send("POST", "/credential/remove", opts.directory, { credentialID }));
+          return;
+        }
         await readJson(await send("DELETE", `/auth/${encodeURIComponent(provider)}`, opts.directory));
       },
       async authorize(id, method, inputs, signal) {
         const provider = providerId(id);
         if (!provider) throw new ProviderAuthError("not found", 404);
+        if (opts.apiVersion === "v2") {
+          const listed = await readJson(await send("GET", "/integration", opts.directory));
+          const integration = Array.isArray(listed)
+            ? listed.find((row) => row && typeof row === "object" && (row as { id?: unknown }).id === provider)
+            : undefined;
+          const methods = integration && typeof integration === "object"
+            ? (integration as { methods?: unknown }).methods
+            : undefined;
+          const chosen = Array.isArray(methods) ? methods[method] : undefined;
+          if (!chosen || typeof chosen !== "object" || (chosen as { type?: unknown }).type !== "oauth") {
+            throw new ProviderAuthError("method required", 400);
+          }
+          const methodID = (chosen as { id?: unknown }).id;
+          if (typeof methodID !== "string") throw new ProviderAuthError("method required", 400);
+          const raw = await readJson(
+            await send("POST", "/integration/oauth/connect", opts.directory, {
+              methodID,
+              ...(inputs ? { answer: inputs } : {}),
+            }, signal),
+          );
+          const started = oauthStart({
+            ...(raw && typeof raw === "object" ? raw : {}),
+            method: raw && typeof raw === "object" ? (raw as { mode?: unknown }).mode : undefined,
+            attempt: raw && typeof raw === "object" ? (raw as { attemptID?: unknown }).attemptID : undefined,
+          });
+          if (!started) throw new ProviderAuthError("provider auth failed", 502);
+          return started;
+        }
         const table = await readJson(await send("GET", "/provider/auth", opts.directory));
         const rows =
           table && typeof table === "object" && !Array.isArray(table)
@@ -342,9 +412,32 @@ export function opencodeExtension(opts: {
         if (!started) throw new ProviderAuthError("provider auth failed", 502);
         return started;
       },
-      async callback(id, method, code, signal) {
+      async callback(id, method, code, signal, attempt) {
         const provider = providerId(id);
         if (!provider) throw new ProviderAuthError("not found", 404);
+        if (opts.apiVersion === "v2") {
+          if (!attempt) throw new ProviderAuthError("attempt required", 400);
+          if (code !== undefined) {
+            await readJson(
+              await send("POST", "/integration/oauth/complete", opts.directory, { attemptID: attempt, code }),
+              code,
+            );
+            return;
+          }
+          for (;;) {
+            const status = await readJson(
+              await send("POST", "/integration/oauth/status", opts.directory, { attemptID: attempt }, signal),
+            );
+            const phase = status && typeof status === "object" ? (status as { status?: unknown }).status : undefined;
+            if (phase === "complete") return;
+            if (phase === "failed") {
+              const message = status && typeof status === "object" ? (status as { message?: unknown }).message : undefined;
+              throw new ProviderAuthError(typeof message === "string" ? message : "oauth failed", 502);
+            }
+            if (phase === "expired") throw new ProviderAuthError("oauth expired", 400);
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+        }
         const body: { method: number; code?: string } = { method };
         if (code) body.code = code;
         await readJson(

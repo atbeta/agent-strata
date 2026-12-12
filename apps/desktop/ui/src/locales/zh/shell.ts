@@ -669,6 +669,7 @@ export default {
   "settings.provider.hiddenHint": "隐藏只影响模型选择，不改凭据，也不影响已有会话。",
   "settings.provider.showAll": "全部显示",
   "settings.provider.failed": "没能保存密钥",
+  "settings.provider.loadFailed": "模型厂商列表加载失败，请检查服务器连接后重试。",
   "settings.provider.open": "打开授权页面",
   "settings.provider.waiting": "等待浏览器里的授权完成",
   "settings.provider.code": "授权码",

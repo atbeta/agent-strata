@@ -61,7 +61,7 @@ test("a missing providers route reports the row error without unmounting the pag
   const host = document.createElement("div");
   document.body.appendChild(host);
   dispose = render(() => <Guarded scope="main"><ProviderSettings conns={ctl([engine], "eng")} /></Guarded>, host);
-  await vi.waitFor(() => expect(host.textContent).toContain(t("settings.provider.failed")));
+  await vi.waitFor(() => expect(host.textContent).toContain(t("settings.provider.loadFailed")));
   expect(host.textContent).toContain(t("settings.provider.title"));
   expect(host.textContent).not.toContain(t("crash.title"));
 });
