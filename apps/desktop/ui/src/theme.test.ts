@@ -313,6 +313,11 @@ describe("theme.css", () => {
     "--input",
     "--scrollbar",
     "--shadow-color",
+    "--lift-panel",
+    "--lift-overlay",
+    "--lift-muted",
+    "--lift-faint",
+    "--lift-highlight",
     "--popover-shadow",
     "--dialog-shadow",
     "--composer-shadow",
@@ -338,6 +343,8 @@ describe("theme.css", () => {
     "--radius-xl",
     "--radius-2xl",
     "--card-shadow",
+    "--composer-fill",
+    "--dialog-fill",
     "--popover-fill",
     "--popover-blur",
     "--border",
@@ -441,6 +448,50 @@ describe("theme.css", () => {
         if (value === "none") continue;
         expect(value, `${id} ${token}`).toContain("var(--");
         expect(value, `${id} ${token}`).not.toMatch(/#[0-9a-f]{3,8}\b|\bhsl\(|\brgb\(|\boklch\(/i);
+      }
+    }
+  });
+
+  test("outline cards use their existing border as their only edge", () => {
+    const outline = tokens(block('html[data-shape="outline"]'));
+    expect(outline.get("--card-shadow") ?? "none").toBe("none");
+  });
+
+  test("raised surfaces separate from the dark canvas and keep text legible across palettes", () => {
+    const lifted = tokens(block('html[data-shape="lifted"]'));
+    expect(lifted.get("--composer-fill")).toBe("var(--lift-panel)");
+    expect(lifted.get("--popover-fill")).toBe("var(--lift-overlay)");
+    expect(lifted.get("--dialog-fill")).toBe("var(--lift-overlay)");
+    for (const { id } of THEMES) {
+      for (const scheme of ["dark", "light"] as const) {
+        const colors = valuesFor(id, scheme);
+        const chrome = scheme === "light" ? light : dark;
+        const hex = (name: string) => colorToHex(colors.get(name)!);
+        // Resolve the scheme's actual sRGB mixes, not a second set of
+        // hand-maintained swatches that could drift from the stylesheet.
+        const resolve = (name: string) => {
+          const value = chrome.get(name)!;
+          const alias = /^var\((--[\w-]+)\)$/.exec(value);
+          if (alias) return hex(alias[1]!);
+          const mix = /^color-mix\(in srgb, var\((--[\w-]+)\) (\d+)%, var\((--[\w-]+)\)\)$/.exec(value);
+          if (!mix) throw new Error(`unexpected ${name}: ${value}`);
+          const weight = Number(mix[2]) / 100;
+          const a = hex(mix[1]!);
+          const b = hex(mix[3]!);
+          return "#" + [1, 3, 5].map((i) => {
+            const channel = (color: string) => parseInt(color.slice(i, i + 2), 16);
+            return Math.round(channel(a) * weight + channel(b) * (1 - weight)).toString(16).padStart(2, "0");
+          }).join("");
+        };
+        const panel = resolve("--lift-panel");
+        const overlay = resolve("--lift-overlay");
+        if (scheme === "dark") {
+          expect(luminance(panel), id).toBeGreaterThan(luminance(hex("--background")));
+          expect(luminance(overlay), id).toBeGreaterThan(luminance(panel));
+        }
+        for (const text of [hex("--foreground"), resolve("--lift-muted"), resolve("--lift-faint")]) {
+          expect(Math.min(contrast(text, panel), contrast(text, overlay)), `${id}/${scheme} ${text}`).toBeGreaterThanOrEqual(4.45);
+        }
       }
     }
   });

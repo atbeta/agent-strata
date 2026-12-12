@@ -104,6 +104,13 @@
   --diagram-note-border: hsl(45 40% 40%);
   --scrollbar: hsl(0 0% 100% / 0.12);
   --shadow-color: hsl(0 0% 0%);
+  /* Some palettes put cards *below* the canvas. Measure elevation from
+     the canvas itself and lift the small text with it, only on raised UI. */
+  --lift-panel: color-mix(in srgb, var(--foreground) 7%, var(--background));
+  --lift-overlay: color-mix(in srgb, var(--foreground) 10%, var(--background));
+  --lift-muted: color-mix(in srgb, var(--foreground) 22%, var(--muted-foreground));
+  --lift-faint: color-mix(in srgb, var(--foreground) 46%, var(--faint-foreground));
+  --lift-highlight: color-mix(in srgb, var(--foreground) 15%, transparent);
   /* Elevation follows the opencode recipe: the edge of a floating surface is
      a 0.5px ring inside the shadow, not a CSS border, so on retina it reads
      as a hairline. The trailing -0.5px layer lifts the bottom edge. */
@@ -197,6 +204,12 @@ html[data-scheme="light"] {
   --diagram-note-border: hsl(45 50% 72%);
   --scrollbar: hsl(240 6% 12% / 0.12);
   --shadow-color: hsl(240 10% 20%);
+  /* On paper the shadow does the lifting. Keep the palette's paper tint. */
+  --lift-panel: var(--card);
+  --lift-overlay: color-mix(in srgb, var(--popover) 70%, var(--background));
+  --lift-muted: var(--muted-foreground);
+  --lift-faint: var(--faint-foreground);
+  --lift-highlight: color-mix(in srgb, var(--card) 65%, transparent);
   --popover-shadow:
     0 12px 32px hsl(240 10% 20% / 0.06), 0 2px 8px hsl(240 10% 20% / 0.05),
     0 0 0 0.5px hsl(240 6% 12% / 0.08);
@@ -2895,29 +2908,32 @@ html[data-shape="lifted"] {
   --radius-lg: 0.75rem;
   --radius-xl: 1rem;
   --radius-2xl: 1.25rem;
-  --popover-fill: color-mix(in srgb, var(--popover) 96%, transparent);
-  --popover-blur: 16px;
+  --composer-fill: var(--lift-panel);
+  --popover-fill: var(--lift-overlay);
+  --dialog-fill: var(--lift-overlay);
+  --popover-blur: 0px;
   --card-shadow:
-    0 8px 24px color-mix(in srgb, var(--shadow-color) 18%, transparent),
-    0 1px 4px color-mix(in srgb, var(--shadow-color) 12%, transparent);
-  --border: color-mix(in srgb, var(--foreground) 6%, transparent);
-  --input: color-mix(in srgb, var(--foreground) 10%, transparent);
+    inset 0 1px 0 color-mix(in srgb, var(--lift-highlight) 52%, transparent),
+    0 1px 3px color-mix(in srgb, var(--shadow-color) 12%, transparent),
+    0 6px 18px -6px color-mix(in srgb, var(--shadow-color) 18%, transparent);
+  --border: color-mix(in srgb, var(--foreground) 9%, transparent);
+  --input: color-mix(in srgb, var(--foreground) 14%, transparent);
   --scrollbar: color-mix(in srgb, var(--foreground) 12%, transparent);
   --popover-shadow:
-    0 12px 32px color-mix(in srgb, var(--shadow-color) 24%, transparent),
-    0 3px 10px color-mix(in srgb, var(--shadow-color) 14%, transparent),
-    0 0 0 1px var(--border);
+    inset 0 1px 0 var(--lift-highlight), 0 0 0 1px var(--border),
+    0 3px 8px -2px color-mix(in srgb, var(--shadow-color) 22%, transparent),
+    0 16px 36px -6px color-mix(in srgb, var(--shadow-color) 28%, transparent);
   --dialog-shadow:
-    0 24px 64px color-mix(in srgb, var(--shadow-color) 28%, transparent),
-    0 6px 20px color-mix(in srgb, var(--shadow-color) 16%, transparent),
-    0 0 0 1px var(--border);
+    inset 0 1px 0 var(--lift-highlight), 0 0 0 1px var(--input),
+    0 6px 18px color-mix(in srgb, var(--shadow-color) 18%, transparent),
+    0 28px 72px -8px color-mix(in srgb, var(--shadow-color) 36%, transparent);
   --composer-shadow:
-    0 12px 32px color-mix(in srgb, var(--shadow-color) 24%, transparent),
-    0 3px 10px color-mix(in srgb, var(--shadow-color) 14%, transparent),
-    0 0 0 1px var(--border);
+    inset 0 1px 0 var(--lift-highlight), 0 0 0 1px var(--border),
+    0 2px 5px -1px color-mix(in srgb, var(--shadow-color) 18%, transparent),
+    0 10px 28px -5px color-mix(in srgb, var(--shadow-color) 24%, transparent);
   --action-shadow:
-    0 3px 8px color-mix(in srgb, var(--shadow-color) 22%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--foreground) 12%, transparent);
+    inset 0 1px 0 var(--lift-highlight), 0 0 0 1px var(--border),
+    0 2px 5px color-mix(in srgb, var(--shadow-color) 22%, transparent);
 }
 
 html[data-shape="outline"] {
@@ -2928,7 +2944,7 @@ html[data-shape="outline"] {
   --radius-2xl: 0.375rem;
   --popover-fill: var(--popover);
   --popover-blur: 0px;
-  --card-shadow: 0 0 0 1px var(--border);
+  --card-shadow: none;
   --border: color-mix(in srgb, var(--foreground) 16%, transparent);
   --input: color-mix(in srgb, var(--foreground) 22%, transparent);
   --scrollbar: color-mix(in srgb, var(--foreground) 20%, transparent);
@@ -3374,7 +3390,7 @@ textarea {
   }
   .surface-composer {
     box-shadow: var(--composer-shadow);
-    transition: box-shadow 140ms ease;
+    transition: box-shadow var(--motion-base) var(--ease-out);
   }
   /*
    * Focus is a hint, not a frame. A one-pixel hairline is enough to say "what
@@ -3383,10 +3399,28 @@ textarea {
    * an alarm rather than an affordance.
    */
   .surface-composer:focus-within {
-    box-shadow: var(--composer-shadow), 0 0 0 1px color-mix(in srgb, var(--ring) 22%, transparent);
+    box-shadow: var(--composer-shadow), 0 0 0 1px color-mix(in srgb, var(--ring) 32%, transparent);
+  }
+  [data-shape="lifted"] .surface-composer:focus-within {
+    box-shadow: var(--composer-shadow),
+      0 0 0 1px color-mix(in srgb, var(--ring) 42%, transparent),
+      0 0 12px color-mix(in srgb, var(--ring) 9%, transparent);
   }
   .surface-action {
     box-shadow: var(--action-shadow);
+  }
+  :root:not([data-shape="angular"], [data-shape="outline"]) .surface-action:enabled:hover {
+    box-shadow: var(--action-shadow), 0 4px 10px -2px color-mix(in srgb, var(--shadow-color) 26%, transparent);
+  }
+  :root:not([data-shape="angular"], [data-shape="outline"]) .surface-action:enabled:active {
+    box-shadow: inset 0 1px 3px color-mix(in srgb, var(--shadow-color) 22%, transparent);
+  }
+
+  /* An inset edge stays visible when a neighbouring row is hovered. Leave
+     the utility layer free to draw keyboard focus over it. */
+  .bg-sidebar :is([aria-current="true"], [aria-current="page"], [aria-pressed="true"]),
+  nav[role="tablist"] [aria-selected="true"] {
+    box-shadow: inset 0 0 0 1px var(--border);
   }
 
   /* Menus mount the moment they open, so a keyframe on the content is the
@@ -3433,6 +3467,35 @@ textarea {
   .tok-log-warn  { color: var(--event-permission); font-weight: 500; }
 }
 
+/* Scope the raised palette to the surface. The normal bg-card utilities
+   still own the custom-background scrim and forced-colour fallbacks. */
+[data-shape="lifted"] .surface-composer {
+  --card: var(--composer-fill);
+}
+[data-shape="lifted"] .surface-dialog {
+  --popover: var(--dialog-fill);
+}
+[data-shape="lifted"] :is(.surface-composer, .surface-dialog, .surface-popover) {
+  --muted-foreground: var(--lift-muted);
+  --faint-foreground: var(--lift-faint);
+}
+/* A dark palette's original hover fill can coincide with raised paper.
+   Recess the highlighted item into the canvas instead. */
+[data-shape="lifted"][data-scheme="dark"] :is(.surface-popover, .surface-dialog) {
+  --accent: var(--background);
+}
+.surface-action {
+  transition-property: color, background-color, opacity, box-shadow, translate, scale;
+}
+.segments > :is(button, .segment-indicator) {
+  border-radius: max(0px, calc(var(--radius-md) - 2px));
+}
+.segment-indicator:not([hidden]) ~ [aria-checked="true"] {
+  background-color: transparent;
+}
+[data-shape="lifted"] .segment-indicator {
+  box-shadow: inset 0 1px 0 var(--lift-highlight), 0 1px 3px color-mix(in srgb, var(--shadow-color) 18%, transparent);
+}
 .surface-popover {
   background-color: var(--popover-fill);
   -webkit-backdrop-filter: blur(var(--popover-blur));
@@ -3767,6 +3830,9 @@ textarea {
       transform 0.15s ease,
       background-color 0.15s ease;
   }
+  .segment-indicator {
+    transition: transform var(--motion-slow) var(--ease-out), width var(--motion-slow) var(--ease-out);
+  }
   .menu-pop[data-expanded] {
     animation: menu-in var(--motion-base) var(--ease-out);
   }
@@ -3776,13 +3842,13 @@ textarea {
   @keyframes menu-in {
     from {
       opacity: 0;
-      transform: translateY(-2px) scale(0.98);
+      transform: scale(0.96);
     }
   }
   @keyframes menu-out {
     to {
       opacity: 0;
-      transform: translateY(-2px) scale(0.98);
+      transform: scale(0.97);
     }
   }
   /* Command overlays arrive with their backdrop and leave through the same
@@ -3892,6 +3958,15 @@ textarea {
      which is reserved for turns that arrive. */
   .expand-in {
     animation: expand-in var(--motion-base) var(--ease-out) both;
+  }
+  .expand-out {
+    animation: expand-out var(--motion-fast) var(--ease-in) both;
+  }
+  @keyframes expand-out {
+    to {
+      opacity: 0;
+      transform: translateY(-2px);
+    }
   }
   @keyframes expand-in {
     from {

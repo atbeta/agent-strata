@@ -777,7 +777,17 @@ function ToolCallCard(props: {
     running() && props.call.permission !== undefined && !props.call.permission.decision;
   const disclosure = useDisclosure();
   const choice = () => `call:${props.call.call_id}`;
-  const [open, setOpen] = createSignal(disclosure.get(choice()) ?? (running() || props.call.status === "error"));
+  // Only a reader's click can start an exit. Live status changes still
+  // settle immediately, without holding open a whole run of tool outputs.
+  const [state, setOpen] = createSignal<boolean | "closing">(
+    disclosure.get(choice()) ?? (running() || props.call.status === "error"),
+  );
+  const open = () => state() === true;
+  const finishExit = (event: AnimationEvent) => {
+    if (event.target === event.currentTarget && event.animationName === "expand-out" && state() === "closing") {
+      setOpen(false);
+    }
+  };
   createEffect(
     on(
       () => props.call.status,
@@ -843,7 +853,8 @@ function ToolCallCard(props: {
           onOpen={() => {
             const next = !open();
             disclosure.set(choice(), next);
-            setOpen(next);
+            const animateExit = !next && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+            setOpen(animateExit ? "closing" : next);
           }}
         >
           <Icon
@@ -978,10 +989,15 @@ function ToolCallCard(props: {
             <Icon name="chevron" class="size-3" />
           </span>
         </ListRow>
-      <Show when={open()}>
+      <Show when={state() !== false}>
         {/* Expanded content aligns under the row's text, past the icon and its
             gap — a box carries the boundary now, so no rail is needed. */}
-        <div class="expand-in ml-[22px] space-y-2 pb-2">
+        <div
+          class={`${open() ? "expand-in" : "expand-out"} ml-[22px] space-y-2 pb-2`}
+          inert={!open()}
+          onAnimationEnd={finishExit}
+          on:animationcancel={finishExit}
+        >
           <Show when={headline().kind === "todo" && todos().length > 0}>
             <ul class="space-y-1">
               <For each={todos()}>

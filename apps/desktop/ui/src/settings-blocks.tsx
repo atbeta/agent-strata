@@ -1,4 +1,4 @@
-import { For, Show, type JSX } from "solid-js";
+import { createEffect, For, onCleanup, Show, type JSX } from "solid-js";
 import { cn } from "@/lib/utils";
 import { handleRovingKey } from "@/roving-key";
 
@@ -114,22 +114,39 @@ export function Segmented(props: {
   options: { id: string; label: string }[];
   onChange: (id: string) => void;
 }) {
-  const selectedIndex = () => Math.max(0, props.options.findIndex((option) => option.id === props.value));
+  const selectedIndex = () => props.options.findIndex((option) => option.id === props.value);
   const items: HTMLButtonElement[] = [];
+  let indicator!: HTMLSpanElement;
+  // The positioned scroll container is also the offset parent, so scrolling
+  // never needs to move the indicator separately from the labels.
+  const align = () => {
+    const item = items[selectedIndex()];
+    indicator.hidden = !item?.offsetWidth;
+    if (indicator.hidden || !item) return;
+    indicator.style.transform = `translateX(${item.offsetLeft}px)`;
+    indicator.style.width = `${item.offsetWidth}px`;
+  };
+  createEffect(align);
+  createEffect(() => {
+    const resize = new ResizeObserver(align);
+    for (const item of items.slice(0, props.options.length)) resize.observe(item);
+    onCleanup(() => resize.disconnect());
+  });
   return (
     <div
-      class="inline-flex max-w-full overflow-x-auto rounded-md border border-border p-0.5"
+      class="segments relative inline-flex max-w-full overflow-x-auto rounded-md border border-border p-0.5"
       role="radiogroup"
       aria-label={props.label}
     >
+      <span ref={indicator} hidden aria-hidden="true" class="segment-indicator pointer-events-none absolute inset-y-0.5 left-0 bg-secondary" />
       {props.options.map((option, index) => (
         <button
           ref={(el) => (items[index] = el)}
           type="button"
           role="radio"
           aria-checked={props.value === option.id}
-          tabIndex={selectedIndex() === index ? 0 : -1}
-          class={`flex shrink-0 items-center whitespace-nowrap rounded-md px-2.5 py-[var(--list-row-y)] text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+          tabIndex={Math.max(0, selectedIndex()) === index ? 0 : -1}
+          class={`relative flex shrink-0 items-center whitespace-nowrap px-2.5 py-[var(--list-row-y)] text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
             props.value === option.id
               ? "bg-secondary text-foreground"
               : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"

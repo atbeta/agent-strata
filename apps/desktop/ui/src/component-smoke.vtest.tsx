@@ -7,6 +7,7 @@ import { PlanStrip } from "./plan-strip";
 import { writePlanChoice } from "./plan-progress";
 import { SessionRail } from "./session-rail";
 import { SessionDetail } from "./session-detail";
+import { Segmented } from "./settings-blocks";
 import { setLocale } from "./i18n";
 import type { DevProcesses } from "./dev-processes";
 import type { SchedulesController } from "./use-schedules";
@@ -362,6 +363,59 @@ test("a queued turn shows its badge, and an unqueued one does not", () => {
   const disposePlain = render(() => <TurnBlock turn={turn} queued={() => false} />, plainHost);
   expect(plainHost.querySelector('[data-message-source="queued"]')).toBeNull();
   disposePlain();
+});
+
+test("the segmented indicator follows keyboard selection of unequal-width labels", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const [value, setValue] = createSignal("a");
+  const options = [{ id: "a", label: "A" }, { id: "b", label: "Second" }];
+  const dispose = render(() => <Segmented label="Test" options={options} value={value()} onChange={setValue} />, host);
+  const [first, second] = host.querySelectorAll("button");
+  Object.defineProperties(second!, { offsetLeft: { value: 41 }, offsetWidth: { value: 83 } });
+  first!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+  expect(document.activeElement).toBe(second);
+  expect(second!.getAttribute("aria-checked")).toBe("true");
+  const indicator = host.querySelector<HTMLElement>(".segment-indicator");
+  expect(indicator?.style.transform).toBe("translateX(41px)");
+  expect(indicator?.style.width).toBe("83px");
+  dispose();
+  host.remove();
+});
+
+test("a closing tool is inert and a quick reopen cancels its exit", () => {
+  const turn: Turn = {
+    turn_id: "disclosure",
+    user: [],
+    assistant: [],
+    tool_calls: [{ call_id: "disclose", tool: "read", input: { path: "a.ts" }, status: "ok", output: "hello" }],
+  };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => <TurnBlock turn={turn} />, host);
+  const row = host.querySelector<HTMLElement>('[role="button"][aria-expanded]')!;
+  row.click();
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  row.click();
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+  const body = host.querySelector<HTMLElement>(".expand-out");
+  expect(body?.inert).toBe(true);
+  const end = () => body!.dispatchEvent(Object.assign(new Event("animationend"), { animationName: "expand-out" }));
+  row.click();
+  end();
+  expect(host.textContent).toContain("hello");
+  expect(host.querySelector(".expand-out")).toBeNull();
+  row.click();
+  end();
+  expect(host.textContent).not.toContain("hello");
+  const media = vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
+  row.click();
+  row.click();
+  expect(host.querySelector(".expand-out")).toBeNull();
+  expect(host.textContent).not.toContain("hello");
+  media.mockRestore();
+  dispose();
+  host.remove();
 });
 
 test("the main transcript uses category colour without hiding a failed tool", () => {
