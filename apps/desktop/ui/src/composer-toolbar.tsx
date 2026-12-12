@@ -35,7 +35,7 @@ export function ComposerToolbar(props: {
 }) {
   const gear = () => props.agent !== undefined || props.effort !== undefined;
   return (
-    <div class="composer-toolbar flex items-center gap-2 px-3 pb-2.5">
+    <div class="composer-toolbar flex items-center gap-1.5 px-2.5 pb-2.5">
       <Show when={props.onAttach}>
         {(attach) => (
           <Tip label={t("composer.attach")}>

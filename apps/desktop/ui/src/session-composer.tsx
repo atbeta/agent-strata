@@ -1791,7 +1791,7 @@ export function SessionComposer(props: {
           </Show>
           <textarea
             ref={c().bindDraft}
-            class="max-h-56 w-full resize-none bg-transparent px-4 py-3 font-sans text-base leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none"
+            class="block max-h-56 w-full resize-none bg-transparent px-4 py-3 font-sans text-base leading-relaxed text-foreground caret-primary placeholder:text-muted-foreground focus:outline-none"
             rows={1}
             readOnly={ro() !== undefined}
             placeholder={placeholder()}

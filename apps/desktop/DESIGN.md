@@ -117,7 +117,9 @@ The six Vivid families separate themselves by hue budget. The identity slots —
 
 Elevation belongs to the shape, not to individual screens. The canvas supports cards and the sidebar, then the composer, then popovers and dialogs. Soft uses a half-pixel shadow edge; lifted adds a top highlight, contact shadow and wider ambient shadow. Dark lifted surfaces mix the palette's own foreground into its canvas and adjust secondary text with it. Light surfaces keep the paper tint and rely on shadow. Outline cards have just their existing border. Angular stays flat.
 
-Composer focus adds a one-pixel `ring` hairline. Contrast buttons (`surface-action`) lift on hover and settle on press in the two raised shapes. Selection moves under segmented labels; sidebar rows stay still. Menus scale from their anchor. Tool outputs animate out only on manual collapse, never on a live status update. Entrances, exits and status pulses respect `prefers-reduced-motion`; reduced motion also collapses transitions and smooth scrolling.
+The soft composer uses a full pixel of `border` so its edge survives at 1×. Focus tints that edge with `ring`. Drafts reflow when the reading column changes width. Contrast buttons (`surface-action`) lift on hover and settle on press in the two raised shapes. Selection moves under segmented labels. Sidebar rows stay still. Menus scale from their anchor. Entrances, exits and status pulses respect `prefers-reduced-motion`, which also collapses transitions and smooth scrolling.
+
+Successful, collapsed tool calls use muted paths and a hint of category colour. Hover, focus and expansion restore full contrast. Busy or failed child sessions keep the parent tool prominent. Tool outputs animate out only on manual collapse.
 
 `main` is `@container/main`, so a screen responds to the column it actually has rather than to the window minus a guessed sidebar. Settings keeps its left rail at 880px and above, switches to horizontal section tabs below it, and stacks a setting's label and control below 560px. New main-column breakpoints use the same named container.
 
