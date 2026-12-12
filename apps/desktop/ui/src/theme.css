@@ -3126,6 +3126,11 @@ html[data-density="relaxed"] {
   #root {
     height: 100%;
     overflow: hidden;
+    /* A nested scroller that has reached its end hands the leftover gesture
+       to the webview. WKWebView treats that as a reload, which is the skills
+       list jumping back to a fresh app when the reader scrolls it to the
+       bottom. The document never scrolls, so it never rubber-bands either. */
+    overscroll-behavior: none;
   }
   body {
     @apply bg-background text-sm text-foreground font-sans antialiased;

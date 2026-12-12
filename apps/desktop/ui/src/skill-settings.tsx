@@ -479,7 +479,10 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
                       onChange={(next) => setScopeFilter(next as ScopeFilter)}
                     />
                   </div>
-                  <nav aria-label={t("skills.installed")} class="max-h-[36rem] space-y-1 overflow-y-auto pr-1">
+                  <nav
+                    aria-label={t("skills.installed")}
+                    class="max-h-[36rem] space-y-1 overflow-y-auto overscroll-contain pr-1"
+                  >
                     <For each={filtered()}>
                       {(skill) => (
                         <Button

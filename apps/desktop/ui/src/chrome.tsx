@@ -328,7 +328,7 @@ export function PageShell(props: {
           <div class="ml-auto flex min-w-0 items-center gap-2">{props.meta}</div>
         </Show>
       </DragBar>
-      <div class="min-h-0 flex-1 overflow-y-auto">{props.children}</div>
+      <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain">{props.children}</div>
     </div>
   );
 }
