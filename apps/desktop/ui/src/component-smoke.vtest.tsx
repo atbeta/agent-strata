@@ -435,7 +435,9 @@ test("a live tool settling does not wait for the manual collapse animation", () 
   const dispose = mount();
   const row = host.querySelector('[role="button"][aria-expanded]')!;
   expect(row.getAttribute("aria-expanded")).toBe("true");
+  expect(row.classList.contains("tool-settled")).toBe(false);
   setTurn((prev) => ({ ...prev, tool_calls: [{ ...prev.tool_calls[0]!, status: "ok" }] }));
+  expect(row.classList.contains("tool-settled")).toBe(true);
   expect(host.querySelector('[role="button"][aria-expanded]') === row).toBe(true);
   expect(host.querySelector(".tool-dot")).toBeNull();
   expect(row.getAttribute("aria-expanded")).toBe("false");
@@ -461,14 +463,38 @@ test("the main transcript uses category colour without hiding a failed tool", ()
   expect(bubble?.className).toContain("border-event-user/25");
   expect(bubble?.className).toContain("bg-event-user/10");
   expect(host.querySelectorAll(".text-event-tool")).toHaveLength(2);
+  expect(host.querySelector(".tool-settled > .tool-subject")?.textContent).toBe("a.ts");
   dispose();
 
   turn.tool_calls[0]!.status = "error";
   const failedHost = document.createElement("div");
   const disposeFailed = render(() => <TurnBlock turn={turn} />, failedHost);
   expect(failedHost.querySelectorAll(".text-event-tool")).toHaveLength(0);
+  expect(failedHost.querySelector(".tool-settled")).toBeNull();
   expect(failedHost.querySelectorAll(".text-destructive").length).toBeGreaterThanOrEqual(2);
   disposeFailed();
+});
+
+test("a folded tool run stays prominent while its child is busy or failed", () => {
+  const [status, setStatus] = createSignal("busy");
+  const turn: Turn = {
+    turn_id: "group",
+    assistant: [],
+    tool_calls: Array.from({ length: 4 }, (_, i) => ({
+      call_id: String(i), tool: "task", input: {}, status: "ok", child_session_id: "child",
+    })),
+  };
+  const host = document.createElement("div");
+  const dispose = render(() => (
+    <TurnBlock turn={turn} childOf={() => ({ title: "child", status: status(), busy: status() === "busy" })} />
+  ), host);
+  const header = host.querySelector('button[aria-expanded="false"]')!;
+  expect(header.classList.contains("tool-settled")).toBe(false);
+  setStatus("error");
+  expect(header.classList.contains("tool-settled")).toBe(false);
+  setStatus("idle");
+  expect(header.classList.contains("tool-settled")).toBe(true);
+  dispose();
 });
 
 test("a permission wait is amber and still, while real work keeps its active signal", () => {

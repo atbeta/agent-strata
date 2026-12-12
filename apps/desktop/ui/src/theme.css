@@ -3785,6 +3785,15 @@ textarea {
   .md img { @apply max-w-full cursor-zoom-in rounded-lg; }
 }
 
+/* Quiet history keeps a hint of tool colour. Inspection restores the full
+   contrast without changing the independent status and diff colours. */
+.tool-settled[aria-expanded="false"]:not(:hover, :focus-within) > .text-event-tool {
+  color: color-mix(in srgb, var(--muted-foreground) 62%, var(--event-tool));
+}
+.tool-settled[aria-expanded="false"]:not(:hover, :focus-within) > .tool-subject {
+  color: var(--muted-foreground);
+}
+
 /* Transcript message footers. User messages keep their action buttons hidden
    until the message is hovered or focused within; assistant replies pass
    `persistent` and keep theirs, with the time, on screen. The

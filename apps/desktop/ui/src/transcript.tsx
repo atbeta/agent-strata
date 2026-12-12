@@ -726,6 +726,14 @@ function OutputWell(props: { text: string; kind: ToolKind; danger?: boolean }) {
 
 type ChildSession = { title: string; status: string; busy?: boolean };
 
+function toolSucceeded(call: ToolCallView) {
+  return call.status === "ok" && call.permission?.decision !== "deny";
+}
+
+function childNeedsAttention(child?: ChildSession) {
+  return child?.busy === true || child?.status === "error";
+}
+
 function ToolCallCard(props: {
   call: ToolCallView;
   /** The session is running, so a `pending` call is work in progress. Without
@@ -854,7 +862,10 @@ function ToolCallCard(props: {
           transcript holds dozens of these rows — every hover told the reader
           something the chevron already had. */}
       <ListRow
-          class="h-auto py-1.5 text-xs hover:bg-secondary/70 focus-visible:ring-inset"
+          class={cn(
+            "h-auto py-1.5 text-xs hover:bg-secondary/70 focus-visible:ring-inset",
+            toolSucceeded(props.call) && !childNeedsAttention(child()) && "tool-settled",
+          )}
           expanded={open()}
           onOpen={() => {
             const next = !open();
@@ -877,14 +888,14 @@ function ToolCallCard(props: {
           <Show
             when={answers()}
             fallback={
-              <span class="min-w-0 flex-1 truncate font-mono text-xs text-foreground/90" title={title()}>
+              <span class="tool-subject min-w-0 flex-1 truncate font-mono text-xs text-foreground/90" title={title()}>
                 {title()}
               </span>
             }
           >
             {(list) => (
               <>
-                <span class="min-w-0 max-w-[55%] truncate font-mono text-xs text-foreground/90" title={title()}>
+                <span class="tool-subject min-w-0 max-w-[55%] truncate font-mono text-xs text-foreground/90" title={title()}>
                   {title()}
                 </span>
                 <span class="shrink-0 text-xs text-faint-foreground">→</span>
@@ -1365,8 +1376,10 @@ function ToolRun(props: {
   // call finishing put it back, once per call. Measured on a run of four: five
   // distinct header buttons and four disappearances.
   const many = () => props.calls.length > 3;
-  const settled = () =>
-    props.calls.every((c) => c.status === "ok" && c.permission?.decision !== "deny");
+  const settled = () => props.calls.every(toolSucceeded);
+  const quiet = () => settled() && !props.calls.some(
+    (call) => call.child_session_id && childNeedsAttention(props.childOf?.(call.child_session_id)),
+  );
   // Folded by default only once there is nothing left to watch. A call that is
   // still running, or one that ended badly, is the reason the reader is here.
   const folded = () => many() && settled();
@@ -1395,7 +1408,7 @@ function ToolRun(props: {
     <div class={`space-y-1 ${showLive() ? "tool-live-in" : ""}`}>
       <Show when={many()}>
         <RowButton
-          class="-ml-2 text-xs focus-visible:ring-inset"
+          class={cn("-ml-2 text-xs focus-visible:ring-inset", quiet() && "tool-settled")}
           aria-expanded={open()}
           onClick={toggle}
         >
