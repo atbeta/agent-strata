@@ -208,12 +208,12 @@ export function CommandPalette(props: {
 
   return (
     <CommandDialog open={props.open} label={t("palette.title")} onClose={props.onClose}>
-      <div class="flex items-center gap-2.5 border-b border-border px-3.5">
+      <div class="flex items-center border-b border-border px-3.5">
         <Icon name="search" class="size-4 shrink-0 text-muted-foreground" />
         <TextFieldInput
           ref={input}
           bare
-          class="h-12 min-w-0 flex-1"
+          class="h-11 px-3"
           placeholder={t("palette.placeholder")}
           aria-label={t("palette.title")}
           value={query()}
@@ -224,12 +224,12 @@ export function CommandPalette(props: {
           }}
           onKeyDown={onKeyDown}
         />
-        <Button type="button" variant="quiet" size="xs" class="h-5 border border-border px-1.5"
+        <Button type="button" variant="quiet" size="xs" class="h-5 shrink-0 border border-border px-1.5"
           aria-label={t("action.dismiss")} onClick={props.onClose}>
           Esc
         </Button>
       </div>
-      <div ref={list} class="max-h-[min(23rem,60vh)] overflow-y-auto overscroll-contain p-1.5">
+      <div ref={list} class="max-h-[min(22rem,60vh)] overflow-y-auto overscroll-contain p-1.5">
         <Show
           when={hits().length > 0}
           fallback={
