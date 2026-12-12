@@ -2,6 +2,7 @@ import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { Sidebar } from "./sidebar";
+import { t } from "./i18n";
 import { NO_LENS } from "./project-view";
 import type { SessionRow } from "./api";
 import type { SessionListCtl, SidebarGroup } from "./use-session-list";
@@ -148,15 +149,54 @@ test("the highlighted row follows the session on screen", async () => {
 
   setActive("ses_a");
   await vi.waitFor(() => expect(highlighted()?.textContent).toContain("alpha"));
+  expect(highlighted()?.querySelector(".truncate")?.classList.contains("font-medium")).toBe(true);
 
   // The move is the whole point: the row that was selected gives the mark up,
   // and the one the route names takes it.
   setActive("ses_b");
   await vi.waitFor(() => expect(highlighted()?.textContent).toContain("beta"));
+  expect(host.querySelector('[data-group] [role="button"] .truncate')?.classList.contains("font-medium")).toBe(false);
   expect(host.querySelectorAll('[aria-current="true"]')).toHaveLength(1);
 
   setActive(undefined);
   await vi.waitFor(() => expect(highlighted()).toBeNull());
+});
+
+test("a project only separates from its neighbour while it has visible sessions", () => {
+  const { host, setRows } = mountSidebar([session("ses_a", "alpha")]);
+  const group = host.querySelector<HTMLElement>("[data-group]")!;
+  const header = group.querySelector<HTMLButtonElement>("h2 button")!;
+  expect(group.hasAttribute("data-open-project")).toBe(true);
+  header.click();
+  expect(group.hasAttribute("data-open-project")).toBe(false);
+  header.click();
+  expect(group.hasAttribute("data-open-project")).toBe(true);
+  setRows([]);
+  expect(group.hasAttribute("data-open-project")).toBe(false);
+});
+
+test("status changes keep a single icon beside the title and the time at the end", () => {
+  const row = session("ses_a", "alpha");
+  const { rowEl, setRows } = mountSidebar([row]);
+  const el = rowEl("alpha")!;
+  const time = el.querySelector(".tabular-nums")!;
+  const mark = el.firstElementChild!;
+  for (const [state, label, glyph] of [
+    [{ needs_input: true }, "session.status.needsInput", "M10.268 21"],
+    [{ status: "error" }, "session.status.failed", 'y1="8"'],
+    [{ retry: { attempt: 1, message: "wait" } }, "session.status.retrying", "M3 12a9"],
+    [{ compacting: true }, "session.status.compacting", "M14 2v5"],
+  ] as const) {
+    setRows([{ ...row, ...state }]);
+    expect(mark.querySelectorAll("svg")).toHaveLength(1);
+    expect(mark.querySelector("svg")?.innerHTML).toContain(glyph);
+    expect(mark.querySelector(".sr-only")?.textContent).toBe(t(label));
+    expect(mark.querySelector(".rounded-sm")).toBeNull();
+    expect(el.querySelector(".tabular-nums")).toBe(time);
+    expect(time.textContent).toBe(t("time.now"));
+  }
+  setRows([row]);
+  expect(mark.querySelector("svg")).toBeNull();
 });
 
 test("a press on a row opens that session", async () => {

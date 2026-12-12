@@ -143,13 +143,7 @@ export function SessionListItem(props: {
               </span>
             )}
           </Show>
-          {/* The one place a row says what state it is in. It used to be a
-              six-pixel dot that only appeared while busy — no word, no name for a
-              screen reader — plus a badge that existed only for pending input, so
-              a session that had ended in an error drew exactly what a session that
-              had ended cleanly drew: nothing. `sessionStatus()` decides, this
-              draws. */}
-          <SessionStatusMark status={props.status} class="w-3.5 justify-center" />
+          <SessionStatusMark status={props.status} iconOnly class="w-3.5 justify-center" />
           <Show when={props.shell}>
             {(shell) => <ShellMark command={shell().command} detail={shell().detail} />}
           </Show>
@@ -160,7 +154,11 @@ export function SessionListItem(props: {
               on the header, the rows carry nothing. */}
           <Show
             when={editing()}
-            fallback={<span class="min-w-0 flex-1 truncate pr-[4.75rem] text-sm leading-none">{props.title}</span>}
+            fallback={
+              <span class={cn("min-w-0 flex-1 truncate text-sm leading-none", props.active && "font-medium")}>
+                {props.title}
+              </span>
+            }
           >
             <input
               ref={(el) => {
@@ -180,10 +178,10 @@ export function SessionListItem(props: {
             />
           </Show>
           <Show when={!editing()}>
-            {/* No title here: the span is pointer-events-none, so a native tooltip
-                could never surface. The row's own hover covers it. */}
+            {/* Keep the time in flow even when the menu replaces it. A short
+                time only needs enough room for the action button. */}
             <span
-              class={`pointer-events-none absolute right-2 top-1/2 w-[4.5rem] -translate-y-1/2 text-right text-2xs text-faint-foreground tabular-nums group-focus-within:invisible ${
+              class={`pointer-events-none min-w-[var(--control-icon-sm)] shrink-0 whitespace-nowrap text-right text-2xs text-faint-foreground tabular-nums group-focus-within:invisible ${
                 reveal() ? "invisible" : ""
               }`}
             >

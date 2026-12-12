@@ -80,7 +80,12 @@ export function SectionHeader(props: {
           </span>
         )}
       </Show>
-      <span class="shrink-0 truncate text-xs font-medium text-muted-foreground">
+      <span
+        class={cn(
+          "min-w-0 truncate text-xs",
+          props.icon && !props.lane ? "font-semibold text-foreground" : "font-medium text-muted-foreground",
+        )}
+      >
         {props.label}
       </span>
       <Show when={props.count !== undefined}>

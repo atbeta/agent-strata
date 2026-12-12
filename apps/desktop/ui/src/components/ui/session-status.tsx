@@ -1,8 +1,9 @@
 import { For, Show, splitProps } from "solid-js";
 import { t } from "@/i18n";
-import { Icon } from "@/icons";
+import { Icon, type Name } from "@/icons";
+import { Tip } from "@/tip";
 import { cn } from "@/lib/utils";
-import { showsMark, type SessionStatus } from "@/session-status";
+import type { SessionStatus } from "@/session-status";
 
 /**
  * The working mark, taken from OpenCode's spinner.
@@ -72,9 +73,18 @@ export function BusyGrid(props: { class?: string }) {
  * decision about *which* state a row is in stays in one tested function and
  * this stays a drawing.
  */
-export function SessionStatusMark(props: { status: SessionStatus; class?: string }) {
-  const [local, rest] = splitProps(props, ["status", "class"]);
+export function SessionStatusMark(props: { status: SessionStatus; class?: string; iconOnly?: boolean }) {
+  const [local, rest] = splitProps(props, ["status", "class", "iconOnly"]);
   const s = () => local.status;
+  const icon = (): Name | undefined => {
+    if (s().kind === "compacting") return "compact";
+    if (!local.iconOnly) return undefined;
+    switch (s().kind) {
+      case "needs-input": return "bell";
+      case "failed": return "alert";
+      case "retrying": return "replay";
+    }
+  };
   /* relative keeps the sr-only label's containing block on this mark.
      Without it an auto-offset absolute element picks a higher positioned
      ancestor (the pane), skips the scroll container's clip, and leaks a 1px
@@ -84,24 +94,18 @@ export function SessionStatusMark(props: { status: SessionStatus; class?: string
       <Show when={s().kind === "running"}>
         <BusyGrid />
       </Show>
-      <Show when={s().kind === "compacting"}>
-        <Icon name="compact" class={cn("size-3.5", s().tone.text)} />
+      <Show when={icon()}>
+        {(name) => (
+          <Tip label={t(s().label)}>
+            <Icon name={name()} class={cn("size-3.5", s().tone.text)} />
+          </Tip>
+        )}
       </Show>
-      <Show when={s().kind !== "running" && s().kind !== "compacting" && showsMark(s())}>
+      <Show when={!local.iconOnly && s().badge} fallback={<span class="sr-only">{t(s().label)}</span>}>
         <span class={cn("h-1.5 w-1.5 rounded-full", s().tone.dot)} aria-hidden="true" />
-      </Show>
-      <Show when={s().badge}>
-        <span
-          class={cn("rounded-sm px-1 text-2xs font-medium leading-none", s().tone.chip, s().tone.text)}
-        >
+        <span class={cn("rounded-sm px-1 text-2xs font-medium leading-none", s().tone.chip, s().tone.text)}>
           {t(s().label)}
         </span>
-      </Show>
-      {/* Without a badge the visible mark — or the lack of one — says nothing
-          to a screen reader. Idle, stopped, done, running and compacting are
-          that case. */}
-      <Show when={!s().badge}>
-        <span class="sr-only">{t(s().label)}</span>
       </Show>
     </span>
   );

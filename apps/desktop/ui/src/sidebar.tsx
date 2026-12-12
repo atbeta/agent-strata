@@ -383,7 +383,11 @@ export function Sidebar(props: {
         extra,
       );
     return (
-      <section data-group={key} class="group/section">
+      <section
+        data-group={key}
+        data-open-project={group().dir !== undefined && open() && group().rows.length > 0 ? "" : undefined}
+        class="group/section"
+      >
         <SectionHeader
           label={group().label}
           count={

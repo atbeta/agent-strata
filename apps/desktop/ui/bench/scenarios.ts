@@ -804,6 +804,8 @@ export const flowZ: Flow = async (ctx, s, record) => {
   const right = smallAt(s, 1);
   await ctx.page.addInitScript((saved) => {
     localStorage.setItem("strata.panes.v1", saved);
+    // Make the pane edges constrain the reading column even after zoom.
+    localStorage.setItem("strata.content-width", "1440");
   }, JSON.stringify({
     mode: "multiplex",
     focusedPaneId: "pane-2",
@@ -821,10 +823,9 @@ export const flowZ: Flow = async (ctx, s, record) => {
 
   const b = bench(ctx.page);
   const t0 = await b.now();
-  await ctx.page.getByRole("button", { name: /最大化当前窗格|Maximize pane/ }).first().click();
+  await ctx.page.locator('[data-pane-id="pane-2"]').getByRole("button", { name: /最大化当前窗格|Maximize pane/ }).click();
   await ctx.page.waitForFunction(
-    () => document.querySelector('[data-pane-id="pane-1"]')?.className.includes("absolute")
-      || document.querySelector('[data-pane-id="pane-2"]')?.className.includes("absolute"),
+    () => document.querySelector('[data-pane-id="pane-2"]')?.className.includes("absolute"),
     undefined,
     { timeout: 5_000 },
   );
@@ -843,8 +844,17 @@ export const flowZ: Flow = async (ctx, s, record) => {
   if (panes.count !== 2) failures.push(`expected both panes to stay mounted, saw ${panes.count}`);
   const r = await b.settle(t0, 400, 10_000);
   const rec = await b.take(t0);
+  const offset = await ctx.page.evaluate(() => {
+    const row = document.querySelector('[data-pane-id="pane-2"] [data-row-id]')?.getBoundingClientRect();
+    const composer = document.querySelector(".surface-composer")?.getBoundingClientRect();
+    if (!row || !composer) return null;
+    return Math.max(Math.abs(row.left - composer.left), Math.abs(row.right - composer.right));
+  });
+  if (offset === null || offset > 1) failures.push(`zoomed transcript and composer misaligned (offset: ${offset})`);
   record(
-    finish(ctx, "zoom", { ...common(rec, t0, r.at, r), panes: panes.count, duplicates: panes.duplicates.length }, failures),
+    finish(ctx, "zoom", {
+      ...common(rec, t0, r.at, r), panes: panes.count, duplicates: panes.duplicates.length, offset,
+    }, failures),
   );
 };
 

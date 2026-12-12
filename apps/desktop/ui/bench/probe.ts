@@ -90,6 +90,11 @@ export function installProbe(): void {
 
   const scroller = (): HTMLElement | null => {
     const tagged = document.querySelector<HTMLElement>("[data-transcript-scroller]");
+    // Zoom keeps both transcripts mounted. The first in DOM order may be
+    // covered, or belong to a different session from the one being timed.
+    if (tagged?.closest('[data-pane-id]:not([aria-current="true"])')) {
+      return document.querySelector<HTMLElement>('[data-pane-id][aria-current="true"] [data-transcript-scroller]');
+    }
     if (tagged) return tagged;
     // Builds that predate the hook: the nearest scrolling ancestor of a message.
     if (fallback?.isConnected) return fallback;

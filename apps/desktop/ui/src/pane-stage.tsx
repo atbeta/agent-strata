@@ -575,6 +575,7 @@ function PaneLeafView(props: { leaf: PaneLeaf }) {
   return (
     <section
       data-pane-id={props.leaf.id}
+      data-zoomed-pane={zoomed() ? "" : undefined}
       aria-current={focused() ? "true" : undefined}
       class={
         covered()
@@ -689,7 +690,7 @@ export function PaneStage(props: {
   return (
     <StageApiContext.Provider value={api}>
       <Show when={props.workspace.mode === "multiplex"} fallback={props.renderFocusedTranscript()}>
-        <div class="flex min-h-[30vh] min-w-0 flex-1 flex-col overflow-hidden p-2.5">
+        <div class="pane-stage flex min-h-[30vh] min-w-0 flex-1 flex-col overflow-hidden p-2.5">
           {/* The gutter between panes had no counterpart at the outside edge, so
               the outermost panes were welded to the window while the inner ones
               had a channel between them. The same 2.5 padding all round puts the

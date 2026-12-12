@@ -44,8 +44,8 @@ export function SessionDock(props: {
       out of it. `max-h-[55vh]` on the scrollable region keeps both,
       and the composer stays outside it, pinned where it is.
     */
-    <div class="shrink-0 bg-gradient-to-t from-background from-70% px-5 pb-5 pt-6">
-      <div class="mx-auto w-full space-y-2" style={{ "max-width": `${contentW()}px` }}>
+    <div class="session-dock shrink-0 bg-gradient-to-t from-background from-70% pb-5 pt-6">
+      <div class="reading-column mx-auto w-full space-y-2" style={{ "--reading-width": `${contentW()}px` }}>
         {/* Pending asks and questions share the dock with the
             composer, and the dock is `shrink-0` — four stacked
             prompts measured 1024px against a 900px window, which

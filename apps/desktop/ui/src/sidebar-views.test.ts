@@ -64,11 +64,9 @@ describe("the views at the top of the rail", () => {
     expect(sidebar).toContain('class="flex items-center gap-0.5"');
   });
 
-  test("an open project does not buy extra air around its rows", () => {
-    // The folder row is the boundary. A section margin after its last session
-    // made the list alternate between a 32px beat inside the group and a 46px
-    // beat across it, which read as a spacing accident rather than hierarchy.
+  test("only adjacent groups get a gap after an expanded project", () => {
     const render = sidebar.slice(sidebar.indexOf("const renderGroup"), sidebar.indexOf("let observer"));
+    expect(read("theme.css")).toContain("[data-open-project] + [data-group]");
     expect(render).toContain('class="group/section"');
     expect(render).not.toContain("mb-2");
   });

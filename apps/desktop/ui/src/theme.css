@@ -3387,6 +3387,28 @@ textarea {
 }
 
 @layer components {
+  /* Separate projects after a run of sessions. Folded folders keep their row height. */
+  [data-open-project] + [data-group] {
+    margin-block-start: calc(var(--list-row-height) / 4);
+  }
+
+  /* Share the live outline's gutter with the dock. A split has one shared
+     dock, so only a single or maximised transcript can set its inset. */
+  [data-with-outline],
+  .transcript-view:has(> [data-with-outline]) + .session-dock,
+  .pane-stage:has([data-zoomed-pane] [data-with-outline]) + .session-dock {
+    --outline-gutter: 2.75rem;
+  }
+  .pane-stage:has([data-zoomed-pane]) + .session-dock {
+    /* PaneStage's p-2.5 and the pane border. */
+    --pane-inset: calc(0.625rem + 1px);
+  }
+  .reading-column {
+    --gutter: calc(var(--outline-gutter, 1.25rem) + var(--pane-inset, 0px));
+    padding-inline: var(--gutter);
+    max-width: calc(var(--reading-width) + 2 * var(--gutter));
+  }
+
   .surface-card {
     box-shadow: var(--card-shadow);
   }
@@ -4053,7 +4075,16 @@ textarea {
     display: none;
   }
   .composer-toolbar .composer-model {
-    max-width: 96px;
+    max-width: min(96px, 100%);
+  }
+}
+/* With both rails open, let the model and send controls move together
+   onto a second line before they collide with the context controls. */
+@container composer (max-width: 400px) {
+  .composer-toolbar {
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    padding-inline: 0.5rem;
   }
 }
 

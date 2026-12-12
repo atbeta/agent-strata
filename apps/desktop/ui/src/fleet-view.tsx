@@ -304,7 +304,7 @@ export function FleetView(props: {
                                 class="items-start gap-3 rounded-none px-4 py-2.5"
                                 onClick={() => props.onOpen(s.summary.session_id)}
                               >
-                                <SessionStatusMark status={sessionStatus(s)} class="mt-1 w-3 justify-center" />
+                                <SessionStatusMark status={sessionStatus(s)} iconOnly class="mt-1 w-3.5 justify-center" />
                                 <span class="min-w-0 flex-1">
                                   <span class="flex min-w-0 items-center gap-1.5">
                                     <span class="min-w-0 truncate text-sm text-foreground">

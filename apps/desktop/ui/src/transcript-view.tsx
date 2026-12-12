@@ -180,7 +180,7 @@ export function TranscriptView(props: {
     : undefined;
 
   return (
-    <div class={`relative flex flex-1 flex-col ${props.class ?? ""}`} ref={(el) => (column = el)}>
+    <div class={`transcript-view relative flex flex-1 flex-col ${props.class ?? ""}`} ref={(el) => (column = el)}>
       <Show when={layoutKey(props.paneId, props.sessionId)} keyed>
         {(key) => {
           const entries = createMemo<PromptEntry[]>((prev) => promptEntries(props.turns, prev));
@@ -335,15 +335,14 @@ export function TranscriptView(props: {
                 // sibling, and a gradient painted on it has nothing under it.
                 class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto [overflow-anchor:none]"
                 data-transcript-scroller=""
+                data-with-outline={showNav() ? "" : undefined}
                 onScroll={onScroll}
               >
                 <div
-                  class={`${showNav() ? "mx-auto w-full px-11 py-4" : "mx-auto w-full px-5 py-4"}${
+                  class={`reading-column mx-auto w-full py-4${
                     props.turns.length === 0 ? " flex min-h-full flex-col" : ""
                   }`}
-                  style={{
-                    "max-width": `calc(${contentW()}px + ${showNav() ? "5.5rem" : "2.5rem"})`,
-                  }}
+                  style={{ "--reading-width": `${contentW()}px` }}
                 >
                   <Show when={props.ready} fallback={<LoadingTranscript />}>
                     <Show when={props.turns.length > 0} fallback={props.empty}>

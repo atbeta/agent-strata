@@ -76,6 +76,7 @@ test("zooming keeps one transcript per pane", () => {
   const classes = (id: string) => host.querySelector(`[data-pane-id="${id}"]`)?.classList;
   expect(classes("pane-2")?.contains("absolute")).toBe(true);
   expect(classes("pane-1")?.contains("hidden")).toBe(true);
+  expect(host.querySelector("[data-zoomed-pane]")?.getAttribute("data-pane-id")).toBe("pane-2");
   expect(host.querySelectorAll("[data-pane-id]")).toHaveLength(2);
 
   setWs(workspace(null));
@@ -85,4 +86,5 @@ test("zooming keeps one transcript per pane", () => {
   ]);
   expect(classes("pane-2")?.contains("absolute")).toBe(false);
   expect(classes("pane-1")?.contains("hidden")).toBe(false);
+  expect(host.querySelector("[data-zoomed-pane]")).toBeNull();
 });
