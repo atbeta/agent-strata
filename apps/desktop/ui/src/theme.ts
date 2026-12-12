@@ -234,6 +234,15 @@ export const THEMES: readonly Theme[] = [
 
 export const DEFAULT_THEME: ThemeId = "default";
 
+// Keep the first menu within one screen and spread out similar blue-grey
+// palettes. A change in placement must never invalidate a saved preference.
+const featured: ThemeId[] = [DEFAULT_THEME, "ink", "catppuccin", "solarized", "everforest", "gruvbox", "rosepine"];
+export const THEME_GROUPS = {
+  featured: featured.map(themeMeta),
+  classic: THEMES.filter(({ id }) => !featured.includes(id) && !id.endsWith("-vivid")),
+  vivid: THEMES.filter(({ id }) => id.endsWith("-vivid")),
+};
+
 export const SCHEME_KEY = "strata.scheme";
 /**
  * Before themes existed this key held dark/light/system. Reading it as a

@@ -526,6 +526,8 @@ export default {
   "settings.scheme.light": "浅色",
   "settings.scheme.system": "跟随系统",
   "settings.theme": "主题",
+  "settings.theme.classic": "更多经典主题",
+  "settings.theme.vivid": "鲜明主题",
   "settings.theme.hint": "在同一套明暗方案下换用不同的调色板。",
   "settings.shape": "形状",
   "settings.shape.hint": "圆角、描边和阴影的画法，与配色无关。",

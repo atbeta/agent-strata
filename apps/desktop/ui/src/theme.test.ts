@@ -19,6 +19,7 @@ import {
   SHAPE_KEY,
   SHAPES,
   THEMES,
+  THEME_GROUPS,
   THEME_KEY,
   themeMeta,
   type ResolvedScheme,
@@ -141,6 +142,20 @@ describe("color scheme", () => {
 });
 
 describe("theme palette", () => {
+  test("the short picker keeps every saved palette reachable exactly once", () => {
+    const { featured, classic, vivid } = THEME_GROUPS;
+    expect(featured[0]?.id).toBe(DEFAULT_THEME);
+    expect(featured.length + 2).toBeLessThanOrEqual(9);
+    expect([...featured, ...classic, ...vivid].map((theme) => theme.id).sort()).toEqual(
+      THEMES.map((theme) => theme.id).sort(),
+    );
+    for (const theme of [...classic, ...vivid]) {
+      install({ theme: theme.id });
+      expect(readTheme()).toBe(theme.id);
+      expect(vivid.includes(theme)).toBe(theme.id.endsWith("-vivid"));
+    }
+  });
+
   test("the default palette is used when nothing valid is stored", () => {
     install();
     expect(readTheme()).toBe(DEFAULT_THEME);
