@@ -482,6 +482,12 @@ describe("composer field while typing", () => {
     });
   });
 
+  test("widening the field remeasures wrapped text even when the draft is unchanged", () => {
+    const wider = { scrollHeight: 122, clientHeight: 122, textShrunk: false, widthGrew: true };
+    expect(composerResize({ ...wider, singleLine: false })).toEqual({ action: "measure" });
+    expect(composerResize({ ...wider, singleLine: true })).toEqual({ action: "keep" });
+  });
+
   test("a hidden box is left alone", () => {
     expect(composerResize({ scrollHeight: 40, clientHeight: 0, textShrunk: true, singleLine: false })).toEqual({
       action: "keep",

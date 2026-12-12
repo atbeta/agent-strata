@@ -6,7 +6,6 @@ import {
   For,
   on,
   onCleanup,
-  onMount,
   Show,
   untrack,
   type JSX,
@@ -302,7 +301,7 @@ export function useSessionComposer(args: {
     draftEl?.focus();
   };
 
-  const autogrow = () => {
+  const autogrow = (widthGrew = false) => {
     const el = draftEl;
     if (!el) return;
     const textShrunk = el.value.length < seenChars;
@@ -313,6 +312,7 @@ export function useSessionComposer(args: {
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight,
       textShrunk,
+      widthGrew,
       singleLine,
     });
     if (decision.action === "keep") {
@@ -324,9 +324,9 @@ export function useSessionComposer(args: {
       return;
     }
     el.style.height = "auto";
+    singleLineHeight = el.clientHeight;
     const next = Math.min(el.scrollHeight, COMPOSER_MAX_HEIGHT);
     el.style.height = `${next}px`;
-    if (!el.value.includes("\n")) singleLineHeight = next;
   };
 
   const menuItems = () => (menuList().kind === trigger()?.kind ? menuList().items : []);
@@ -1224,11 +1224,6 @@ export function useSessionComposer(args: {
     ),
   );
 
-  // A restored draft arrives with a collapsed textarea; grow it once it exists.
-  onMount(() => {
-    if (draft()) queueMicrotask(autogrow);
-  });
-
   /**
    * Keep every in-memory queue's words on disk. A queue itself is never restored
    * after a restart: only cold initialization takes its text into the draft.
@@ -1525,6 +1520,27 @@ export function useSessionComposer(args: {
       el.value = draft();
       domDraft = el.value;
       seenChars = el.value.length;
+      singleLineHeight = 0;
+      // The first observation sizes restored drafts. Opening a rail or zooming
+      // a pane can then change line wraps without a single input event.
+      let width = 0;
+      let frame = 0;
+      const observer = new ResizeObserver(() => {
+        if (!el.clientWidth || el.clientWidth === width) return;
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => {
+          const next = el.clientWidth;
+          if (!next || next === width) return;
+          const grew = width > 0 && next > width;
+          width = next;
+          if (el.value) autogrow(grew);
+        });
+      });
+      observer.observe(el);
+      onCleanup(() => {
+        observer.disconnect();
+        cancelAnimationFrame(frame);
+      });
     },
     focusDraft: () => {
       if (!draftEl) return;

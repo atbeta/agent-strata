@@ -372,17 +372,19 @@ export function stepAgent(agents: readonly string[], current: string, step: 1 | 
 export const COMPOSER_MAX_HEIGHT = 220;
 
 /**
- * What a keystroke should do to the composer height.
+ * How typing and changes in available width affect the composer height.
  *
  * Reading `scrollHeight` after forcing `height: auto` lays out the column on
  * every character. A key that still fits, and a backspace that is still one
  * line, keep the current height. Growth can use the overflow the box already
- * reports. Only a shorter wrapped draft needs the collapse.
+ * reports. A shorter draft or wider field can remove wraps, which requires
+ * measuring from the one-line height.
  */
 export function composerResize(input: {
   scrollHeight: number;
   clientHeight: number;
   textShrunk: boolean;
+  widthGrew?: boolean;
   singleLine: boolean;
   cap?: number;
 }): { action: "keep" } | { action: "grow"; height: number } | { action: "measure" } {
@@ -393,7 +395,7 @@ export function composerResize(input: {
     if (height <= input.clientHeight + 1) return { action: "keep" };
     return { action: "grow", height };
   }
-  if (!input.textShrunk || input.singleLine) return { action: "keep" };
+  if (input.singleLine || !(input.textShrunk || input.widthGrew)) return { action: "keep" };
   return { action: "measure" };
 }
 
