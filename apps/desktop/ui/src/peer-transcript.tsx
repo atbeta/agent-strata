@@ -343,6 +343,7 @@ const turns = () => shown().turns;
     loading: () => view.loading,
     generating: peerGenerating,
     marks,
+    enabled: () => !(props.active && props.replayTurns?.() !== undefined),
   });
 
   const childOf = (id: string) => {
@@ -377,7 +378,11 @@ const turns = () => shown().turns;
           turn={turn()}
           part={part()}
           entering={() => shown().arriving.has(turn().turn_id)}
-          live={() => peerGenerating() && (marks().working ?? turns().at(-1)?.turn_id) === turn().turn_id}
+          live={() =>
+            !shown().replay &&
+            peerGenerating() &&
+            (marks().working ?? turns().at(-1)?.turn_id) === turn().turn_id
+          }
           tailTurn={() => turn().turn_id === turns().at(-1)?.turn_id}
           ended={() => displayed()?.status !== "active"}
           queued={() => marks().queued.has(turn().turn_id)}

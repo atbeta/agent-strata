@@ -220,6 +220,28 @@ test("a view still in flight cannot end a run, and a new run inherits nothing", 
   p.dispose();
 });
 
+test("a replay draws no status line", () => {
+  saveRunStatusMode("silent");
+  const [enabled, setEnabled] = createSignal(false);
+  const [view, setView] = createSignal<SessionView | undefined>(viewOf());
+  const generating = () => true;
+  const loading = () => false;
+  const marks = () => ({ working: undefined, queued: new Set<string>() });
+  let status: Accessor<RunStatus | undefined> | undefined;
+  const dispose = createRoot((d) => {
+    status = useRunStatus({ id: () => "a", view, loading, generating, marks, enabled });
+    return d;
+  });
+  // The replayed view is still busy — the idle event is later than this seq —
+  // and that used to put 「等待响应」 under a transcript that is not running.
+  expect(status!()).toBeUndefined();
+  setView(viewOf());
+  expect(status!()).toBeUndefined();
+  setEnabled(true);
+  expect(status!()?.phase.kind).toBe("awaiting");
+  dispose();
+});
+
 test("a view for another session draws nothing", () => {
   saveRunStatusMode("silent");
   // A resource keeps the previous session until the next fetch resolves, and

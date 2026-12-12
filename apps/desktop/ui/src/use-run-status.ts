@@ -44,6 +44,14 @@ export function useRunStatus(deps: {
   /** whether this window believes a run is in progress, handover included */
   generating: Accessor<boolean>;
   marks: Accessor<{ working?: string; queued: Set<string> }>;
+  /**
+   * False while the pane is showing a replay.
+   *
+   * The line is about the run happening now. A replay is a frozen transcript,
+   * and the view it loads still says `busy` until the historical idle event,
+   * so without this the bottom of a replay reads as waiting for a response.
+   */
+  enabled?: Accessor<boolean>;
 }): Accessor<RunStatus | undefined> {
   const [tick, setTick] = createSignal(Date.now());
   const [pref, setPref] = createSignal(readRunStatusPref());
@@ -62,7 +70,8 @@ export function useRunStatus(deps: {
     return v && v.session_id === deps.id() ? v : undefined;
   });
 
-  const runActive = () => deps.generating() || own()?.busy === true;
+  const live = () => deps.enabled?.() !== false;
+  const runActive = () => live() && (deps.generating() || own()?.busy === true);
   createEffect(() => {
     if (!runActive()) return;
     const id = setInterval(() => setTick(Date.now()), 1_000);
@@ -184,6 +193,7 @@ export function useRunStatus(deps: {
   let lastKey: string | undefined;
   let last: RunStatus | undefined;
   return createMemo<RunStatus | undefined>(() => {
+    if (!live()) return undefined;
     const p = pref();
     if (p.mode === "off") return undefined;
     if (!own()) return undefined;

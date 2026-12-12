@@ -379,6 +379,7 @@ export function SessionDetail(props: {
     loading: () => view.loading,
     generating: () => composer.generating(),
     marks,
+    enabled: () => replayPos() === null,
   });
 
   /**
@@ -996,7 +997,9 @@ export function SessionDetail(props: {
                         part={part()}
                         entering={() => shown().arriving.has(turn().turn_id)}
                         live={() =>
-                          composer.generating() && (workingTurn() ?? turns().at(-1)?.turn_id) === turn().turn_id
+                          replayPos() === null &&
+                          composer.generating() &&
+                          (workingTurn() ?? turns().at(-1)?.turn_id) === turn().turn_id
                         }
                         tailTurn={() => turn().turn_id === turns().at(-1)?.turn_id}
                         ended={() => displayed()?.status !== "active"}
