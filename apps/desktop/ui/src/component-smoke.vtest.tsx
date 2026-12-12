@@ -418,6 +418,24 @@ test("a closing tool is inert and a quick reopen cancels its exit", () => {
   host.remove();
 });
 
+test("a live tool settling does not wait for the manual collapse animation", () => {
+  const [turn, setTurn] = createSignal<Turn>({
+    turn_id: "running",
+    assistant: [],
+    tool_calls: [{ call_id: "live", tool: "read", input: { path: "a.ts" }, status: "pending" }],
+  });
+  const host = document.createElement("div");
+  const dispose = render(() => <TurnBlock turn={turn()} live={() => true} />, host);
+  const row = host.querySelector('[role="button"][aria-expanded]')!;
+  expect(row.getAttribute("aria-expanded")).toBe("true");
+  setTurn((prev) => ({ ...prev, tool_calls: [{ ...prev.tool_calls[0]!, status: "ok" }] }));
+  expect(host.querySelector('[role="button"][aria-expanded]') === row).toBe(true);
+  expect(host.querySelector(".tool-dot")).toBeNull();
+  expect(row.getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelector(".expand-out")).toBeNull();
+  dispose();
+});
+
 test("the main transcript uses category colour without hiding a failed tool", () => {
   const turn: Turn = {
     turn_id: "semantic-colour",

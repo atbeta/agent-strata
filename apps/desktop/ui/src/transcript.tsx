@@ -777,10 +777,11 @@ function ToolCallCard(props: {
     running() && props.call.permission !== undefined && !props.call.permission.decision;
   const disclosure = useDisclosure();
   const choice = () => `call:${props.call.call_id}`;
+  const initialStatus = props.call.status;
   // Only a reader's click can start an exit. Live status changes still
   // settle immediately, without holding open a whole run of tool outputs.
   const [state, setOpen] = createSignal<boolean | "closing">(
-    disclosure.get(choice()) ?? (running() || props.call.status === "error"),
+    disclosure.get(choice()) ?? (running() || initialStatus === "error"),
   );
   const open = () => state() === true;
   const finishExit = (event: AnimationEvent) => {
@@ -791,7 +792,8 @@ function ToolCallCard(props: {
   createEffect(
     on(
       () => props.call.status,
-      (status, prev) => {
+      // The deferred callback has no previous input on its first change.
+      (status, prev = initialStatus) => {
         if (status === "error" || (status === "pending" && props.live)) setOpen(true);
         else if (prev === "pending" && status === "ok") setOpen(false);
         // A settled call has no progress to show; keeping it would leak a
