@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { Sidebar } from "./sidebar";
 import { NO_LENS } from "./project-view";
@@ -31,6 +32,7 @@ afterEach(() => {
 
 function mountSidebar() {
   const data = Object.assign(() => ({ sessions: [], more: false }), { error: undefined });
+  const [actionErr, setActionErr] = createSignal("");
   const list = {
     data,
     sessions: () => [],
@@ -39,7 +41,8 @@ function mountSidebar() {
     pins: () => [],
     lens: () => NO_LENS,
     lensActive: () => false,
-    actionErr: () => "",
+    actionErr,
+    setActionErr,
     more: () => false,
   } as unknown as SessionListCtl;
   const ws = {
@@ -91,7 +94,7 @@ function mountSidebar() {
   );
   const aside = host.querySelector("aside")!;
   const separator = host.querySelector<HTMLElement>('[role="separator"]')!;
-  return { aside, separator };
+  return { aside, separator, setActionErr };
 }
 
 function pointer(type: string, clientX: number): MouseEvent {
@@ -125,4 +128,13 @@ test("dragging the edge resizes the sidebar and saves on release", async () => {
 
   separator.dispatchEvent(pointer("pointerup", 364));
   expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("364");
+});
+
+test("a session action error stays inside the rail and can be dismissed", () => {
+  const { aside, setActionErr } = mountSidebar();
+  setActionErr("Could not open session");
+  const alert = aside.querySelector<HTMLElement>('[role="alert"]')!;
+  expect(alert.textContent).toContain("Could not open session");
+  alert.querySelector("button")!.click();
+  expect(aside.querySelector('[role="alert"]')).toBeNull();
 });

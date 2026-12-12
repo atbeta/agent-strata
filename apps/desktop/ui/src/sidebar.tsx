@@ -1,5 +1,4 @@
 import { createEffect, createMemo, For, onCleanup, Show, createSignal } from "solid-js";
-import { Portal } from "solid-js/web";
 import {
   archiveSession,
   removeWorktree,
@@ -959,34 +958,9 @@ export function Sidebar(props: {
           list it sank below every project and every session the reader had,
           and the only way back to it was to scroll to the very end. A place
           you have to look for is not a place. */}
+      <SessionActionAlert list={props.list} />
       <ArchivedSection list={props.list} now={props.clock} onOpen={props.onOpenSession} />
       <ConnectionsFooter conns={props.conns} />
-      {/* An action's failure belongs where the action happened, not in a
-          caption under the filters where it reads as part of the list and
-          is clipped to one line. A toast is seen wherever the reader is
-          looking, can be read in full, and can be put away. */}
-      <Show when={list().actionErr()}>
-        <Portal>
-          <div class="fixed inset-x-0 bottom-6 z-50 flex justify-center px-4">
-            <div
-              role="alert"
-              class="surface-popover flex max-w-[min(30rem,100%)] items-start gap-2 rounded-lg bg-popover px-3 py-2"
-            >
-              <Icon name="alert" class="mt-0.5 size-3.5 shrink-0 text-destructive" />
-              <p class="min-w-0 flex-1 text-xs leading-5 text-foreground">{list().actionErr()}</p>
-              <Button
-                variant="quiet"
-                size="icon-2xs"
-                class="shrink-0 text-muted-foreground"
-                aria-label={t("action.dismiss")}
-                onClick={() => list().setActionErr("")}
-              >
-                <Icon name="x" class="size-3" />
-              </Button>
-            </div>
-          </div>
-        </Portal>
-      </Show>
       <ComparePick
         anchorId={props.compareWith}
         sessions={list().sessions()}
@@ -1007,5 +981,40 @@ export function Sidebar(props: {
         onCancel={() => setSessionDelete(undefined)}
       />
     </aside>
+  );
+}
+
+/** Keep session actions out of the composer, including when the rail is folded. */
+export function SessionActionAlert(props: {
+  list: Pick<SessionListCtl, "actionErr" | "setActionErr">;
+  floating?: boolean;
+}) {
+  return (
+    <Show when={props.list.actionErr()}>
+      <div
+        role="alert"
+        class={cn(
+          "surface-popover fade-in flex items-start gap-1.5 rounded-xl bg-popover py-2 pl-2.5 pr-1.5",
+          props.floating
+            ? "fixed left-14 top-20 z-40 w-80 max-w-[calc(100%-4.5rem)]"
+            : "mx-1.5 mb-2 shrink-0",
+        )}
+      >
+        <Icon name="alert" class="mt-1 size-3.5 shrink-0 text-destructive" />
+        <p class="max-h-[25vh] min-w-0 flex-1 select-text overflow-y-auto overscroll-contain py-0.5 text-xs leading-5 text-foreground [overflow-wrap:anywhere]">
+          {props.list.actionErr()}
+        </p>
+        <Button
+          type="button"
+          variant="icon"
+          size="icon-xs"
+          class="shrink-0"
+          aria-label={t("action.dismiss")}
+          onClick={() => props.list.setActionErr("")}
+        >
+          <Icon name="x" class="size-3.5" />
+        </Button>
+      </div>
+    </Show>
   );
 }

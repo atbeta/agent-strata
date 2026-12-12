@@ -39,7 +39,7 @@ import { ConnectionEmpty, ConnectionNotice, useConnections } from "./use-connect
 import { watchLocalService } from "./service-watch";
 import { useWorkspace } from "./use-workspace";
 import { useSessionSwitcher } from "./use-switcher";
-import { Sidebar } from "./sidebar";
+import { SessionActionAlert, Sidebar } from "./sidebar";
 import { Guarded } from "./error-boundary";
 import { installExternalLinkHandler } from "./external-open";
 import { requestSearchTarget } from "./search-target";
@@ -903,7 +903,7 @@ export function App() {
       >
       <>
       <div class="flex min-h-0 flex-1">
-      <Show when={sidebarOpen()}>
+      <Show when={sidebarOpen()} fallback={<SessionActionAlert list={list} floating />}>
         {/* Its own guard: the list is the part that used to freeze, and a
             failure in it should cost the list, not the transcript beside it.
             Reset rebuilds the column — which is also the only cure for a
