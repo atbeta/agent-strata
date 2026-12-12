@@ -795,7 +795,11 @@ function ToolCallCard(props: {
       // The deferred callback has no previous input on its first change.
       (status, prev = initialStatus) => {
         if (status === "error" || (status === "pending" && props.live)) setOpen(true);
-        else if (prev === "pending" && status === "ok") setOpen(false);
+        else if (prev === "pending" && status === "ok") {
+          setOpen(false);
+          // A row reopened while running must not pop back open on remount.
+          if (disclosure.get(choice())) disclosure.set(choice(), false);
+        }
         // A settled call has no progress to show; keeping it would leak a
         // number from a call that ended.
         if (status !== "pending") clearProgress(props.call.call_id);

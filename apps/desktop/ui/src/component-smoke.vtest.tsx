@@ -7,6 +7,7 @@ import { PlanStrip } from "./plan-strip";
 import { writePlanChoice } from "./plan-progress";
 import { SessionRail } from "./session-rail";
 import { SessionDetail } from "./session-detail";
+import { DisclosureContext } from "./disclosure";
 import { Segmented } from "./settings-blocks";
 import { setLocale } from "./i18n";
 import type { DevProcesses } from "./dev-processes";
@@ -425,7 +426,13 @@ test("a live tool settling does not wait for the manual collapse animation", () 
     tool_calls: [{ call_id: "live", tool: "read", input: { path: "a.ts" }, status: "pending" }],
   });
   const host = document.createElement("div");
-  const dispose = render(() => <TurnBlock turn={turn()} live={() => true} />, host);
+  const choices = new Map([["call:live", true]]);
+  const mount = () => render(() => (
+    <DisclosureContext.Provider value={choices}>
+      <TurnBlock turn={turn()} live={() => true} />
+    </DisclosureContext.Provider>
+  ), host);
+  const dispose = mount();
   const row = host.querySelector('[role="button"][aria-expanded]')!;
   expect(row.getAttribute("aria-expanded")).toBe("true");
   setTurn((prev) => ({ ...prev, tool_calls: [{ ...prev.tool_calls[0]!, status: "ok" }] }));
@@ -434,6 +441,9 @@ test("a live tool settling does not wait for the manual collapse animation", () 
   expect(row.getAttribute("aria-expanded")).toBe("false");
   expect(host.querySelector(".expand-out")).toBeNull();
   dispose();
+  const remount = mount();
+  expect(host.querySelector('[role="button"][aria-expanded]')?.getAttribute("aria-expanded")).toBe("false");
+  remount();
 });
 
 test("the main transcript uses category colour without hiding a failed tool", () => {
