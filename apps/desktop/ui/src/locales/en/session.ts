@@ -184,7 +184,6 @@ export default {
   "session.search.tip": "Search this session — {shortcut}",
   "session.search.label": "Search session",
   "session.search.placeholder": "Search this session",
-  "session.search.counter.none": "none",
   "session.search.prev": "Previous match",
   "session.search.next": "Next match",
   "session.search.empty": "Nothing in this session matches.",

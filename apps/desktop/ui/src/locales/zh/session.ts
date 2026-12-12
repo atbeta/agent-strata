@@ -184,7 +184,6 @@ export default {
   "session.search.tip": "搜索当前会话 — {shortcut}",
   "session.search.label": "搜索会话",
   "session.search.placeholder": "搜索当前会话",
-  "session.search.counter.none": "无",
   "session.search.prev": "上一个匹配",
   "session.search.next": "下一个匹配",
   "session.search.empty": "当前会话没有匹配内容。",

@@ -3540,13 +3540,13 @@ textarea {
   -webkit-backdrop-filter: blur(var(--popover-blur));
   backdrop-filter: blur(var(--popover-blur));
 }
-/* Keep the translucent menu legible even over darker, tinted paper. */
+/* Keep the translucent popover legible even over darker, tinted paper. */
 [data-shape="soft"][data-scheme="light"] .surface-popover {
   background-color: color-mix(in srgb, var(--popover-fill) 70%, var(--background));
 }
-/* Menus often cover another list of labels. WebKit can skip the backdrop
-   blur inside a positioned portal, so give the menu its own opaque surface. */
-[data-shape="soft"] .surface-popover[role="menu"] {
+/* Keep labels readable over the transcript even when WebKit skips the
+   backdrop blur in a positioned portal. */
+[data-shape="soft"] .surface-popover:is([role="menu"], [role="search"]) {
   --popover-fill: var(--popover);
   --popover-blur: 0px;
 }

@@ -23,7 +23,7 @@ import { TextFieldInput } from "@/components/ui/text-field";
 function Snippet(props: { text: string }) {
   const parts = () => props.text.split(/(\[[^\]]*\])/g).filter(Boolean);
   return (
-    <span class="line-clamp-2 text-xs leading-5 text-foreground/85">
+    <span class="line-clamp-2 min-w-0 flex-1 text-sm leading-5 [overflow-wrap:anywhere]">
       <For each={parts()}>
         {(s) =>
           s.startsWith("[") && s.endsWith("]") ? (
@@ -60,7 +60,12 @@ export function useSessionSearch(args: {
 
   const onQuery = (v: string) => {
     setQuery(v);
+    setHitAt(0);
     clearTimeout(probeTimer);
+    if (!v.trim()) {
+      setProbe("");
+      return;
+    }
     // Every keystroke that reached the index would be a round trip; the index
     // is fast but the network round trip is not, and the answer only has to be
     // right by the time the reader stops typing.
@@ -68,6 +73,7 @@ export function useSessionSearch(args: {
   };
 
   const closeSearch = () => {
+    clearTimeout(probeTimer);
     setSearchOpen(false);
     setQuery("");
     setProbe("");
@@ -75,11 +81,15 @@ export function useSessionSearch(args: {
     setJumpFirst(false);
   };
 
-  const [result] = createResource(
+  const [result, { refetch }] = createResource(
     () => (searchOpen() && probe() ? { id: args.sessionId(), q: probe() } : null),
     ({ id, q }) => searchSession(id, q),
   );
-  const hits = () => result()?.hits;
+  // A resource retains the previous value while refreshing. Never let Enter
+  // jump to a match from an earlier query during debounce or a failed fetch.
+  const loading = () => query().trim() !== probe() || result.loading;
+  const failed = () => !!probe() && !loading() && !!result.error;
+  const data = () => probe() && !loading() && !failed() ? result() : undefined;
 
   /**
    * Where a hit lives: a tool result carries no turn of its own — the projector
@@ -104,7 +114,7 @@ export function useSessionSearch(args: {
   const targets = createMemo(() => {
     const seen = new Set<string>();
     const out: { hit: SearchHit; at: number }[] = [];
-    for (const h of hits() ?? []) {
+    for (const h of data()?.hits ?? []) {
       const at = turnIndexOf(h);
       if (at < 0) continue;
       const k = args.view()?.turns[at]?.turn_id ?? `#${h.seq}`;
@@ -160,10 +170,15 @@ export function useSessionSearch(args: {
   return {
     searchOpen,
     query,
-    probe,
     hitAt,
     setHitAt,
-    result,
+    data,
+    loading,
+    failed,
+    retry: () => {
+      searchEl?.focus();
+      void refetch();
+    },
     targets,
     goTo,
     turnNumber,
@@ -186,43 +201,49 @@ export function SearchPanel(props: {
   return (
     <div
       ref={props.bindPanel}
-      class="surface-popover absolute right-4 top-11 z-30 w-[26rem] max-w-[calc(100%-2rem)] overflow-hidden rounded-lg bg-popover"
+      role="search"
+      aria-label={t("session.search.label")}
+      class="surface-popover absolute right-4 top-11 z-30 w-[26rem] max-w-[calc(100%-2rem)] overflow-hidden rounded-xl bg-popover"
+      onKeyDown={(e) => {
+        if (e.isComposing || e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        s().closeSearch();
+      }}
     >
-      <div class="flex items-center gap-2 border-b border-border px-3 py-2">
-        <Icon name="search" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      <div class="flex items-center gap-1 py-1.5 pl-3 pr-2">
+        <Icon name="search" class="mr-1.5 size-3.5 shrink-0 text-muted-foreground" />
         <TextFieldInput
           ref={s().bindInput}
           bare
+          size="sm"
           class="min-w-0 flex-1"
+          aria-label={t("session.search.placeholder")}
           placeholder={t("session.search.placeholder")}
           value={s().query()}
           onInput={(e) => s().onQuery(e.currentTarget.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
+            if (!e.isComposing && e.key === "Enter") {
               e.preventDefault();
               s().step(e.shiftKey ? -1 : 1);
             }
-            if (e.key === "Escape") {
-              e.preventDefault();
-              s().closeSearch();
-            }
           }}
         />
-        <Show when={s().probe()}>
-          <span class="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
-            {s().result.loading
-              ? "…"
-              : s().targets().length
-                ? `${s().hitAt() + 1}/${s().targets().length}${s().result()?.more ? "+" : ""}`
-                : t("session.search.counter.none")}
-          </span>
-        </Show>
+        <span role="status" class="shrink-0 text-2xs tabular-nums text-muted-foreground">
+          <Show when={s().loading()}>
+            <span class="sr-only">{t("search.searching")}</span>
+            <Icon name="loading" class="size-3.5 motion-safe:animate-spin" />
+          </Show>
+          <Show when={s().targets().length}>
+            {`${s().hitAt() + 1} / ${s().targets().length}${s().data()?.more ? "+" : ""}`}
+          </Show>
+        </span>
         <Button
           type="button"
           size="icon-xs"
           variant="icon"
           aria-label={t("session.search.prev")}
-          disabled={!s().targets().length}
+          disabled={s().hitAt() === 0}
           onClick={() => s().step(-1)}
         >
           <Icon name="chevron" class="h-3.5 w-3.5 rotate-180" />
@@ -232,16 +253,28 @@ export function SearchPanel(props: {
           size="icon-xs"
           variant="icon"
           aria-label={t("session.search.next")}
-          disabled={!s().targets().length}
+          disabled={s().hitAt() + 1 >= s().targets().length}
           onClick={() => s().step(1)}
         >
           <Icon name="chevron" class="h-3.5 w-3.5" />
         </Button>
+        <Button type="button" size="icon-xs" variant="icon" aria-label={t("action.dismiss")}
+          onClick={() => s().closeSearch()}>
+          <Icon name="x" class="size-3.5" />
+        </Button>
       </div>
+
+      <Show when={s().failed()}>
+        <div role="alert" class="flex items-center justify-center gap-2 border-t border-border py-3 text-xs">
+          <Icon name="alert" class="size-3.5 text-destructive" />
+          {t("search.failed")}
+          <Button type="button" size="xs" variant="outline" onClick={s().retry}>{t("search.retry")}</Button>
+        </div>
+      </Show>
 
       {/* The index is being rebuilt: the answers are real but incomplete,
           and saying so beats an empty result that reads as "nothing here". */}
-      <Show when={s().result()?.partial}>
+      <Show when={s().data()?.partial}>
         <p class="px-3 py-1 text-center text-xs text-muted-foreground">
           {t("session.search.partial")}
         </p>
@@ -250,25 +283,21 @@ export function SearchPanel(props: {
       <Show
         when={s().targets().length > 0}
         fallback={
-          <Show when={s().probe() && !s().result.loading}>
-            <p class="px-3 py-4 text-center text-xs text-muted-foreground">
+          <Show when={s().data()}>
+            <p role="status" class="border-t border-border px-3 py-4 text-center text-xs text-muted-foreground">
               {t("session.search.empty")}
             </p>
           </Show>
         }
       >
-        <ul ref={s().bindResults} class="max-h-72 overflow-x-hidden overflow-y-auto py-1">
+        <ul ref={s().bindResults} class="max-h-72 overflow-x-hidden overflow-y-auto overscroll-contain border-t border-border p-1.5">
           <For each={s().targets()}>
             {(h, i) => (
               <li>
                 <RowButton
                   data-hit={i()}
-                  // `items-stretch` is not decoration: the base row is a
-                  // horizontal flex box, and a column box would centre its
-                  // snippet horizontally without it.
-                  class={`flex-col items-stretch gap-0.5 px-3 ${
-                    i() === s().hitAt() ? "bg-secondary" : ""
-                  }`}
+                  class={i() === s().hitAt() ? "bg-accent text-foreground" : ""}
+                  aria-current={i() === s().hitAt() ? "true" : undefined}
                   active={i() === s().hitAt()}
                   onClick={() => {
                     s().setHitAt(i());
@@ -276,7 +305,7 @@ export function SearchPanel(props: {
                   }}
                 >
                   <Snippet text={h.snippet} />
-                  <span class="font-mono text-2xs text-muted-foreground">
+                  <span class="shrink-0 text-2xs tabular-nums text-muted-foreground">
                     {t("session.search.turn", { n: s().turnNumber(h) })}
                   </span>
                 </RowButton>
