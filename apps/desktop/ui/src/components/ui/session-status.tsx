@@ -1,5 +1,6 @@
 import { For, Show, splitProps } from "solid-js";
 import { t } from "@/i18n";
+import { Icon } from "@/icons";
 import { cn } from "@/lib/utils";
 import { showsMark, type SessionStatus } from "@/session-status";
 
@@ -80,15 +81,14 @@ export function SessionStatusMark(props: { status: SessionStatus; class?: string
      box that extends the document's scroll height. */
   return (
     <span class={cn("relative inline-flex shrink-0 items-center gap-1.5", local.class)} {...rest}>
-      <Show
-        when={s().kind === "running"}
-        fallback={
-          <Show when={showsMark(s())}>
-            <span class={cn("h-1.5 w-1.5 rounded-full", s().tone.dot)} aria-hidden="true" />
-          </Show>
-        }
-      >
+      <Show when={s().kind === "running"}>
         <BusyGrid />
+      </Show>
+      <Show when={s().kind === "compacting"}>
+        <Icon name="compact" class={cn("size-3.5", s().tone.text)} />
+      </Show>
+      <Show when={s().kind !== "running" && s().kind !== "compacting" && showsMark(s())}>
+        <span class={cn("h-1.5 w-1.5 rounded-full", s().tone.dot)} aria-hidden="true" />
       </Show>
       <Show when={s().badge}>
         <span
@@ -98,7 +98,8 @@ export function SessionStatusMark(props: { status: SessionStatus; class?: string
         </span>
       </Show>
       {/* Without a badge the visible mark — or the lack of one — says nothing
-          to a screen reader. Idle, stopped, done and running are that case. */}
+          to a screen reader. Idle, stopped, done, running and compacting are
+          that case. */}
       <Show when={!s().badge}>
         <span class="sr-only">{t(s().label)}</span>
       </Show>

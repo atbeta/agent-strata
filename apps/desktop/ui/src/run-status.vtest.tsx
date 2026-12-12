@@ -1,6 +1,9 @@
 import { beforeAll, expect, test } from "vitest";
 import { render } from "solid-js/web";
 import { RunStatusLine, RUN_ICON } from "./run-status";
+import { SessionStatusMark } from "./components/ui/session-status";
+import { sessionStatus } from "./session-status";
+import { Icon } from "./icons";
 import { runFacts, runPhase, type RunPhaseInput, type RunStatus } from "./run-phase";
 import { setLocale } from "./i18n";
 
@@ -94,6 +97,35 @@ test("a retry names its attempt", () => {
   expect(host.textContent).toContain("第 2 次重试");
   expect(host.querySelector('[class*="animate-pulse"]')).toBeNull();
   dispose();
+});
+
+test("compacting is a fold, and the shelf is a different drawing", () => {
+  expect(RUN_ICON.compacting).toBe("compact");
+  const line = mount(statusOf({ compacting: true }));
+  expect(line.host.textContent).toContain("正在压缩上下文");
+  expect(line.host.querySelector("svg")?.innerHTML).toContain("m7 20 5-5 5 5");
+  line.dispose();
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(
+    () => <SessionStatusMark status={sessionStatus({ busy: true, compacting: true })} />,
+    host,
+  );
+  // The slot beside the title is a mark wide. The three characters stay for
+  // the reader that cannot see it.
+  expect(host.querySelector(".rounded-sm")).toBeNull();
+  expect(host.querySelector(".sr-only")?.textContent).toBe("压缩中");
+  expect(host.querySelector("svg")?.innerHTML).toContain("m7 20 5-5 5 5");
+  dispose();
+
+  const shelf = document.createElement("div");
+  document.body.append(shelf);
+  const disposeShelf = render(() => <Icon name="archive" class="size-3.5" />, shelf);
+  const drawn = shelf.querySelector("svg")?.innerHTML ?? "";
+  expect(drawn).toContain("m16 6 4 14");
+  expect(drawn).not.toContain("M10 12h4");
+  disposeShelf();
 });
 
 test("a running tool is named", () => {

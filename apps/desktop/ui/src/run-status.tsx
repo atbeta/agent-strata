@@ -50,7 +50,7 @@ export const RUN_ICON: Record<RunPhaseKind, Name> = {
   offline: "alert",
   "needs-input": "info",
   retry: "replay",
-  compacting: "archive",
+  compacting: "compact",
   stalled: "clock",
   "no-response": "clock",
   tool: "terminal",

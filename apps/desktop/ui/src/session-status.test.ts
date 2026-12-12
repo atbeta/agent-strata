@@ -23,11 +23,14 @@ describe("session status", () => {
 
   test("retrying and compacting outrank plain busy, and needs-input outranks them", () => {
     // A session waiting out a rate limit or mid-compaction is still working,
-    // but "running" does not say which. These get the word because waiting is
-    // a different thing to watch than writing.
+    // but "running" does not say which. Retry names itself. Compaction is a
+    // fold in the mark slot — the word is three characters wide there.
     const retry = { attempt: 2, message: "rate limited" };
     expect(sessionStatus(row({ busy: true, retry })).kind).toBe("retrying");
-    expect(sessionStatus(row({ busy: true, compacting: true })).kind).toBe("compacting");
+    const compacting = sessionStatus(row({ busy: true, compacting: true }));
+    expect(compacting.kind).toBe("compacting");
+    expect(compacting.badge).toBe(false);
+    expect(showsMark(compacting)).toBe(true);
     expect(
       sessionStatus(row({ busy: true, needs_input: true, retry, compacting: true })).kind,
     ).toBe("needs-input");

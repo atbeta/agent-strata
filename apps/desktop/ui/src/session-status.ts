@@ -106,8 +106,11 @@ export function sessionStatus(row: {
   if (row.retry) {
     return { kind: "retrying", label: "session.status.retrying", tone: ACTIVE, badge: true };
   }
+  // Compaction is still work, but the word is three characters and the slot
+  // beside the title is the width of a mark. The fold icon says it; the word
+  // stays for a screen reader.
   if (row.compacting) {
-    return { kind: "compacting", label: "session.status.compacting", tone: ACTIVE, badge: true };
+    return { kind: "compacting", label: "session.status.compacting", tone: ACTIVE, badge: false };
   }
   // `busy` before `status`: the projector clears `busy` on `session.ended`, so
   // an error from an earlier turn cannot outrank work happening right now.
@@ -129,7 +132,7 @@ export function sessionStatus(row: {
   }
 }
 
-/** Whether the state draws a visible mark — the two badges, or running's grid. */
+/** Whether the state draws a visible mark — a badge, running's grid, or compacting's fold. */
 export function showsMark(s: SessionStatus): boolean {
-  return s.badge || s.kind === "running";
+  return s.badge || s.kind === "running" || s.kind === "compacting";
 }

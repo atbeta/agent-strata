@@ -1235,7 +1235,7 @@ function AssistantMessage(props: {
              from reading as just another reply. */}
           <Show when={props.message.summary === true}>
             <p class="mb-1 flex items-center gap-1.5 text-2xs text-muted-foreground">
-              <Icon name="archive" class="size-3 shrink-0" />
+              <Icon name="compact" class="size-3 shrink-0" />
               {t("message.summary_label")}
             </p>
           </Show>
@@ -1648,7 +1648,7 @@ export function TurnBlock(props: {
       </Show>
       <Show when={lastPart() ? props.turn.compaction : undefined}>
         {(c) => (
-          <TranscriptDivider icon="archive">
+          <TranscriptDivider icon="compact">
             {[
               t("message.compacted"),
               c().auto === true

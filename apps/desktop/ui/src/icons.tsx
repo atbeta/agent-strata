@@ -27,6 +27,7 @@ export type Name =
   | "pencil"
   | "square-pen"
   | "archive"
+  | "compact"
   | "trash"
 
   | "spark"
@@ -407,12 +408,25 @@ function glyphFor(name: Name, cls: string | undefined): JSX.Element {
         <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" />
       </Glyph>
     );
+  // Lucide `library` (24 grid, verbatim). The filing box's lid closed up into
+  // a bar at sidebar size, and compaction was drawing that same bar. A shelf
+  // is the archived list: volumes standing, nothing being folded.
   if (name === "archive")
     return (
       <Glyph class={cls} box="0 0 24 24" weight="2.25">
-        <rect width="20" height="5" x="2" y="3" rx="1" />
-        <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" />
-        <path d="M10 12h4" />
+        <path d="m16 6 4 14" />
+        <path d="M12 6v14" />
+        <path d="M8 8v12" />
+        <path d="M4 4v16" />
+      </Glyph>
+    );
+  // Lucide `chevrons-down-up` (24 grid, verbatim). Two strokes with a gap
+  // between them, so the sidebar slot can hold a fold instead of 「压缩中」.
+  if (name === "compact")
+    return (
+      <Glyph class={cls} box="0 0 24 24" weight="2.25">
+        <path d="m7 20 5-5 5 5" />
+        <path d="m7 4 5 5 5-5" />
       </Glyph>
     );
   if (name === "spark")
