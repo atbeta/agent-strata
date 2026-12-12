@@ -43,9 +43,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
@@ -185,15 +182,29 @@ function ThemeSwatch(props: { theme: Theme; scheme: ResolvedScheme }) {
  * follows the current scheme, so the picker previews the rendering the reader
  * would actually get rather than always showing the dark one.
  */
-function ThemePicker(props: {
+export function ThemePicker(props: {
   label: string;
   value: ThemeId;
   scheme: ResolvedScheme;
   onChange: (id: ThemeId) => void;
 }) {
   const current = () => themeMeta(props.value);
+  // A flyout needs a second menu's width and a precise pointer path.
+  // Keep the menu anchored and swap only its rows, including for touch.
+  type Group = "classic" | "vivid";
+  const [group, setGroup] = createSignal<Group>();
+  let menu!: HTMLDivElement;
+  const navigate = (next?: Group) => {
+    const previous = group();
+    setGroup(next);
+    const target = next ? "[data-palette]" : `[data-theme-group="${previous}"]`;
+    // Wait for the new menu collection to finish assigning its initial focus.
+    requestAnimationFrame(() => {
+      if (menu.hasAttribute("data-expanded")) menu.querySelector<HTMLElement>(target)?.focus();
+    });
+  };
   const item = (theme: Theme) => (
-    <DropdownMenuItem onSelect={() => props.onChange(theme.id)}>
+    <DropdownMenuItem data-palette={theme.id} onSelect={() => props.onChange(theme.id)}>
       <ThemeSwatch theme={theme} scheme={props.scheme} />
       <span class="min-w-0 flex-1 truncate">{theme.name}</span>
       <Show when={theme.id === props.value}>
@@ -203,7 +214,7 @@ function ThemePicker(props: {
   );
   return (
     <div class="w-full">
-      <DropdownMenu>
+      <DropdownMenu onOpenChange={(open) => { if (open) setGroup(undefined); }}>
         <DropdownMenuTrigger class={pickerTrigger} aria-label={props.label}>
           <span class="flex min-w-0 items-center gap-2">
             <ThemeSwatch theme={current()} scheme={props.scheme} />
@@ -211,25 +222,46 @@ function ThemePicker(props: {
           </span>
           <Icon name="chevron" class="size-3 shrink-0 text-muted-foreground" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent class="max-h-80 w-[var(--kb-popper-anchor-width)] overflow-y-auto">
-          <For each={THEME_GROUPS.featured}>{item}</For>
-          <DropdownMenuSeparator />
-          <For each={["classic", "vivid"] as const}>
-            {(group) => (
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>
-                  <span class="flex-1">{t(`settings.theme.${group}`)}</span>
-                  <Show when={THEME_GROUPS[group].includes(current())}>
+        <DropdownMenuContent
+          ref={menu}
+          class="max-h-80 w-[var(--kb-popper-anchor-width)] overflow-y-auto"
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" || !group()) return;
+            event.preventDefault();
+            navigate();
+          }}
+        >
+          <Show when={group()}>
+            <DropdownMenuItem closeOnSelect={false} onSelect={() => navigate()}>
+              <Icon name="arrow-left" class="size-3.5" />
+              {t("settings.theme.back")}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </Show>
+          <For each={THEME_GROUPS[group() ?? "featured"]}>{item}</For>
+          <Show when={!group()}>
+            <DropdownMenuSeparator />
+            <For each={["classic", "vivid"] as const}>
+              {(id) => (
+                <DropdownMenuItem
+                  data-theme-group={id}
+                  closeOnSelect={false}
+                  onSelect={() => navigate(id)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowRight") return;
+                    event.preventDefault();
+                    navigate(id);
+                  }}
+                >
+                  <span class="flex-1">{t(`settings.theme.${id}`)}</span>
+                  <Show when={THEME_GROUPS[id].includes(current())}>
                     <Icon name="check" class="size-3 shrink-0" />
                   </Show>
                   <Icon name="chevron-right" class="size-3 shrink-0 text-faint-foreground" />
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent class="max-h-80 w-48 overflow-y-auto">
-                  <For each={THEME_GROUPS[group]}>{item}</For>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-            )}
-          </For>
+                </DropdownMenuItem>
+              )}
+            </For>
+          </Show>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

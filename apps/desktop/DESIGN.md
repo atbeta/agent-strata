@@ -2,7 +2,7 @@
 
 The shell is a dark, quiet desktop app. Visual references are Linear (one neutral surface, hairline borders, compact UI type, accent used sparingly) and OpenCode Desktop (session sidebar, conversation, composer, custom window chrome). Tokens live in `ui/src/theme.css`. Interactive controls come from a small Solid component set in `ui/src/components/ui`, styled with those tokens.
 
-Appearance has four independent choices: **scheme** (dark, light or system), **theme** (palette), **shape** (soft, lifted, outline or angular) and **density** (compact, standard or relaxed). Every theme renders in both schemes. The picker puts seven distinct palettes within one click; other classics and the Vivid family have their own submenus. Grouping never changes a saved theme ID. The native window backdrop is the theme's `--background`; `theme.test.ts` keeps the registry, `index.html` and `tauri.conf.json` in step with it.
+Appearance has four independent choices: **scheme** (dark, light or system), **theme** (palette), **shape** (soft, lifted, outline or angular) and **density** (compact, standard or relaxed). Every theme renders in both schemes. The picker puts seven distinct palettes within one click; other classics and the Vivid family open in the same panel, with a back row and left/right keyboard navigation. Grouping never changes a saved theme ID. The native window backdrop is the theme's `--background`; `theme.test.ts` keeps the registry, `index.html` and `tauri.conf.json` in step with it.
 
 ## Components
 

@@ -528,6 +528,7 @@ export default {
   "settings.theme": "主题",
   "settings.theme.classic": "更多经典主题",
   "settings.theme.vivid": "鲜明主题",
+  "settings.theme.back": "返回主题列表",
   "settings.theme.hint": "在同一套明暗方案下换用不同的调色板。",
   "settings.shape": "形状",
   "settings.shape.hint": "圆角、描边和阴影的画法，与配色无关。",

@@ -538,6 +538,7 @@ export default {
   "settings.theme": "Theme",
   "settings.theme.classic": "More classics",
   "settings.theme.vivid": "Vivid themes",
+  "settings.theme.back": "Back to themes",
   "settings.theme.hint": "Switch palettes without changing whether the window is light or dark.",
   "settings.shape": "Shape",
   "settings.shape.hint": "How corners, edges, and shadows are drawn. Independent of the palette.",
