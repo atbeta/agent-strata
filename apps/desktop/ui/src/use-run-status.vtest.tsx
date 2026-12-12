@@ -114,7 +114,7 @@ test("what the run has put on screen decides which silence it is", () => {
   vi.setSystemTime(NOW);
   saveRunStatusMode("silent");
   // A prompt that has not been answered: nothing of the agent's is on screen,
-  // so there is no output for "no new output" to be true of.
+  // so the line keeps saying it is waiting for a response.
   const unanswered = pane({ view: viewOf({ turns: [{ turn_id: "t1", user: [{ type: "text", text: "hi" }], assistant: [], tool_calls: [] }] }) });
   // The same session once the agent has written something.
   const answered = pane({

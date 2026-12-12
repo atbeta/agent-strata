@@ -95,7 +95,9 @@ export default {
   "run.phase.retry": "第 {n} 次重试",
   "run.phase.retrying": "重试中",
   "run.phase.compacting": "正在压缩上下文",
-  "run.phase.stalled": "没有新输出",
+  // 已经出过内容、又超过静默阈值。只说还在等：时钟和颜色负责「等了多久」，
+  // 这句话不判断是模型、后端还是视图停住了。
+  "run.phase.stalled": "仍在等待",
   "run.phase.tool": "正在运行 {tool}",
   "run.phase.streaming": "正在输出",
   "run.phase.thinking": "思考中",

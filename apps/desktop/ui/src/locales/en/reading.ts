@@ -98,7 +98,9 @@ export default {
   "run.phase.retry": "Retry {n}",
   "run.phase.retrying": "Retrying",
   "run.phase.compacting": "Compacting context",
-  "run.phase.stalled": "No new output",
+  // Output already arrived, then silence passed the threshold. It only says
+  // the wait is still going: the clock and the colour carry how long.
+  "run.phase.stalled": "Still waiting",
   "run.phase.tool": "Running {tool}",
   "run.phase.streaming": "Writing",
   "run.phase.thinking": "Thinking",

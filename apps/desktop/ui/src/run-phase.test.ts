@@ -109,9 +109,9 @@ describe("the silence", () => {
   });
 
   test("a run that has produced nothing yet is not called a stall", () => {
-    // There is no output for "no new output" to be true of, so it keeps the
-    // words it had while it was waiting. What it may not do is name the
-    // model's state: the app cannot see that.
+    // Nothing of the agent's is on screen, so it keeps saying it is waiting
+    // for a response. What it may not do is name the model's state: the app
+    // cannot see that.
     const p = runPhase(base({ lastEventAt: NOW - STALL_AFTER_MS }));
     expect(p.kind).toBe("no-response");
     expect(p.label).toBe("run.phase.awaiting");

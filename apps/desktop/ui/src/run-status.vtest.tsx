@@ -41,7 +41,7 @@ beforeAll(() => {
 
 test("a stall says so, counts it, and does not animate", () => {
   const { host, dispose } = mount(statusOf({ lastEventAt: Date.now() - 45_000, produced: true }));
-  expect(host.textContent).toContain("没有新输出");
+  expect(host.textContent).toContain("仍在等待");
   expect(host.textContent).toContain("45s");
   // An animation on a line whose message is that nothing is moving is the one
   // lie this feature cannot afford.
@@ -53,7 +53,7 @@ test("a run that has produced nothing is not called a stall", () => {
   const { host, dispose } = mount(statusOf({ lastEventAt: Date.now() - 45_000 }));
   // The same words it had while it was waiting, and no claim about the model.
   expect(host.textContent).toContain("等待响应");
-  expect(host.textContent).not.toContain("没有新输出");
+  expect(host.textContent).not.toContain("仍在等待");
   expect(host.textContent).toContain("45s");
   // Past the threshold nothing is moving, so it must not pulse.
   expect(host.querySelector('[class*="animate-pulse"]')).toBeNull();
