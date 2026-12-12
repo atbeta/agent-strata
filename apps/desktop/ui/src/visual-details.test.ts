@@ -24,7 +24,7 @@ describe("visual details", () => {
     expect(source).toContain('Tip label={t("info.tool_calls.failed"');
     expect(source).not.toContain("text-status-error");
     expect(source).toContain("@min-[640px]/main:grid-cols-4");
-    expect(source).toContain("@max-[767px]/main:border-t");
+    expect(source).toContain("@max-[768px]/main:border-t");
     expect(source).toContain('kind="radio"');
     expect(source).toContain('label={t("fleet.rank")}');
     expect(source).not.toContain("md:grid-cols");

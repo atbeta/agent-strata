@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { render } from "solid-js/web";
 import { setLocale } from "./i18n";
-import { listSchedules, type ScheduleRow, type SessionRow } from "./api";
+import { fetchDailyUsage, listSchedules, type ScheduleRow, type SessionRow } from "./api";
 import { FleetView } from "./fleet-view";
 
 /**
@@ -92,6 +92,19 @@ function mount() {
   );
   return host;
 }
+
+test("a pending trend does not claim zero usage before daily data arrives", async () => {
+  setLocale("zh");
+  let finish!: () => void;
+  vi.mocked(fetchDailyUsage).mockImplementationOnce(() => new Promise((resolve) => {
+    finish = () => resolve([]);
+  }));
+  const view = mount();
+  expect(view.textContent).not.toContain("近 14 天暂无 Token 用量记录");
+  finish();
+  await vi.waitFor(() => expect(view.textContent).toContain("近 14 天暂无 Token 用量记录"));
+  expect(view.querySelectorAll('[role="img"][tabindex="0"]')).toHaveLength(14);
+});
 
 test("a fire that left no session event still reaches the card", async () => {
   setLocale("zh");

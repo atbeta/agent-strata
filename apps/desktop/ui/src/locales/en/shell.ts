@@ -210,6 +210,7 @@ export default {
   "fleet.recent.all": "Show all {n}",
   "fleet.recent.less": "Show less",
   "fleet.overview.trend": "Tokens, last 14 days",
+  "fleet.overview.noTokens": "No token usage recorded in the last 14 days",
   "fleet.overview.emptyPeriod": "No sessions in this window.",
   "fleet.overview.empty": "No sessions yet.",
   "fleet.period.today": "Today",

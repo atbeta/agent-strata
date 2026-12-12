@@ -150,7 +150,10 @@ export function FleetView(props: {
   const perSession = () => sessionPeriodTotals(props.sessions, buckets() ?? [], period(), props.now);
   const projects = () => fleetProjects(props.sessions, buckets() ?? [], period(), props.now);
   const models = () => fleetModels(props.sessions, buckets() ?? [], period(), props.now);
-  const trend = () => fleetTrend(props.sessions, buckets() ?? [], props.now, TREND_DAYS);
+  const trend = () => {
+    const rows = buckets();
+    return rows ? fleetTrend(props.sessions, rows, props.now, TREND_DAYS) : [];
+  };
 
   // The plugin answers with every schedule it holds whichever session asks,
   // and a fleet with no sessions cannot have schedules at all — a session is
@@ -607,7 +610,7 @@ function StatusGroup(props: {
                   class="rounded-none px-4 py-2"
                   onClick={() => props.onOpen(s.summary.session_id)}
                 >
-                  <SessionStatusMark status={sessionStatus(s)} />
+                  <SessionStatusMark status={sessionStatus(s)} iconOnly class="w-3.5 justify-center" />
                   <span class="flex min-w-0 flex-1 items-center gap-1.5">
                     <span class="min-w-0 truncate text-sm text-foreground">
                       {displayTitle(s.title ?? s.summary.title) ?? t("common.untitled")}
@@ -619,7 +622,7 @@ function StatusGroup(props: {
                   <span class="min-w-0 max-w-40 shrink-0 truncate text-right text-2xs text-muted-foreground">
                     {projectLabel(s)}
                   </span>
-                  <span class="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                  <span class="shrink-0 text-2xs tabular-nums text-faint-foreground">
                     {relTime(s.summary.last_ts, props.now)}
                   </span>
                 </RowButton>
@@ -689,14 +692,15 @@ function PeriodTabs(props: {
             aria-checked={props.value === w.key}
             tabIndex={props.value === w.key ? 0 : -1}
             class={cn(
-              "group/tab relative flex-col items-start gap-1.5 rounded-none border-border px-4 py-3.5 hover:bg-secondary/40 focus-visible:ring-inset",
+              "group/tab relative min-w-0 flex-col items-start gap-1.5 rounded-none border-border px-4 py-3.5 hover:bg-secondary/40 focus-visible:ring-inset",
+              props.value === w.key && "bg-primary/5 hover:bg-primary/5",
               i() % 2 === 1 && "border-l",
               i() >= 2 && "border-t @min-[640px]/main:border-t-0",
               i() > 0 && "@min-[640px]/main:border-l",
             )}
             onClick={() => props.onChange(w.key)}
           >
-            <span class="text-2xs text-muted-foreground">
+            <span class={cn("text-2xs", props.value === w.key ? "font-medium text-foreground" : "text-muted-foreground")}>
               {t(`fleet.period.${w.key}` as "fleet.period.total")}
             </span>
             <Tip label={w.totals ? num(tokenTotal(w.totals)) : ""}>
@@ -718,7 +722,7 @@ function PeriodTabs(props: {
                 )}
               </span>
             </Tip>
-            <span class="truncate text-2xs text-muted-foreground">
+            <span class="max-w-full truncate text-2xs text-muted-foreground">
               {w.totals ? (
                 <>
                   {`${tn("fleet.overview.tileSessions", w.totals.sessions)} · `}
@@ -766,7 +770,7 @@ function UsageCard(props: {
   return (
     <Card as="section" class="grid overflow-hidden @min-[768px]/main:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]">
       <TrendChart points={props.points} since={props.since} all={props.all} />
-      <div class="border-border px-4 py-3.5 @max-[767px]/main:border-t @min-[768px]/main:border-l">
+      <div class="border-border px-4 py-3.5 @max-[768px]/main:border-t @min-[768px]/main:border-l">
         {row(t("fleet.overview.estCost"), () => (
           <span class="font-mono">{fmtUsd(props.totals!.cost)}</span>
         ))}
@@ -876,22 +880,25 @@ function TrendChart(props: { points: TrendPoint[]; since: number; all: boolean }
   const today = () => props.points.at(-1);
   return (
     <div class="flex h-full min-w-0 flex-col px-4 py-3">
-      <div class="flex items-baseline justify-between gap-3">
-        <span class="text-2xs text-muted-foreground">{t("fleet.overview.trend")}</span>
-        <span class="text-2xs tabular-nums text-foreground">{compactNum(total())}</span>
-      </div>
-      <div class="relative mt-3 min-h-14">
-        {/* A faint ceiling so a bar's height has something to be measured
-            against; the figure on it is the day that ceiling belongs to. */}
+      <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-2xs tabular-nums text-muted-foreground">
+        <span>{t("fleet.overview.trend")}</span>
+        <span class="text-xs font-medium text-foreground">{props.points.length ? compactNum(total()) : "—"}</span>
         <Show when={max() > 0}>
-          <span class="absolute inset-x-0 top-0 flex items-center gap-1.5">
-            <span class="text-2xs leading-none tabular-nums text-muted-foreground">
-              {t("fleet.overview.peak", { n: compactNum(max()) })}
-            </span>
-            <span class="h-px min-w-0 flex-1 bg-border/60" />
+          <span class="ml-auto">{t("fleet.overview.peak", { n: compactNum(max()) })}</span>
+        </Show>
+      </div>
+      {/* Let the plot absorb the height of the adjacent metrics. Keep the
+          scale outside the bars, including when the first day is the peak. */}
+      <div class="relative mt-3 min-h-20 flex-1">
+        <Show when={props.points.length && max() === 0}>
+          <span class="absolute inset-0 grid place-items-center text-2xs text-muted-foreground">
+            {t("fleet.overview.noTokens")}
           </span>
         </Show>
-        <div class="flex h-14 items-end gap-[3px]">
+        <Show when={max() > 0}>
+          <span aria-hidden="true" class="absolute inset-x-0 top-0 h-1/2 border-y border-border/70" />
+        </Show>
+        <div class="absolute inset-0 flex items-end gap-1">
           <For each={props.points}>
             {(p) => {
               const label = `${p.label} · ${num(p.tokens)} · ${tn("fleet.overview.sessionCount", p.sessions)}`;
@@ -928,19 +935,16 @@ function TrendChart(props: { points: TrendPoint[]; since: number; all: boolean }
           </For>
         </div>
       </div>
-      {/* The stats column is the taller of the two, so the dates take the
-          leftover and land on its bottom edge. */}
-      <div class="mt-auto flex gap-[3px] pt-1.5">
+      <div class="mt-2 flex gap-1" aria-hidden="true">
         <For each={props.points}>
           {(p, i) => (
             <span
               class={cn(
-                "min-w-0 flex-1 text-center text-2xs leading-none tabular-nums",
+                "flex min-w-0 flex-1 justify-center whitespace-nowrap text-2xs leading-none tabular-nums first:justify-start last:justify-end",
                 p === today() ? "text-foreground" : "text-muted-foreground",
               )}
-              classList={{ "opacity-0": !labelled(i(), props.points.length) }}
             >
-              {p.label}
+              {labelled(i(), props.points.length) ? p.label : ""}
             </span>
           )}
         </For>
@@ -949,16 +953,9 @@ function TrendChart(props: { points: TrendPoint[]; since: number; all: boolean }
   );
 }
 
-/**
- * Every third day, plus today.
- *
- * Today is the day a reader looks for, so it is always labelled and drawn in
- * the foreground tone even when it would crowd the previous label — a reader
- * can tell "10/18" is today's column because it is the one under the newest
- * bar.
- */
+/** Always label today and leave at least one column clear on its left. */
 function labelled(index: number, total: number): boolean {
-  return index % 3 === 0 || index === total - 1;
+  return index === total - 1 || (index % 3 === 0 && index < total - 2);
 }
 
 /** The numbers a bar stands for, spelled out instead of squinted at. */

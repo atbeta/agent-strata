@@ -207,6 +207,7 @@ export default {
   "fleet.recent.all": "显示全部 {n}",
   "fleet.recent.less": "收起",
   "fleet.overview.trend": "近 14 天 Token",
+  "fleet.overview.noTokens": "近 14 天暂无 Token 用量记录",
   "fleet.overview.emptyPeriod": "这段时间没有会话。",
   "fleet.overview.empty": "还没有会话。",
   "fleet.period.today": "今天",
