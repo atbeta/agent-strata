@@ -58,7 +58,9 @@ describe("the side panel is opened from the header, not from a strip on the edge
     expect(header).toContain("onClick={exportSession}");
     expect(header).toContain("onSelect={exportSession}");
     expect(header).toContain('aria-label={t("header.export")}');
-    expect(header).toContain("@max-[719px]:hidden");
+    // Tailwind @max is exclusive. Both groups must disappear at the same
+    // threshold that reveals More, including fractional container widths.
+    expect(header.match(/@max-\[720px\]:hidden/g)).toHaveLength(2);
     expect(header).toContain("@min-[720px]:hidden");
     expect(header).toContain("header.more");
     expect(header).toContain("<DropdownMenu");

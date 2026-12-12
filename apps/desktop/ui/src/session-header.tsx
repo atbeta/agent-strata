@@ -124,10 +124,10 @@ export function SessionHeader(props: {
 
   return (
     <header
-      class="@container flex h-9 shrink-0 items-center gap-2 border-b border-border px-4 select-none"
+      class="@container flex h-9 shrink-0 items-center gap-3 border-b border-border pr-2.5 pl-4 select-none"
       data-tauri-drag-region={inDesktopShell() ? "" : undefined}
     >
-      <div class="flex min-w-0 flex-1 items-baseline gap-2">
+      <div class="@container/identity flex min-w-0 flex-1 items-baseline gap-1.5">
         <Show when={props.view.parent_session_id}>
           {(parentId) => {
             const parent = () => props.sessions.find((s) => s.summary.session_id === parentId());
@@ -137,7 +137,7 @@ export function SessionHeader(props: {
                   type="button"
                   variant="quiet"
                   size="sm"
-                  class="h-auto max-w-48 shrink-0 px-0 py-0 text-sm"
+                  class="h-auto min-w-0 max-w-[min(12rem,24%)] px-0 py-0 text-sm"
                   onClick={() => {
                     location.hash = `/session/${encodeURIComponent(parentId())}`;
                   }}
@@ -158,19 +158,8 @@ export function SessionHeader(props: {
             );
           }}
         </Show>
-        {/* Identity first. The wrapper takes the free space; the heading inside
-            it is an ordinary block, so the ellipsis lands at the end of that
-            space. Truncating the flex item itself, under `items-baseline`,
-            left the heading at the width of a few words and ellipsized there,
-            with the rest of the row empty. The min-width floor means the
-            title gives up its width last.
-            The chips beside it stop being offered any width at all
-            below 440px — a truncated chip renders one glyph and then
-            reads as corruption, and both are on screen elsewhere (the
-            branch in the session-details popover, the workspace in
-            the sidebar). Before this the title reached 0px at the
-            window's 960px minimum and the session you were reading
-            had no name on screen. */}
+        {/* Truncate the heading inside its flex item. Metadata shares the
+            width left by the actual controls, including changes in density. */}
         <div class="min-w-24 flex-1">
           <h1
             class="truncate text-sm font-medium"
@@ -183,13 +172,13 @@ export function SessionHeader(props: {
           {(ws) => (
             <Tip
               label={copied() === "path" ? t("message.copied") : ws()}
-              class="@max-[440px]:hidden"
+              class="min-w-0 max-w-[21%] @max-[360px]/identity:hidden"
             >
               <Button
                 type="button"
                 variant="quiet"
                 size="xs"
-                class="h-auto max-w-40 shrink-0 px-0 py-0 font-mono text-2xs font-normal"
+                class="min-w-0 max-w-40 px-1.5 font-mono text-2xs font-normal hover:bg-secondary"
                 aria-label={t("header.copyPath")}
                 onClick={() => void copyChip("path", ws())}
               >
@@ -199,7 +188,7 @@ export function SessionHeader(props: {
           )}
         </Show>
         <Show when={props.remote}>
-          <Tip label={t("session.remote.tip")} class="@max-[440px]:hidden">
+          <Tip label={t("session.remote.tip")} class="shrink-0 @max-[260px]/identity:hidden">
             <span class="flex shrink-0 items-baseline gap-1 rounded-sm bg-secondary/60 px-1.5 py-0.5 text-2xs text-muted-foreground">
               {t("session.remote.badge")}
             </span>
@@ -213,13 +202,13 @@ export function SessionHeader(props: {
                   ? t("message.copied")
                   : t("header.branch.tip", { branch: branch() })
               }
-              class="@max-[440px]:hidden"
+              class="min-w-0 max-w-[19%] @max-[440px]/identity:hidden"
             >
               <Button
                 type="button"
                 variant="quiet"
                 size="xs"
-                class="h-auto max-w-32 shrink-0 gap-1 px-0 py-0 font-mono text-2xs font-normal"
+                class="min-w-0 max-w-32 gap-1 px-1.5 font-mono text-2xs font-normal hover:bg-secondary"
                 aria-label={t("header.copyBranch")}
                 onClick={() => void copyChip("branch", branch())}
               >
@@ -232,9 +221,9 @@ export function SessionHeader(props: {
         <Show when={props.view.totals.cost_usd > 0}>
           <Tip
             label={t("header.cost.tip", { amount: fmtUsd(props.view.totals.cost_usd) })}
-            class="@max-[440px]:hidden"
+            class="shrink-0 @max-[320px]/identity:hidden"
           >
-            <span class="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+            <span class="font-mono text-2xs text-faint-foreground tabular-nums">
               {fmtUsd(props.view.totals.cost_usd)}
             </span>
           </Tip>
@@ -252,7 +241,7 @@ export function SessionHeader(props: {
             <Icon name="search" />
           </PanelToggle>
         </Tip>
-        <span class="flex items-center gap-0.5 @max-[719px]:hidden">
+        <span class="flex items-center gap-0.5 @max-[720px]:hidden">
           <Show when={props.terminalAvailable}>
             <Tip label={props.terminalOn ? t("terminal.hide") : t("terminal.show")}>
               <PanelToggle
@@ -299,7 +288,7 @@ export function SessionHeader(props: {
           onSplit={props.onSplit}
           onToggleZoom={props.onToggleZoom}
         />
-        <span class="@max-[719px]:hidden">
+        <span class="inline-flex @max-[720px]:hidden">
           <Tip label={t("header.export")}>
             <Button
               type="button"
