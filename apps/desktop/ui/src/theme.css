@@ -106,6 +106,7 @@
   --shadow-color: hsl(0 0% 0%);
   /* Some palettes put cards *below* the canvas. Measure elevation from
      the canvas itself and lift the small text with it, only on raised UI. */
+  --lift-card: color-mix(in srgb, var(--card) 35%, var(--background));
   --lift-panel: color-mix(in srgb, var(--foreground) 7%, var(--background));
   --lift-overlay: color-mix(in srgb, var(--foreground) 10%, var(--background));
   --lift-muted: color-mix(in srgb, var(--foreground) 22%, var(--muted-foreground));
@@ -205,6 +206,7 @@ html[data-scheme="light"] {
   --scrollbar: hsl(240 6% 12% / 0.12);
   --shadow-color: hsl(240 10% 20%);
   /* On paper the shadow does the lifting. Keep the palette's paper tint. */
+  --lift-card: var(--card);
   --lift-panel: var(--card);
   --lift-overlay: color-mix(in srgb, var(--popover) 70%, var(--background));
   --lift-muted: var(--muted-foreground);
@@ -3469,6 +3471,9 @@ textarea {
 
 /* Scope the raised palette to the surface. The normal bg-card utilities
    still own the custom-background scrim and forced-colour fallbacks. */
+[data-shape="lifted"] .surface-card {
+  --card: var(--lift-card);
+}
 [data-shape="lifted"] .surface-composer {
   --card: var(--composer-fill);
 }
@@ -3500,6 +3505,10 @@ textarea {
   background-color: var(--popover-fill);
   -webkit-backdrop-filter: blur(var(--popover-blur));
   backdrop-filter: blur(var(--popover-blur));
+}
+/* Keep the translucent menu legible even over darker, tinted paper. */
+[data-shape="soft"][data-scheme="light"] .surface-popover {
+  background-color: color-mix(in srgb, var(--popover-fill) 70%, var(--background));
 }
 
 /* The busy session mark. OpenCode's spinner: the inner four breathe between

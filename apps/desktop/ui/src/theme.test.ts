@@ -313,6 +313,7 @@ describe("theme.css", () => {
     "--input",
     "--scrollbar",
     "--shadow-color",
+    "--lift-card",
     "--lift-panel",
     "--lift-overlay",
     "--lift-muted",
@@ -483,11 +484,14 @@ describe("theme.css", () => {
             return Math.round(channel(a) * weight + channel(b) * (1 - weight)).toString(16).padStart(2, "0");
           }).join("");
         };
+        const card = resolve("--lift-card");
         const panel = resolve("--lift-panel");
         const overlay = resolve("--lift-overlay");
         if (scheme === "dark") {
           expect(luminance(panel), id).toBeGreaterThan(luminance(hex("--background")));
+          expect(luminance(panel), id).toBeGreaterThan(luminance(card));
           expect(luminance(overlay), id).toBeGreaterThan(luminance(panel));
+          expect(contrast(overlay, card), id).toBeGreaterThanOrEqual(1.1);
         }
         for (const text of [hex("--foreground"), resolve("--lift-muted"), resolve("--lift-faint")]) {
           expect(Math.min(contrast(text, panel), contrast(text, overlay)), `${id}/${scheme} ${text}`).toBeGreaterThanOrEqual(4.45);
