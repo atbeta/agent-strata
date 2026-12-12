@@ -121,7 +121,9 @@ The soft composer uses a full pixel of `border` so its edge survives at 1×. Foc
 
 Successful, collapsed tool calls use muted paths and a hint of category colour. Hover, focus and expansion restore full contrast. Busy or failed child sessions keep the parent tool prominent. Tool outputs animate out only on manual collapse.
 
-`main` is `@container/main`, so a screen responds to the column it actually has rather than to the window minus a guessed sidebar. Settings keeps its left rail at 880px and above, switches to horizontal section tabs below it, and stacks a setting's label and control below 560px. New main-column breakpoints use the same named container.
+Use `@container/main` for main-column breakpoints. Settings pins the navigation rail at 880px and above and wraps the tabs horizontally below it. The rail fits the longest translated label. Switching sections resets the content scroll position and keeps keyboard focus on the selected tab. Below 560px, each setting stacks its label above its control.
+
+The session title and metadata share the width left after the toolbar. The `identity` container sets the visibility thresholds for the branch (440px), workspace (360px), cost (320px) and remote badge (260px). The title keeps at least 96px.
 
 The session rail keeps the reader's preferred width globally, but a `ResizeObserver` on its actual parent clamps only the visible width as that column changes; the saved preference is not rewritten by a temporary window resize. Opening the rail restores the last panel rather than forcing a launcher round trip. The launcher is a compact switcher, with change and running counts, not a grid of welcome cards; a panel header names only the current tool. Its file list and diff stack below 560px and sit side by side above it, with the list taking an adaptive share instead of staying narrow in a wide rail. Closing the rail returns focus to its header toggle. Trace can borrow the edge without leaving the rail toggle pressed.
 

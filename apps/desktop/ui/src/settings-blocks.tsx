@@ -90,14 +90,14 @@ export function Row(props: {
         single() ? "@min-[560px]/main:items-center" : "@min-[560px]/main:items-start",
       )}
     >
-      <div class={cn("min-w-0", single() ? undefined : "pt-1")}>
+      <div class="min-w-0">
         <div class="text-sm font-medium text-foreground">{props.label}</div>
         <Show when={props.hint}>
           <div class="mt-0.5 text-2xs leading-4 text-muted-foreground">{props.hint}</div>
         </Show>
         {props.note}
       </div>
-      <div class={cn("flex max-w-full shrink-0 justify-end", single() ? undefined : "pt-1", props.controlClass ?? "w-72", "@max-[560px]/main:w-full @max-[560px]/main:justify-start")}>
+      <div class={cn("flex max-w-full shrink-0 justify-end", props.controlClass ?? "w-72", "@max-[560px]/main:w-full @max-[560px]/main:justify-start")}>
         {props.children}
       </div>
     </div>

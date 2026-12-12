@@ -1,4 +1,4 @@
-import { createMemo, createResource, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, on, Show } from "solid-js";
 import { APP_NAME, BRAND, SOURCE_URL, brandText } from "./app-name";
 import { readOpencodeLaunch } from "./api";
 import { openOpencodeLog } from "./opencode-runtime";
@@ -81,8 +81,6 @@ const UI_PRESETS = [
   "Source Han Sans SC",
 ];
 
-/** A sample of the app's own prose, so the picker previews the real thing. */
-const PREVIEW_UI = "本地会话与设置";
 const PREVIEW_CODE = `const greeting = "你好";
 function width(ch: string) {
   return ch.codePointAt(0)! >= 255 ? 2 : 1;
@@ -426,6 +424,13 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
   };
 
   const sectionItems: HTMLButtonElement[] = [];
+  let page!: HTMLDivElement;
+  // Switching via the pinned navigation can leave the next section halfway
+  // down the page. Keep focus on the tab while bringing its heading into view.
+  createEffect(on(section, () => {
+    const scroller = page.parentElement;
+    if (scroller) scroller.scrollTop = 0;
+  }, { defer: true }));
   const selectSection = (id: string) => {
     location.hash = id === SETTINGS_SECTIONS[0].id ? "/settings" : `/settings/${id}`;
   };
@@ -434,12 +439,11 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
     // Anchored to the left edge rather than centred: a settings page is a
     // document, and a fixed measure floating in the middle of a wide window
     // reads as unfinished. The rail takes the space the measure used to waste.
-    <div class="flex w-full flex-col items-start gap-6 px-5 py-6 @min-[880px]/main:flex-row @min-[880px]/main:gap-10 @min-[880px]/main:px-8 @min-[880px]/main:py-10">
-      <div class="w-full shrink-0 @min-[880px]/main:w-44">
-        {/* Wraps rather than scrolls. Nine tabs in a row overflow the window
-            every desktop is actually opened at, and a scroll container that
-            clips its last tab says nothing about the one that is missing. */}
-        <nav class="flex flex-wrap gap-1 @min-[880px]/main:sticky @min-[880px]/main:top-0 @min-[880px]/main:block" role="tablist" aria-label={t("settings.title")}>
+    <div ref={page} class="flex w-full flex-col items-start gap-5 px-5 py-6 @min-[880px]/main:flex-row @min-[880px]/main:gap-8 @min-[880px]/main:p-8">
+      {/* Pin the flex item itself. A sticky nav in a wrapper of the same
+          height has no room to travel. Narrow windows keep wrapping tabs. */}
+      <div class="w-full shrink-0 @min-[880px]/main:sticky @min-[880px]/main:top-8 @min-[880px]/main:w-fit @min-[880px]/main:min-w-44">
+        <nav class="flex flex-wrap gap-1 @min-[880px]/main:flex-col @min-[880px]/main:gap-0.5" role="tablist" aria-label={t("settings.title")}>
           <For each={SETTINGS_SECTIONS}>
             {(item, index) => (
               <RowButton
@@ -449,8 +453,8 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
                 aria-selected={section() === item.id}
                 aria-controls="settings-panel"
                 tabIndex={section() === item.id ? 0 : -1}
-                class={`w-auto shrink-0 whitespace-nowrap px-2.5 py-1.5 @min-[880px]/main:w-full ${
-                  section() === item.id ? "bg-accent text-foreground hover:bg-accent font-medium" : ""
+                class={`w-auto shrink-0 whitespace-nowrap px-2.5 py-1.5 font-medium @min-[880px]/main:w-full ${
+                  section() === item.id ? "bg-accent text-foreground hover:bg-accent" : "text-muted-foreground"
                 }`}
                 active={section() === item.id}
                 onClick={() => selectSection(item.id)}
@@ -458,7 +462,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
                   handleRovingKey(event, index(), SETTINGS_SECTIONS, selectSection, sectionItems)
                 }
               >
-                <Icon name={item.icon} class="size-3.5 shrink-0" />
+                <Icon name={item.icon} class={`size-3.5 shrink-0 ${section() === item.id ? "text-primary" : ""}`} />
                 {t(item.label)}
               </RowButton>
             )}
@@ -473,9 +477,6 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
 
       <div role="tabpanel" id="settings-panel" aria-labelledby={`settings-tab-${section()}`} class="[&>section:first-child]:mt-0">
       <Show when={section() === "interface"}>
-      {/* One card for everything the eye sees — the theme, then the two
-          families and their sizes. A group per concern left 主题 alone in a
-          bordered box: ceremony without content. */}
       <Group label={t("settings.appearance")} hint={t("settings.appearance.hint")}>
         <Card>
           {/* Right-aligned like every other row on the page — a bare Segmented
@@ -536,7 +537,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
             </div>
           </Row>
 
-          <Row label={t("settings.language")} hint={t("settings.language.hint")}>
+          <Row label={t("settings.language")}>
             {/* Each language in its own name. "English" is not a translation of
                 "英文" to someone who cannot read the one they are looking at. */}
             <Segmented
@@ -546,23 +547,18 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
               options={LOCALES.map((id) => ({ id, label: LOCALE_LABEL[id] }))}
             />
           </Row>
-          {/* Both families have to appear here. A preview that only shows the code
-              font leaves the interface-font row looking like it did nothing, which
-              is the same doubt the picker itself has to answer. It pins while the
-              rows beneath scroll past, on the card's own surface. */}
-          <div class="sticky top-0 z-10 border-b border-border bg-card py-3">
-            <div class="flex items-baseline gap-3">
-              <span class="w-14 shrink-0 text-2xs text-muted-foreground">
-                {t("settings.font.ui")}
-              </span>
-              <span class="truncate text-sm">{PREVIEW_UI}</span>
-            </div>
-            <div class="mt-2 flex items-baseline gap-3">
-              <span class="w-14 shrink-0 text-2xs text-muted-foreground">
-                {t("settings.font.code")}
-              </span>
-              <pre class="min-w-0 overflow-x-auto font-mono text-xs whitespace-pre">{PREVIEW_CODE}</pre>
-            </div>
+        </Card>
+      </Group>
+
+      <Group label={t("settings.font.group")} hint={t("settings.font.hint")}>
+        <Card>
+          {/* Size the label column to the current language. Keep both samples
+              visible while the reader adjusts the controls below. */}
+          <div class="sticky top-0 z-10 grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2 bg-card py-4">
+            <span class="text-2xs text-muted-foreground">{t("settings.font.ui")}</span>
+            <span class="truncate text-sm">{t("settings.font.sample")}</span>
+            <span class="text-2xs text-muted-foreground">{t("settings.font.code")}</span>
+            <pre class="overflow-x-auto font-mono text-xs whitespace-pre">{PREVIEW_CODE}</pre>
           </div>
 
           <Row label={t("settings.font.ui")}>
