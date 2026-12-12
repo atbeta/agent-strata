@@ -42,7 +42,7 @@ const sessions: PanelSession[] = [
 const events = [
   {
     id: "e1",
-    session_id: "s1",
+    session_id: "opencode:s1",
     backend: "opencode",
     seq: 1,
     type: "tool.call",
@@ -97,8 +97,7 @@ describe("the panel searches three things at once", () => {
     // At that point the reader is looking for one of them, and the other two
     // cost nothing but two headings.
     const hits = build("缓存");
-    expect(kinds(hits)).toContain("session");
-    expect(kinds(hits)).toContain("event");
+    expect(kinds(hits)).toEqual(["#sessions", "session", "#transcript", "event"]);
     expect(titles(hits)).toContain("缓存失效排查");
   });
 
@@ -118,6 +117,7 @@ describe("the panel searches three things at once", () => {
 
   test("a transcript hit carries the line it matched, not where to look for it", () => {
     const hit = build("缓存").find((h) => h.kind === "event") as Extract<PanelHit, { kind: "event" }>;
+    expect(hit.sessionTitle).toBe("查询开机时间");
     expect(hit.when).toBe("2026-10-18 10:00");
     expect(hit.preview.match).toBe("缓存");
   });

@@ -7,6 +7,8 @@ import {
   type PanelSession,
 } from "./command-panel-hits";
 import { commandGroup, commandList, formatChord } from "./commands";
+import type { StrataEvent } from "./api";
+import { Icon } from "./icons";
 import { t } from "./i18n";
 import { RowButton } from "@/components/ui/row-button";
 import { CommandDialog } from "@/components/ui/command-dialog";
@@ -42,12 +44,12 @@ function TitledRow(props: {
       </span>
       <Show when={props.row.kind === "session" && props.row.hint}>
         {(hint) => (
-          <span class="shrink-0 font-mono text-2xs text-muted-foreground">{hint()}</span>
+          <span class="max-w-[40%] truncate font-mono text-2xs text-muted-foreground" title={hint()}>{hint()}</span>
         )}
       </Show>
       <Show when={props.row.kind === "command" ? props.row.cmd.chord : undefined}>
         {(chord) => (
-          <kbd class="shrink-0 font-sans text-2xs text-muted-foreground">
+          <kbd class="shrink-0 rounded-sm border border-border bg-background/40 px-1.5 font-sans text-2xs leading-[18px] text-muted-foreground">
             {formatChord(chord())}
           </kbd>
         )}
@@ -65,14 +67,16 @@ function TitledRow(props: {
  */
 function TranscriptRow(props: { hit: TranscriptHit }) {
   return (
-    <span class="block w-full text-left">
+    <span class="block min-w-0 flex-1 text-left">
       <span class="flex items-center gap-2 text-2xs">
-        <span class="font-mono text-event-tool">{props.hit.type}</span>
-        <span class="ml-auto font-mono text-muted-foreground tabular-nums">
+        <span class="truncate font-medium text-muted-foreground" title={props.hit.type}>
+          {props.hit.sessionTitle || props.hit.type}
+        </span>
+        <span class="ml-auto shrink-0 font-mono text-muted-foreground tabular-nums">
           {props.hit.when}
         </span>
       </span>
-      <span class="mt-0.5 line-clamp-2 text-sm leading-snug">
+      <span class="mt-0.5 line-clamp-2 text-sm leading-snug [overflow-wrap:anywhere]">
         {props.hit.preview.lead}
         <Show when={props.hit.preview.match}>
           {(m) => (
@@ -95,7 +99,7 @@ function PaletteItem(props: {
     <RowButton
       class={`gap-3 ${props.selected ? "bg-accent text-foreground" : "text-foreground/90"}`}
       active={props.selected}
-      onMouseEnter={props.onSelect}
+      onMouseMove={props.onSelect}
       onClick={props.onChoose}
     >
       <Show
@@ -135,7 +139,7 @@ export function CommandPalette(props: {
   query: string;
   onQuery: (query: string) => void;
   sessions: PanelSession[];
-  events?: readonly { id: string; session_id: string; type: string; ts: string; data: Record<string, unknown> }[];
+  events?: readonly StrataEvent[];
   searching?: boolean;
   searchWaiting?: boolean;
   searchFailed: boolean;
@@ -157,7 +161,8 @@ export function CommandPalette(props: {
       query: query(),
       commands: commandList(),
       sessions: props.sessions,
-      events: props.events as never,
+      // Do not offer a previous query’s result while the index catches up.
+      events: searching() || searchFailed() ? undefined : props.events,
       label: (g) => GROUP_LABEL[g]?.() ?? g,
       commandGroupLabel: (id) => commandGroupLabel(id),
     }),
@@ -174,6 +179,7 @@ export function CommandPalette(props: {
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.isComposing) return;
     const all = actionable(hits());
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -189,6 +195,7 @@ export function CommandPalette(props: {
       e.stopPropagation();
       props.onClose();
     }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
     queueMicrotask(() => list?.querySelector(`[data-at="true"]`)?.scrollIntoView({ block: "nearest" }));
   };
 
@@ -201,20 +208,28 @@ export function CommandPalette(props: {
 
   return (
     <CommandDialog open={props.open} label={t("palette.title")} onClose={props.onClose}>
-      <TextFieldInput
-        ref={input}
-        bare
-        class="h-11 px-3"
-        placeholder={t("palette.placeholder")}
-        aria-label={t("palette.title")}
-        value={query()}
-        onInput={(e) => {
-          props.onQuery(e.currentTarget.value);
-          setAt(0);
-        }}
-        onKeyDown={onKeyDown}
-      />
-      <div ref={list} class="max-h-80 overflow-y-auto border-t border-border p-1">
+      <div class="flex items-center gap-2.5 border-b border-border px-3.5">
+        <Icon name="search" class="size-4 shrink-0 text-muted-foreground" />
+        <TextFieldInput
+          ref={input}
+          bare
+          class="h-12 min-w-0 flex-1"
+          placeholder={t("palette.placeholder")}
+          aria-label={t("palette.title")}
+          value={query()}
+          onInput={(e) => {
+            props.onQuery(e.currentTarget.value);
+            setAt(0);
+            if (list) list.scrollTop = 0;
+          }}
+          onKeyDown={onKeyDown}
+        />
+        <Button type="button" variant="quiet" size="xs" class="h-5 border border-border px-1.5"
+          aria-label={t("action.dismiss")} onClick={props.onClose}>
+          Esc
+        </Button>
+      </div>
+      <div ref={list} class="max-h-[min(23rem,60vh)] overflow-y-auto overscroll-contain p-1.5">
         <Show
           when={hits().length > 0}
           fallback={
@@ -273,6 +288,12 @@ export function CommandPalette(props: {
           </For>
         </Show>
       </div>
+      <Show when={hits().length}>
+        <div class="flex items-center justify-end gap-4 border-t border-border px-3.5 py-2 text-2xs text-muted-foreground">
+          <span><kbd class="mr-1.5 font-sans text-foreground/85">↑ ↓</kbd>{t("palette.navigate")}</span>
+          <span><kbd class="mr-1.5 font-sans text-foreground/85">↵</kbd>{t("palette.choose")}</span>
+        </div>
+      </Show>
     </CommandDialog>
   );
 }

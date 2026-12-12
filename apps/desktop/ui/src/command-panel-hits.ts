@@ -23,6 +23,7 @@ export type PanelHit =
       key: string;
       sessionId: string;
       type: string;
+      sessionTitle?: string;
       preview: PreviewWindow;
       when: string;
     };
@@ -119,6 +120,7 @@ export function buildPanelHits(input: {
         kind: "event" as const,
         key: `event:${e.id}`,
         sessionId: e.session_id,
+        sessionTitle: input.sessions.find((s) => s.id === e.session_id)?.title ?? undefined,
         type: e.type,
         preview: previewWindow(eventText(e), q),
         when: e.ts.slice(0, 16).replace("T", " "),
@@ -147,8 +149,9 @@ export function buildPanelHits(input: {
       cmds.map((cmd) => ({ kind: "command" as const, key: `command:${cmd.id}`, cmd })),
     );
   }
-  push("session", sessions);
-  push("event", events);
+  // "session" already names commands for the open session.
+  push("sessions", sessions);
+  push("transcript", events);
   return out;
 }
 
