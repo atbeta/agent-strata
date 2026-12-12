@@ -493,7 +493,7 @@ export function Sidebar(props: {
                       onClick={() => props.onNewSession(group().dir, true)}
                     >
                       <Icon
-                        name={props.worktreeJob()?.dir === group().dir ? "activity" : "branch"}
+                        name={props.worktreeJob()?.dir === group().dir ? "loading" : "branch"}
                         class={cn("size-3.5", props.worktreeJob()?.dir === group().dir && "animate-pulse")}
                       />
                     </Button>
@@ -714,14 +714,14 @@ export function Sidebar(props: {
       <Show when={props.worktreeJob()}>
         {(job) => (
           <p role="status" class="flex items-center gap-1.5 px-3 pb-1.5 text-2xs text-muted-foreground">
-            <Icon name="activity" class="size-3 shrink-0 animate-pulse text-syntax-function" />
+            <Icon name="loading" class="size-3 shrink-0 animate-pulse text-syntax-function" />
             {t(job().stage === "worktree" ? "worktree.creating" : "worktree.creatingSession")}
           </p>
         )}
       </Show>
       <Show when={removing()}>
         <p role="status" class="flex items-center gap-1.5 px-3 pb-1.5 text-2xs text-muted-foreground">
-          <Icon name="activity" class="size-3 shrink-0 animate-pulse text-syntax-function" />
+          <Icon name="loading" class="size-3 shrink-0 animate-pulse text-syntax-function" />
           {t("worktree.removing")}
         </p>
       </Show>

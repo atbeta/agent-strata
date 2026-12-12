@@ -346,7 +346,7 @@ export function McpToolsPanel(props: {
     >
       <div class="max-h-80 overflow-y-auto px-2 pb-3 pt-2">
         <h2 class="flex items-center gap-1.5 px-1.5 text-2xs font-medium text-muted-foreground">
-          <Icon name="mcp" class="size-3.5 shrink-0" />
+          <Icon name="mcp" class="size-4 shrink-0" />
           <span>{t("mcp.title")}</span>
         </h2>
         <Show when={mcpShowLoading(m().toolsReady(), m().mcpServers().length)}>

@@ -382,7 +382,7 @@ function EmptyPanePicker(props: {
     <div class="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-6">
       <div class="w-full max-w-sm space-y-3">
         <EmptyState
-          icon="columns"
+          icon="split-row"
           title={t("pane.empty.title")}
           description={t("pane.empty.hint")}
         />

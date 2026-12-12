@@ -51,4 +51,35 @@ describe("a glyph's pen is scaled with its grid", () => {
     // only icons in the product heavier than the buttons they sat in.
     expect(toggle).toContain("inline-flex size-4 items-center justify-center");
   });
+
+  test("every glyph is decorative", () => {
+    expect(src).toContain('aria-hidden="true"');
+  });
+
+  test("a running process and a pending load have different glyphs", () => {
+    const activity = src.slice(src.indexOf('if (name === "activity")'), src.indexOf('if (name === "loading")'));
+    const loading = src.slice(src.indexOf('if (name === "loading")'), src.indexOf('if (name === "monitor")'));
+    expect(activity).toContain("M22 12h-4l-3 9L9 3l-3 9H2");
+    expect(loading).toContain("M21 12a9 9 0 1 1-6.219-8.56");
+  });
+
+  test("the overview uses Lucide's four tiles", () => {
+    const overview = src.slice(src.indexOf('if (name === "overview")'), src.indexOf('if (name === "wrench")'));
+    expect(overview.match(/<rect /g)).toHaveLength(4);
+    expect(overview).toContain('width="7" height="7"');
+    expect(overview).not.toContain("M4 5a1");
+  });
+
+  test("shared controls reuse Icon for their basic glyphs", () => {
+    for (const file of ["components/ui/picker.tsx", "json-view.tsx"]) {
+      const source = readFileSync(join(import.meta.dir, file), "utf8");
+      expect(source, file).not.toContain("<svg");
+      expect(source, file).toContain("<Icon");
+    }
+  });
+
+  test("the official MCP mark renders at a legible size", () => {
+    const tools = readFileSync(join(import.meta.dir, "session-tools.tsx"), "utf8");
+    expect(tools).toContain('<Icon name="mcp" class="size-4 shrink-0" />');
+  });
 });

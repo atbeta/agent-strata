@@ -180,7 +180,7 @@ export function CompareView(props: { a: string; b: string; sessions: SessionRow[
         fallback={
           <Show
             when={cmp()}
-            fallback={<EmptyState icon="activity" title={t("compare.loading")} />}
+            fallback={<EmptyState icon="loading" title={t("compare.loading")} />}
           >
             {(c) => {
               const divergedAt = () => firstDivergentTurn(c().turn_pairs);

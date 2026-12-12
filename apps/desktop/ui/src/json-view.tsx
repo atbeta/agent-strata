@@ -2,6 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import { entriesOf, kindOf, summaryOf, type JsonKind } from "./structure";
 import { t } from "./i18n";
 import { Button } from "@/components/ui/button";
+import { Icon } from "@/icons";
 
 /**
  * A collapsible tree for structured tool input/output.
@@ -54,13 +55,10 @@ function Node(props: {
           aria-expanded={open()}
           onClick={() => props.toggle(props.path)}
         >
-          <svg
-            viewBox="0 0 8 8"
-            class={`h-2 w-2 transition-transform ${open() ? "rotate-90" : ""}`}
-            fill="currentColor"
-          >
-            <path d="M2 0.5 6 4 2 7.5z" />
-          </svg>
+          <Icon
+            name="chevron-right"
+            class={`size-2.5 transition-transform ${open() ? "rotate-90" : ""}`}
+          />
         </button>
       </Show>
 

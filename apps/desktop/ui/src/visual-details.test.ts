@@ -70,7 +70,7 @@ describe("visual details", () => {
   test("compare uses shared states and stacks both two-column grids in the main container", () => {
     const source = read("compare.tsx");
     expect(source).not.toContain("<main");
-    expect(source).toContain('fallback={<EmptyState icon="activity" title={t("compare.loading")} />}');
+    expect(source).toContain('fallback={<EmptyState icon="loading" title={t("compare.loading")} />}');
     expect(source).toContain("onClick={() => void refetch()}");
     expect(source).toContain("when={c().turn_pairs.length > 0}");
     expect(source.match(/@min-\[560px\]\/main:grid-cols-2/g)).toHaveLength(2);

@@ -9,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "./dropdown-menu";
 import { cn } from "@/lib/utils";
+import { Icon } from "@/icons";
 import { Tip } from "@/tip";
 
 export interface PickerOption {
@@ -88,17 +89,7 @@ export function Picker(props: PickerProps) {
         >
           {props.icon}
           <span class="truncate">{triggerText()}</span>
-          <svg
-            viewBox="0 0 12 12"
-            class="size-3 shrink-0 opacity-60"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.3"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M3 4.75 6 7.75l3-3" />
-          </svg>
+          <Icon name="chevron" class="size-3 shrink-0 opacity-60" />
         </DropdownMenuTrigger>
       </Tip>
 
@@ -149,17 +140,7 @@ export function Picker(props: PickerProps) {
                         {opt.label}
                       </span>
                       <Show when={opt.value === props.value}>
-                        <svg
-                          viewBox="0 0 12 12"
-                          class="size-3 shrink-0 text-foreground"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.6"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                        >
-                          <path d="M2.5 6.2 5 8.6l4.5-5" />
-                        </svg>
+                        <Icon name="check" class="size-3 shrink-0 text-foreground" />
                       </Show>
                     </DropdownMenuItem>
                   )}

@@ -10,7 +10,6 @@ export type Name =
   | "link"
   | "shield"
   | "shield-check"
-  | "columns"
   | "compare"
   | "search"
   | "image"
@@ -62,6 +61,7 @@ export type Name =
   | "panel-left"
   | "panel-right"
   | "activity"
+  | "loading"
   | "maximize"
   | "minimize"
   | "monitor"
@@ -113,6 +113,7 @@ function Glyph(props: { class?: string; box?: string; weight?: string; children:
       stroke-width={props.weight ?? "1.5"}
       stroke-linecap="round"
       stroke-linejoin="round"
+      aria-hidden="true"
     >
       {props.children}
     </svg>
@@ -279,13 +280,6 @@ function glyphFor(name: Name, cls: string | undefined): JSX.Element {
       <Glyph class={cls} box="0 0 24 24" weight="2.25">
         <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
         <path d="m9 12 2 2 4-4" />
-      </Glyph>
-    );
-  if (name === "columns")
-    return (
-      <Glyph class={cls} box="0 0 24 24" weight="2.25">
-        <rect width="18" height="18" x="3" y="3" rx="2" />
-        <path d="M12 3v18" />
       </Glyph>
     );
   // Lucide `chart-column` (24 grid, verbatim): the usage compare.
@@ -474,17 +468,16 @@ function glyphFor(name: Name, cls: string | undefined): JSX.Element {
         <path d="M8 19h13" />
       </Glyph>
     );
-  // Tabler `layout-grid` (24 grid, verbatim): four panes on one board — the
-  // fleet page, where every project and session is in frame at once. Tabler's
-  // smaller tiles keep the 2×2 grid, which carries roughly twice the ink of
-  // the bell and ring beside it, reading at the same size at 14px.
+  // Lucide `layout-grid` (24 grid, verbatim): four panes on one board — the
+  // fleet page, where every project and session is in frame at once. The
+  // generous gutters keep its ink in step with the bell and list beside it.
   if (name === "overview")
     return (
       <Glyph class={cls} box="0 0 24 24" weight="2.25">
-        <path d="M4 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4" />
-        <path d="M14 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4" />
-        <path d="M4 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4" />
-        <path d="M14 15a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4" />
+        <rect width="7" height="7" x="3" y="3" rx="1" />
+        <rect width="7" height="7" x="14" y="3" rx="1" />
+        <rect width="7" height="7" x="14" y="14" rx="1" />
+        <rect width="7" height="7" x="3" y="14" rx="1" />
       </Glyph>
     );
   if (name === "wrench")
@@ -674,11 +667,20 @@ function glyphFor(name: Name, cls: string | undefined): JSX.Element {
       </Glyph>
     );
   /**
-   * Lucide `loader-circle` (24 grid, verbatim): an open ring — work in
-   * progress. The gap is what makes it read as motion rather than a plain
-   * circle.
+   * Lucide `activity` (24 grid, verbatim): a live pulse — work happening in a
+   * session or process. `loading` below is the open ring used for a wait.
    */
   if (name === "activity")
+    return (
+      <Glyph class={cls} box="0 0 24 24" weight="2.25">
+        <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+      </Glyph>
+    );
+  /**
+   * Lucide `loader-circle` (24 grid, verbatim): an open ring — a read, a
+   * comparison or a worktree operation still waiting to finish.
+   */
+  if (name === "loading")
     return (
       <Glyph class={cls} box="0 0 24 24" weight="2.25">
         <path d="M21 12a9 9 0 1 1-6.219-8.56" />
