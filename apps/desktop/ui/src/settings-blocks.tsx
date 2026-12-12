@@ -128,6 +128,7 @@ export function Segmented(props: {
   };
   createEffect(align);
   createEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
     const resize = new ResizeObserver(align);
     for (const item of items.slice(0, props.options.length)) resize.observe(item);
     onCleanup(() => resize.disconnect());
