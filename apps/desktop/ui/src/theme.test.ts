@@ -333,6 +333,8 @@ describe("theme.css", () => {
     "--lift-overlay",
     "--lift-muted",
     "--lift-faint",
+    "--lift-error",
+    "--lift-destructive",
     "--lift-highlight",
     "--popover-shadow",
     "--dialog-shadow",
@@ -489,10 +491,10 @@ describe("theme.css", () => {
           const value = chrome.get(name)!;
           const alias = /^var\((--[\w-]+)\)$/.exec(value);
           if (alias) return hex(alias[1]!);
-          const mix = /^color-mix\(in srgb, var\((--[\w-]+)\) (\d+)%, var\((--[\w-]+)\)\)$/.exec(value);
+          const mix = /^color-mix\(in srgb, (?:var\((--[\w-]+)\)|#fff) (\d+)%, var\((--[\w-]+)\)\)$/.exec(value);
           if (!mix) throw new Error(`unexpected ${name}: ${value}`);
           const weight = Number(mix[2]) / 100;
-          const a = hex(mix[1]!);
+          const a = mix[1] ? hex(mix[1]) : "#ffffff";
           const b = hex(mix[3]!);
           return "#" + [1, 3, 5].map((i) => {
             const channel = (color: string) => parseInt(color.slice(i, i + 2), 16);
@@ -508,7 +510,11 @@ describe("theme.css", () => {
           expect(luminance(overlay), id).toBeGreaterThan(luminance(panel));
           expect(contrast(overlay, card), id).toBeGreaterThanOrEqual(1.1);
         }
-        for (const text of [hex("--foreground"), resolve("--lift-muted"), resolve("--lift-faint")]) {
+        const textColors = [
+          hex("--foreground"), resolve("--lift-muted"), resolve("--lift-faint"),
+          hex("--status-active"), resolve("--lift-error"), resolve("--lift-destructive"),
+        ];
+        for (const text of textColors) {
           expect(Math.min(contrast(text, panel), contrast(text, overlay)), `${id}/${scheme} ${text}`).toBeGreaterThanOrEqual(4.45);
         }
       }

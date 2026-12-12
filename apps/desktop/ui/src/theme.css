@@ -111,6 +111,10 @@
   --lift-overlay: color-mix(in srgb, var(--foreground) 10%, var(--background));
   --lift-muted: color-mix(in srgb, var(--foreground) 22%, var(--muted-foreground));
   --lift-faint: color-mix(in srgb, var(--foreground) 46%, var(--faint-foreground));
+  /* A low-contrast foreground can desaturate reds before they are legible.
+     Tint the text only; a destructive button still needs the original fill. */
+  --lift-error: color-mix(in srgb, #fff 30%, var(--status-error));
+  --lift-destructive: color-mix(in srgb, #fff 30%, var(--destructive));
   --lift-highlight: color-mix(in srgb, var(--foreground) 15%, transparent);
   /* Elevation follows the opencode recipe: the edge of a floating surface is
      a 0.5px ring inside the shadow, not a CSS border, so on retina it reads
@@ -211,6 +215,8 @@ html[data-scheme="light"] {
   --lift-overlay: color-mix(in srgb, var(--popover) 70%, var(--background));
   --lift-muted: var(--muted-foreground);
   --lift-faint: var(--faint-foreground);
+  --lift-error: var(--status-error);
+  --lift-destructive: var(--destructive);
   --lift-highlight: color-mix(in srgb, var(--card) 65%, transparent);
   --popover-shadow:
     0 12px 32px hsl(240 10% 20% / 0.06), 0 2px 8px hsl(240 10% 20% / 0.05),
@@ -3483,6 +3489,12 @@ textarea {
 [data-shape="lifted"] :is(.surface-composer, .surface-dialog, .surface-popover) {
   --muted-foreground: var(--lift-muted);
   --faint-foreground: var(--lift-faint);
+  &.text-status-error, & .text-status-error {
+    --status-error: var(--lift-error);
+  }
+  &.text-destructive, & .text-destructive {
+    --destructive: var(--lift-destructive);
+  }
 }
 /* A dark palette's original hover fill can coincide with raised paper.
    Recess the highlighted item into the canvas instead. */
