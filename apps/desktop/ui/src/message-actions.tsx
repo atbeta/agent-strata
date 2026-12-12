@@ -77,8 +77,8 @@ export function MessageActions(props: {
   const quiet = "size-5 rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground";
   return (
     <div
-      class={`message-actions mt-1 flex h-7 items-center gap-1.5 ${
-        props.align === "end" ? "justify-end" : "justify-start"
+      class={`message-actions mt-1 flex items-center gap-1.5 ${
+        props.align === "end" ? "h-5 justify-end" : "h-7 justify-start"
       }`}
       data-copied={copied() || undefined}
     >

@@ -3624,6 +3624,9 @@ textarea {
    silently get the base size instead. Component defaults lose to utilities by
    design; that is what makes `.md` sizeable from the outside. */
 @layer components {
+  .user-message-text {
+    @apply text-base leading-relaxed;
+  }
   .md {
     /* Derived content roles, rather than another full palette per theme. Vivid
        borrows hues that already have AA text contrast; body copy and fenced
@@ -3650,22 +3653,20 @@ textarea {
   .md > :first-child { margin-top: 0; }
   .md > :last-child { margin-bottom: 0; }
   .transcript-message .md + .md { @apply mt-3; }
-  /* One block rhythm: siblings — paragraph, list, quote, table, code — share
-     a single 12px step, and only a heading escapes it (20px above to open the
-     section, half a step below to bind to its own text). Per-block margins
-     were how adjacent paragraphs, lists and code ended up breathing
-     differently for no reason a reader could see. */
+  /* Blocks use a 12px step. Keep a heading closer to its own content
+     by clearing the next block's competing margin. */
   .md p { @apply my-3; }
   .md-bubble p + p { @apply mt-2.5; }
-  .md h1, .md h2, .md h3, .md h4 {
-    @apply mb-2.5 mt-5 font-semibold;
+  .md :is(h1, h2, h3, h4, h5, h6) {
+    @apply mb-2 mt-5 font-semibold;
     color: var(--md-heading);
   }
-  /* A ladder that never collides with the 14px body. */
+  .md :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol, blockquote, pre, .code-block, table) {
+    @apply mt-0;
+  }
   .md h1 { @apply text-2xl; }
   .md h2 { @apply text-xl; }
   .md h3 { @apply text-lg; }
-  .md h4 { @apply text-base; }
   .md strong { color: var(--md-strong); }
   .md em { color: var(--md-emphasis); }
   .md ul, .md ol { @apply my-3 pl-5; }
@@ -3673,7 +3674,8 @@ textarea {
   .md ol { list-style: decimal; }
   .md li { @apply my-1; }
   .md li::marker { color: var(--md-list-marker); }
-  .md li > p { @apply my-1; }
+  .md li > :is(p, ul, ol) { @apply my-1; }
+  .md li > ul { list-style: circle; }
   .md code {
     /* No border and almost no padding: an inline chip inside a Chinese
        sentence was taller than the line, and the gap around a full-width

@@ -138,9 +138,9 @@ The type scale is declared once in `theme.css` and tuned to this app rather than
 | --- | --- | --- |
 | `text-2xs` | 12 | section labels, kbd hints, counts, mono metadata |
 | `text-xs` | 13 | secondary copy, table cells, payload panes |
-| `text-sm` | 14 | UI default: rows, buttons, fields, prose |
-| `text-base` | 15 | emphasised body |
-| `text-lg` / `text-xl` | 16 / 20 | `.md h2` / `.md h1`, page titles |
+| `text-sm` | 14 | UI default for rows, buttons and fields |
+| `text-base` | 15 | prompts, replies and the composer |
+| `text-lg` / `text-xl` / `text-2xl` | 16 / 20 / 24 | Markdown headings from h3 to h1 |
 
 The ladder started at Linear's 11/13 and moved up a pixel: most of the copy is Chinese, and a CJK label at 11px closes up where a Latin one does not.
 
