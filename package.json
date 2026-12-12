@@ -9,6 +9,9 @@
     "cross-spawn": "7.1.2",
     "ws": ">=8.23.0"
   },
+  "patchedDependencies": {
+    "@kobalte/utils@0.9.2": "patches/kobalte-utils@0.9.2.patch"
+  },
   "scripts": {
     "test": "bun test packages",
     "test:ui": "cd apps/desktop/ui && bun test && bunx vitest run",

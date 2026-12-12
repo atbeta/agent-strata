@@ -1,0 +1,24 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -769,7 +769,7 @@ function scrollIntoViewport(targetElement, opts) {
+           targetElement
+         );
+         targetElement = scrollParent;
+-        scrollParent = getScrollParent(targetElement);
++        scrollParent = getScrollParent(targetElement.parentElement);
+       }
+     }
+   }
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -767,7 +767,7 @@ function scrollIntoViewport(targetElement, opts) {
+           targetElement
+         );
+         targetElement = scrollParent;
+-        scrollParent = getScrollParent(targetElement);
++        scrollParent = getScrollParent(targetElement.parentElement);
+       }
+     }
+   }
