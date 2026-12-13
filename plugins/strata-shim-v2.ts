@@ -156,7 +156,9 @@ function foldSystemMessages(messages) {
     if (foldableSystemText(messages[i])) continue
     rest.push(messages[i])
   }
-  const merged = { role: "system", content: texts.join("\n\n") }
+  // OpenCode 2 scans every message with content.flatMap before dispatch,
+  // including an instruction update moved to the front of a resumed session.
+  const merged = { role: "system", content: [{ type: "text", text: texts.join("\n\n") }] }
   const head = messages[first]
   if (head && typeof head.id === "string") merged.id = head.id
   messages.length = 0

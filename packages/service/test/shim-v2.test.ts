@@ -182,9 +182,9 @@ describe("the OpenCode 2 shim", () => {
         { type: "text", text: "Use dev_start for servers." },
       ],
       messages: [
-        { role: "system", content: "You are the subagent." },
-        { role: "user", content: "Look at this picture." },
-        { role: "system", content: "Instructions updated." },
+        { role: "system", content: [{ type: "text", text: "You are the subagent." }] },
+        { role: "user", content: [{ type: "text", text: "Look at this picture." }] },
+        { role: "system", content: [{ type: "text", text: "Instructions updated." }] },
       ],
     };
     await normalize!(event);
@@ -195,9 +195,26 @@ describe("the OpenCode 2 shim", () => {
       { type: "text", text: "Use dev_start for servers." },
     ]);
     expect(event.messages).toEqual([
-      { role: "system", content: "You are the subagent.\n\nInstructions updated." },
-      { role: "user", content: "Look at this picture." },
+      { role: "system", content: [{ type: "text", text: "You are the subagent.\n\nInstructions updated." }] },
+      { role: "user", content: [{ type: "text", text: "Look at this picture." }] },
     ]);
+  }, 30_000);
+
+  test("resuming after an instruction update preserves the content parts array", async () => {
+    withService("http://127.0.0.1:1");
+    const shim = await loadShim();
+    const { ctx, hooks } = fakeEditor();
+    await shim.setup(ctx);
+    const user = { role: "user", content: [{ type: "text", text: "First question" }] };
+    const reply = { role: "assistant", content: [{ type: "text", text: "Answer" }] };
+    const update = { id: "update", role: "system", content: [{ type: "text", text: "Instructions updated." }] };
+    const next = { role: "user", content: [{ type: "text", text: "Continue" }] };
+    const messages = [user, reply, update, next];
+    await hooks.get("context")!({ messages });
+    // SessionModelRequest.prepare scans every message's parts for media before dispatch.
+    expect(messages[0]!.content.flatMap((part) => part.text)).toEqual(["Instructions updated."]);
+    await hooks.get("generate")!({ messages });
+    expect(messages).toEqual([update, user, reply, next]);
   }, 30_000);
 
   test("a system message carrying more than text keeps its place and its fields", async () => {
@@ -213,7 +230,7 @@ describe("the OpenCode 2 shim", () => {
     const tools = { role: "system", content: [], tools: { add: [{ name: "dev_start" }], remove: [] } };
     const cached = { role: "system", content: [{ type: "text", text: "Cached.", cache: { type: "ephemeral" } }] };
     const messages = [
-      { role: "system", content: "You are the subagent." },
+      { role: "system", content: [{ type: "text", text: "You are the subagent." }] },
       { role: "user", content: "Look at this picture." },
       effort,
       { role: "assistant", content: "Done." },
@@ -223,7 +240,7 @@ describe("the OpenCode 2 shim", () => {
     ];
     await normalize({ messages });
     expect(messages).toEqual([
-      { role: "system", content: "You are the subagent.\n\nInstructions updated." },
+      { role: "system", content: [{ type: "text", text: "You are the subagent.\n\nInstructions updated." }] },
       { role: "user", content: "Look at this picture." },
       effort,
       { role: "assistant", content: "Done." },
