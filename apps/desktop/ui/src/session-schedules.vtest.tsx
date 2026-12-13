@@ -88,7 +88,7 @@ function mount() {
   return requests;
 }
 
-test("the session dialog lists targeted and owned schedules, then creates for this session", async () => {
+test("new leaves the session dialog and opens the prefilled application route", async () => {
   setLocale("zh");
   const requests = mount();
   await vi.waitFor(() => expect(document.body.textContent).toContain("每日站会"));
@@ -97,23 +97,9 @@ test("the session dialog lists targeted and owned schedules, then creates for th
 
   const createOpen = [...document.querySelectorAll("button")].find((button) => button.textContent?.includes("新建"));
   createOpen!.click();
-  const name = document.querySelector<HTMLInputElement>("input");
-  name!.value = "会话内创建";
-  name!.dispatchEvent(new InputEvent("input", { bubbles: true }));
-  const prompt = document.querySelector<HTMLTextAreaElement>("textarea");
-  prompt!.value = "执行任务";
-  prompt!.dispatchEvent(new InputEvent("input", { bubbles: true }));
-  const create = [...document.querySelectorAll("button")].find((button) => button.textContent === "创建");
-  create!.click();
-  await vi.waitFor(() => {
-    const request = requests.find((item) => item.method === "POST");
-    expect(request?.body).toMatchObject({
-      name: "会话内创建",
-      workspace: "/repo",
-      session_id: "opencode:me",
-      new_session: false,
-    });
-  });
+  expect(location.hash).toBe("#/automations?create=1&session=opencode%3Ame");
+  expect(document.body.textContent).not.toContain("新建自动化名称");
+  expect(requests.some((request) => request.method === "POST")).toBe(false);
 });
 
 test("editing from the session uses the shared application update route", async () => {

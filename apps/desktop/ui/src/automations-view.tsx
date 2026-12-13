@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -23,6 +23,7 @@ export function AutomationsView(props: {
   controller: SchedulesController;
   workspaces: () => string[];
   selectedId?: () => string | undefined;
+  createSession?: () => string | undefined;
 }) {
   const [query, setQuery] = createSignal("");
   const [status, setStatus] = createSignal<StatusFilter>("all");
@@ -31,6 +32,7 @@ export function AutomationsView(props: {
   const [busy, setBusy] = createSignal(false);
   const [actionError, setActionError] = createSignal<string>();
   const [pendingRemove, setPendingRemove] = createSignal<ScheduleRow>();
+  const [expandedRunsFor, setExpandedRunsFor] = createSignal<string>();
 
   const isAttention = (row: ScheduleRow) => props.controller.attention().some((item) => item.id === row.id);
   const filtered = createMemo(() => {
@@ -59,9 +61,11 @@ export function AutomationsView(props: {
   });
   const selectedRuns = createMemo(() =>
     selected()
-      ? props.controller.runs().filter((run) => run.schedule_id === selected()!.id).slice(0, 30)
+      ? props.controller.runs().filter((run) => run.schedule_id === selected()!.id)
       : [],
   );
+  const runsExpanded = () => expandedRunsFor() === selected()?.id;
+  const visibleRuns = () => runsExpanded() ? selectedRuns() : selectedRuns().slice(0, 5);
   const workspaceOptions = () => {
     const values = new Set(props.workspaces());
     for (const row of props.controller.rows()) if (row.workspace) values.add(row.workspace);
@@ -89,6 +93,28 @@ export function AutomationsView(props: {
       source: { ...row, name: t("automation.copyName", { name: row.name }) },
       key: `copy-${row.id}`,
     });
+  createEffect(() => {
+    const sessionId = props.createSession?.();
+    if (!sessionId || props.controller.loadState() !== "ready") return;
+    const candidate = props.controller.candidates().find((item) => item.session_id === sessionId);
+    const title = candidate?.title?.trim() || t("schedule.panel.target.thisSession");
+    setForm({
+      mode: "create",
+      key: `session-${sessionId}`,
+      source: {
+        id: "",
+        name: t("automation.sessionTaskName", { title }),
+        prompt: "",
+        created_by: sessionId,
+        workspace: candidate?.workspace ?? props.workspaces()[0] ?? "",
+        enabled: true,
+        when: { kind: "daily", hour: 9, minute: 0 },
+        target: { kind: "session", session_id: sessionId },
+        next_at: null,
+      },
+    });
+    location.hash = "/automations";
+  });
 
   return (
     <div class="mx-auto w-full max-w-6xl px-6 py-6">
@@ -279,10 +305,13 @@ export function AutomationsView(props: {
                             </Show>
                           </div>
                           <Show when={selectedRuns().length > 0} fallback={<p class="mt-3 text-2xs text-muted-foreground">{t("automation.noRuns")}</p>}>
-                            <ol class="mt-1 max-h-96 divide-y divide-border/60 overflow-y-auto pr-1">
-                              <For each={selectedRuns()}>
+                            <ol class={cn(
+                              "mt-1 divide-y divide-border/60",
+                              runsExpanded() ? "max-h-80 overflow-y-auto pr-1" : "overflow-hidden",
+                            )}>
+                              <For each={visibleRuns()}>
                                 {(run) => (
-                                  <li class="py-3 first:pt-2 last:pb-1">
+                                  <li class="py-2 first:pt-1 last:pb-1">
                                     <div class="flex items-center gap-2 text-2xs">
                                       <span class={cn("shrink-0 font-medium", toneClass(runStatusTone(run)))}>{runStatusText(run) || run.result}</span>
                                       <span class="shrink-0 text-faint-foreground">{t(`automation.trigger.${run.trigger}`)}</span>
@@ -338,6 +367,17 @@ export function AutomationsView(props: {
                                 )}
                               </For>
                             </ol>
+                            <Show when={selectedRuns().length > 5}>
+                              <Button
+                                variant="quiet"
+                                size="xs"
+                                class="mt-1 h-6 w-full justify-center text-2xs text-muted-foreground"
+                                onClick={() => setExpandedRunsFor(runsExpanded() ? undefined : selected()?.id)}
+                              >
+                                <Icon name={runsExpanded() ? "chevron" : "chevron-right"} class={cn("size-3", runsExpanded() && "rotate-180")} />
+                                {runsExpanded() ? t("fleet.status.less") : t("fleet.status.all", { n: selectedRuns().length })}
+                              </Button>
+                            </Show>
                           </Show>
                         </div>
                       </Card>

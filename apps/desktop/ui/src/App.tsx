@@ -1023,6 +1023,10 @@ export function App() {
                 const current = route();
                 return current.name === "automations" ? current.id : undefined;
               }}
+              createSession={() => {
+                const current = route();
+                return current.name === "automations" && current.create ? current.session : undefined;
+              }}
             />
           </PageShell>
         </Show>

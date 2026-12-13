@@ -61,7 +61,10 @@ afterEach(() => {
   location.hash = "";
 });
 
-function mount(data: ReturnType<typeof payload> = payload()) {
+function mount(
+  data: ReturnType<typeof payload> = payload(),
+  createSession?: () => string | undefined,
+) {
   const requests: { url: string; method: string; body?: unknown }[] = [];
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -82,6 +85,7 @@ function mount(data: ReturnType<typeof payload> = payload()) {
         controller={controller}
         workspaces={() => ["/repo", "/other"]}
         selectedId={() => "sch_daily"}
+        createSession={createSession}
       />
     );
   }, host);
@@ -97,6 +101,27 @@ test("the application page lists global schedules and their run history", async 
   expect(host!.textContent).toContain("手动触发");
   expect(host!.textContent).toContain("已发送");
   expect(host!.textContent).not.toContain("成功，1 小时前");
+});
+
+test("run history starts with five compact rows and expands on request", async () => {
+  setLocale("zh");
+  const data = payload();
+  data.runs = Array.from({ length: 7 }, (_, index) => ({
+    id: `run_${index}`,
+    schedule_id: "sch_daily",
+    trigger: "schedule",
+    ran_at: new Date(now - index * 60_000).toISOString(),
+    result: "ok",
+  }));
+  mount(data);
+  await vi.waitFor(() => expect(host!.textContent).toContain("显示全部 7"));
+  expect(host!.querySelectorAll("ol li")).toHaveLength(5);
+  const expand = [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("显示全部 7"));
+  expand!.click();
+  expect(host!.querySelectorAll("ol li")).toHaveLength(7);
+  const collapse = [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("收起"));
+  collapse!.click();
+  expect(host!.querySelectorAll("ol li")).toHaveLength(5);
 });
 
 test("a denied run exposes its reason, tool, and recovery actions", async () => {
@@ -134,6 +159,31 @@ test("a waiting run links directly to its permission request", async () => {
   const handle = [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("去处理"));
   handle!.click();
   expect(location.hash).toBe("#/session/opencode%3Arun1");
+});
+
+test("a session handoff opens one prefilled full-page form and consumes the route", async () => {
+  setLocale("zh");
+  const requests = mount(payload(), () => location.hash === "#/automations" ? undefined : "opencode:s1");
+  await vi.waitFor(() => expect(host!.querySelector("textarea")).not.toBeNull());
+  const name = host!.querySelector<HTMLInputElement>("input");
+  expect(name!.value).toBe("发布流水线 · 定时任务");
+  expect(location.hash).toBe("#/automations");
+  const prompt = host!.querySelector<HTMLTextAreaElement>("textarea");
+  prompt!.value = "从会话带入的定时任务";
+  prompt!.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  const create = [...host!.querySelectorAll("button")].find((button) => button.textContent === "创建");
+  create!.click();
+  await vi.waitFor(() => {
+    const request = requests.find((item) => item.method === "POST");
+    expect(request?.body).toMatchObject({
+      name: "发布流水线 · 定时任务",
+      prompt: "从会话带入的定时任务",
+      workspace: "/repo",
+      session_id: "opencode:s1",
+      new_session: false,
+    });
+  });
+  await vi.waitFor(() => expect(host!.textContent).not.toContain("新建自动化名称"));
 });
 
 test("run now uses the manual route and creation names its workspace", async () => {

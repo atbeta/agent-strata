@@ -24,23 +24,8 @@ export function SessionSchedules(props: {
   open: () => boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const [form, setForm] = createSignal<{ mode: "create" | "edit"; source: ScheduleRow }>();
+  const [form, setForm] = createSignal<{ mode: "edit"; source: ScheduleRow }>();
   const rows = createMemo(() => sessionScheduleRows(props.controller.rows(), props.sessionId()));
-  const workspace = () =>
-    props.controller.candidates().find((candidate) => candidate.session_id === props.sessionId())?.workspace ??
-    props.workspaces()[0] ??
-    "";
-  const createDraft = (): ScheduleRow => ({
-    id: "",
-    name: "",
-    prompt: "",
-    created_by: props.sessionId(),
-    workspace: workspace(),
-    enabled: true,
-    when: { kind: "daily", hour: 9, minute: 0 },
-    target: { kind: "session", session_id: props.sessionId() },
-    next_at: null,
-  });
   const close = () => {
     setForm(undefined);
     props.onOpenChange(false);
@@ -69,7 +54,10 @@ export function SessionSchedules(props: {
                       <h2 class="text-sm font-semibold">{t("plugin.schedule.name")}</h2>
                       <p class="mt-0.5 text-2xs text-muted-foreground">{t("automation.sessionHint")}</p>
                     </div>
-                    <Button size="xs" onClick={() => setForm({ mode: "create", source: createDraft() })}>
+                    <Button size="xs" onClick={() => {
+                      location.hash = `/automations?create=1&session=${encodeURIComponent(props.sessionId())}`;
+                      close();
+                    }}>
                       <Icon name="plus" class="size-3" />{t("schedule.panel.new")}
                     </Button>
                     <Button variant="icon" size="icon-xs" aria-label={t("schedule.panel.cancel")} onClick={close}>
