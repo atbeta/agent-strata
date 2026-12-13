@@ -67,7 +67,9 @@ export function PluginSettings(props: {
   let confirmTimer: ReturnType<typeof setTimeout> | undefined;
   const undoTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  const selected = () => pluginSummaries().find((plugin) => plugin.id === props.pluginId);
+  // Automation is app chrome; its builtin runtime is not a second management surface.
+  const plugins = () => pluginSummaries().filter((plugin) => plugin.id !== "schedule");
+  const selected = () => plugins().find((plugin) => plugin.id === props.pluginId);
   const hasSettings = (plugin: PluginSummary) => Boolean(plugin.settings || plugin.ui?.settings?.component);
   const settingValue = (plugin: PluginSummary, key: string): unknown =>
     draft()[plugin.id]?.[key] ?? plugin.settings?.values[key];
@@ -273,7 +275,7 @@ export function PluginSettings(props: {
           }
         >
           <Show
-            when={pluginSummaries().length > 0}
+            when={plugins().length > 0}
             fallback={<EmptyState icon="plug" layout="inline" title={t("settings.plugins.empty")} />}
           >
             <div class="grid items-start gap-5 @min-[1100px]/main:grid-cols-[22rem_minmax(0,1fr)] @min-[1100px]/main:gap-6">
@@ -281,7 +283,7 @@ export function PluginSettings(props: {
                 aria-label={t("settings.plugins.list")}
                 class={`flex flex-col gap-1 ${props.pluginId ? "hidden @min-[1100px]/main:flex" : ""}`}
               >
-                <For each={pluginSummaries()}>
+                <For each={plugins()}>
                   {(plugin) => {
                     const name = () => pluginDisplayName(plugin.id, plugin.name);
                     const busy = () => busyId() === plugin.id;

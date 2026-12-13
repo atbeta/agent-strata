@@ -112,6 +112,31 @@ export function runResultTone(result: string | undefined): "neutral" | "warn" | 
   }
 }
 
+export interface ScheduleRunStatusLike {
+  result: string;
+  execution_status?: string;
+  permission_by?: string;
+}
+
+export function runStatusText(run: ScheduleRunStatusLike): string {
+  if (run.execution_status === "waiting-permission") return t("automation.permission.waiting");
+  if (run.execution_status === "permission-denied") return t("automation.permission.denied");
+  return runResultText(run.result);
+}
+
+export function runStatusTone(run: ScheduleRunStatusLike): "neutral" | "warn" | "bad" {
+  if (run.execution_status === "waiting-permission") return "warn";
+  if (run.execution_status === "permission-denied") return "bad";
+  return runResultTone(run.result);
+}
+
+export function permissionByText(by: string | undefined): string {
+  if (by === "policy") return t("automation.permission.byPolicy");
+  if (by === "auto") return t("automation.permission.byAuto");
+  if (by === "user") return t("automation.permission.byUser");
+  return "";
+}
+
 /**
  * "9:05" and "09:05" as a clock, or null when it is not one.
  *

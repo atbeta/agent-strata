@@ -3,6 +3,7 @@ import {
   createMemo,
   createResource,
   createSignal,
+  on,
   onCleanup,
   onMount,
   Show,
@@ -48,7 +49,7 @@ import { PaneStage, type SessionRowSummary } from "./pane-stage";
 import { usePaneActions } from "./pane-actions";
 import { paneWorkspace, panelOpen, panelTab, setPanelOpen, setPanelTab } from "./session-chrome";
 import { writePanelOpen, writePanelTab, type SidePanelTab } from "./right-pane";
-import { refreshPlugins } from "./plugin-registry";
+import { refreshPlugins, runningPlugins } from "./plugin-registry";
 import { isPluginPanelTab, pluginPanelTabs } from "./plugin-panel";
 import { PeerSessionTranscript } from "./peer-transcript";
 import { LoadingTranscript } from "./content-sashes";
@@ -62,7 +63,6 @@ import { useSlashCommands } from "./slash-commands";
 import { useSessionView } from "./session-view";
 import { SessionRail } from "./session-rail";
 import { useDevProcesses } from "./dev-processes";
-import { useSchedules } from "./use-schedules";
 import { useTerminals } from "./use-terminals";
 import { createEntranceLedger } from "./entrance";
 import { Button } from "@/components/ui/button";
@@ -70,12 +70,18 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { clearPaneBusy, publishPaneBusy } from "./pane-activity";
 import { SessionHeader } from "./session-header";
 import { SessionDock } from "./session-dock";
+import { SessionSchedules, sessionScheduleRows } from "./session-schedules";
+import { nextScheduleRow } from "./schedule-summary";
+import { scheduleFacts } from "./schedule-format";
+import type { SchedulesController } from "./use-schedules";
 
 export function SessionDetail(props: {
   id: string;
   sessions: SessionRowSummary[];
   onNewSession: () => void;
   connections?: Connection[];
+  schedules?: SchedulesController;
+  scheduleWorkspaces?: () => string[];
 }) {
   const panes = usePaneActions(props);
   // The probe degrades to undefined, never an errored resource: offline means
@@ -163,7 +169,20 @@ export function SessionDetail(props: {
   // The rail's background panel and the composer's pill read the same list; the
   // pill must keep working while the rail is closed.
   const dev = useDevProcesses(() => props.id, opencode);
-  const schedulesEnabled = () => opencode() && isPluginPanelTab("plugin:schedule");
+  const [schedulesOpen, setSchedulesOpen] = createSignal(false);
+  const schedulesEnabled = () =>
+    opencode() &&
+    props.schedules !== undefined &&
+    runningPlugins().some((plugin) => plugin.id === "schedule");
+  const scheduleRows = createMemo(() =>
+    props.schedules ? sessionScheduleRows(props.schedules.rows(), props.id) : [],
+  );
+  const scheduleNext = () => {
+    const next = nextScheduleRow(scheduleRows());
+    if (next) return scheduleFacts(next, props.id).next;
+    return scheduleRows().length > 0 ? t("schedule.panel.noUpcoming") : "";
+  };
+  createEffect(on(() => props.id, () => setSchedulesOpen(false)));
   // A remote backend the probe found without the app's plugin, joined
   // through the sidebar row's connection claim. A disconnected backend
   // answers nothing — the transcript is history then either way, so the
@@ -177,7 +196,6 @@ export function SessionDetail(props: {
   };
 
   const terminalEnabled = () => opencode() && isPluginPanelTab("plugin:terminal");
-  const schedules = useSchedules(() => props.id, schedulesEnabled);
   const terminals = useTerminals(() => props.id, terminalEnabled);
   const [lspServers] = createResource(
     () => (opencode() ? props.id : undefined),
@@ -1078,12 +1096,11 @@ export function SessionDetail(props: {
                     schedules={
                       schedulesEnabled()
                         ? {
-                            count: schedules.count,
-                            names: schedules.names,
-                            next: schedules.next,
-                            open: () => openPanel("plugin:schedule"),
-                            active: () =>
-                              panelOpen() && !traceBlock() && panelTab() === "plugin:schedule",
+                            count: () => scheduleRows().length,
+                            names: () => scheduleRows().map((row) => row.name),
+                            next: scheduleNext,
+                            open: () => setSchedulesOpen(true),
+                            active: schedulesOpen,
                           }
                         : undefined
                     }
@@ -1136,8 +1153,18 @@ export function SessionDetail(props: {
             }}
             onCite={composer.citeLine}
             dev={dev}
-            schedules={schedules}
             vcs={() => settled(vcs)}
+          />
+        )}
+      </Show>
+      <Show when={props.schedules}>
+        {(controller) => (
+          <SessionSchedules
+            sessionId={() => props.id}
+            controller={controller()}
+            workspaces={props.scheduleWorkspaces ?? (() => [])}
+            open={schedulesOpen}
+            onOpenChange={setSchedulesOpen}
           />
         )}
       </Show>

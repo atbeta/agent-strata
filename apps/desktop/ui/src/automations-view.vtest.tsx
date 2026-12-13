@@ -1,0 +1,171 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { render } from "solid-js/web";
+import { AutomationsView } from "./automations-view";
+import { setLocale } from "./i18n";
+import { useSchedules } from "./use-schedules";
+import type { ScheduleCandidate, ScheduleRow, ScheduleRun } from "./api";
+
+const now = Date.now();
+const payload = (): { schedules: ScheduleRow[]; candidates: ScheduleCandidate[]; runs: ScheduleRun[] } => ({
+  schedules: [
+    {
+      id: "sch_daily",
+      name: "每日站会",
+      prompt: "整理今天的工作",
+      created_by: "",
+      workspace: "/repo",
+      enabled: true,
+      when: { kind: "daily", hour: 9, minute: 30 },
+      target: { kind: "new_session" },
+      next_at: new Date(now + 3_600_000).toISOString(),
+      last_run_at: new Date(now - 3_600_000).toISOString(),
+      last_result: "ok",
+    },
+    {
+      id: "sch_paused",
+      name: "发布检查",
+      prompt: "检查发布",
+      created_by: "opencode:s1",
+      workspace: "/other",
+      enabled: false,
+      when: { kind: "weekly", weekday: 5, hour: 18, minute: 0 },
+      target: { kind: "session", session_id: "opencode:s1" },
+      target_title: "发布流水线",
+      next_at: null,
+      last_result: "failed",
+      last_run_at: new Date(now - 7_200_000).toISOString(),
+    },
+  ],
+  candidates: [{ session_id: "opencode:s1", title: "发布流水线", workspace: "/repo" }],
+  runs: [
+    {
+      id: "run_1",
+      schedule_id: "sch_daily",
+      trigger: "manual",
+      ran_at: new Date(now - 3_600_000).toISOString(),
+      result: "ok",
+      session_id: "opencode:run1",
+    },
+  ],
+});
+
+let dispose: (() => void) | undefined;
+let host: HTMLDivElement | undefined;
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  host?.remove();
+  host = undefined;
+  vi.unstubAllGlobals();
+  location.hash = "";
+});
+
+function mount(data: ReturnType<typeof payload> = payload()) {
+  const requests: { url: string; method: string; body?: unknown }[] = [];
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (url.includes("/plugins/schedule/schedules")) {
+      requests.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (method === "GET") return Promise.resolve(Response.json(data));
+      return Promise.resolve(Response.json({ ok: true }));
+    }
+    return Promise.reject(new Error(`unexpected ${url}`));
+  });
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(() => {
+    const controller = useSchedules(() => true);
+    return (
+      <AutomationsView
+        controller={controller}
+        workspaces={() => ["/repo", "/other"]}
+        selectedId={() => "sch_daily"}
+      />
+    );
+  }, host);
+  return requests;
+}
+
+test("the application page lists global schedules and their run history", async () => {
+  setLocale("zh");
+  mount();
+  await vi.waitFor(() => expect(host!.textContent).toContain("每日站会"));
+  expect(host!.textContent).toContain("发布检查");
+  expect(host!.textContent).toContain("运行记录");
+  expect(host!.textContent).toContain("手动触发");
+  expect(host!.textContent).toContain("已发送");
+  expect(host!.textContent).not.toContain("成功，1 小时前");
+});
+
+test("a denied run exposes its reason, tool, and recovery actions", async () => {
+  setLocale("zh");
+  const data = payload();
+  data.runs[0] = {
+    ...data.runs[0]!,
+    execution_status: "permission-denied",
+    permission_request_id: "perm_1",
+    permission_tool: "bash",
+    permission_reason: "timeout",
+    permission_by: "auto",
+  };
+  mount(data);
+  await vi.waitFor(() => expect(host!.textContent).toContain("权限被拒绝"));
+  expect(host!.textContent).toContain("超时自动拒绝");
+  expect(host!.textContent).toContain("bash");
+  expect(host!.textContent).toContain("调整权限");
+  expect(host!.textContent).toContain("重新运行");
+  expect(host!.textContent).not.toContain("已发送，1 小时前");
+});
+
+test("a waiting run links directly to its permission request", async () => {
+  setLocale("zh");
+  const data = payload();
+  data.runs[0] = {
+    ...data.runs[0]!,
+    execution_status: "waiting-permission",
+    permission_request_id: "perm_1",
+    permission_tool: "bash",
+  };
+  mount(data);
+  await vi.waitFor(() => expect(host!.textContent).toContain("等待授权"));
+  expect(host!.textContent).toContain("5 分钟未响应将自动拒绝");
+  const handle = [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("去处理"));
+  handle!.click();
+  expect(location.hash).toBe("#/session/opencode%3Arun1");
+});
+
+test("run now uses the manual route and creation names its workspace", async () => {
+  setLocale("zh");
+  const requests = mount();
+  await vi.waitFor(() => expect(host!.textContent).toContain("每日站会"));
+  const run = [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("立即运行"));
+  run!.click();
+  await vi.waitFor(() => expect(requests.some((request) => request.method === "POST" && request.url.includes("/sch_daily/run"))).toBe(true));
+
+  const createOpen = [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("新建自动化"));
+  createOpen!.click();
+  expect(host!.textContent).toContain("等待超过 5 分钟将自动拒绝");
+  expect(host!.textContent).toContain("查看权限规则");
+  const name = host!.querySelector<HTMLInputElement>("input");
+  expect(name!.className).toContain("placeholder:text-faint-foreground");
+  name!.value = "新的任务";
+  name!.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  const prompt = host!.querySelector<HTMLTextAreaElement>("textarea");
+  expect(prompt!.className).toContain("placeholder:text-faint-foreground");
+  prompt!.value = "执行任务";
+  prompt!.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  const create = [...host!.querySelectorAll("button")].find((button) => button.textContent === "创建");
+  create!.click();
+  await vi.waitFor(() => {
+    const request = requests.find((item) => item.method === "POST" && !item.url.includes("/run"));
+    expect(request?.body).toMatchObject({
+      name: "新的任务",
+      prompt: "执行任务",
+      workspace: "/repo",
+      new_session: true,
+      daily: "09:00",
+    });
+  });
+});

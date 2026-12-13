@@ -13,9 +13,11 @@
 // the plugin's own code (policy does not gate it — see the platform doc), so
 // it may do nothing else.
 
+import { randomBytes } from "node:crypto";
 import type { Logger, PluginEvent } from "@agent-strata/plugin-sdk";
 import type { SessionView } from "@agent-strata/projector";
-import { followingAt, type RunResult, type Schedule } from "./model";
+import { followingAt, type RunResult, type RunTrigger, type Schedule } from "./model";
+import type { ScheduleRunsFile } from "./runs-file";
 import type { SchedulesFile } from "./schedules-file";
 
 export interface ScheduleControl {
@@ -27,6 +29,7 @@ export interface ScheduleControl {
 
 export interface EngineDeps {
   file: SchedulesFile;
+  runs?: ScheduleRunsFile;
   control: ScheduleControl;
   /** live session view — the busy check before a prompt lands */
   view(sessionId: string): SessionView;
@@ -44,6 +47,14 @@ export interface EngineDeps {
 /** Never arm further out than this — the timer cap and sleep drift both live inside it. */
 const REARM_CAP_MS = 6 * 60 * 60 * 1000;
 const OPERATION_TIMEOUT_MS = 30_000;
+
+interface FireOptions {
+  trigger: RunTrigger;
+  advance: boolean;
+  runId?: string;
+  scheduledAt?: string;
+  sessionId?: string;
+}
 
 export class ScheduleEngine {
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -122,7 +133,7 @@ export class ScheduleEngine {
    * that was simply crowded out; the reader debugging a run that never
    * progresses deserves the difference.
    */
-  private settleSkip(s: Schedule, now: number, sessionId: string): void {
+  private settleSkip(s: Schedule, now: number, sessionId: string, options?: FireOptions): void {
     let waiting = false;
     try {
       const view = this.deps.view(sessionId);
@@ -131,22 +142,51 @@ export class ScheduleEngine {
     } catch {
       // An unreadable target has its own verdict upstream; a skip here is just busy.
     }
-    if (waiting) this.settle(s, now, "skipped-waiting", "session was waiting on a person; not queued", "waiting");
-    else this.settle(s, now, "skipped-busy", "session was busy; not queued", "busy");
+    const next: FireOptions = options
+      ? { ...options, sessionId }
+      : { trigger: "schedule", advance: true, scheduledAt: s.next_at ?? undefined, sessionId };
+    if (waiting) this.settle(s, now, "skipped-waiting", "session was waiting on a person; not queued", "waiting", next);
+    else this.settle(s, now, "skipped-busy", "session was busy; not queued", "busy", next);
   }
 
-  /** Mark a schedule's last result and advance its next beat, atomically. */
-  private settle(s: Schedule, now: number, result: RunResult, note?: string, code?: string): void {
+  /** Mark a schedule's last result and, for a timed fire, advance its next beat. */
+  private settle(
+    s: Schedule,
+    now: number,
+    result: RunResult,
+    note?: string,
+    code?: string,
+    options: FireOptions = { trigger: "schedule", advance: true, scheduledAt: s.next_at ?? undefined },
+  ): void {
     s.last_run_at = new Date(now).toISOString();
     s.last_result = result;
     s.last_note = note;
     s.last_code = code;
-    if (s.when.kind === "at") {
-      s.enabled = false;
-      s.next_at = null;
-    } else {
-      s.next_at = isoOrNull(followingAt(s.when, now));
+    if (options.advance) {
+      if (s.when.kind === "at") {
+        s.enabled = false;
+        s.next_at = null;
+      } else {
+        s.next_at = isoOrNull(followingAt(s.when, now));
+      }
     }
+    this.deps.runs?.append({
+      id: options.runId ?? `run_${randomBytes(6).toString("hex")}`,
+      schedule_id: s.id,
+      trigger: options.trigger,
+      scheduled_at: options.scheduledAt,
+      ran_at: s.last_run_at,
+      result,
+      note,
+      code,
+      session_id: options.sessionId ?? (s.target.kind === "session" ? s.target.session_id : undefined),
+    });
+  }
+
+  /** Exercise the same dispatch path without changing the schedule's next beat. */
+  async runNow(id: string): Promise<void> {
+    if (this.firing.has(id)) throw new Error("schedule is already running");
+    await this.fire(id, "ok", { trigger: "manual", advance: false });
   }
 
   private operation<T>(work: Promise<T>, controller: AbortController): Promise<T> {
@@ -158,7 +198,11 @@ export class ScheduleEngine {
     });
   }
 
-  private async fire(id: string, result: RunResult): Promise<void> {
+  private async fire(
+    id: string,
+    result: RunResult,
+    options: FireOptions = { trigger: "schedule", advance: true },
+  ): Promise<void> {
     this.firing.add(id);
     const controller = new AbortController();
     this.inflight.add(controller);
@@ -169,7 +213,13 @@ export class ScheduleEngine {
     const now = this.deps.now();
     try {
       const s = this.deps.file.load().find((x) => x.id === id);
-      if (!s || !s.enabled || s.next_at === null) return;
+      const timed = options.trigger === "schedule";
+      if (!s || (timed && (!s.enabled || s.next_at === null))) return;
+      const runOptions: FireOptions = {
+        ...options,
+        runId: options.runId ?? `run_${randomBytes(6).toString("hex")}`,
+        scheduledAt: options.scheduledAt ?? (timed ? s.next_at ?? undefined : undefined),
+      };
 
       if (s.target.kind === "session") {
         let busy = false;
@@ -180,12 +230,13 @@ export class ScheduleEngine {
           this.deps.file.mutate((all) => {
             const cur = all.find((x) => x.id === id);
             if (cur) {
-              cur.enabled = false;
+              if (timed) cur.enabled = false;
               this.settleDisabled(
                 cur,
                 "failed",
                 `target session ${s.target.kind === "session" ? s.target.session_id : "?"} is not readable`,
                 "target-unreadable",
+                runOptions,
               );
             }
           });
@@ -200,12 +251,13 @@ export class ScheduleEngine {
           this.deps.file.mutate((all) => {
             const cur = all.find((x) => x.id === id);
             if (cur) {
-              cur.enabled = false;
+              if (timed) cur.enabled = false;
               this.settleDisabled(
                 cur,
                 "failed",
                 `target session ${targetId} is outside this schedule's workspace`,
                 "target-out-of-scope",
+                runOptions,
               );
             }
           });
@@ -215,7 +267,7 @@ export class ScheduleEngine {
         if (busy) {
           this.deps.file.mutate((all) => {
             const cur = all.find((x) => x.id === id);
-            if (cur) this.settleSkip(cur, now, targetId);
+            if (cur) this.settleSkip(cur, now, targetId, runOptions);
           });
           this.deps.emit({ type: "changed" });
           return;
@@ -224,9 +276,12 @@ export class ScheduleEngine {
 
       try {
         if (s.target.kind === "new_session") {
-          const conn = s.target.connection_id ?? this.deps.control.connectionOf(s.created_by);
+          const conn =
+            s.target.connection_id ??
+            this.deps.control.connectionOf(s.created_by) ??
+            this.deps.control.connections().find((candidate) => candidate.canPrompt)?.id;
           if (!conn) throw new Error("no connection to create a session on");
-          const directory = this.deps.workspaceOf(s.created_by);
+          const directory = s.workspace ?? this.deps.workspaceOf(s.created_by);
           const created = await this.operation(
             this.deps.control.create(
               {
@@ -239,7 +294,8 @@ export class ScheduleEngine {
             controller,
           );
           s.last_note = `new session ${created.sessionId}`;
-          await this.operation(this.deps.control.prompt(created.sessionId, this.text(s), controller.signal), controller);
+          runOptions.sessionId = created.sessionId;
+          await this.operation(this.deps.control.prompt(created.sessionId, this.text(s, runOptions.runId!), controller.signal), controller);
         } else {
           // Re-checked: the session may have turned busy between the check
           // above and this prompt. A prompt that lands on a running turn is
@@ -249,21 +305,21 @@ export class ScheduleEngine {
             const targetId = s.target.session_id;
             this.deps.file.mutate((all) => {
               const cur = all.find((x) => x.id === id);
-              if (cur) this.settleSkip(cur, now, targetId);
+              if (cur) this.settleSkip(cur, now, targetId, runOptions);
             });
             this.deps.emit({ type: "changed" });
             return;
           }
-          await this.operation(this.deps.control.prompt(s.target.session_id, this.text(s), controller.signal), controller);
+          await this.operation(this.deps.control.prompt(s.target.session_id, this.text(s, runOptions.runId!), controller.signal), controller);
         }
         this.deps.file.mutate((all) => {
           const cur = all.find((x) => x.id === id);
-          if (cur) this.settle(cur, now, result, s.last_note, s.last_code);
+          if (cur) this.settle(cur, now, result, s.last_note, s.last_code, runOptions);
         });
       } catch (error) {
         this.deps.file.mutate((all) => {
           const cur = all.find((x) => x.id === id);
-          if (cur) this.settle(cur, now, "failed", error instanceof Error ? error.message : String(error), "failed");
+          if (cur) this.settle(cur, now, "failed", error instanceof Error ? error.message : String(error), "failed", runOptions);
         });
       }
       this.deps.emit({ type: "changed" });
@@ -274,13 +330,16 @@ export class ScheduleEngine {
     }
   }
 
-  /** A disabled schedule still reports what happened to it. */
-  private settleDisabled(s: Schedule, result: RunResult, note: string, code: string): void {
-    s.last_run_at = new Date(this.deps.now()).toISOString();
-    s.last_result = result;
-    s.last_note = note;
-    s.last_code = code;
-    s.next_at = null;
+  /** A target configuration failure still reports what happened to the run. */
+  private settleDisabled(
+    s: Schedule,
+    result: RunResult,
+    note: string,
+    code: string,
+    options: FireOptions = { trigger: "schedule", advance: true, scheduledAt: s.next_at ?? undefined },
+  ): void {
+    this.settle(s, this.deps.now(), result, note, code, { ...options, advance: false });
+    if (options.advance) s.next_at = null;
   }
 
   /**
@@ -292,7 +351,7 @@ export class ScheduleEngine {
    */
   private inScope(s: Schedule, sessionId: string): boolean {
     if (sessionId === s.created_by) return true;
-    const ws = this.deps.workspaceOf(s.created_by);
+    const ws = s.workspace ?? this.deps.workspaceOf(s.created_by);
     if (ws === undefined) return false;
     try {
       return this.deps.view(sessionId).workspace === ws;
@@ -310,8 +369,8 @@ export class ScheduleEngine {
     }
   }
 
-  private text(s: Schedule): string {
-    return `[scheduled: ${s.name}]\n\n${s.prompt}`;
+  private text(s: Schedule, runId: string): string {
+    return `[scheduled: ${s.name}] [run: ${runId}]\n\n${s.prompt}`;
   }
 }
 

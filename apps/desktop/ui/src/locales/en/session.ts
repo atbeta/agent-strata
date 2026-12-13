@@ -542,7 +542,7 @@ export default {
   "schedule.panel.lastDetail": "{result}, {when}",
   "schedule.panel.sendsTo": "Sends to {target}",
   "schedule.panel.neverRan": "Has not run yet",
-  "schedule.panel.result.ok": "Succeeded",
+  "schedule.panel.result.ok": "Sent",
   "schedule.panel.result.skippedBusy": "Skipped — session was busy",
   "schedule.panel.result.skippedWaiting": "Skipped — waiting on a person",
   "schedule.panel.result.failed": "Failed",

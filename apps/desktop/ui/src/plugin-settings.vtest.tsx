@@ -44,6 +44,16 @@ const memory: PluginSummary = {
   ui: { settings: { component: "memory" }, toolRenderers: {} },
 };
 
+const schedule: PluginSummary = {
+  id: "schedule",
+  name: "Scheduled prompts",
+  version: "1.0.0",
+  state: "running",
+  provides: ["tools", "resources"],
+  tools: [],
+  resources: [],
+};
+
 let dispose: (() => void) | undefined;
 
 afterEach(() => {
@@ -81,6 +91,13 @@ function mount(pluginId?: string, plugins: PluginSummary[] = [sessions, memory])
   return { host, seen };
 }
 
+test("the app-owned scheduler does not have a second plugin management entry", async () => {
+  setLocale("zh");
+  const { host } = mount(undefined, [schedule, sessions]);
+  await vi.waitFor(() => expect(host.textContent).toContain("会话记忆"));
+  expect(host.textContent).not.toContain("定时任务");
+});
+
 test("the directory leads to a deep-linked detail, with restart kept under About", async () => {
   setLocale("zh");
   const [pluginId, setPluginId] = createSignal<string>();
@@ -90,7 +107,7 @@ test("the directory leads to a deep-linked detail, with restart kept under About
   dispose = render(() => <PluginSettings pluginId={pluginId()} />, host);
 
   await vi.waitFor(() => expect(host.textContent).toContain("检索历史会话内容"));
-  expect(host.textContent).toContain("跨会话保存约定与偏好");
+  await vi.waitFor(() => expect(host.textContent).toContain("跨会话保存约定与偏好"));
   expect(host.textContent).not.toContain("确认重启");
   const row = [...host.querySelectorAll("button")].find((button) =>
     button.textContent?.includes("会话记忆"),

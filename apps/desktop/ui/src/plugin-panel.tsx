@@ -2,9 +2,7 @@ import { createSignal, onCleanup, onMount, Show, type Component } from "solid-js
 import { apiFetch } from "./api";
 import { panelContributions, type PanelContribution } from "./plugin-registry";
 import { pluginDisplayName } from "./plugin-display";
-import { SchedulesPanel } from "./schedules-panel";
 import { TerminalPane } from "./terminal";
-import type { SchedulesController } from "./use-schedules";
 import { t } from "./i18n";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
@@ -53,13 +51,9 @@ export function panelForTab(tab: string): PanelContribution | undefined {
  */
 interface PluginComponentProps {
   sessionId: () => string;
-  schedules?: SchedulesController;
 }
 
 const COMPONENTS: Record<string, Component<PluginComponentProps>> = {
-  "schedule:schedules": (props) => (
-    <SchedulesPanel sessionId={props.sessionId} controller={props.schedules!} />
-  ),
   "terminal:terminal": (props) => <TerminalPane sessionId={props.sessionId()} layout="panel" />,
 };
 
@@ -101,7 +95,7 @@ export function PluginPanel(props: PluginComponentProps & { panel: PanelContribu
         return (
           <div data-plugin-panel={id} class="flex min-h-0 flex-1 flex-col">
             {Component ? (
-              <Component sessionId={props.sessionId} schedules={props.schedules} />
+              <Component sessionId={props.sessionId} />
             ) : (
               <DataPanel panel={props.panel} sessionId={props.sessionId} />
             )}

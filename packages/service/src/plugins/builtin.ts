@@ -45,6 +45,8 @@ export interface BuiltinOptions {
   terminalRemoteOf?: (sessionId: string) =>
     | { api: import("@agent-strata/plugin-terminal").RemotePtyApi; directory: string }
     | undefined;
+  /** Known workspace roots for app-level schedules. */
+  workspaces: () => Promise<string[]>;
   /** Read access to the session store, for plugins that let an agent look at other sessions. */
   sessions: {
     list(opts: { workspace?: string; limit?: number; rootsOnly?: boolean }): SessionSummary[];
@@ -102,6 +104,7 @@ export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {
           control: options.sessionControl,
           view: options.sessions.view,
           workspaceOf: options.workspaceOf,
+          workspaces: options.workspaces,
           // The target picker lists sessions by name. The workspace is
           // passed by the plugin, and the store filters on it, so the
           // list holds one workspace's sessions and no others.

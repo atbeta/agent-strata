@@ -2,10 +2,10 @@ import { createResource, createSignal, For, Show, type JSX } from "solid-js";
 import {
   fetchDailyUsage,
   fmtUsd,
-  listSchedules,
   realWorkspace,
   type DailyUsageRow,
   type ScheduleRow,
+  type ScheduleRun,
   type SessionRow,
 } from "./api";
 import { sessionStatus } from "./session-status";
@@ -34,11 +34,10 @@ import {
 } from "./fleet";
 import { compactNum, num, t, tn } from "./i18n";
 import { modelIdLabel } from "./provider-visibility";
-import { registryVersion } from "./plugin-registry";
 import { FleetDevSection } from "./fleet-dev";
 import { displayTitle } from "./session-title";
-import { scheduleFacts } from "./schedule-format";
-import { attentionScheduleRows, upcomingScheduleRows } from "./schedule-summary";
+import { runStatusText, scheduleFacts } from "./schedule-format";
+import { attentionScheduleRows, latestScheduleRun, upcomingScheduleRows } from "./schedule-summary";
 import { Icon } from "./icons";
 import { Tip } from "./tip";
 import { RowButton } from "@/components/ui/row-button";
@@ -105,6 +104,8 @@ const RANK_SHOWN = 8;
  */
 export function FleetView(props: {
   sessions: SessionRow[];
+  schedules: ScheduleRow[];
+  runs?: ScheduleRun[];
   now: number;
   /** Changes after a sync: the usage buckets are stale even when the rows are not. */
   refreshKey?: number;
@@ -118,6 +119,7 @@ export function FleetView(props: {
   /** A row above the cards, for a page-level fact that is not a card of its own. */
   notice?: JSX.Element;
   onOpen: (id: string) => void;
+  onOpenAutomation: (id?: string) => void;
   onOpenProject: (directory: string) => void;
 }) {
   const [period, setPeriod] = createSignal<Period>("total");
@@ -155,32 +157,8 @@ export function FleetView(props: {
     return rows ? fleetTrend(props.sessions, rows, props.now, TREND_DAYS) : [];
   };
 
-  // The plugin answers with every schedule it holds whichever session asks,
-  // and a fleet with no sessions cannot have schedules at all — a session is
-  // what creates them — so the first row's id is the only key the read needs.
-  // A fleet without the schedule plugin simply has no card: the 404 is the
-  // same answer as an empty list.
-  //
-  // `registryVersion()` is what keeps the card honest while the overview stays
-  // open. `refreshKey` moves when a sync finishes or a turn ends, and a fire
-  // that was skipped, missed or never delivered leaves no session event behind
-  // at all — so without the registry's own counter the one thing this card
-  // exists to say would not reach it until something unrelated happened.
-  const [scheduleData] = createResource(
-    () =>
-      props.sessions.length > 0
-        ? `${props.refreshKey ?? 1}:${registryVersion()}`
-        : undefined,
-    async () => {
-      try {
-        return (await listSchedules(props.sessions[0]!.summary.session_id)).schedules;
-      } catch {
-        return [] as ScheduleRow[];
-      }
-    },
-  );
-  const attentionSchedules = () => attentionScheduleRows(scheduleData() ?? []);
-  const upcomingSchedules = () => upcomingScheduleRows(scheduleData() ?? []);
+  const attentionSchedules = () => attentionScheduleRows(props.schedules, props.runs ?? []);
+  const upcomingSchedules = () => upcomingScheduleRows(props.schedules);
 
   const shownRecent = () => (allRecent() ? recent() : recent().slice(0, RECENT_SHOWN));
   /** Both breakdown tabs share one cap: a ranking past the head stops ranking. */
@@ -202,16 +180,18 @@ export function FleetView(props: {
           {props.notice}
           <Show
             when={
-              props.live !== false &&
-              status().waiting.length + status().running.length + attentionSchedules().length > 0
+              (props.live !== false && status().waiting.length + status().running.length > 0) ||
+              attentionSchedules().length > 0
             }
           >
             <StatusCard
-              waiting={status().waiting}
-              running={status().running}
+              waiting={props.live === false ? [] : status().waiting}
+              running={props.live === false ? [] : status().running}
               attention={attentionSchedules()}
+              runs={props.runs ?? []}
               now={props.now}
               onOpen={props.onOpen}
+              onOpenAutomation={props.onOpenAutomation}
             />
           </Show>
 
@@ -226,7 +206,7 @@ export function FleetView(props: {
                 rows={upcomingSchedules()}
                 now={props.now}
                 line={(row, facts) => facts.next}
-                onOpen={props.onOpen}
+                onOpen={props.onOpenAutomation}
               />
             </Card>
           </Show>
@@ -470,8 +450,10 @@ function StatusCard(props: {
   waiting: SessionRow[];
   running: SessionRow[];
   attention: ScheduleRow[];
+  runs: ScheduleRun[];
   now: number;
   onOpen: (id: string) => void;
+  onOpenAutomation: (id?: string) => void;
 }) {
   return (
     <Card as="section" class="divide-y divide-border overflow-hidden">
@@ -490,20 +472,15 @@ function StatusCard(props: {
           rows={props.attention}
           now={props.now}
           accent
-          line={(_row, facts) => facts.last}
-          onOpen={props.onOpen}
+          line={(row, facts) => {
+            const run = latestScheduleRun(props.runs, row.id);
+            return run?.execution_status ? runStatusText(run) : facts.last;
+          }}
+          onOpen={props.onOpenAutomation}
         />
         <StatusGroup label={t("fleet.status.running")} rows={props.running} now={props.now} onOpen={props.onOpen} />
     </Card>
   );
-}
-
-/** Where a schedule row leads: the session it fires into, or the session
- *  that made it when the target is a session yet to exist. */
-function scheduleTarget(row: ScheduleRow): string {
-  return row.target.kind === "session" && typeof row.target.session_id === "string"
-    ? row.target.session_id
-    : row.created_by;
 }
 
 function ScheduleGroup(props: {
@@ -512,7 +489,7 @@ function ScheduleGroup(props: {
   now: number;
   accent?: boolean;
   line: (row: ScheduleRow, facts: ReturnType<typeof scheduleFacts>) => string;
-  onOpen: (id: string) => void;
+  onOpen: (id?: string) => void;
 }) {
   const [expanded, setExpanded] = createSignal(false);
   const shown = () => (expanded() ? props.rows : props.rows.slice(0, STATUS_SHOWN));
@@ -536,7 +513,7 @@ function ScheduleGroup(props: {
                 <li>
                   <RowButton
                     class="rounded-none px-4 py-2"
-                    onClick={() => props.onOpen(scheduleTarget(row))}
+                    onClick={() => props.onOpen(row.id)}
                   >
                     <span class="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground">
                       <Icon name="clock" class="h-3.5 w-3.5" />

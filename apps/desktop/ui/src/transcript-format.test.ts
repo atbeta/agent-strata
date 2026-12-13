@@ -838,6 +838,15 @@ describe("scheduled user prompts", () => {
     expect(blocks[0].text).toContain("[scheduled:");
   });
 
+  test("removes the transport run id with the provenance header", () => {
+    const blocks = [{ type: "text", text: "[scheduled: daily] [run: run_123]\n\nReply with OK" }] as const;
+    expect(splitScheduledPrompt(blocks)).toEqual({
+      name: "daily",
+      blocks: [{ type: "text", text: "Reply with OK" }],
+    });
+    expect(userMessageText(blocks)).toBe("Reply with OK");
+  });
+
   test("ordinary and malformed messages keep their text exactly as written", () => {
     const ordinary = [{ type: "text", text: "Explain [scheduled: demo]\n\nto me" }] as const;
     const noBlankLine = [{ type: "text", text: "[scheduled: demo]\nnot a header" }] as const;

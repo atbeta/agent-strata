@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { ScheduleRow } from "./api";
+import type { ScheduleRow, ScheduleRun } from "./api";
 import {
   attentionScheduleRows,
+  latestScheduleRun,
   nextScheduleRow,
   scheduleRowsForSession,
   upcomingScheduleRows,
@@ -71,6 +72,20 @@ describe("the overview's read of the schedules", () => {
       row({ id: "sch_paused_ok", enabled: false, last_result: "ok" }),
     ];
     expect(attentionScheduleRows(rows).map((item) => item.id)).toEqual(["sch_oneshot"]);
+  });
+
+  test("permission states ask for attention even after the prompt was accepted", () => {
+    const rows = [row({ id: "sch_ok", last_result: "ok" }), row({ id: "sch_denied", last_result: "ok" })];
+    const runs = [{
+      id: "run_denied",
+      schedule_id: "sch_denied",
+      trigger: "schedule",
+      ran_at: "2026-11-19T10:00:00.000Z",
+      result: "ok",
+      execution_status: "permission-denied",
+    }] as ScheduleRun[];
+    expect(attentionScheduleRows(rows, runs).map((item) => item.id)).toEqual(["sch_denied"]);
+    expect(latestScheduleRun(runs, "sch_denied")?.id).toBe("run_denied");
   });
 
   test("upcoming runs sort soonest first and skip paused or dateless rows", () => {

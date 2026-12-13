@@ -2,6 +2,7 @@ import { settingsPath } from "./settings-sections";
 
 export type Route =
   | { name: "fleet" }
+  | { name: "automations"; id?: string }
   | { name: "session"; id: string }
   | { name: "compare"; a: string; b: string }
   | { name: "settings"; section?: string; plugin?: string; skill?: string };
@@ -31,6 +32,9 @@ export function parseHash(): Route {
   const h = location.hash.slice(1);
   const s = h.match(/^\/session\/(.+)$/);
   if (s) return { name: "session", id: decodeURIComponent(s[1]!) };
+  if (h === "/automations") return { name: "automations" };
+  const automation = h.match(/^\/automations\/([^/]+)$/);
+  if (automation) return { name: "automations", id: decodeURIComponent(automation[1]!) };
   const c = h.match(/^\/compare\/([^/]+)\/(.+)$/);
   if (c) return { name: "compare", a: decodeURIComponent(c[1]!), b: decodeURIComponent(c[2]!) };
   const settings = settingsPath(h);

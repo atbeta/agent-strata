@@ -9,7 +9,6 @@ import { BackgroundPanel } from "./background-panel";
 import { PluginPanel, isPluginPanelTab, panelForTab, pluginPanelTabs } from "./plugin-panel";
 import { pluginsLoaded, pluginsReadFailed } from "./plugin-registry";
 import type { DevProcesses } from "./dev-processes";
-import type { SchedulesController } from "./use-schedules";
 import { t } from "./i18n";
 import { FileBrowser } from "./files";
 import { ReviewPane } from "./review";
@@ -41,8 +40,6 @@ export function SessionRail(props: {
   pathFocus?: () => { path: string; n: number } | undefined;
   /** the session's background commands, shared with the composer's pill */
   dev: DevProcesses;
-  /** schedules shared with the composer, whether or not this rail is open */
-  schedules: SchedulesController;
   /** live repo state, read once by the parent for its branch chip */
   vcs: () => VcsInfo | undefined;
 }) {
@@ -312,7 +309,7 @@ export function SessionRail(props: {
               >
                 <Show when={panelForTab(effectiveTab())}>
                   {(panel) => (
-                    <PluginPanel panel={panel()} sessionId={props.sessionId} schedules={props.schedules} />
+                    <PluginPanel panel={panel()} sessionId={props.sessionId} />
                   )}
                 </Show>
               </ErrorBoundary>

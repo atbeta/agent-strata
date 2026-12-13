@@ -140,6 +140,9 @@ export function Sidebar(props: {
   onToggleSidebar: () => void;
   onOpenPalette: () => void;
   fleetActive: boolean;
+  automationActive?: boolean;
+  automationAttention?: number;
+  onOpenAutomations?: () => void;
   /** Set while the usage-compare picker is open, naming the session it started from. */
   compareWith: string | undefined;
   onCompare: (id: string) => void;
@@ -697,6 +700,24 @@ export function Sidebar(props: {
             </Button>
           </Tip>
         </div>
+        <RowButton
+          class={cn(
+            "h-8 items-center gap-2 px-2",
+            props.automationActive
+              ? "bg-accent text-foreground hover:bg-accent"
+              : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+          )}
+          aria-current={props.automationActive ? "page" : undefined}
+          onClick={() => props.onOpenAutomations?.()}
+        >
+          <Icon name="clock" class="size-3.5 shrink-0" />
+          <span class="truncate">{t("automation.nav")}</span>
+          <Show when={(props.automationAttention ?? 0) > 0}>
+            <span class="ml-auto shrink-0 font-mono text-2xs tabular-nums text-status-error">
+              {props.automationAttention}
+            </span>
+          </Show>
+        </RowButton>
         <StatusRow
           label={t("sidebar.status.waiting")}
           count={waitingCount()}

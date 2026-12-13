@@ -1,38 +1,14 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { render } from "solid-js/web";
 import { setLocale } from "./i18n";
-import { fetchDailyUsage, listSchedules, type ScheduleRow, type SessionRow } from "./api";
+import { fetchDailyUsage, type ScheduleRow, type ScheduleRun, type SessionRow } from "./api";
 import { FleetView } from "./fleet-view";
-
-/**
- * The overview's schedule card, and the one thing that only exists here: it
- * has to learn about a fire that left no session event behind.
- *
- * A schedule that was skipped, missed or never delivered settles on the plugin
- * and broadcasts `plugins.changed` — nothing reaches a session, so nothing
- * moves the overview's `refreshKey`. Keying the read on the plugin registry's
- * own counter is what carries that news to a card someone left open.
- */
-
-const state = vi.hoisted(() => ({ rows: [] as ScheduleRow[] }));
-const registry = vi.hoisted(() => ({ bump: () => {} }));
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
   fetchDailyUsage: vi.fn(async () => []),
-  listSchedules: vi.fn(async () => ({ schedules: state.rows, candidates: [] })),
 }));
 
-vi.mock("./plugin-registry", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./plugin-registry")>();
-  const { createSignal } = await import("solid-js");
-  const [version, setVersion] = createSignal(1);
-  registry.bump = () => setVersion((n) => n + 1);
-  return { ...actual, registryVersion: () => version() };
-});
-
-// The dev section reads processes and listens on the window; none of that is
-// this card's business, and a mount that starts polling is a slow test.
 vi.mock("./fleet-dev", () => ({ FleetDevSection: () => null }));
 
 const session: SessionRow = {
@@ -49,7 +25,6 @@ const session: SessionRow = {
   totals: { input: 0, output: 0, cost_usd: 0, tool_calls: 0, cache_read: 0, cache_write: 0 },
 };
 
-/** A spent one-shot the plugin disabled itself: exactly what the card is for. */
 const missed: ScheduleRow = {
   id: "nightly",
   name: "夜间构建",
@@ -71,20 +46,28 @@ afterEach(() => {
   dispose = undefined;
   host?.remove();
   host = undefined;
-  state.rows = [];
   vi.clearAllMocks();
 });
 
-function mount() {
+function mount(
+  schedules: ScheduleRow[] = [],
+  onOpenAutomation: (id?: string) => void = () => {},
+  runs: ScheduleRun[] = [],
+  live?: boolean,
+) {
   host = document.createElement("div");
   document.body.append(host);
   dispose = render(
     () => (
       <FleetView
         sessions={[session]}
+        schedules={schedules}
+        runs={runs}
         now={Date.now()}
         refreshKey={1}
+        live={live}
         onOpen={() => {}}
+        onOpenAutomation={onOpenAutomation}
         onOpenProject={() => {}}
       />
     ),
@@ -106,39 +89,27 @@ test("a pending trend does not claim zero usage before daily data arrives", asyn
   expect(view.querySelectorAll('[role="img"][tabindex="0"]')).toHaveLength(14);
 });
 
-test("a fire that left no session event still reaches the card", async () => {
+test("a schedule summary opens its automation detail instead of a session", async () => {
   setLocale("zh");
-  mount();
-  await vi.waitFor(() => expect(listSchedules).toHaveBeenCalledTimes(1));
-  expect(host!.textContent).not.toContain("夜间构建");
-
-  // The plugin settles the fire and broadcasts `plugins.changed`. No session
-  // event comes with it, so `refreshKey` does not move — only the registry's
-  // counter does.
-  state.rows = [missed];
-  registry.bump();
-
-  await vi.waitFor(() => expect(listSchedules).toHaveBeenCalledTimes(2));
+  let opened: string | undefined;
+  mount([missed], (id) => { opened = id; });
   await vi.waitFor(() => expect(host!.textContent).toContain("夜间构建"));
+  const row = [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("夜间构建"));
+  row!.click();
+  expect(opened).toBe("nightly");
 });
 
-test("a fleet with no sessions never asks for schedules", async () => {
+test("the overview reports a permission denial instead of stopping at accepted", async () => {
   setLocale("zh");
-  host = document.createElement("div");
-  document.body.append(host);
-  dispose = render(
-    () => (
-      <FleetView
-        sessions={[]}
-        now={Date.now()}
-        refreshKey={1}
-        onOpen={() => {}}
-        onOpenProject={() => {}}
-      />
-    ),
-    host,
-  );
-  // A read that would have started has had its chance to start one.
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(listSchedules).not.toHaveBeenCalled();
+  mount([{ ...missed, last_result: "ok" }], () => {}, [{
+    id: "run_denied",
+    schedule_id: missed.id,
+    trigger: "schedule",
+    ran_at: new Date().toISOString(),
+    result: "ok",
+    execution_status: "permission-denied",
+    permission_by: "policy",
+  }], false);
+  await vi.waitFor(() => expect(host!.textContent).toContain("权限被拒绝"));
+  expect(host!.textContent).not.toContain("已发送，");
 });

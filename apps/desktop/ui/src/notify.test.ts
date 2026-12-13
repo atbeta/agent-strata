@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  automationPermissionTransitions,
   finishedSessions,
   readNotify,
+  rememberAutomationPermissions,
   rememberWaiting,
   saveNotify,
   waitingSessions,
@@ -53,6 +55,29 @@ describe("a session that just started waiting", () => {
     expect(waitingSessions(seen, [idle])).toEqual([]);
     rememberWaiting(seen, [idle]);
     expect(waitingSessions(seen, [waiting]).map((row) => row.id)).toEqual(["a"]);
+  });
+});
+
+describe("automation permission notices", () => {
+  test("announces waiting and denial once, including a new request in the same run", () => {
+    const seen = new Map<string, string>();
+    const waiting = {
+      id: "run_1",
+      schedule_id: "sch_1",
+      execution_status: "waiting-permission",
+      permission_request_id: "perm_1",
+    };
+    expect(automationPermissionTransitions(seen, [waiting]).map((row) => row.id)).toEqual(["run_1"]);
+    rememberAutomationPermissions(seen, [waiting]);
+    expect(automationPermissionTransitions(seen, [waiting])).toEqual([]);
+
+    const denied = { ...waiting, execution_status: "permission-denied" };
+    expect(automationPermissionTransitions(seen, [denied]).map((row) => row.id)).toEqual(["run_1"]);
+    rememberAutomationPermissions(seen, [denied]);
+    expect(automationPermissionTransitions(seen, [denied])).toEqual([]);
+
+    const another = { ...waiting, permission_request_id: "perm_2" };
+    expect(automationPermissionTransitions(seen, [another]).map((row) => row.id)).toEqual(["run_1"]);
   });
 });
 

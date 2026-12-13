@@ -1,0 +1,396 @@
+import { createMemo, createSignal, For, Show } from "solid-js";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { EmptyState } from "@/components/ui/empty-state";
+import { MiniTabs } from "@/components/ui/mini-tabs";
+import { Picker } from "@/components/ui/picker";
+import { Switch } from "@/components/ui/switch";
+import { TextFieldInput } from "@/components/ui/text-field";
+import { Icon } from "@/icons";
+import { cn } from "@/lib/utils";
+import { deleteSchedule, runSchedule, toggleSchedule, type ScheduleRow } from "./api";
+import { t } from "./i18n";
+import { dateTimeText, permissionByText, runStatusText, runStatusTone, scheduleFacts, targetText, whenText } from "./schedule-format";
+import { latestScheduleRun } from "./schedule-summary";
+import { ScheduleForm } from "./schedule-form";
+import type { SchedulesController } from "./use-schedules";
+
+type StatusFilter = "all" | "active" | "paused" | "attention";
+type FormState = { mode: "create" | "edit"; source?: ScheduleRow; key: string };
+
+export function AutomationsView(props: {
+  controller: SchedulesController;
+  workspaces: () => string[];
+  selectedId?: () => string | undefined;
+}) {
+  const [query, setQuery] = createSignal("");
+  const [status, setStatus] = createSignal<StatusFilter>("all");
+  const [workspace, setWorkspace] = createSignal("");
+  const [form, setForm] = createSignal<FormState>();
+  const [busy, setBusy] = createSignal(false);
+  const [actionError, setActionError] = createSignal<string>();
+  const [pendingRemove, setPendingRemove] = createSignal<ScheduleRow>();
+
+  const isAttention = (row: ScheduleRow) => props.controller.attention().some((item) => item.id === row.id);
+  const filtered = createMemo(() => {
+    const q = query().trim().toLocaleLowerCase();
+    return props.controller
+      .rows()
+      .filter((row) => {
+        if (workspace() && row.workspace !== workspace()) return false;
+        if (status() === "active" && !row.enabled) return false;
+        if (status() === "paused" && row.enabled) return false;
+        if (status() === "attention" && !isAttention(row)) return false;
+        if (!q) return true;
+        return `${row.name}\n${row.prompt}\n${row.target_title ?? ""}`.toLocaleLowerCase().includes(q);
+      })
+      .sort((a, b) => {
+        if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+        const aNext = a.next_at ? Date.parse(a.next_at) : Number.POSITIVE_INFINITY;
+        const bNext = b.next_at ? Date.parse(b.next_at) : Number.POSITIVE_INFINITY;
+        return aNext - bNext || a.name.localeCompare(b.name);
+      });
+  });
+  const selected = createMemo(() => {
+    const id = props.selectedId?.();
+    if (id) return props.controller.rows().find((row) => row.id === id);
+    return filtered()[0];
+  });
+  const selectedRuns = createMemo(() =>
+    selected()
+      ? props.controller.runs().filter((run) => run.schedule_id === selected()!.id).slice(0, 30)
+      : [],
+  );
+  const workspaceOptions = () => {
+    const values = new Set(props.workspaces());
+    for (const row of props.controller.rows()) if (row.workspace) values.add(row.workspace);
+    return [...values].sort().map((value) => ({ value, label: value }));
+  };
+  const select = (id?: string) => {
+    location.hash = id ? `/automations/${encodeURIComponent(id)}` : "/automations";
+  };
+  const act = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setActionError(undefined);
+    try {
+      await work();
+      props.controller.reload();
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const edit = (row: ScheduleRow) => setForm({ mode: "edit", source: row, key: `edit-${row.id}` });
+  const duplicate = (row: ScheduleRow) =>
+    setForm({
+      mode: "create",
+      source: { ...row, name: t("automation.copyName", { name: row.name }) },
+      key: `copy-${row.id}`,
+    });
+
+  return (
+    <div class="mx-auto w-full max-w-6xl px-6 py-6">
+      <Show
+        when={form()}
+        keyed
+        fallback={
+          <>
+            <div class="flex flex-wrap items-center gap-3">
+              <div class="min-w-0 flex-1">
+                <p class="text-xs text-muted-foreground">
+                  {t("automation.summary", {
+                    total: props.controller.rows().length,
+                    active: props.controller.rows().filter((row) => row.enabled).length,
+                    attention: props.controller.attention().length,
+                  })}
+                </p>
+              </div>
+              <Button size="sm" disabled={props.controller.loadState() === "loading"} onClick={() => setForm({ mode: "create", key: "new" })}>
+                <Icon name="plus" class="size-3.5" />
+                {t("automation.new")}
+              </Button>
+            </div>
+
+            <Show when={actionError() ?? props.controller.error()}>
+              <div role="alert" class="mt-4 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {actionError() ?? props.controller.error()}
+              </div>
+            </Show>
+
+            <div class="mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-card/60 p-2">
+              <TextFieldInput
+                type="search"
+                size="sm"
+                class="w-56 placeholder:text-faint-foreground"
+                value={query()}
+                placeholder={t("automation.search")}
+                aria-label={t("automation.search")}
+                onInput={(event) => setQuery(event.currentTarget.value)}
+              />
+              <MiniTabs
+                value={status()}
+                options={[
+                  { id: "all", label: t("automation.status.all") },
+                  { id: "active", label: t("automation.status.active") },
+                  { id: "paused", label: t("automation.status.paused") },
+                  { id: "attention", label: t("automation.status.attention") },
+                ]}
+                onChange={(value) => setStatus(value as StatusFilter)}
+              />
+              <Picker
+                label={t("automation.workspace")}
+                value={workspace()}
+                options={workspaceOptions()}
+                emptyOption={t("automation.workspace.all")}
+                allowEmpty
+                placeholder={t("automation.workspace.all")}
+                onChange={setWorkspace}
+              />
+            </div>
+
+            <Show
+              when={props.controller.loadState() !== "loading"}
+              fallback={<p role="status" class="mt-8 text-sm text-muted-foreground">{t("schedule.panel.loading")}</p>}
+            >
+              <Show
+                when={props.controller.rows().length > 0}
+                fallback={
+                  <EmptyState
+                    icon="clock"
+                    class="py-20"
+                    title={t("automation.empty")}
+                    description={t("automation.emptyHint")}
+                    action={
+                      <Button size="sm" onClick={() => setForm({ mode: "create", key: "empty" })}>
+                        <Icon name="plus" class="size-3.5" />
+                        {t("automation.new")}
+                      </Button>
+                    }
+                  />
+                }
+              >
+                <div class="mt-4 grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
+                  <Card class="min-w-0 divide-y divide-border/70 overflow-hidden">
+                    <For each={filtered()}>
+                      {(row) => {
+                        const facts = () => scheduleFacts(row, "");
+                        const latest = () => latestScheduleRun(props.controller.runs(), row.id);
+                        const lastText = () => latest()?.execution_status ? runStatusText(latest()!) : facts().last;
+                        const lastTone = () => latest()?.execution_status ? runStatusTone(latest()!) : facts().tone;
+                        return (
+                          <div class={cn(
+                            "min-w-0 px-4 py-3.5 transition-colors hover:bg-accent/30",
+                            selected()?.id === row.id && "bg-accent/45",
+                          )}>
+                            <div class="flex items-start gap-3">
+                              <Button
+                                type="button"
+                                variant="quiet"
+                                class="block h-auto min-w-0 flex-1 justify-start rounded-sm p-0 text-left font-normal outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                onClick={() => select(row.id)}
+                              >
+                                <div class="flex items-center gap-2">
+                                  <span class={cn("truncate text-sm font-medium", !row.enabled && "text-muted-foreground")}>
+                                    {row.name}
+                                  </span>
+                                  <Show when={isAttention(row)}>
+                                    <span class="size-1.5 shrink-0 rounded-full bg-status-error" aria-label={t("automation.status.attention")} />
+                                  </Show>
+                                </div>
+                                <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-2xs text-muted-foreground">
+                                  <span class="inline-flex items-center gap-1"><Icon name="clock" class="size-3" />{whenText(row.when)}</span>
+                                  <span class="inline-flex min-w-0 items-center gap-1"><Icon name="message" class="size-3" /><span class="truncate">{targetText(row, "")}</span></span>
+                                  <Show when={row.workspace}>
+                                    <span class="inline-flex items-center gap-1 text-faint-foreground" title={row.workspace}>
+                                      <Icon name="folder" class="size-3" />{workspaceName(row.workspace!)}
+                                    </span>
+                                  </Show>
+                                </div>
+                                <p class="mt-2 text-2xs text-faint-foreground">
+                                  {facts().next || t("schedule.panel.noUpcoming")}
+                                  <span> · </span>
+                                  <span class={toneClass(lastTone())}>{lastText()}</span>
+                                </p>
+                              </Button>
+                              <Switch
+                                checked={row.enabled}
+                                disabled={busy()}
+                                aria-label={row.enabled ? t("schedule.panel.pause") : t("schedule.panel.resume")}
+                                onChange={() => void act(() => toggleSchedule(row.id))}
+                              />
+                            </div>
+                          </div>
+                        );
+                      }}
+                    </For>
+                    <Show when={filtered().length === 0}>
+                      <EmptyState icon="search" title={t("automation.noMatch")} class="py-12" />
+                    </Show>
+                  </Card>
+
+                  <Show when={selected()}>
+                    {(row) => (
+                      <Card class="sticky top-0 min-w-0 overflow-hidden">
+                        <div class="border-b border-border/80 bg-secondary/20 px-4 py-4">
+                          <div class="flex items-center gap-2">
+                            <h2 class="min-w-0 flex-1 truncate text-sm font-semibold">{row().name}</h2>
+                            <span class={cn(
+                              "shrink-0 rounded-full border px-2 py-0.5 text-2xs",
+                              isAttention(row())
+                                ? "border-destructive/20 bg-destructive/10 text-destructive"
+                                : row().enabled
+                                  ? "border-border bg-background/60 text-muted-foreground"
+                                  : "border-border bg-secondary/50 text-faint-foreground",
+                            )}>
+                              {isAttention(row()) ? t("automation.status.attention") : row().enabled ? t("automation.status.active") : t("automation.status.paused")}
+                            </span>
+                          </div>
+                          <p class="mt-2 line-clamp-3 whitespace-pre-wrap break-words text-xs leading-5 text-muted-foreground">{row().prompt}</p>
+                          <div class="mt-3.5 flex flex-wrap items-center gap-1.5">
+                            <Button size="xs" class="h-7" disabled={busy()} onClick={() => void act(() => runSchedule(row().id))}>
+                              <Icon name="play" class="size-3" />{t("automation.runNow")}
+                            </Button>
+                            <Button size="xs" variant="outline" class="h-7" onClick={() => edit(row())}>
+                              <Icon name="pencil" class="size-3" />{t("schedule.panel.edit")}
+                            </Button>
+                            <Button size="xs" variant="quiet" class="h-7" onClick={() => duplicate(row())}>{t("automation.duplicate")}</Button>
+                            <Button size="xs" variant="quiet" class="ml-auto h-7 px-2 text-destructive" onClick={() => setPendingRemove(row())}>
+                              <Icon name="trash" class="size-3" />{t("schedule.panel.remove")}
+                            </Button>
+                          </div>
+                        </div>
+                        <dl class="grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-2.5 border-b border-border/80 px-4 py-3.5 text-2xs">
+                          <dt class="text-faint-foreground">{t("schedule.panel.sectionTiming")}</dt>
+                          <dd class="text-foreground/85">{whenText(row().when)}</dd>
+                          <dt class="text-faint-foreground">{t("schedule.panel.sectionTarget")}</dt>
+                          <dd class="min-w-0 truncate text-foreground/85" title={targetText(row(), "")}>{targetText(row(), "")}</dd>
+                          <dt class="text-faint-foreground">{t("automation.workspace")}</dt>
+                          <dd class="min-w-0 truncate font-mono text-muted-foreground" title={row().workspace}>{row().workspace || "—"}</dd>
+                          <dt class="text-faint-foreground">{t("automation.next")}</dt>
+                          <dd class="text-foreground/85">{row().enabled && row().next_at ? dateTimeText(Date.parse(row().next_at!)) : t("schedule.panel.noUpcoming")}</dd>
+                        </dl>
+                        <div class="px-4 py-3.5">
+                          <div class="flex items-center gap-2">
+                            <h3 class="text-xs font-medium">{t("automation.runs")}</h3>
+                            <Show when={selectedRuns().length > 0}>
+                              <span class="font-mono text-2xs text-faint-foreground">{selectedRuns().length}</span>
+                            </Show>
+                          </div>
+                          <Show when={selectedRuns().length > 0} fallback={<p class="mt-3 text-2xs text-muted-foreground">{t("automation.noRuns")}</p>}>
+                            <ol class="mt-1 max-h-96 divide-y divide-border/60 overflow-y-auto pr-1">
+                              <For each={selectedRuns()}>
+                                {(run) => (
+                                  <li class="py-3 first:pt-2 last:pb-1">
+                                    <div class="flex items-center gap-2 text-2xs">
+                                      <span class={cn("shrink-0 font-medium", toneClass(runStatusTone(run)))}>{runStatusText(run) || run.result}</span>
+                                      <span class="shrink-0 text-faint-foreground">{t(`automation.trigger.${run.trigger}`)}</span>
+                                      <div class="ml-auto flex shrink-0 items-center gap-1.5">
+                                        <time class="text-faint-foreground tabular-nums">{dateTimeText(Date.parse(run.ran_at))}</time>
+                                        <Show when={run.session_id}>
+                                          <Button
+                                            type="button"
+                                            variant="quiet"
+                                            size="xs"
+                                            class="h-5 px-1 text-2xs font-normal text-muted-foreground hover:text-foreground"
+                                            onClick={() => (location.hash = `/session/${encodeURIComponent(run.session_id!)}`)}
+                                          >
+                                            <Icon name="message" class="size-3" />{run.execution_status === "waiting-permission" ? t("automation.permission.handle") : t("automation.openSession")}
+                                          </Button>
+                                        </Show>
+                                      </div>
+                                    </div>
+                                    <Show when={run.note}>
+                                      <p class="mt-1 break-words text-2xs leading-4 text-muted-foreground">{run.note}</p>
+                                    </Show>
+                                    <Show when={run.execution_status}>
+                                      <div class={cn(
+                                        "mt-2 rounded-md px-2.5 py-2 text-2xs leading-4",
+                                        run.execution_status === "permission-denied"
+                                          ? "bg-destructive/10 text-destructive"
+                                          : "bg-status-cancelled/10 text-status-cancelled",
+                                      )}>
+                                        <p>
+                                          {run.execution_status === "waiting-permission"
+                                            ? t("automation.permission.waitingHint")
+                                            : permissionByText(run.permission_by) || t("automation.permission.denied")}
+                                        </p>
+                                        <Show when={run.permission_tool}>
+                                          <p class="mt-1 font-mono">{t("automation.permission.tool")}: {run.permission_tool}</p>
+                                        </Show>
+                                        <Show when={run.permission_reason && run.permission_reason !== "timeout"}>
+                                          <p class="mt-1 break-words">{run.permission_reason}</p>
+                                        </Show>
+                                        <Show when={run.execution_status === "permission-denied"}>
+                                          <div class="mt-2 flex flex-wrap gap-1.5">
+                                            <Button size="xs" variant="outline" onClick={() => (location.hash = "/settings/permission")}>
+                                              {t("automation.permission.adjust")}
+                                            </Button>
+                                            <Button size="xs" variant="outline" disabled={busy()} onClick={() => void act(() => runSchedule(row().id))}>
+                                              {t("automation.permission.retry")}
+                                            </Button>
+                                          </div>
+                                        </Show>
+                                      </div>
+                                    </Show>
+                                  </li>
+                                )}
+                              </For>
+                            </ol>
+                          </Show>
+                        </div>
+                      </Card>
+                    )}
+                  </Show>
+                </div>
+              </Show>
+            </Show>
+          </>
+        }
+      >
+        {(state) => (
+          <ScheduleForm
+            controller={props.controller}
+            workspaces={props.workspaces}
+            source={state.source}
+            mode={state.mode}
+            onCancel={() => setForm(undefined)}
+            onSaved={() => {
+              setForm(undefined);
+              if (state.mode === "edit" && state.source) select(state.source.id);
+            }}
+          />
+        )}
+      </Show>
+
+      <ConfirmDialog
+        open={pendingRemove() !== undefined}
+        title={t("schedule.panel.removeTitle")}
+        description={t("schedule.panel.removeBody", { name: pendingRemove()?.name ?? "" })}
+        confirmLabel={t("schedule.panel.remove")}
+        cancelLabel={t("schedule.panel.cancel")}
+        pending={busy()}
+        onConfirm={() => {
+          const row = pendingRemove();
+          if (!row) return;
+          void act(() => deleteSchedule(row.id)).then(() => {
+            setPendingRemove(undefined);
+            if (props.selectedId?.() === row.id) select();
+          });
+        }}
+        onCancel={() => setPendingRemove(undefined)}
+      />
+    </div>
+  );
+}
+
+function workspaceName(path: string): string {
+  return path.split(/[/\\]/).filter(Boolean).at(-1) ?? path;
+}
+
+function toneClass(tone: "neutral" | "warn" | "bad"): string | undefined {
+  if (tone === "bad") return "text-status-error";
+  if (tone === "warn") return "text-status-cancelled";
+  return undefined;
+}

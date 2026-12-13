@@ -83,7 +83,7 @@ export type Name =
   // help rather than "what did this one use".
   | "stats"
   // A clock, a calendar, and the two states of a thing that runs on a
-  // timer. The schedules panel is the reason they exist: a time is not
+  // timer. The automation page is the reason they exist: a time is not
   // a word, and "暂停" written out is a label where a glyph says it
   // faster.
   | "clock"

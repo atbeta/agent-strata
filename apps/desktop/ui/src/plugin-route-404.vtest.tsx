@@ -68,15 +68,12 @@ test("a plugin route that is not there must not take the session page down", asy
 
   const dispose = render(() => {
     const terminals = useTerminals(() => "opencode:ses_1", () => true);
-    const schedules = useSchedules(() => "opencode:ses_1", () => true);
+    const schedules = useSchedules(() => true);
     const dev = useDevProcesses(() => "opencode:ses_1", () => true);
 
     const probe = createMemo(() => {
       readings.terminals = read(() => (terminals as { count: () => number }).count());
-      const s = schedules as { count?: () => number; rows?: unknown };
-      readings.schedules = read(() =>
-        typeof s.count === "function" ? s.count() : Array.isArray(s.rows) ? s.rows.length : 0,
-      );
+      readings.schedules = read(() => schedules.rows().length);
       readings.dev = read(() => (dev as { count: () => number }).count());
     });
     reRead = () => probe();

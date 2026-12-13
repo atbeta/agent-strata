@@ -1,4 +1,4 @@
-import type { ScheduleRow } from "./api";
+import type { ScheduleRow, ScheduleRun } from "./api";
 
 export function scheduleRowsForSession(
   rows: readonly ScheduleRow[],
@@ -26,15 +26,29 @@ export function nextScheduleRow(rows: readonly ScheduleRow[]): ScheduleRow | und
  */
 const UNCLEAN = new Set(["failed", "missed", "skipped-busy", "skipped-waiting"]);
 
-export function attentionScheduleRows(rows: readonly ScheduleRow[]): ScheduleRow[] {
-  // `enabled` is deliberately absent: the plugin disables a schedule on the
-  // very paths this list exists for — a one-shot is spent after any fire,
-  // and a target that cannot be read or has ended costs the schedule its
-  // enabled flag beside the failure. Requiring it would filter out exactly
-  // the news that has nowhere else to go. The cost is that a schedule the
-  // reader paused after a failure keeps its row until deleted — and deleting
-  // a dead schedule is the natural cleanup anyway.
-  return rows.filter((row) => row.last_result !== undefined && UNCLEAN.has(row.last_result));
+export function attentionScheduleRows(
+  rows: readonly ScheduleRow[],
+  runs: readonly ScheduleRun[] = [],
+): ScheduleRow[] {
+  const permissionAttention = new Set(
+    runs
+      .filter((run) => run.execution_status === "waiting-permission" || run.execution_status === "permission-denied")
+      .map((run) => run.schedule_id),
+  );
+  return rows.filter(
+    (row) =>
+      permissionAttention.has(row.id) ||
+      (row.last_result !== undefined && UNCLEAN.has(row.last_result)),
+  );
+}
+
+export function latestScheduleRun(
+  runs: readonly ScheduleRun[],
+  scheduleId: string,
+): ScheduleRun | undefined {
+  return runs
+    .filter((run) => run.schedule_id === scheduleId)
+    .sort((left, right) => Date.parse(right.ran_at) - Date.parse(left.ran_at))[0];
 }
 
 /**

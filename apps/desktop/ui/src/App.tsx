@@ -10,6 +10,8 @@ import {
 } from "./api";
 import { settled } from "./resource";
 import { FleetView } from "./fleet-view";
+import { AutomationsView } from "./automations-view";
+import { useSchedules } from "./use-schedules";
 import { fleetStatus } from "./fleet";
 import { SessionDetail } from "./session-detail";
 import { CompareView } from "./compare";
@@ -134,6 +136,7 @@ export function App() {
     },
   });
   const boot = useStartup({ conns, list, ws });
+  const schedules = useSchedules(() => boot.ready());
 
   /**
    * Where an undirected "+" lands: the session being read first — the eye is
@@ -760,6 +763,9 @@ export function App() {
     setCompareWith(undefined);
     location.hash = "/";
   };
+  const openAutomation = (id?: string) => {
+    location.hash = id ? `/automations/${encodeURIComponent(id)}` : "/automations";
+  };
 
   const openUsageCompare = (otherId: string) => {
     const anchor = compareWith();
@@ -917,6 +923,9 @@ export function App() {
             onToggleSidebar={toggleSidebar}
             onOpenPalette={openPalette}
             fleetActive={route().name === "fleet"}
+            automationActive={route().name === "automations"}
+            automationAttention={schedules.attention().length}
+            onOpenAutomations={() => (location.hash = "/automations")}
             compareWith={compareWith()}
             onCompare={setCompareWith}
             onCloseCompare={() => setCompareWith(undefined)}
@@ -979,11 +988,14 @@ export function App() {
                 >
                   <FleetView
                     sessions={list.sessions()}
+                    schedules={schedules.rows()}
+                    runs={schedules.runs()}
                     now={clock()}
                     refreshKey={usageKey()}
                     live={false}
                     notice={<ConnectionNotice conns={conns} />}
                     onOpen={openSession}
+                    onOpenAutomation={openAutomation}
                     onOpenProject={(dir) => setFocusDir(dir)}
                   />
                 </Show>
@@ -991,12 +1003,27 @@ export function App() {
             >
               <FleetView
                 sessions={list.sessions()}
+                schedules={schedules.rows()}
+                runs={schedules.runs()}
                 now={clock()}
                 refreshKey={usageKey()}
                 onOpen={openSession}
+                onOpenAutomation={openAutomation}
                 onOpenProject={(dir) => setFocusDir(dir)}
               />
             </Show>
+          </PageShell>
+        </Show>
+        <Show when={route().name === "automations"}>
+          <PageShell title={t("automation.nav")}>
+            <AutomationsView
+              controller={schedules}
+              workspaces={ws.projectDirs}
+              selectedId={() => {
+                const current = route();
+                return current.name === "automations" ? current.id : undefined;
+              }}
+            />
           </PageShell>
         </Show>
         <Show when={route().name === "session"}>
@@ -1004,6 +1031,8 @@ export function App() {
             id={(route() as { id: string }).id}
             sessions={settled(list.data)?.sessions ?? []}
             connections={settled(conns.conns)?.connections ?? []}
+            schedules={schedules}
+            scheduleWorkspaces={ws.projectDirs}
             onNewSession={requestNewSession}
           />
         </Show>

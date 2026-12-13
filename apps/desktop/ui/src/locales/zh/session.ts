@@ -541,7 +541,7 @@ export default {
   "schedule.panel.lastDetail": "{result}，{when}",
   "schedule.panel.sendsTo": "发到 {target}",
   "schedule.panel.neverRan": "还没运行过",
-  "schedule.panel.result.ok": "成功",
+  "schedule.panel.result.ok": "已发送",
   "schedule.panel.result.skippedBusy": "会话忙，已跳过",
   "schedule.panel.result.skippedWaiting": "等待人工，已跳过",
   "schedule.panel.result.failed": "失败",

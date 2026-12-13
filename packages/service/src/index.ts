@@ -355,6 +355,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   for (const builtin of builtinPlugins({
     dataDir: desktopDir,
     workspaceOf: (sessionId) => directoryOf(sessionId) ?? driverFor(sessionId)?.directory,
+    workspaces: async () => [...(await knownDirs()).keys()],
     terminalRemoteOf: (sessionId) => {
       const driver = driverFor(sessionId);
       const terminal = driver?.extension?.terminal;

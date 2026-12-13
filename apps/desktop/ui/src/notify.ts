@@ -47,6 +47,34 @@ export function saveNotify(kind: NotifyKind, on: boolean, storage: NotifyStorage
 }
 
 export type BusyRow = { id: string; title: string; busy: boolean; needsInput?: boolean; failed?: boolean };
+export type AutomationPermissionRow = {
+  id: string;
+  schedule_id: string;
+  execution_status?: string;
+  permission_request_id?: string;
+};
+
+function automationPermissionMarker(row: AutomationPermissionRow): string {
+  return row.execution_status ? `${row.execution_status}:${row.permission_request_id ?? ""}` : "";
+}
+
+export function automationPermissionTransitions(
+  prev: ReadonlyMap<string, string>,
+  next: readonly AutomationPermissionRow[],
+): AutomationPermissionRow[] {
+  return next.filter((row) =>
+    (row.execution_status === "waiting-permission" || row.execution_status === "permission-denied") &&
+    prev.get(row.id) !== automationPermissionMarker(row),
+  );
+}
+
+export function rememberAutomationPermissions(
+  prev: Map<string, string>,
+  next: readonly AutomationPermissionRow[],
+) {
+  prev.clear();
+  for (const row of next) prev.set(row.id, automationPermissionMarker(row));
+}
 
 /** Sessions that were running and have now stopped. The first sight of a list never counts. */
 export function finishedSessions(prev: ReadonlyMap<string, boolean>, next: readonly BusyRow[]): BusyRow[] {
@@ -114,13 +142,22 @@ async function sendDesktop(
   title: string,
   body: string | undefined,
   sessionId: string | undefined,
+  automationId?: string,
 ): Promise<void> {
   if (!(await desktopPermission())) throw new Error(t("settings.notify.blocked"));
   await desktopInvoke("plugin:notification|notify", {
     options: {
       title,
       ...(body ? { body } : {}),
-      ...(sessionId ? { group: sessionId, extra: { sessionId } } : {}),
+      ...(sessionId || automationId
+        ? {
+            group: sessionId ?? automationId,
+            extra: {
+              ...(sessionId ? { sessionId } : {}),
+              ...(automationId ? { automationId } : {}),
+            },
+          }
+        : {}),
       autoCancel: true,
     },
   });
@@ -149,6 +186,11 @@ export function installNotifyActions(): Promise<void> {
     const { onAction } = mod;
     await onAction((event) => {
       if (event.actionId !== "tap") return;
+      const automationId = event.notification?.extra?.automationId;
+      if (typeof automationId === "string" && automationId) {
+        void focusAutomation(automationId);
+        return;
+      }
       const id = event.notification?.extra?.sessionId;
       if (typeof id === "string" && id) void focusSession(id);
     });
@@ -210,9 +252,9 @@ function inBackground(): boolean {
   return document.hidden || !document.hasFocus();
 }
 
-/** Bring the window forward and land on the session a notice is about. */
-async function focusSession(sessionId: string | undefined) {
-  if (sessionId) location.hash = `/session/${encodeURIComponent(sessionId)}`;
+/** Bring the window forward and land on the page a notice is about. */
+async function focusRoute(hash: string) {
+  location.hash = hash;
   if (inDesktopShell()) {
     try {
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
@@ -227,14 +269,23 @@ async function focusSession(sessionId: string | undefined) {
   window.focus();
 }
 
+function focusSession(sessionId: string | undefined) {
+  return focusRoute(sessionId ? `/session/${encodeURIComponent(sessionId)}` : location.hash);
+}
+
+function focusAutomation(automationId: string) {
+  return focusRoute(`/automations/${encodeURIComponent(automationId)}`);
+}
+
 async function systemNotification(
   title: string,
   body: string | undefined,
   sessionId: string | undefined,
+  automationId?: string,
 ) {
   if (inDesktopShell()) {
     try {
-      await sendDesktop(title, body, sessionId);
+      await sendDesktop(title, body, sessionId, automationId);
       void installNotifyActions().catch(() => {});
     } catch (e) {
       // The sound still fires; a notification that cannot be delivered must
@@ -250,16 +301,23 @@ async function systemNotification(
     ...(sessionId ? { tag: sessionId } : {}),
   });
   notice.onclick = () => {
-    void focusSession(sessionId);
+    if (automationId) void focusAutomation(automationId);
+    else void focusSession(sessionId);
     notice.close();
   };
 }
 
 /** System notifications stay background-only; sound effects have their own
  *  per-event settings and are triggered by the session events themselves. */
-function announce(kind: NotifyKind, title: string, body: string | undefined, sessionId?: string) {
+function announce(
+  kind: NotifyKind,
+  title: string,
+  body: string | undefined,
+  sessionId?: string,
+  automationId?: string,
+) {
   if (!readNotify(kind) || !inBackground()) return;
-  void systemNotification(title, body, sessionId);
+  void systemNotification(title, body, sessionId, automationId);
 }
 
 /** A session's turn ended. */
@@ -270,6 +328,26 @@ export function announceFinished(title: string, sessionId?: string) {
 /** A session has stopped and is waiting on the reader. */
 export function announceNeedsInput(title: string, sessionId?: string) {
   announce("question", t("notify.needsInput"), title, sessionId);
+}
+
+export function announceAutomationWaiting(name: string, automationId: string) {
+  announce(
+    "question",
+    t("notify.automation.waitingTitle", { name }),
+    t("notify.automation.waitingBody"),
+    undefined,
+    automationId,
+  );
+}
+
+export function announceAutomationDenied(name: string, automationId: string) {
+  announce(
+    "question",
+    t("notify.automation.deniedTitle", { name }),
+    t("notify.automation.deniedBody"),
+    undefined,
+    automationId,
+  );
 }
 
 /** Send a banner even while focused, so Settings can prove the path works. */

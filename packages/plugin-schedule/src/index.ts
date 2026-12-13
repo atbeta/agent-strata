@@ -13,7 +13,7 @@
 //
 // Ownership follows the dev plugin: only the session that created a
 // schedule may update or delete it, and another session's id answers
-// "no such schedule" rather than "exists but forbidden". The reader's panel
+// "no such schedule" rather than "exists but forbidden". The application
 // route is exempt — the person owns every schedule.
 
 import { randomBytes } from "node:crypto";
@@ -29,6 +29,8 @@ import type {
 import type { SessionView } from "@agent-strata/projector";
 import { ScheduleEngine, type ScheduleControl } from "./engine";
 import { describeWhen, firstAt, parseClock, parseWeekly, type Schedule, type When } from "./model";
+import { reconcileSchedulePermissions } from "./permissions";
+import { ScheduleRunsFile } from "./runs-file";
 import { SchedulesFile } from "./schedules-file";
 
 /** What the plugin is injected with — the ceiling of what its timer may do. */
@@ -36,10 +38,12 @@ export interface ScheduleHost {
   control: ScheduleControl;
   view(sessionId: string): SessionView;
   workspaceOf(sessionId: string): string | undefined;
+  /** Known workspace roots, read when an app-level schedule is saved. */
+  workspaces(): Promise<string[]>;
   /**
    * The sessions a schedule may name, in one workspace.
    *
-   * The panel asks the reader to pick a target session by name. The
+   * The automation form asks the reader to pick a target session by name. The
    * list is deliberately one workspace's: a schedule may only reach a
    * session in the creator's workspace, so offering one from elsewhere
    * would be offering a save that is refused.
@@ -61,7 +65,7 @@ export const manifest: PluginManifest = {
   summary: "Send prompts to sessions on a schedule",
   icon: "clock",
   entry: { kind: "builtin" },
-  provides: ["tools", "resources", "panel"],
+  provides: ["tools", "resources"],
   permissions: {},
   hooks: { systemPrompt: true, beforeTool: [] },
   tools: [
@@ -160,7 +164,6 @@ export const manifest: PluginManifest = {
     },
   ],
   resources: [{ key: "schedules", mime: "application/json", description: "Every schedule and its last result.", scope: "session" }],
-  panel: { id: "schedules", title: "Schedules", kind: "component", resource: "schedules" },
 };
 
 function err(message: string): ToolCallResult {
@@ -202,8 +205,8 @@ function str(input: Record<string, unknown>, key: string): string | undefined {
  *
  * The grammar is deliberately narrow: the agent's tool spells a weekly as
  * `"fri 18:00"`, because a model writes English weekdays and a wall-clock
- * string. A reader's panel has no such grammar — its weekday picker holds
- * a number, and a locale it does not share with the agent. So the panel
+ * string. The application form has no such grammar — its weekday picker holds
+ * a number, and a locale it does not share with the agent. So the form
  * sends `{ weekday, hour, minute }` and both are read here.
  *
  * The two shapes land on the same {@link When}, so nothing downstream has
@@ -263,7 +266,9 @@ function parseWhen(input: Record<string, unknown>): When | string {
 export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
   let ctx: PluginContext;
   let file: SchedulesFile;
+  let runs: ScheduleRunsFile;
   let engine: ScheduleEngine;
+  let permissionTimer: ReturnType<typeof setInterval> | undefined;
 
   const find = (idOrName: { id?: string; name?: string }): Schedule | undefined => {
     const all = file.load();
@@ -295,9 +300,9 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
    * sessions plugin keeps for reads. The creator's own session is always
    * in scope: that is the default target.
    */
-  const inScope = (creatorId: string, sessionId: string): boolean => {
-    if (sessionId === creatorId) return true;
-    const ws = host.workspaceOf(creatorId);
+  const inScope = (creatorId: string | undefined, sessionId: string, workspace?: string): boolean => {
+    if (creatorId && sessionId === creatorId) return true;
+    const ws = workspace ?? (creatorId ? host.workspaceOf(creatorId) : undefined);
     if (ws === undefined) return false;
     try {
       return host.view(sessionId).workspace === ws;
@@ -320,14 +325,14 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
   /**
    * Build a schedule from an input.
    *
-   * The tools and the reader's panel both make schedules, so the rules live
+   * The tools and the application form both make schedules, so the rules live
    * here once: the same name, prompt, timing and target checks, and the
    * same workspace boundary.
    */
-  const makeSchedule = (
+  const makeSchedule = async (
     input: Record<string, unknown>,
-    sessionId: string,
-  ): { schedule?: Schedule; error?: string } => {
+    sessionId?: string,
+  ): Promise<{ schedule?: Schedule; error?: string }> => {
     const name = str(input, "name");
     const prompt = str(input, "prompt");
     if (!name) return { error: "name is required" };
@@ -336,31 +341,40 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
     if (typeof when === "string") return { error: when };
     if (when.kind === "at" && when.at <= Date.now()) return { error: "at is in the past" };
 
+    const requestedWorkspace = str(input, "workspace");
+    if (requestedWorkspace && !(await host.workspaces()).includes(requestedWorkspace)) {
+      return { error: `unknown workspace: ${requestedWorkspace}` };
+    }
+    let workspace = requestedWorkspace ?? (sessionId ? host.workspaceOf(sessionId) : undefined);
     const newSession = input.new_session === true;
     let target: Schedule["target"];
     if (newSession) {
+      if (!workspace) return { error: "workspace is required" };
       const connectionId = str(input, "connection_id");
       if (connectionId && !host.control.connections().some((c) => c.id === connectionId && c.canPrompt)) {
         return { error: `connection ${connectionId} cannot prompt` };
       }
       target = { kind: "new_session", connection_id: connectionId };
     } else {
-      let targetSession = sessionId;
       const named = str(input, "session_id");
+      let targetSession = sessionId;
       if (named) {
         try {
           targetSession = ctx.resolveSession(named);
         } catch {
           return { error: `no such session: ${named}` };
         }
-        try {
-          host.view(targetSession);
-        } catch {
-          return { error: `no such session: ${named}` };
-        }
-        if (!inScope(sessionId, targetSession)) {
-          return { error: "that session is not in this workspace" };
-        }
+      }
+      if (!targetSession) return { error: "session_id or new_session is required" };
+      let targetWorkspace: string | undefined;
+      try {
+        targetWorkspace = host.view(targetSession).workspace;
+      } catch {
+        return { error: `no such session: ${named ?? targetSession}` };
+      }
+      workspace ??= targetWorkspace;
+      if (!inScope(sessionId, targetSession, workspace)) {
+        return { error: "that session is not in this workspace" };
       }
       target = { kind: "session", session_id: targetSession };
     }
@@ -374,7 +388,8 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
       id: `sch_${randomBytes(4).toString("hex")}`,
       name,
       prompt,
-      created_by: sessionId,
+      created_by: sessionId ?? "",
+      workspace,
       created_at: new Date().toISOString(),
       enabled: input.enabled !== false,
       when,
@@ -390,8 +405,8 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
     return { schedule };
   };
 
-  const create = (req: ToolCallRequest): ToolCallResult => {
-    const made = makeSchedule(req.input, req.sessionId);
+  const create = async (req: ToolCallRequest): Promise<ToolCallResult> => {
+    const made = await makeSchedule(req.input, req.sessionId);
     if (made.error) return err(made.error);
     return { output: `created ${describe(made.schedule!)}` };
   };
@@ -399,15 +414,15 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
   /**
    * Apply an input to a schedule.
    *
-   * The tools may only touch a schedule they created; the reader's panel
+   * The tools may only touch a schedule they created; the application
    * owns them all. The rules are the same either way, so they live here
    * once.
    */
-  const applyTo = (
+  const applyTo = async (
     target: Schedule,
     input: Record<string, unknown>,
-    sessionId: string,
-  ): { error?: string } => {
+    sessionId?: string,
+  ): Promise<{ error?: string }> => {
     const whenTouched = WHEN_FIELDS.some((k) => input[k] !== undefined);
     let when = target.when;
     if (whenTouched) {
@@ -427,6 +442,13 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
     }
     const enabled = typeof input.enabled === "boolean" ? input.enabled : target.enabled;
 
+    const requestedWorkspace = str(input, "workspace");
+    if (requestedWorkspace && !(await host.workspaces()).includes(requestedWorkspace)) {
+      return { error: `unknown workspace: ${requestedWorkspace}` };
+    }
+    const ownerId = sessionId ?? (target.created_by || undefined);
+    const workspace = requestedWorkspace ?? target.workspace ?? (ownerId ? host.workspaceOf(ownerId) : undefined);
+
     const newSession = input.new_session === true ? true : input.new_session === false ? false : target.target.kind === "new_session";
     let next: Schedule["target"] = target.target;
     if (newSession && target.target.kind !== "new_session") {
@@ -441,16 +463,23 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
         } catch {
           return { error: `no such session: ${named}` };
         }
-        if (!inScope(sessionId, resolved)) {
+        if (!inScope(ownerId, resolved, workspace)) {
           return { error: "that session is not in this workspace" };
         }
         next = { kind: "session", session_id: resolved };
       } else {
-        next = target.target.kind === "session" ? target.target : { kind: "session", session_id: sessionId };
+        if (target.target.kind === "new_session" && !ownerId) {
+          return { error: "session_id is required" };
+        }
+        next = target.target.kind === "session" ? target.target : { kind: "session", session_id: ownerId! };
       }
     }
     if (next.kind === "new_session" && input.connection_id !== undefined) {
       next = { kind: "new_session", connection_id: str(input, "connection_id") };
+    }
+    if (next.kind === "new_session" && !workspace) return { error: "workspace is required" };
+    if (next.kind === "session" && !inScope(ownerId, next.session_id, workspace)) {
+      return { error: "that session is not in this workspace" };
     }
 
     file.mutate((all) => {
@@ -459,6 +488,7 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
       cur.name = name;
       cur.prompt = prompt;
       cur.enabled = enabled;
+      cur.workspace = workspace;
       cur.when = when;
       cur.target = next;
       cur.next_at = enabled ? isoOrNull(firstAt(when, Date.now())) : null;
@@ -468,10 +498,10 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
     return {};
   };
 
-  const update = (req: ToolCallRequest): ToolCallResult => {
+  const update = async (req: ToolCallRequest): Promise<ToolCallResult> => {
     const target = owned(req.sessionId, { id: str(req.input, "id"), name: str(req.input, "name") });
     if (typeof target === "string") return err(target);
-    const applied = applyTo(target, req.input, req.sessionId);
+    const applied = await applyTo(target, req.input, req.sessionId);
     if (applied.error) return err(applied.error);
     const updated = find({ id: target.id });
     return { output: `updated ${updated ? describe(updated) : target.id}` };
@@ -481,8 +511,10 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
     async initialize(pluginCtx) {
       ctx = pluginCtx;
       file = new SchedulesFile(join(ctx.dataDir, "schedules.json"));
+      runs = new ScheduleRunsFile(join(ctx.dataDir, "runs.json"));
       engine = new ScheduleEngine({
         file,
+        runs,
         control: host.control,
         view: host.view,
         workspaceOf: host.workspaceOf,
@@ -492,9 +524,21 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
         catchupWindowMs: 30 * 60 * 1000,
       });
       await engine.start();
+      const reconcilePermissions = () => {
+        try {
+          if (reconcileSchedulePermissions(runs, host.view)) ctx.emit({ type: "changed" });
+        } catch (error) {
+          ctx.logger.warn("schedule permission reconciliation failed", error);
+        }
+      };
+      reconcilePermissions();
+      permissionTimer = setInterval(reconcilePermissions, 1_000);
+      permissionTimer.unref?.();
     },
 
     async shutdown() {
+      if (permissionTimer) clearInterval(permissionTimer);
+      permissionTimer = undefined;
       await engine.stop();
     },
 
@@ -589,10 +633,9 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
     },
 
     async route(req, subpath) {
-      // The reader's panel: make, edit, pause and remove a schedule.
-      // Unlike the tools this is not owner-scoped — the person owns every
-      // schedule — but the session is still named, because a schedule is
-      // made by a session and may only reach that session's workspace.
+      // The application owns every schedule; agent tools remain owner-scoped.
+      // Legacy callers may still name a session, while the automation page
+      // supplies an explicit workspace and target.
       const url = new URL(req.url);
       const sessionOf = (): string | undefined => {
         const requested = url.searchParams.get("session");
@@ -603,27 +646,59 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
         return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : undefined;
       };
 
+      if (subpath === "/schedules" && req.method === "GET") {
+        const titleOf = (sessionId: string): string | undefined => {
+          try {
+            return host.view(sessionId).title;
+          } catch {
+            return undefined;
+          }
+        };
+        const schedules = file.load().map((schedule) => ({
+          ...schedule,
+          workspace: schedule.workspace ?? host.workspaceOf(schedule.created_by),
+          target_title: schedule.target.kind === "session" ? titleOf(schedule.target.session_id) : undefined,
+        }));
+        const candidates = host.listSessions({ limit: 1_000 }).map((session) => ({
+          session_id: session.session_id,
+          title: session.title,
+          workspace: session.workspace,
+        }));
+        const history = runs.load().sort((a, b) => Date.parse(b.ran_at) - Date.parse(a.ran_at));
+        return Response.json({ schedules, candidates, runs: history });
+      }
+
       if (subpath === "/schedules" && req.method === "POST") {
         const sessionId = sessionOf();
-        if (!sessionId) return Response.json({ error: "session is required" }, { status: 400 });
         const input = await body();
         if (!input) return Response.json({ error: "a body is required" }, { status: 400 });
-        const made = makeSchedule(input, sessionId);
+        const made = await makeSchedule(input, sessionId);
         if (made.error) return Response.json({ error: made.error, code: "schedule-invalid" }, { status: 400 });
         return Response.json({ ok: true, schedule: made.schedule });
       }
 
-      const m = /^\/schedules\/(sch_[a-z0-9]+)(?:\/(toggle))?$/.exec(subpath);
+      const m = /^\/schedules\/(sch_[a-z0-9]+)(?:\/(toggle|run))?$/.exec(subpath);
       if (!m) return undefined;
       const s = find({ id: m[1] });
       if (!s) return Response.json({ error: "not found", code: "schedule-not-found" }, { status: 404 });
       if (req.method === "PUT") {
         const sessionId = sessionOf();
-        if (!sessionId) return Response.json({ error: "session is required", code: "session-required" }, { status: 400 });
         const input = await body();
         if (!input) return Response.json({ error: "a body is required", code: "body-required" }, { status: 400 });
-        const applied = applyTo(s, input, sessionId);
+        const applied = await applyTo(s, input, sessionId);
         if (applied.error) return Response.json({ error: applied.error, code: "schedule-invalid" }, { status: 400 });
+        return Response.json({ ok: true, schedule: find({ id: s.id }) });
+      }
+      if (m[2] === "run" && req.method === "POST") {
+        try {
+          await engine.runNow(s.id);
+        } catch (error) {
+          return Response.json(
+            { error: error instanceof Error ? error.message : String(error), code: "schedule-busy" },
+            { status: 409 },
+          );
+        }
+        ctx.emit({ type: "changed" });
         return Response.json({ ok: true, schedule: find({ id: s.id }) });
       }
       if (req.method === "DELETE") {

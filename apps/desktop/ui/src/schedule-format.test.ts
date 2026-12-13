@@ -65,12 +65,12 @@ describe("a weekly schedule's weekday", () => {
 describe("a run result", () => {
   test("says what happened, in the reader's language", () => {
     withLocale("zh", () => {
-      expect(runResultText("ok")).toBe("成功");
+      expect(runResultText("ok")).toBe("已发送");
       expect(runResultText("skipped-busy")).toContain("忙");
       expect(runResultText("failed")).toBe("失败");
     });
     withLocale("en", () => {
-      expect(runResultText("ok")).toBe("Succeeded");
+      expect(runResultText("ok")).toBe("Sent");
       expect(runResultText("skipped-busy")).toContain("busy");
     });
   });
@@ -217,7 +217,7 @@ describe("the one line under a card", () => {
       );
       expect(facts.target).toBe("");
       expect(facts.next).toBe("下次 2 小时后");
-      expect(facts.last).toBe("成功，20 小时前");
+      expect(facts.last).toBe("已发送，20 小时前");
       expect(facts.tone).toBe("neutral");
     });
   });

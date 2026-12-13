@@ -28,7 +28,7 @@ export function messageText(blocks: readonly ContentBlock[]): string {
     .join("\n");
 }
 
-const SCHEDULED_HEADER = /^\[scheduled: (.+)]\r?\n\r?\n/;
+const SCHEDULED_HEADER = /^\[scheduled: (.+?)\](?: \[run: [^\]]+])?\r?\n\r?\n/;
 
 /**
  * The schedule plugin's wire prefix is context for the model, not prose the

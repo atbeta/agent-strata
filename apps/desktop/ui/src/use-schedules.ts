@@ -1,22 +1,26 @@
 import { createEffect, createMemo, createResource, onCleanup } from "solid-js";
-import { listSchedules, type ScheduleCandidate, type ScheduleRow } from "./api";
-import { t } from "./i18n";
+import { listSchedules, type ScheduleCandidate, type ScheduleRow, type ScheduleRun } from "./api";
 import { settled } from "./resource";
-import { scheduleFacts } from "./schedule-format";
-import { nextScheduleRow, scheduleRowsForSession } from "./schedule-summary";
+import { registryVersion } from "./plugin-registry";
+import { attentionScheduleRows } from "./schedule-summary";
+import {
+  announceAutomationDenied,
+  announceAutomationWaiting,
+  automationPermissionTransitions,
+  rememberAutomationPermissions,
+} from "./notify";
 
 export type SchedulesController = ReturnType<typeof useSchedules>;
 
-export function useSchedules(sessionId: () => string, enabled: () => boolean = () => true) {
+export function useSchedules(enabled: () => boolean = () => true) {
   const [data, { refetch }] = createResource(
-    () => (enabled() ? sessionId() : undefined),
-    (id) => listSchedules(id),
+    () => (enabled() ? registryVersion() : undefined),
+    () => listSchedules(),
   );
-  // A missing schedule plugin is an empty listing from `listSchedules`. Read
-  // through `settled` for every later failure so a refresh cannot unmount the
-  // session page. `loadState` still reports other errors to the panel.
   const rows = createMemo<ScheduleRow[]>(() => settled(data)?.schedules ?? []);
   const candidates = createMemo<ScheduleCandidate[]>(() => settled(data)?.candidates ?? []);
+  const runs = createMemo<ScheduleRun[]>(() => settled(data)?.runs ?? []);
+  const attention = createMemo(() => attentionScheduleRows(rows(), runs()));
   const loadState = (): "loading" | "ready" | "error" => {
     if (settled(data) !== undefined) return "ready";
     if (data.error) return "error";
@@ -26,25 +30,34 @@ export function useSchedules(sessionId: () => string, enabled: () => boolean = (
     const value = data.error;
     return value ? (value instanceof Error ? value.message : String(value)) : undefined;
   };
-  const current = createMemo(() => scheduleRowsForSession(rows(), sessionId()));
-  const count = createMemo(() => current().length);
-  const names = createMemo(() => current().map((row) => row.name));
-  const upcoming = createMemo(() => nextScheduleRow(current()));
-  const next = () => {
-    const row = upcoming();
-    if (row) return scheduleFacts(row, sessionId()).next;
-    return count() > 0 ? t("schedule.panel.noUpcoming") : "";
-  };
   const reload = () => {
     void refetch();
   };
 
   createEffect(() => {
     if (!enabled()) return;
-    sessionId();
     const timer = setInterval(reload, 5_000);
     onCleanup(() => clearInterval(timer));
   });
 
-  return { rows, candidates, loadState, error, current, count, names, next, reload };
+  const permissionSeen = new Map<string, string>();
+  let permissionNoticesReady = false;
+  createEffect(() => {
+    if (loadState() !== "ready") return;
+    const current = [...runs()].sort((left, right) => Date.parse(left.ran_at) - Date.parse(right.ran_at));
+    if (!permissionNoticesReady) {
+      rememberAutomationPermissions(permissionSeen, current);
+      permissionNoticesReady = true;
+      return;
+    }
+    const transitions = automationPermissionTransitions(permissionSeen, current);
+    for (const run of transitions) {
+      const name = rows().find((row) => row.id === run.schedule_id)?.name ?? run.schedule_id;
+      if (run.execution_status === "waiting-permission") announceAutomationWaiting(name, run.schedule_id);
+      if (run.execution_status === "permission-denied") announceAutomationDenied(name, run.schedule_id);
+    }
+    rememberAutomationPermissions(permissionSeen, current);
+  });
+
+  return { rows, candidates, runs, attention, loadState, error, reload };
 }

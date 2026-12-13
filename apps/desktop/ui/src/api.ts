@@ -1653,6 +1653,7 @@ export interface ScheduleRow {
   name: string;
   prompt: string;
   created_by: string;
+  workspace?: string;
   enabled: boolean;
   /** the shape depends on the kind: at, every, daily, weekly */
   when: { kind: string } & Record<string, unknown>;
@@ -1667,42 +1668,58 @@ export interface ScheduleRow {
   target_title?: string;
 }
 
+export interface ScheduleRun {
+  id: string;
+  schedule_id: string;
+  trigger: "schedule" | "manual";
+  scheduled_at?: string;
+  ran_at: string;
+  result: string;
+  note?: string;
+  code?: string;
+  session_id?: string;
+  execution_status?: "waiting-permission" | "permission-denied";
+  permission_request_id?: string;
+  permission_tool?: string;
+  permission_reason?: string;
+  permission_by?: "user" | "policy" | "auto";
+  permission_checked?: boolean;
+}
+
 /** One session the reader may aim a schedule at. */
 export interface ScheduleCandidate {
   session_id: string;
   title?: string;
+  workspace?: string;
 }
 
 /**
  * Every schedule the plugin holds, and the sessions one may name.
  *
- * The candidates come with the schedules because the plugin is the side
- * that knows the workspace boundary: it offers only sessions a schedule
- * could actually reach.
+ * The candidates come with the schedules because the plugin enforces the
+ * workspace boundary. The application form narrows them to the chosen root.
  */
-export async function listSchedules(
-  sessionId: string,
-): Promise<{ schedules: ScheduleRow[]; candidates: ScheduleCandidate[] }> {
-  const res = await apiFetch(
-    `/plugins/schedule/resources/schedules?session=${encodeURIComponent(sessionId)}`,
-  );
-  if (res.status === 404) return { schedules: [], candidates: [] };
+export async function listSchedules(): Promise<{
+  schedules: ScheduleRow[];
+  candidates: ScheduleCandidate[];
+  runs: ScheduleRun[];
+}> {
+  const res = await apiFetch(`/plugins/schedule/schedules`);
+  if (res.status === 404) return { schedules: [], candidates: [], runs: [] };
   if (!res.ok) await throwOnError(res);
   const parsed = (await res.json().catch(() => null)) as
-    | { schedules?: ScheduleRow[]; candidates?: ScheduleCandidate[] }
+    | { schedules?: ScheduleRow[]; candidates?: ScheduleCandidate[]; runs?: ScheduleRun[] }
     | null;
-  return { schedules: parsed?.schedules ?? [], candidates: parsed?.candidates ?? [] };
+  return {
+    schedules: parsed?.schedules ?? [],
+    candidates: parsed?.candidates ?? [],
+    runs: parsed?.runs ?? [],
+  };
 }
 
-/**
- * Make a timed prompt. The session is named because a schedule belongs to
- * the session that made it and may only reach that session's workspace.
- */
-export async function createSchedule(
-  sessionId: string,
-  input: Record<string, unknown>,
-): Promise<void> {
-  const res = await apiFetch(`/plugins/schedule/schedules?session=${encodeURIComponent(sessionId)}`, {
+/** Make a timed prompt with an explicit workspace and target. */
+export async function createSchedule(input: Record<string, unknown>): Promise<void> {
+  const res = await apiFetch(`/plugins/schedule/schedules`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(input),
@@ -1711,25 +1728,26 @@ export async function createSchedule(
 }
 
 /** Change a timed prompt's text, timing or target. */
-export async function updateSchedule(
-  sessionId: string,
-  id: string,
-  input: Record<string, unknown>,
-): Promise<void> {
-  const res = await apiFetch(
-    `/plugins/schedule/schedules/${encodeURIComponent(id)}?session=${encodeURIComponent(sessionId)}`,
-    {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(input),
-    },
-  );
+export async function updateSchedule(id: string, input: Record<string, unknown>): Promise<void> {
+  const res = await apiFetch(`/plugins/schedule/schedules/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
   if (!res.ok) await throwOnError(res);
 }
 
 /** Pause a timed prompt, or let it run again. */
 export async function toggleSchedule(id: string): Promise<void> {
   const res = await apiFetch(`/plugins/schedule/schedules/${encodeURIComponent(id)}/toggle`, {
+    method: "POST",
+  });
+  if (!res.ok) await throwOnError(res);
+}
+
+/** Dispatch a schedule now without changing its next planned beat. */
+export async function runSchedule(id: string): Promise<void> {
+  const res = await apiFetch(`/plugins/schedule/schedules/${encodeURIComponent(id)}/run`, {
     method: "POST",
   });
   if (!res.ok) await throwOnError(res);

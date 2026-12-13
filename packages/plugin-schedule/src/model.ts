@@ -18,12 +18,38 @@ export type Target =
 
 export type RunResult = "ok" | "skipped-busy" | "skipped-waiting" | "failed" | "missed" | "late";
 
+export type RunTrigger = "schedule" | "manual";
+export type RunPermissionStatus = "waiting-permission" | "permission-denied";
+
+export interface ScheduleRun {
+  id: string;
+  schedule_id: string;
+  trigger: RunTrigger;
+  /** The planned beat; absent for a manual run. */
+  scheduled_at?: string;
+  ran_at: string;
+  result: RunResult;
+  note?: string;
+  code?: string;
+  /** The session that received the prompt, including one created for this run. */
+  session_id?: string;
+  execution_status?: RunPermissionStatus;
+  permission_request_id?: string;
+  permission_tool?: string;
+  permission_reason?: string;
+  permission_by?: "user" | "policy" | "auto";
+  /** Set once an idle turn has been scanned, so history is not rebuilt forever. */
+  permission_checked?: boolean;
+}
+
 export interface Schedule {
   id: string;
   name: string;
   prompt: string;
-  /** the casf session that created it — only the owner may update/delete */
+  /** the casf session that created it — only the owner may update/delete; empty for app-created */
   created_by: string;
+  /** Explicit for app-created schedules; legacy rows derive it from created_by. */
+  workspace?: string;
   created_at: string;
   enabled: boolean;
   when: When;

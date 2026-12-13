@@ -6,6 +6,8 @@ import type { PluginContext, ToolCallRequest } from "@agent-strata/plugin-sdk";
 import type { SessionView } from "@agent-strata/projector";
 import { ScheduleEngine, type EngineDeps } from "../src/engine";
 import { firstAt, nextClockAt, parseClock, parseWeekly, type Schedule } from "../src/model";
+import { reconcileSchedulePermissions } from "../src/permissions";
+import { ScheduleRunsFile } from "../src/runs-file";
 import { SchedulesFile } from "../src/schedules-file";
 import { createSchedulePlugin, manifest } from "../src/index";
 
@@ -136,7 +138,7 @@ describe("engine", () => {
 
     expect(calls.prompted).toHaveLength(1);
     expect(calls.prompted[0]!.sessionId).toBe(CALLER);
-    expect(calls.prompted[0]!.text).toBe("[scheduled: nightly]\n\ndo the thing");
+    expect(calls.prompted[0]!.text).toMatch(/^\[scheduled: nightly\] \[run: run_[a-f0-9]+]\n\ndo the thing$/);
     const saved = deps.file.load().find((x) => x.id === s.id)!;
     expect(saved.enabled).toBe(false);
     expect(saved.next_at).toBeNull();
@@ -283,6 +285,150 @@ describe("engine", () => {
   });
 });
 
+describe("application routes and run history", () => {
+  test("a manual run records history without advancing or retiring the schedule", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sched-"));
+    const calls: ControlCalls = { created: [], prompted: [] };
+    const runs = new ScheduleRunsFile(join(dir, "runs.json"));
+    const deps = engineDeps(dir, { control: control(calls), runs });
+    const nextAt = new Date(NOW + 3_600_000).toISOString();
+    const s = seed(dir, {
+      when: { kind: "at", at: NOW + 3_600_000 },
+      next_at: nextAt,
+      enabled: false,
+    });
+    const engine = new ScheduleEngine(deps);
+    await engine.runNow(s.id);
+    await engine.stop();
+
+    expect(calls.prompted).toHaveLength(1);
+    expect(deps.file.load()[0]).toMatchObject({ enabled: false, next_at: nextAt, last_result: "ok" });
+    expect(runs.load()).toHaveLength(1);
+    expect(runs.load()[0]).toMatchObject({ schedule_id: s.id, trigger: "manual", result: "ok", session_id: CALLER });
+  });
+
+  test("the application route creates with an explicit workspace and lists global history", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sched-"));
+    const calls: ControlCalls = { created: [], prompted: [] };
+    const p = createSchedulePlugin({
+      control: control(calls),
+      view: () => view(false),
+      workspaceOf: (id) => (id === CALLER ? WS : undefined),
+      workspaces: async () => [WS],
+      listSessions: () => [{ session_id: CALLER, title: "standup", workspace: WS }],
+    });
+    await p.initialize(ctxOf(dir));
+    const made = await p.route!(
+      new Request("http://x", {
+        method: "POST",
+        body: JSON.stringify({ name: "app", prompt: "p", daily: "09:30", workspace: WS, new_session: true }),
+      }),
+      "/schedules",
+    );
+    expect(made!.status).toBe(200);
+    const created = (await made!.json()) as { schedule: Schedule };
+    expect(created.schedule).toMatchObject({ created_by: "", workspace: WS, target: { kind: "new_session" } });
+
+    await p.route!(new Request("http://x", { method: "POST" }), `/schedules/${created.schedule.id}/run`);
+    const listed = await p.route!(new Request("http://x"), "/schedules");
+    const body = (await listed!.json()) as { schedules: Schedule[]; runs: { trigger: string; session_id?: string }[] };
+    expect(body.schedules[0]!.workspace).toBe(WS);
+    expect(body.runs[0]).toMatchObject({ trigger: "manual", session_id: "opencode:sched_new" });
+    expect(calls.created[0]).toMatchObject({ directory: WS, connectionId: "conn1" });
+    await p.shutdown();
+  });
+
+  test("the application route refuses an unknown workspace", async () => {
+    const { p } = await (async () => {
+      const dir = mkdtempSync(join(tmpdir(), "sched-"));
+      const p = createSchedulePlugin({
+        control: control(),
+        view: () => view(false),
+        workspaceOf: () => WS,
+        workspaces: async () => [WS],
+        listSessions: () => [],
+      });
+      await p.initialize(ctxOf(dir));
+      return { p };
+    })();
+    const made = await p.route!(
+      new Request("http://x", {
+        method: "POST",
+        body: JSON.stringify({ name: "app", prompt: "p", daily: "09:30", workspace: "/other", new_session: true }),
+      }),
+      "/schedules",
+    );
+    expect(made!.status).toBe(400);
+    await p.shutdown();
+  });
+});
+
+describe("permission reconciliation", () => {
+  test("tracks waiting, clears an allow, and persists a denial for the exact run", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sched-permission-"));
+    const runs = new ScheduleRunsFile(join(dir, "runs.json"));
+    runs.append({
+      id: "run_wait",
+      schedule_id: "sch_wait",
+      trigger: "schedule",
+      ran_at: new Date(NOW).toISOString(),
+      result: "ok",
+      session_id: CALLER,
+    });
+    runs.append({
+      id: "run_other",
+      schedule_id: "sch_other",
+      trigger: "schedule",
+      ran_at: new Date(NOW).toISOString(),
+      result: "ok",
+      session_id: CALLER,
+    });
+    const permission: { request_id: string; decision?: "allow" | "deny"; by?: "user" | "auto"; reason?: string } = {
+      request_id: "perm_1",
+    };
+    const session = {
+      ...view(true),
+      turns: [{
+        turn_id: "turn_1",
+        user: [{ type: "text", text: "[scheduled: nightly] [run: run_wait]\n\ndo the thing" }],
+        assistant: [],
+        tool_calls: [{
+          call_id: "call_1",
+          tool: "bash",
+          input: {},
+          status: "pending",
+          permission,
+        }],
+      }],
+    } as unknown as SessionView;
+
+    expect(reconcileSchedulePermissions(runs, () => session)).toBe(true);
+    expect(runs.load().find((run) => run.id === "run_wait")).toMatchObject({
+      execution_status: "waiting-permission",
+      permission_request_id: "perm_1",
+      permission_tool: "bash",
+    });
+    expect(runs.load().find((run) => run.id === "run_other")!.execution_status).toBeUndefined();
+
+    permission.decision = "allow";
+    permission.by = "user";
+    expect(reconcileSchedulePermissions(runs, () => session)).toBe(true);
+    expect(runs.load().find((run) => run.id === "run_wait")!.execution_status).toBeUndefined();
+
+    permission.decision = "deny";
+    permission.by = "auto";
+    permission.reason = "timeout";
+    expect(reconcileSchedulePermissions(runs, () => session)).toBe(true);
+    expect(runs.load().find((run) => run.id === "run_wait")).toMatchObject({
+      execution_status: "permission-denied",
+      permission_by: "auto",
+      permission_reason: "timeout",
+      permission_checked: true,
+    });
+    expect(reconcileSchedulePermissions(runs, () => session)).toBe(false);
+  });
+});
+
 describe("tools", () => {
   async function plugin(dir = mkdtempSync(join(tmpdir(), "sched-"))) {
     const calls: ControlCalls = { created: [], prompted: [] };
@@ -290,6 +436,7 @@ describe("tools", () => {
       control: control(calls),
       view: () => view(false),
       workspaceOf: (id) => (id === CALLER || id === OTHER ? WS : undefined),
+      workspaces: async () => [WS],
       listSessions: () => [{ session_id: CALLER, title: "standup", workspace: WS }],
     });
     await p.initialize(ctxOf(dir));
@@ -362,6 +509,7 @@ describe("tools", () => {
         workspace: id === CALLER ? WS : "/other-repo",
       }),
       workspaceOf: (id: string) => (id === CALLER ? WS : id === OTHER ? "/other-repo" : undefined),
+      workspaces: async () => [WS],
       listSessions: () => [{ session_id: CALLER, title: "standup", workspace: WS }],
     });
     await p.initialize(ctxOf(dir));
@@ -403,7 +551,7 @@ describe("tools", () => {
     await p.shutdown();
   });
 
-  test("the panel route toggles and deletes a schedule regardless of owner", async () => {
+  test("the application route toggles and deletes a schedule regardless of owner", async () => {
     const { p } = await plugin();
     const created = await p.callTool(req("create", { name: "theirs", prompt: "p", every_minutes: 30 }));
     const id = /sch_[a-z0-9]+/.exec(created.output)![0]!;
@@ -416,7 +564,7 @@ describe("tools", () => {
     await p.shutdown();
   });
 
-  test("the panel route makes a schedule and edits it", async () => {
+  test("the application route makes a schedule and edits it", async () => {
     const { p } = await plugin();
     const made = await p.route!(
       new Request(`http://x?session=${CALLER}`, {
@@ -445,7 +593,7 @@ describe("tools", () => {
     await p.shutdown();
   });
 
-  test("the panel route names the session it acts for", async () => {
+  test("the application route names the session it acts for", async () => {
     const { p } = await plugin();
     const noSession = await p.route!(
       new Request("http://x", {
@@ -484,7 +632,7 @@ describe("tools", () => {
     await p.shutdown();
   });
 
-  test("manifest policy: writes follow the posture, reads allow; the panel names its resource", async () => {
+  test("manifest policy: writes follow the posture, reads allow; the app owns the panel", async () => {
     const { p } = await plugin();
     const policyOf = (n: string) => manifest.tools.find((t) => t.name === n)!.policy;
     expect(policyOf("create")).toEqual({ default: "allow", risk: "write" });
@@ -492,7 +640,8 @@ describe("tools", () => {
     expect(policyOf("delete")).toEqual({ default: "allow", risk: "write" });
     expect(policyOf("list")).toEqual({ default: "allow", risk: "read" });
     expect(policyOf("view")).toEqual({ default: "allow", risk: "read" });
-    expect(manifest.panel?.resource).toBe("schedules");
+    expect(manifest.panel).toBeUndefined();
+    expect(manifest.provides).not.toContain("panel");
     await p.shutdown();
   });
 
@@ -570,7 +719,8 @@ describe("tools", () => {
         control: control(calls),
         view: () => view(false),
         workspaceOf: (id) => (id === CALLER ? WS : undefined),
-        listSessions: (opts) => {
+        workspaces: async () => [WS],
+      listSessions: (opts) => {
           reads.push(opts);
           return [];
         },

@@ -1612,7 +1612,7 @@ export function SessionComposer(props: {
   readOnly?: () => string | undefined;
   /** Running background commands: the way into the rail's background tab. */
   background?: BackgroundSummary;
-  /** Timed prompts aimed at this session, even while the rail is closed. */
+  /** This session's schedules and the lightweight schedule editor. */
   schedules?: ScheduleSummary;
   /** Interactive terminals someone started, even while the rail is closed. */
   terminals?: TerminalSummary;
@@ -1646,12 +1646,12 @@ export function SessionComposer(props: {
             onHover={c().setMenuActive}
           />
         </Show>
-        {/* Small ways into the rail stay above the composer even when the rail
-            is closed. The full records remain in their tabs, not duplicated here. */}
+        {/* Contextual capabilities stay above the composer even when their full
+            records live in the global automation page or the rail. */}
         <Show
           when={
             (props.background?.count() ?? 0) > 0 ||
-            (props.schedules?.count() ?? 0) > 0 ||
+            props.schedules !== undefined ||
             (props.terminals?.count() ?? 0) > 0
           }
         >
@@ -1681,9 +1681,7 @@ export function SessionComposer(props: {
                 </Tip>
               )}
             </Show>
-            <Show
-              when={props.schedules && props.schedules.count() > 0 ? props.schedules : undefined}
-            >
+            <Show when={props.schedules}>
               {(schedules) => <SchedulePill {...schedules()} />}
             </Show>
             <Show
