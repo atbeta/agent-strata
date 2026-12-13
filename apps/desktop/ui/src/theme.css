@@ -3671,7 +3671,8 @@ textarea {
   .md p { @apply my-3; }
   .md-bubble p + p { @apply mt-2.5; }
   .md :is(h1, h2, h3, h4, h5, h6) {
-    @apply mb-2 mt-5 font-semibold;
+    @apply mb-2 mt-5 font-semibold leading-snug;
+    text-wrap: pretty;
     color: var(--md-heading);
   }
   .md :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol, blockquote, pre, .code-block, table) {
@@ -3698,19 +3699,21 @@ textarea {
   }
   .md pre {
     @apply my-3 overflow-x-auto rounded-lg border border-border bg-code-surface p-3;
+    overscroll-behavior-x: contain;
   }
   .md pre[data-lang] { @apply p-0; }
-  /* Fence label, drawn from the language marked recorded on the block. */
+  /* Only the source pans. Keep the language strip under the copy action,
+     even when the reader has scrolled to the end of a long line. */
   .md pre[data-lang]::before {
     content: attr(data-lang);
-    @apply block border-b border-border bg-code-header px-3 py-2 text-2xs normal-case tracking-wider text-syntax-comment;
+    @apply sticky left-0 block truncate border-b border-border bg-code-header pl-3 pr-24 font-mono text-2xs leading-8 text-muted-foreground;
   }
   .md pre code {
     @apply block rounded-none border-0 bg-transparent p-0 text-xs leading-relaxed;
     color: var(--foreground);
     white-space: pre;
   }
-  .md pre[data-lang] code { @apply p-3; }
+  .md pre[data-lang] code { @apply w-max min-w-full px-3 py-2.5; }
 
   /* A fenced block is takeable: one chip, pinned to the block's corner, shown
      when the pointer or the keyboard reaches it. The wrapper is what it is
@@ -3721,7 +3724,7 @@ textarea {
   .md .code-block { @apply relative my-3; }
   .md .code-block > pre { @apply my-0; }
   .md .code-copy {
-    @apply absolute right-2 top-1.5 inline-flex items-center gap-1 rounded-md border border-border bg-card/95 px-1.5 py-0.5 text-2xs text-muted-foreground shadow-sm select-none;
+    @apply absolute right-1.5 top-1 inline-flex h-6 cursor-pointer select-none items-center gap-1.5 rounded-md px-1.5 text-2xs text-muted-foreground hover:bg-secondary hover:text-foreground;
     opacity: 0;
     transition: opacity var(--motion-fast) ease;
   }
@@ -3733,6 +3736,9 @@ textarea {
     opacity: 1;
   }
   .md .code-copy[data-copied] { @apply text-status-active; }
+  @media (hover: none) {
+    .md .code-copy { opacity: 1; }
+  }
   .md .code-copy:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 1px;
@@ -3780,9 +3786,11 @@ textarea {
     @apply mt-1 text-2xs text-destructive/90;
   }
   .md blockquote {
-    @apply my-3 border-l-2 pl-3 text-muted-foreground;
-    border-color: var(--md-quote-border);
+    @apply my-3 border-l-2 pl-3.5 text-muted-foreground;
+    border-color: color-mix(in srgb, var(--md-quote-border), var(--muted-foreground) 24%);
   }
+  .md blockquote > :first-child { margin-top: 0; }
+  .md blockquote > :last-child { margin-bottom: 0; }
   .md a { @apply text-event-user underline underline-offset-2; }
   .md hr { @apply my-4 border-border; }
   .md table {
@@ -4117,7 +4125,7 @@ textarea {
 html[data-content-size] :is(.md, .md code, .font-mono, .user-message-text) {
   font-size: var(--content-size);
 }
-html[data-code-leading] .font-mono {
+html[data-code-leading] :is(.font-mono, .md pre code) {
   line-height: var(--code-leading);
 }
 /* Markdown code takes its face from `@apply font-mono` and never carries the
