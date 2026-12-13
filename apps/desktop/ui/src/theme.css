@@ -3836,6 +3836,15 @@ textarea {
   .md img { @apply max-w-full cursor-zoom-in rounded-lg; }
 }
 
+/* Copy follows inspection, like message actions. It stays in the tab order and
+   the group's focus-within reveals it before the button receives focus. */
+@media (hover: none) {
+  .tool-copy {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 /* Quiet history keeps a hint of tool colour. Inspection restores the full
    contrast without changing the independent status and diff colours. */
 .tool-settled[aria-expanded="false"]:not(:hover, :focus-within) > .text-event-tool {

@@ -847,10 +847,10 @@ function ToolCallCard(props: {
           It used to carry a `显示输出` / `隐藏输出` tooltip as well, and a
           transcript holds dozens of these rows — every hover told the reader
           something the chevron already had. */}
-      <div class="relative">
+      <div class="group/tool relative">
         <ListRow
           class={cn(
-            "h-auto py-1.5 text-xs hover:bg-secondary/70 focus-visible:ring-inset",
+            "h-auto min-h-7 py-1 text-xs hover:bg-secondary/70 focus-visible:ring-inset",
             toolSucceeded(props.call) && !childNeedsAttention(child()) && "tool-settled",
           )}
           expanded={open()}
@@ -965,7 +965,7 @@ function ToolCallCard(props: {
               person's pause, not a runtime — there is nothing to report. */}
           <Show when={!status() && !isInteractiveTool(props.call.tool) && rowLatency(props.call.latency_ms)}>
             {(latency) => (
-              <span class="shrink-0 font-mono text-2xs text-faint-foreground tabular-nums">{latency()}</span>
+              <span class="shrink-0 font-mono text-2xs text-faint-foreground tabular-nums @max-[560px]/main:hidden">{latency()}</span>
             )}
           </Show>
           <Show when={props.call.child_session_id}>
@@ -994,7 +994,7 @@ function ToolCallCard(props: {
           </span>
         </ListRow>
         <Show when={canCopy()}>
-          <div class="absolute right-7 top-1/2 flex -translate-y-1/2">
+          <div class="tool-copy pointer-events-none absolute right-7 top-1/2 flex -translate-y-1/2 opacity-0 transition-opacity group-hover/tool:pointer-events-auto group-hover/tool:opacity-100 group-focus-within/tool:pointer-events-auto group-focus-within/tool:opacity-100">
             <CopyButton
               iconLabel={output() ? t("tool.copyOutput") : t("tool.copyCommand")}
               text={stripAnsi(output() || shellCommand() || "")}
