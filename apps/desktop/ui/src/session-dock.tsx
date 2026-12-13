@@ -61,7 +61,7 @@ export function SessionDock(props: {
                 cannot see, and the session looks stuck rather than
                 broken. Say so, and let them ask again. */}
             <Show when={props.promptsFailed}>
-              <div class="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5">
+              <div class="surface-card flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/8 px-3.5 py-3">
                 <span class="flex h-[1lh] shrink-0 items-center text-destructive">
                   <Icon name="alert" class="size-3.5" />
                 </span>

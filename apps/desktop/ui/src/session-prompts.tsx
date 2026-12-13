@@ -10,6 +10,7 @@ import { t } from "./i18n";
 import { fadeSignal } from "./errors";
 import { toolIcon } from "./transcript-format";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { ChoiceCard } from "@/components/ui/choice-card";
 import { TextFieldInput } from "@/components/ui/text-field";
 
@@ -59,7 +60,7 @@ export function AskCard(props: {
     const view = detail();
     if (view.kind === "command") {
       return (
-        <pre class="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md bg-code-surface px-3 py-2 font-mono text-xs leading-5">
+        <pre class="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/70 bg-code-surface px-3.5 py-3 font-mono text-xs leading-6">
           <CodeTokens source={view.command} label="sh" />
         </pre>
       );
@@ -80,7 +81,7 @@ export function AskCard(props: {
             </For>
           </ul>
           <Show when={view.command}>
-            <pre class="max-h-24 overflow-auto whitespace-pre-wrap break-words rounded-md bg-code-surface px-2.5 py-1.5 font-mono text-2xs leading-5 text-muted-foreground">
+            <pre class="max-h-24 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/60 bg-code-surface px-3 py-2 font-mono text-2xs leading-5 text-muted-foreground">
               {view.command}
             </pre>
           </Show>
@@ -89,7 +90,7 @@ export function AskCard(props: {
     }
     if (view.kind === "diff") {
       return (
-        <div class="overflow-hidden rounded-md bg-code-surface">
+        <div class="overflow-hidden rounded-lg border border-border/70 bg-code-surface">
           <Show when={view.path}>
             <p class="truncate border-b border-border px-2.5 py-1 font-mono text-2xs text-muted-foreground">{view.path}</p>
           </Show>
@@ -107,7 +108,7 @@ export function AskCard(props: {
       // something the model will read in every later session, so the reader
       // approves it as a sentence.
       return (
-        <p class="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md bg-code-surface px-3 py-2 text-xs leading-5 text-foreground/90">
+        <p class="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/70 bg-code-surface px-3.5 py-3 text-xs leading-6 text-foreground/90">
           {view.text}
         </p>
       );
@@ -136,11 +137,16 @@ export function AskCard(props: {
     );
   };
   return (
-    <div class="overflow-hidden rounded-lg border border-event-permission/30 bg-card">
-      <div class="flex items-center gap-2 border-b border-event-permission/15 bg-event-permission/6 px-3 py-2">
-        <Icon name={askIcon(detail(), props.ask.tool, props.ask.input)} class="size-3.5 shrink-0 text-event-permission" />
-        <span class="text-xs font-medium">{props.ask.tool}</span>
-        <span class="text-2xs text-muted-foreground">{t("permission.wants_to_run")}</span>
+    <Card class="overflow-hidden border-event-permission/25">
+      <div class="flex items-center gap-2.5 border-b border-event-permission/15 bg-event-permission/[0.045] px-3.5 py-2.5">
+        <span class="flex size-7 shrink-0 items-center justify-center rounded-md border border-event-permission/15 bg-event-permission/10">
+          <Icon name={askIcon(detail(), props.ask.tool, props.ask.input)} class="size-3.5 text-event-permission" />
+        </span>
+        <span class="min-w-0 truncate text-sm font-medium tracking-[-0.01em]" translate="no">{props.ask.tool}</span>
+        <span class="flex shrink-0 items-center gap-1.5 text-2xs text-event-permission">
+          <span class="size-1.5 rounded-full bg-event-permission" />
+          {t("permission.wants_to_run")}
+        </span>
         <Show when={props.from}>
           <span class="ml-auto min-w-0 truncate text-2xs text-muted-foreground">
             {t("prompt.from_child", { name: props.from ?? "" })}
@@ -150,30 +156,32 @@ export function AskCard(props: {
       {/* No body means no frame: a tool with no arguments is its name and its
           two decisions, and an empty box under them was the whole complaint. */}
       <Show when={detail().kind !== "empty"}>
-        <div class="px-3 py-2">{body()}</div>
+        <div class="px-3.5 py-3">{body()}</div>
       </Show>
-      <div class="flex items-center justify-end gap-1.5 border-t border-border px-2 py-1.5">
+      <div class="flex items-center gap-2 border-t border-border/80 bg-secondary/20 px-3 py-2">
         <Button
           variant="ghost"
           size="sm"
-          class="h-7 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+          class="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
           onClick={() => props.onRespond(props.ask.request_id, "deny")}
         >
           {t("permission.deny")}
         </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          class="h-7"
-          onClick={() => props.onRespond(props.ask.request_id, "allow", "always")}
-        >
-          {t("permission.always")}
-        </Button>
-        <Button size="sm" class="h-7" onClick={() => props.onRespond(props.ask.request_id, "allow", "once")}>
-          {t("permission.once")}
-        </Button>
+        <div class="ml-auto flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            class="bg-card/40"
+            onClick={() => props.onRespond(props.ask.request_id, "allow", "always")}
+          >
+            {t("permission.always")}
+          </Button>
+          <Button size="sm" onClick={() => props.onRespond(props.ask.request_id, "allow", "once")}>
+            {t("permission.once")}
+          </Button>
+        </div>
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -219,7 +227,7 @@ export function QuestionCard(props: { q: PendingQuestion; from?: string; onDone:
   };
 
   return (
-    <div class="overflow-hidden rounded-lg border border-event-user/40 bg-card">
+    <Card class="overflow-hidden border-event-user/25">
       <Show when={props.from}>
         <div class="border-b border-border bg-secondary/40 px-3 py-1.5 text-2xs text-muted-foreground">
           {t("prompt.from_child", { name: props.from ?? "" })}
@@ -228,7 +236,7 @@ export function QuestionCard(props: { q: PendingQuestion; from?: string; onDone:
       <Show
         when={groups.length > 0}
         fallback={
-          <div class="px-3 py-2.5">
+          <div class="px-3.5 py-3">
             <div class="text-sm text-destructive">{t("question.unreadable")}</div>
             <div class="mt-0.5 text-2xs leading-4 text-muted-foreground">
               {t("question.unreadable_hint")}
@@ -238,12 +246,12 @@ export function QuestionCard(props: { q: PendingQuestion; from?: string; onDone:
       >
         <For each={groups}>
           {(question, qi) => (
-            <div class={qi() > 0 ? "border-t border-border px-3 py-2.5" : "px-3 py-2.5"}>
+            <div class={qi() > 0 ? "border-t border-border px-3.5 py-3" : "px-3.5 py-3"}>
               <Show when={question.header}>
-                <div class="text-2xs text-muted-foreground">{question.header}</div>
+                <div class="text-2xs font-medium text-muted-foreground">{question.header}</div>
               </Show>
-              <p class="mt-0.5 text-sm">{question.question}</p>
-              <div class="mt-2 space-y-1">
+              <p class="mt-1 break-words text-sm leading-6 tracking-[-0.005em]">{question.question}</p>
+              <div class="mt-2.5 space-y-1.5">
                 <For each={question.options}>
                   {(opt) => {
                     const on = () => (picks()[qi()] ?? []).includes(opt.label);
@@ -267,6 +275,8 @@ export function QuestionCard(props: { q: PendingQuestion; from?: string; onDone:
                 <TextFieldInput
                   size="sm"
                   class="mt-2"
+                  aria-label={t("question.placeholder.custom")}
+                  autocomplete="off"
                   placeholder={t("question.placeholder.custom")}
                   value={custom()[qi()] ?? ""}
                   onInput={(e) =>
@@ -278,24 +288,24 @@ export function QuestionCard(props: { q: PendingQuestion; from?: string; onDone:
           )}
         </For>
       </Show>
-      <div class="flex items-center gap-2 border-t border-border px-2 py-1.5">
+      <div class="flex items-center gap-2 border-t border-border/80 bg-secondary/20 px-3 py-2">
         <Show when={err()}>
-          <span class="min-w-0 flex-1 text-xs text-destructive">{err()}</span>
+          <span role="alert" class="min-w-0 flex-1 text-xs text-destructive">{err()}</span>
         </Show>
         <Button
           variant="ghost"
           size="sm"
-          class="ml-auto h-7 text-muted-foreground"
+          class="ml-auto text-muted-foreground"
           onClick={() => void respondQuestion(props.q.request_id, "reject").then(props.onDone)}
         >
           {t("question.dismiss")}
         </Button>
         <Show when={groups.length > 0}>
-          <Button size="sm" class="h-7" onClick={() => void submit()}>
+          <Button size="sm" onClick={() => void submit()}>
             {t("question.reply")}
           </Button>
         </Show>
       </div>
-    </div>
+    </Card>
   );
 }

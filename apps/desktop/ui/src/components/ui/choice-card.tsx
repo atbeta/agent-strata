@@ -35,18 +35,20 @@ export function ChoiceCard(raw: {
       aria-checked={local.mode === "radio" ? local.selected : undefined}
       aria-pressed={local.mode === "press" ? local.selected : undefined}
       class={cn(
-        "flex w-full items-start gap-2 rounded-md border px-2.5 py-1.5 text-left transition-colors",
+        "flex w-full items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-[background-color,border-color,box-shadow]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        local.selected ? "border-ring bg-secondary" : "border-border hover:bg-secondary/70",
+        local.selected
+          ? "surface-card border-ring/45 bg-secondary/80"
+          : "border-border bg-background/20 hover:border-foreground/15 hover:bg-secondary/50",
         local.class,
       )}
       onClick={local.onSelect}
       {...rest}
     >
-      <span class="min-w-0 flex-1">{local.children}</span>
+      <span class="min-w-0 flex-1 break-words">{local.children}</span>
       <Show when={local.check && local.selected}>
         <span class="flex h-[1lh] shrink-0 items-center">
-          <Icon name="check" class="size-3.5 text-foreground" />
+          <Icon name="check" class="size-3.5 text-primary" />
         </span>
       </Show>
     </button>

@@ -552,9 +552,9 @@ function TranscriptBlock(props: {
 /** The task a subagent session opened with — what it was asked to do, by whom. */
 function SubtaskBlock(props: { block: Extract<ContentBlock, { type: "subtask" }> }) {
   return (
-    <div class="my-1 rounded-md border border-border bg-card/50 px-3 py-2">
+    <div class="surface-card my-1 rounded-lg border border-border bg-card/60 px-3.5 py-3">
       <p class="flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
-        <Icon name="fork" class="size-3 shrink-0" />
+        <Icon name="fork" class="size-3 shrink-0 text-event-tool" />
         {props.block.agent
           ? t("message.subtask.named", { agent: props.block.agent })
           : t("message.subtask")}
@@ -642,7 +642,7 @@ function ShellWell(props: {
   return (
     <Show when={props.command || props.output || props.running || props.emptyNote}>
       <div class={cn(
-        "overflow-hidden rounded-lg border",
+        "surface-card overflow-hidden rounded-lg border",
         props.danger ? "border-destructive/25 bg-destructive/6" : "border-border bg-code-surface",
       )}>
         <Show when={props.command}>
@@ -688,9 +688,9 @@ function OutputWell(props: { text: string; kind: ToolKind; danger?: boolean }) {
   return (
     <Show
       when={diff()}
-      fallback={<Code source={clean()} maxHeight="max-h-72" class="rounded-lg px-3 py-2 text-xs" danger={props.danger} />}
+      fallback={<Code source={clean()} maxHeight="max-h-72" class="surface-card rounded-lg px-3.5 py-3 text-xs" danger={props.danger} />}
     >
-      <pre class="max-h-72 overflow-auto rounded-lg border border-border bg-code-surface py-2 font-mono text-xs leading-5">
+      <pre class="surface-card max-h-72 overflow-auto rounded-lg border border-border bg-code-surface py-2.5 font-mono text-xs leading-5">
         <For each={clean().split("\n")}>
           {(line) => <span class={`block whitespace-pre-wrap break-words px-3 ${diffLineClass(line)}`}>{line || " "}</span>}
         </For>
@@ -1314,7 +1314,7 @@ function AssistantMessage(props: {
             {(n) => (
               <p
                 role="alert"
-                class="mt-1 flex items-start gap-1.5 whitespace-pre-wrap break-words rounded-md border border-destructive/25 bg-destructive/6 px-3 py-2 text-xs text-destructive"
+                class="surface-card mt-1 flex items-start gap-1.5 whitespace-pre-wrap break-words rounded-lg border border-destructive/25 bg-destructive/6 px-3.5 py-2.5 text-xs text-destructive"
               >
                 <span class="flex h-[1lh] shrink-0 items-center">
                   <Icon name="alert" class="size-3" />
@@ -1583,7 +1583,7 @@ export function TurnBlock(props: {
                 <Show when={props.turn.reverted}>
                   <p class="text-2xs text-muted-foreground">{t("message.reverted")}</p>
                 </Show>
-                <div class="max-w-[min(85%,36rem)] rounded-xl border border-event-user/25 bg-event-user/10 px-3.5 py-2 text-foreground">
+                <div class="surface-card max-w-[min(85%,36rem)] rounded-xl border border-event-user/25 bg-event-user/10 px-3.5 py-2.5 text-foreground">
                   <Show when={scheduled()}>
                     {(prompt) => (
                       <p
