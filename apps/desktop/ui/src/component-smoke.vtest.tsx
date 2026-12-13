@@ -604,19 +604,28 @@ test("tool rows can clip directories separately without changing paths or comman
   dispose();
 });
 
-test("a tool run keeps its count through live pauses and summarizes in place when done", () => {
+test("a run summarizes before the turn ends and folds only when the writer moves on", () => {
   const [live, setLive] = createSignal(true);
-  const turn: Turn = {
+  const [turn, setTurn] = createSignal<Turn>({
     turn_id: "read-group",
-    assistant: [],
+    assistant: [{ msg_id: "a", content: [], stop_reason: "tool-calls" }],
     tool_calls: Array.from({ length: 4 }, (_, i) => ({
-      call_id: String(i), tool: "read", input: { path: "index.ts" }, status: "ok",
+      call_id: String(i), msg_id: "a", tool: "read", input: { path: "index.ts" },
+      status: i === 3 ? "pending" : "ok",
     })),
-  };
+  });
   const host = document.body.appendChild(document.createElement("div"));
-  const dispose = render(() => <TurnBlock turn={turn} live={live} />, host);
-  const header = host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+  const dispose = render(() => <TurnBlock turn={turn()} live={live} />, host);
+  const header = host.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!;
   expect(header.textContent).toContain("4");
+  setTurn((prev) => ({ ...prev, tool_calls: prev.tool_calls.map((c) => ({ ...c, status: "ok" })) }));
+  expect(header.textContent).toContain(locale() === "zh" ? "读取 1 个文件" : "Read 1 file");
+  expect(header.getAttribute("aria-expanded")).toBe("true");
+  setTurn((prev) => ({
+    ...prev, assistant: [...prev.assistant, { content: [{ type: "text", text: "Next step" }], partial: true }],
+  }));
+  expect(header.getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelectorAll(".tool-subject")).toHaveLength(0);
   header.click();
   expect(header.getAttribute("aria-expanded")).toBe("true");
   setLive(false);
@@ -625,6 +634,29 @@ test("a tool run keeps its count through live pauses and summarizes in place whe
   expect(host.querySelectorAll(".tool-subject")).toHaveLength(4);
   dispose();
   host.remove();
+});
+
+test("adjacent tool-only messages share a summary, while visible messages and failures stay visible", () => {
+  const turn: Turn = {
+    turn_id: "consecutive",
+    assistant: [
+      { msg_id: "a", content: [], stop_reason: "tool-calls" },
+      { msg_id: "b", content: [], stop_reason: "tool-calls" },
+      { msg_id: "c", content: [{ type: "text", text: "Checking the result" }], stop_reason: "tool-calls" },
+      { msg_id: "d", content: [{ type: "thinking", text: "One more check" }], stop_reason: "tool-calls" },
+    ],
+    tool_calls: ["a", "a", "b", "b", "c", "c", "d", "d", "d", "d"].map((msg_id, i) => ({
+      call_id: String(i), msg_id, tool: "read", input: { path: i + ".ts" }, status: i === 9 ? "error" : "ok",
+    })),
+  };
+  const host = document.createElement("div");
+  const dispose = render(() => <TurnBlock turn={turn} live={() => true} />, host);
+  expect(host.textContent).toContain("Checking the result");
+  expect(host.textContent).toContain(locale() === "zh" ? "读取 4 个文件" : "Read 4 files");
+  expect(Array.from(host.querySelectorAll(".tool-subject"), (row) => row.textContent)).toEqual([
+    "4.ts", "5.ts", "6.ts", "7.ts", "8.ts", "9.ts",
+  ]);
+  dispose();
 });
 
 test("a folded tool run stays prominent while its child is busy or failed", () => {

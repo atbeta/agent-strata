@@ -1376,6 +1376,8 @@ function ToolRun(props: {
   /** Stable identity of this run, so the reader's choice outlives the row. */
   runId?: string;
   calls: ToolCallView[];
+  /** This group is the last visible row of the turn and can still grow. */
+  tail: boolean;
   /** The session is running — a `pending` call is live work, not an orphan. */
   live?: boolean;
   childOf?: (id: string) => ChildSession | undefined;
@@ -1393,17 +1395,15 @@ function ToolRun(props: {
   const quiet = () => settled() && !props.calls.some(
     (call) => call.child_session_id && childNeedsAttention(props.childOf?.(call.child_session_id)),
   );
-  // Folded by default only once there is nothing left to watch. A call that is
-  // still running, or one that ended badly, is the reason the reader is here.
-  const folded = () => many() && settled();
+  // A pause between calls should not close and reopen the active group.
+  // Once the writer moves on, fold successful runs unless the reader chose.
   const disclosure = useDisclosure();
-  const [open, setOpen] = createSignal(
-    (props.runId === undefined ? undefined : disclosure.get(props.runId)) ?? !folded(),
-  );
+  const [chosen, setChosen] = createSignal(props.runId === undefined ? undefined : disclosure.get(props.runId));
+  const open = () => !many() || (chosen() ?? (!settled() || (props.live === true && props.tail)));
   const toggle = () => {
     const next = !open();
     if (props.runId !== undefined) disclosure.set(props.runId, next);
-    setOpen(next);
+    setChosen(next);
   };
   // A run animates only while a call is still `pending` AND the session is
   // live — `pending` alone is just "no result yet", which an orphaned call
@@ -1417,11 +1417,10 @@ function ToolRun(props: {
     if (!live()) setWatching(false);
   });
   const showLive = () => watching() && live();
-  // A pause between calls is still part of the working turn. Keep the count
-  // until the turn finishes, even if every call so far has succeeded.
+  // The next paragraph can stream for minutes after these calls finished.
   const label = createMemo(() => {
     if (!many()) return;
-    return !props.live && quiet() ? toolRunSummary(props.calls) : tn("transcript.toolRun", props.calls.length);
+    return quiet() ? toolRunSummary(props.calls) : tn("transcript.toolRun", props.calls.length);
   });
   return (
     <div class={`space-y-1 ${showLive() ? "tool-live-in" : ""}`}>
@@ -1574,14 +1573,28 @@ export function TurnBlock(props: {
     // the loose calls land in the part that ends the turn.
     const { byMessage, loose } = attributionOf(props.turn);
     const rows: FlowRow[] = [];
+    const appendCalls = (calls: ToolCallView[]) => {
+      const previous = rows.at(-1);
+      if (previous?.kind === "tools") {
+        // Preserve the first call's disclosure key and leave the shared attribution intact.
+        previous.calls = previous.calls.concat(calls);
+      } else {
+        rows.push({ kind: "tools", id: runKey(calls), calls });
+      }
+    };
     const from = props.part?.msgFrom ?? 0;
     const to = props.part?.msgTo ?? msgs.length;
     for (let i = from; i < to; i++) {
-      rows.push({ kind: "message", id: `m${i}`, message: msgs[i]!, index: i });
+      const message = msgs[i]!;
+      // A tool-only message paints no row. Text, thinking, structured replies
+      // and notices still separate the calls on either side.
+      const carrier = message.stop_reason === "tool-calls" && !message.error &&
+        message.structured === undefined && !hasMessageContent(message.content);
+      if (!carrier) rows.push({ kind: "message", id: `m${i}`, message, index: i });
       const mine = byMessage.get(i);
-      if (mine?.length) rows.push({ kind: "tools", id: runKey(mine), calls: mine });
+      if (mine?.length) appendCalls(mine);
     }
-    if (loose.length && lastPart()) rows.push({ kind: "tools", id: runKey(loose), calls: loose });
+    if (loose.length && lastPart()) appendCalls(loose);
     return rows;
   });
   /** Parked on a child session: the reply is paused, not cut off. */
@@ -1690,6 +1703,7 @@ export function TurnBlock(props: {
             <ToolRun
               runId={`${props.turn.turn_id}:${id}`}
               calls={run().calls}
+              tail={lastPart() && id === flowIds().at(-1)}
               live={props.live?.()}
               childOf={props.childOf}
               onOpenChild={props.onOpenChild}
