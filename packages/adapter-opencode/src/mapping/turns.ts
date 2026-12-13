@@ -391,6 +391,13 @@ export class TurnsRuntime {
       info.role === "user" ? (s.resolvedUsers?.has(info.id) ?? false) : m.emittedAssistant;
     if (info.role === "user") {
       if (!resolved) s.pendingUserMsgs.add(info.id);
+      // snapshotEvents sends all parts before message.updated. Emit the
+      // complete prompt in record order even if no assistant ever named it
+      // as a parent. Otherwise a rebuild appends its held copy after the reply.
+      if (evt.id.startsWith("import:")) {
+        this.flushUser(s, out, info.id);
+        return out;
+      }
       // A file part can land before its message. The part path is what
       // usually arms the hold; this covers the other order, and only
       // while the picture has never gone out — a later touch of the
@@ -404,7 +411,7 @@ export class TurnsRuntime {
       }
       // Queued or running, this message is a turn in flight — and the
       // status frame that would say so may never come, so say it here.
-      if (!resolved && !evt.id.startsWith("import:")) this.noteWork(s, out, `msg:${info.id}`);
+      if (!resolved) this.noteWork(s, out, `msg:${info.id}`);
       return out;
     }
     if (info.role === "assistant") {

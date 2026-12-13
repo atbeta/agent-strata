@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { EventInput } from "@agent-strata/schema";
 import { withHeldUserTurns } from "../src/import";
+import { rebuildEvents, snapshotEvents, type SnapshotMessage } from "../src/index";
 
 const session = "opencode:ses";
 const user = (id: string, held?: boolean): EventInput => ({
@@ -22,6 +23,31 @@ const removed = (id: string): EventInput => ({
 });
 
 describe("held user turns", () => {
+  test("unanswered prompts already in history stay before the next completed reply", () => {
+    const sessionID = "ses";
+    const prompt = (id: string, created: number): SnapshotMessage => ({
+      info: { id, role: "user", time: { created } },
+      parts: [{ id: id + "-text", sessionID, messageID: id, type: "text", text: id }],
+    });
+    const reply = {
+      info: {
+        id: "answer", role: "assistant", parentID: "latest", time: { created: 4, completed: 5 },
+        providerID: "p", modelID: "m", cost: 0, finish: "stop",
+        tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+      parts: [{ id: "body", sessionID, messageID: "answer", type: "text" as const, text: "Done" }],
+    };
+    const info = { id: sessionID, directory: "/repo", title: "T", time: { created: 1, updated: 5 } };
+    const fresh = rebuildEvents(snapshotEvents(sessionID, info, [
+      prompt("missed", 1), prompt("retry", 2), prompt("latest", 3), reply,
+    ]));
+    const rebuilt = withHeldUserTurns(fresh, [user("missed", true), user("retry", true)]);
+    const users = rebuilt.filter((event) => event.type === "turn.user");
+    expect(users.map((event) => event.data.turn_id)).toEqual(["missed", "retry", "latest"]);
+    expect(users.some((event) => event.data.held)).toBe(false);
+    expect(rebuilt.at(-1)).toMatchObject({ type: "turn.assistant", data: { turn_id: "latest" } });
+  });
+
   test("a rebuild keeps a held turn the snapshot does not have", () => {
     const fresh = [user("server")];
     const prior = [user("inbox", true), user("old")];

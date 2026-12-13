@@ -115,7 +115,7 @@ export function recoveryAction(action: unknown): RetryAction | undefined {
 export const STREAM_SNAPSHOT_MS = 50;
 
 /** Bump when the mapping changes; stored sessions mapped by an older version are rebuilt. */
-export const OPENCODE_MAPPER_VERSION = "opencode-17";
+export const OPENCODE_MAPPER_VERSION = "opencode-18";
 
 /** The event types an import reproduces from OpenCode's own record of a session. */
 export const OPENCODE_REBUILT_TYPES: EventType[] = [...REBUILDABLE_EVENT_TYPES];
