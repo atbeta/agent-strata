@@ -309,7 +309,7 @@ export function toolIcon(tool: string, input?: Record<string, unknown>): ToolIco
   const kind = toolKind(tool);
   if (kind === "shell") return "terminal";
   if (kind === "read") {
-    const path = input ? field(input, ["filePath", "file_path", "path", "file"]) : undefined;
+    const path = input && toolPath(input);
     if (path && /\.(png|jpe?g|gif|webp|avif|bmp|ico|tiff?|heic)$/i.test(path)) return "image";
     return "page";
   }
@@ -331,6 +331,37 @@ function field(input: Record<string, unknown>, keys: string[]): string | undefin
     if (typeof value === "string" && value.trim()) return value.trim();
   }
   return undefined;
+}
+
+function toolPath(input: Record<string, unknown>): string | undefined {
+  return field(input, ["filePath", "file_path", "path", "file"]);
+}
+
+// Log reads and terminal controls also use the shell renderer.
+const commandTools = new Set(["bash", "shell", "exec", "execute"]);
+
+/** A finished run counts distinct paths per action, in order of first use.
+ * A command or search counts each invocation, even with identical input. */
+export function toolRunSummary(calls: readonly Pick<ToolCallView, "tool" | "input">[]): string {
+  const counts = new Map<"read" | "edit" | "search" | "shell", number>();
+  const files = { read: new Set<string>(), edit: new Set<string>() };
+  let other = 0;
+  for (const { tool, input } of calls) {
+    const kind = toolKind(tool);
+    if (kind === "read" || kind === "edit") {
+      const path = input && toolPath(input);
+      if (path) counts.set(kind, files[kind].add(path).size);
+      else other++;
+    } else if (kind === "search" || (kind === "shell" && commandTools.has(tool.toLowerCase()))) {
+      counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    } else {
+      other++;
+    }
+  }
+  if (!counts.size) return tn("transcript.toolRun", calls.length);
+  const parts = Array.from(counts, ([kind, n]) => tn(`transcript.toolRun.${kind}`, n));
+  if (other) parts.push(tn("transcript.toolRun.more", other));
+  return parts.join(" · ");
 }
 
 export function firstLine(text: string, max = 96): string {
@@ -422,7 +453,7 @@ export interface ToolHeadline {
 export function toolHeadline(call: Pick<ToolCallView, "tool" | "input">): ToolHeadline {
   const kind = toolKind(call.tool);
   const input = call.input ?? {};
-  const path = field(input, ["filePath", "file_path", "path", "file"]);
+  const path = toolPath(input);
   const command = field(input, ["command", "cmd"]);
   const pattern = field(input, ["pattern", "query", "glob"]);
   const url = field(input, ["url", "href"]);
@@ -463,7 +494,7 @@ export function toolHeadline(call: Pick<ToolCallView, "tool" | "input">): ToolHe
   if (kind === "shell") {
     // A plugin's shell-kind tool with no command is not a `Bash <name>` row —
     // the name reads as words, like any tool the builtin table does not own.
-    if (!command && !["bash", "shell", "exec", "execute"].includes(tool)) {
+    if (!command && !commandTools.has(tool)) {
       return { kind, verb: toolWords(call.tool), title: "" };
     }
     return { kind, verb: t("tool.verb.bash"), title: command ? commandLine(command) : call.tool };

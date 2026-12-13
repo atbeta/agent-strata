@@ -604,6 +604,29 @@ test("tool rows can clip directories separately without changing paths or comman
   dispose();
 });
 
+test("a tool run keeps its count through live pauses and summarizes in place when done", () => {
+  const [live, setLive] = createSignal(true);
+  const turn: Turn = {
+    turn_id: "read-group",
+    assistant: [],
+    tool_calls: Array.from({ length: 4 }, (_, i) => ({
+      call_id: String(i), tool: "read", input: { path: "index.ts" }, status: "ok",
+    })),
+  };
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <TurnBlock turn={turn} live={live} />, host);
+  const header = host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+  expect(header.textContent).toContain("4");
+  header.click();
+  expect(header.getAttribute("aria-expanded")).toBe("true");
+  setLive(false);
+  expect(header.textContent).toContain(locale() === "zh" ? "读取 1 个文件" : "Read 1 file");
+  expect(header.getAttribute("aria-expanded")).toBe("true");
+  expect(host.querySelectorAll(".tool-subject")).toHaveLength(4);
+  dispose();
+  host.remove();
+});
+
 test("a folded tool run stays prominent while its child is busy or failed", () => {
   const [status, setStatus] = createSignal("busy");
   const turn: Turn = {

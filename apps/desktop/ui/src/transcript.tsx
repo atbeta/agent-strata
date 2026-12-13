@@ -51,6 +51,7 @@ import {
   todoItems,
   toolHeadline,
   toolIcon,
+  toolRunSummary,
   terminalResult,
   type ToolKind,
 } from "./transcript-format";
@@ -1416,6 +1417,12 @@ function ToolRun(props: {
     if (!live()) setWatching(false);
   });
   const showLive = () => watching() && live();
+  // A pause between calls is still part of the working turn. Keep the count
+  // until the turn finishes, even if every call so far has succeeded.
+  const label = createMemo(() => {
+    if (!many()) return;
+    return !props.live && quiet() ? toolRunSummary(props.calls) : tn("transcript.toolRun", props.calls.length);
+  });
   return (
     <div class={`space-y-1 ${showLive() ? "tool-live-in" : ""}`}>
       <Show when={many()}>
@@ -1425,8 +1432,8 @@ function ToolRun(props: {
           onClick={toggle}
         >
           <Icon name="wrench" class="size-3.5 shrink-0 text-event-tool" />
-          <span class="min-w-0 truncate text-xs font-medium text-event-tool">
-            {tn("transcript.toolRun", props.calls.length)}
+          <span class="min-w-0 truncate text-xs font-medium text-event-tool" title={label()}>
+            {label()}
           </span>
           <span
             class="ml-auto inline-flex shrink-0 text-muted-foreground transition-transform"

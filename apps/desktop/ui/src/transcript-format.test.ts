@@ -44,6 +44,7 @@ const {
   toolHeadline,
   toolIcon,
   toolKind,
+  toolRunSummary,
   terminalResult,
 } = await import("./transcript-format");
 
@@ -57,6 +58,36 @@ function withLocale(lang: "zh" | "en", body: () => void): void {
     setLocale(previous);
   }
 }
+
+describe("finished tool runs", () => {
+  test("counts paths per action and keeps first-use order", () => {
+    const calls = [
+      { tool: "grep", input: {} },
+      { tool: "Read", input: { filePath: "a/index.ts" } },
+      { tool: "read", input: { file_path: "a/index.ts" } },
+      { tool: "glob", input: {} },
+      { tool: "view", input: { path: "b/index.ts" } },
+      { tool: "write", input: { file: "a/index.ts" } },
+      { tool: "edit", input: { filePath: "a/index.ts" } },
+    ];
+    withLocale("zh", () => expect(toolRunSummary(calls)).toBe("搜索 2 次 · 读取 2 个文件 · 编辑 1 个文件"));
+    withLocale("en", () => expect(toolRunSummary(calls)).toBe("2 searches · Read 2 files · Edited 1 file"));
+  });
+
+  test("counts repeated commands but never guesses a file or command for other actions", () => {
+    const other = [
+      { tool: "terminal_read", input: {} },
+      { tool: "dev_logs", input: {} },
+      { tool: "apply_patch", input: { patchText: "..." } },
+      { tool: "custom", input: {} },
+    ];
+    const shell = { tool: "bash", input: { command: "bun test" } };
+    withLocale("en", () => {
+      expect(toolRunSummary(other)).toBe("Ran 4 tools");
+      expect(toolRunSummary([shell, shell, ...other])).toBe("Ran 2 commands · 4 other calls");
+    });
+  });
+});
 
 describe("tool headlines", () => {
   test("bash uses the first command line", () => {
