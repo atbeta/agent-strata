@@ -965,7 +965,7 @@ function ToolCallCard(props: {
               person's pause, not a runtime — there is nothing to report. */}
           <Show when={!status() && !isInteractiveTool(props.call.tool) && rowLatency(props.call.latency_ms)}>
             {(latency) => (
-              <span class="shrink-0 font-mono text-2xs text-faint-foreground tabular-nums @max-[560px]/main:hidden">{latency()}</span>
+              <span class="shrink-0 font-mono text-2xs text-faint-foreground tabular-nums @max-[560px]/session:hidden">{latency()}</span>
             )}
           </Show>
           <Show when={props.call.child_session_id}>

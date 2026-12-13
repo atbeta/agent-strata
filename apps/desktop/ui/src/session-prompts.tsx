@@ -246,25 +246,26 @@ export function QuestionCard(props: { q: PendingQuestion; from?: string; onDone:
       >
         <For each={groups}>
           {(question, qi) => (
-            <div class={qi() > 0 ? "border-t border-border px-3.5 py-3" : "px-3.5 py-3"}>
+            <div class="px-3.5 py-2" classList={{ "border-t border-border": qi() > 0 }}>
               <Show when={question.header}>
-                <div class="text-2xs font-medium text-muted-foreground">{question.header}</div>
+                <div class="mb-0.5 text-2xs font-medium text-muted-foreground">{question.header}</div>
               </Show>
-              <p class="mt-1 break-words text-sm leading-6 tracking-[-0.005em]">{question.question}</p>
-              <div class="mt-2.5 space-y-1.5">
+              <p class="break-words text-sm leading-5 tracking-[-0.005em]">{question.question}</p>
+              <div class="mt-1.5 space-y-1">
                 <For each={question.options}>
                   {(opt) => {
                     const on = () => (picks()[qi()] ?? []).includes(opt.label);
                     return (
                       <ChoiceCard
                         mode="press"
+                        class="py-1.5"
                         check
                         selected={on()}
                         onSelect={() => toggle(qi(), opt.label, question.multiple)}
                       >
                         <span class="block text-sm">{opt.label}</span>
                         <Show when={opt.description}>
-                          <span class="mt-0.5 block text-2xs leading-4 text-muted-foreground">{opt.description}</span>
+                          <span class="block text-2xs leading-4 text-muted-foreground">{opt.description}</span>
                         </Show>
                       </ChoiceCard>
                     );
@@ -274,7 +275,7 @@ export function QuestionCard(props: { q: PendingQuestion; from?: string; onDone:
               <Show when={questionAllowsCustom(question)}>
                 <TextFieldInput
                   size="sm"
-                  class="mt-2"
+                  class="mt-1.5"
                   aria-label={t("question.placeholder.custom")}
                   autocomplete="off"
                   placeholder={t("question.placeholder.custom")}
@@ -288,7 +289,7 @@ export function QuestionCard(props: { q: PendingQuestion; from?: string; onDone:
           )}
         </For>
       </Show>
-      <div class="flex items-center gap-2 border-t border-border/80 bg-secondary/20 px-3 py-2">
+      <div class="flex items-center gap-2 border-t border-border/80 bg-secondary/20 px-3 py-1.5">
         <Show when={err()}>
           <span role="alert" class="min-w-0 flex-1 text-xs text-destructive">{err()}</span>
         </Show>
