@@ -3675,7 +3675,7 @@ textarea {
     text-wrap: pretty;
     color: var(--md-heading);
   }
-  .md :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol, blockquote, pre, .code-block, table) {
+  .md :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol, blockquote, pre, .code-block, .md-table) {
     @apply mt-0;
   }
   .md h1 { @apply text-2xl; }
@@ -3793,14 +3793,33 @@ textarea {
   .md blockquote > :last-child { margin-bottom: 0; }
   .md a { @apply text-event-user underline underline-offset-2; }
   .md hr { @apply my-4 border-border; }
+  .md .md-table {
+    @apply my-3 max-w-full overflow-x-auto overscroll-x-contain rounded-lg border border-border;
+  }
+  .md .md-table:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
   .md table {
-    @apply my-3 w-full border-collapse text-xs;
+    @apply w-full border-separate border-spacing-0 text-xs leading-5 tabular-nums;
   }
   .md th, .md td {
-    @apply border border-border px-2.5 py-1.5 text-left;
+    @apply min-w-[6.5em] px-3 py-2 text-left align-top;
+    overflow-wrap: anywhere;
   }
+  .md :is(th, td)[align="right"] { min-width: 7em; text-align: right; }
+  /* Give short paths their natural width and bound generated identifiers. */
+  .md td > code:only-child {
+    @apply inline-block w-max max-w-[20em] align-top;
+  }
+  .md :is(th, td)[align="center"] { text-align: center; }
+  .md tr + tr > :is(th, td),
+  .md :is(thead, tbody) + :is(tbody, tfoot) > tr:first-child > :is(th, td) {
+    @apply border-t border-border;
+  }
+  .md tbody > tr:hover > td { @apply bg-secondary/40; }
   .md th {
-    @apply bg-secondary font-medium;
+    @apply bg-secondary font-medium align-middle;
     color: var(--md-table-header);
   }
   .md img { @apply max-w-full cursor-zoom-in rounded-lg; }

@@ -140,6 +140,15 @@ export function Md(props: { text: string; class?: string; live?: boolean }) {
     <div
       ref={(el) => (root = el)}
       class={`md ${props.class ?? ""}`}
+      onKeyDown={(e) => {
+        // WebKit can leave a focused overflow container still on arrow keys.
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
+        const frame = e.target;
+        if (!frame.classList.contains("md-table") || frame.scrollWidth <= frame.clientWidth) return;
+        e.preventDefault();
+        frame.scrollLeft += e.key === "ArrowRight" ? 80 : -80;
+      }}
       onClick={(e) => {
         const target = e.target instanceof Element ? e.target : undefined;
         // The code chip is decoration over injected HTML — there is no
@@ -221,6 +230,15 @@ export function parsed(markdown: string, finished: boolean): DocumentFragment {
       tpl.innerHTML = DOMPurify.sanitize(tpl.innerHTML, SANITIZE_CONFIG);
       stripStyleHooks(tpl.content);
       fixAutolinkTails(tpl.content);
+      // A real table keeps its column alignment and accessibility semantics.
+      // Cache the scroll frame with it so remounts and streaming use the same DOM.
+      for (const table of tpl.content.querySelectorAll("table")) {
+        const frame = document.createElement("div");
+        frame.className = "md-table";
+        frame.tabIndex = 0;
+        table.replaceWith(frame);
+        frame.append(table);
+      }
     }
     highlightCode(tpl.content);
     if (finished) htmlCache.set(markdown, tpl.innerHTML);
