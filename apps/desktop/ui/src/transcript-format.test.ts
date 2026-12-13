@@ -745,11 +745,9 @@ describe("transcript reading details", () => {
   });
 
   test("copy controls cannot cover the first output line", () => {
-    const shell = transcript.slice(transcript.indexOf("function ShellWell"), transcript.indexOf("function diffLineClass"));
-    const output = transcript.slice(transcript.indexOf("function OutputWell"), transcript.indexOf("type ChildSession"));
-    expect(shell).toContain("pr-16");
-    expect(output).toContain('class="pr-16"');
-    expect(output).toContain("py-2 pr-16");
+    const wells = transcript.slice(transcript.indexOf("function ShellWell"), transcript.indexOf("type ChildSession"));
+    expect(wells).not.toContain("<CopyButton");
+    expect(wells).not.toContain("pr-16");
   });
 
   test("user bubbles keep the space between paragraphs", () => {

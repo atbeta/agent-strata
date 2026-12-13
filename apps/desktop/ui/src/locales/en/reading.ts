@@ -34,6 +34,8 @@ export default {
 
   "tool.status.denied": "Denied",
   "tool.status.needs_permission": "Needs permission",
+  "tool.copyOutput": "Copy output",
+  "tool.copyCommand": "Copy command",
   "tool.output.hide": "Hide output",
   "tool.output.show": "Show output",
 

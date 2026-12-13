@@ -641,47 +641,38 @@ function PendingDots() {
 /**
  * A shell call reads as the terminal it ran in: the command echoed on a `$`
  * line and the output beneath it, in one well. The row may truncate, so the
- * well always keeps the complete command available. The copy button prefers
- * the output: the answer is the thing worth keeping, the command only when
- * there is no answer yet.
+ * well always keeps the complete command available.
  */
 function ShellWell(props: {
-  call: ToolCallView;
   command?: string;
   running: boolean;
-  /** A settled call's answer when the raw output is not what should show —
-      terminal tools unwrap their JSON envelope before it gets here. */
   output?: string;
-  /** The line a terminal result with no new output shows instead of a well. */
   emptyNote?: string;
+  danger: boolean;
 }) {
-  const output = () => props.output ?? props.call.output;
-  const copy = () => (output() ? stripAnsi(output()!) : (props.command ?? ""));
   return (
-    <Show when={props.command || output() || props.running || props.emptyNote}>
-      <div class="group relative overflow-hidden rounded-md border border-border bg-code-surface">
+    <Show when={props.command || props.output || props.running || props.emptyNote}>
+      <div class={cn(
+        "overflow-hidden rounded-lg border",
+        props.danger ? "border-destructive/25 bg-destructive/6" : "border-border bg-code-surface",
+      )}>
         <Show when={props.command}>
-          <p class="whitespace-pre-wrap break-words bg-code-header px-3 py-2.5 pr-16 font-mono text-2xs leading-5 text-foreground/90">
+          <p class="whitespace-pre-wrap break-words bg-code-header px-3 py-2 font-mono text-xs leading-5 text-foreground/90">
             <span class="mr-2 select-none text-syntax-string">$</span>
             <CodeTokens source={props.command!} label="sh" />
           </p>
         </Show>
-        <Show when={output()}>
+        <Show when={props.output}>
           <div class={props.command ? "border-t border-border" : undefined}>
-            <Code source={output()!} shell maxHeight="max-h-72" class="rounded-none border-0 bg-transparent pr-16" />
+            <Code source={props.output!} shell maxHeight="max-h-72" class="rounded-none border-0 bg-transparent px-3 py-2 text-xs" />
           </div>
         </Show>
-        <Show when={!output() && props.running}>
+        <Show when={!props.output && props.running}>
           <PendingDots />
         </Show>
-        <Show when={!output() && !props.running && props.emptyNote}>
+        <Show when={!props.output && !props.running && props.emptyNote}>
           <div class={props.command ? "border-t border-border" : undefined}>
             <p class="px-3 py-2 font-mono text-2xs text-muted-foreground">{props.emptyNote}</p>
-          </div>
-        </Show>
-        <Show when={copy()}>
-          <div class="absolute right-1.5 top-1.5">
-            <CopyButton text={copy()} />
           </div>
         </Show>
       </div>
@@ -690,8 +681,8 @@ function ShellWell(props: {
 }
 
 function diffLineClass(line: string): string {
-  if (line.startsWith("+") && !line.startsWith("+++")) return "text-diff-add-fg";
-  if (line.startsWith("-") && !line.startsWith("---")) return "text-diff-del-fg";
+  if (line.startsWith("+") && !line.startsWith("+++")) return "bg-diff-add-bg text-diff-add-fg";
+  if (line.startsWith("-") && !line.startsWith("---")) return "bg-diff-del-bg text-diff-del-fg";
   if (line.startsWith("@@")) return "text-syntax-keyword";
   return "text-muted-foreground";
 }
@@ -706,21 +697,16 @@ function OutputWell(props: { text: string; kind: ToolKind; danger?: boolean }) {
   const clean = () => stripAnsi(props.text);
   const diff = () => props.kind === "edit" && isDiff(clean());
   return (
-    <div class="group relative">
-      <Show
-        when={diff()}
-        fallback={<Code source={clean()} shell={props.kind === "shell"} maxHeight="max-h-72" class="pr-16" danger={props.danger} />}
-      >
-        <pre class="max-h-72 overflow-auto rounded-md border border-border bg-code-surface px-3 py-2 pr-16 font-mono text-xs leading-5">
+    <Show
+      when={diff()}
+      fallback={<Code source={clean()} maxHeight="max-h-72" class="rounded-lg px-3 py-2 text-xs" danger={props.danger} />}
+    >
+      <pre class="max-h-72 overflow-auto rounded-lg border border-border bg-code-surface py-2 font-mono text-xs leading-5">
         <For each={clean().split("\n")}>
-          {(line) => <div class={`break-words whitespace-pre-wrap ${diffLineClass(line)}`}>{line || " "}</div>}
+          {(line) => <span class={`block whitespace-pre-wrap break-words px-3 ${diffLineClass(line)}`}>{line || " "}</span>}
         </For>
       </pre>
-      </Show>
-      <div class="absolute right-1.5 top-1.5">
-        <CopyButton text={clean()} />
-      </div>
-    </div>
+    </Show>
   );
 }
 
@@ -792,6 +778,11 @@ function ToolCallCard(props: {
     disclosure.get(choice()) ?? (running() || initialStatus === "error"),
   );
   const open = () => state() === true;
+  const shellCommand = () => terminal()?.typed ?? command();
+  const output = () => terminal()?.output ?? props.call.output;
+  // Copy exactly the text shown in the well. A terminal can have a command
+  // but no output yet, and question answers have their own presentation.
+  const canCopy = () => open() && !answers() && !!(output() || shellCommand());
   const finishExit = (event: AnimationEvent) => {
     if (event.target === event.currentTarget && event.animationName === "expand-out" && state() === "closing") {
       setOpen(false);
@@ -861,7 +852,8 @@ function ToolCallCard(props: {
           It used to carry a `显示输出` / `隐藏输出` tooltip as well, and a
           transcript holds dozens of these rows — every hover told the reader
           something the chevron already had. */}
-      <ListRow
+      <div class="relative">
+        <ListRow
           class={cn(
             "h-auto py-1.5 text-xs hover:bg-secondary/70 focus-visible:ring-inset",
             toolSucceeded(props.call) && !childNeedsAttention(child()) && "tool-settled",
@@ -1000,12 +992,21 @@ function ToolCallCard(props: {
             )}
           </Show>
           <span
-            class="inline-flex shrink-0 text-muted-foreground transition-transform"
+            class={cn("inline-flex shrink-0 text-muted-foreground transition-transform", canCopy() && "ml-7")}
             style={{ transform: open() ? "none" : "rotate(-90deg)" }}
           >
             <Icon name="chevron" class="size-3" />
           </span>
         </ListRow>
+        <Show when={canCopy()}>
+          <div class="absolute right-7 top-1/2 flex -translate-y-1/2">
+            <CopyButton
+              iconLabel={output() ? t("tool.copyOutput") : t("tool.copyCommand")}
+              text={stripAnsi(output() || shellCommand() || "")}
+            />
+          </div>
+        </Show>
+      </div>
       <Show when={state() !== false}>
         {/* Expanded content aligns under the row's text, past the icon and its
             gap — a box carries the boundary now, so no rail is needed. */}
@@ -1100,9 +1101,9 @@ function ToolCallCard(props: {
             }
           >
             <ShellWell
-              call={props.call}
-              command={terminal()?.typed ?? command()}
-              output={terminal()?.output}
+              command={shellCommand()}
+              output={output()}
+              danger={denied()}
               running={running() && !awaitingPermission()}
               emptyNote={terminal() ? t("tool.terminal.noOutput") : undefined}
             />

@@ -1,10 +1,12 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { copyText } from "./clipboard";
 import { ansiRuns, stripAnsi } from "./ansi";
 import { grammarFor, guessGrammar, tokenize, tokenizeDiff, tokenizeLogMarkers } from "./highlight";
 import { asStructure, looksStructured } from "./structure";
 import { JsonView } from "./json-view";
 import { t } from "./i18n";
+import { Icon } from "./icons";
+import { Tip } from "./tip";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -13,22 +15,35 @@ import { cn } from "@/lib/utils";
  * as highlighted mono, and terminal escapes are gone before either sees it.
  */
 
-function CopyButton(props: { text: string }) {
+function CopyButton(props: { text: string; iconLabel?: string }) {
   const [done, setDone] = createSignal(false);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(timer));
+  const copy = async () => {
+    if (!(await copyText(props.text))) return;
+    clearTimeout(timer);
+    setDone(true);
+    timer = setTimeout(() => setDone(false), 1200);
+  };
+
+  if (props.iconLabel) {
+    const label = () => done() ? t("payload.copied") : props.iconLabel!;
+    return (
+      <Tip label={label()}>
+        <Button type="button" variant="icon" size="icon-xs" aria-label={label()} onClick={copy}>
+          <Icon name={done() ? "check" : "copy"} class={cn("size-3.5", done() && "text-status-active")} />
+        </Button>
+      </Tip>
+    );
+  }
+
   return (
     <Button
       type="button"
       variant="icon"
       size="xs"
-      // Hidden until the block is hovered or the button itself is focused —
-      // a keyboard user tabbing in must be able to see where they landed.
       class="rounded-sm px-1.5 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
-      onClick={async () => {
-        if (await copyText(props.text)) {
-          setDone(true);
-          setTimeout(() => setDone(false), 1200);
-        }
-      }}
+      onClick={copy}
     >
       {done() ? t("payload.copied") : t("payload.copy")}
     </Button>

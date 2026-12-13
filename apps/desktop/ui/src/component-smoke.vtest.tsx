@@ -10,7 +10,8 @@ import { SessionDetail } from "./session-detail";
 import { SessionEmpty } from "./session-empty";
 import { DisclosureContext } from "./disclosure";
 import { Segmented } from "./settings-blocks";
-import { locale, setLocale } from "./i18n";
+import { locale, setLocale, t } from "./i18n";
+import * as clipboard from "./clipboard";
 import type { DevProcesses } from "./dev-processes";
 import type { SchedulesController } from "./use-schedules";
 import type { SessionRowSummary } from "./pane-stage";
@@ -383,6 +384,43 @@ test("the segmented indicator follows keyboard selection of unequal-width labels
   expect(indicator?.style.width).toBe("83px");
   dispose();
   host.remove();
+});
+
+test.each([
+  { tool: "bash", output: "\x1b[32mok\x1b[0m", expected: "ok" },
+  { tool: "bash", output: "", expected: "bun run lint" },
+  { tool: "terminal_read", output: JSON.stringify({ output: "ready" }), expected: "ready" },
+  { tool: "read", output: "export const n = 2;", expected: "export const n = 2;" },
+])("the expanded $tool header copies $expected without collapsing the output", async ({ tool, output, expected }) => {
+  const turn: Turn = {
+    turn_id: "copy-tool",
+    user: [],
+    assistant: [],
+    tool_calls: [{ call_id: "copy", tool, input: { command: "bun run lint" }, status: "ok", output }],
+  };
+  const host = document.body.appendChild(document.createElement("div"));
+  const copy = vi.spyOn(clipboard, "copyText").mockResolvedValue(true);
+  const dispose = render(() => <TurnBlock turn={turn} />, host);
+  try {
+    const row = host.querySelector<HTMLElement>('[role="button"][aria-expanded]')!;
+    const label = output ? t("tool.copyOutput") : t("tool.copyCommand");
+    const selector = `button[aria-label="${label}"]`;
+    expect(host.querySelector(selector)).toBeNull();
+    row.click();
+    const button = host.querySelector<HTMLButtonElement>(selector)!;
+    expect(row.contains(button)).toBe(false);
+    expect(row.parentElement!.contains(button)).toBe(true);
+    button.click();
+    expect(copy).toHaveBeenCalledWith(expected);
+    await vi.waitFor(() => expect(button.getAttribute("aria-label")).toBe(t("payload.copied")));
+    expect(row.getAttribute("aria-expanded")).toBe("true");
+    row.click();
+    expect(button.isConnected).toBe(false);
+  } finally {
+    dispose();
+    copy.mockRestore();
+    host.remove();
+  }
 });
 
 test("a closing tool is inert and a quick reopen cancels its exit", () => {

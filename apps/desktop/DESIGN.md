@@ -123,6 +123,10 @@ Dropdown menus, submenus and context menus share spacing and highlights in `comp
 
 Successful, collapsed tool calls use muted paths and a hint of category colour. Hover, focus and expansion restore full contrast. Busy or failed child sessions keep the parent tool prominent. Tool outputs animate out only on manual collapse.
 
+Expanded tools put the copy action beside the disclosure chevron so the output can use the full width. Copy takes the displayed output without terminal escapes, falling back to the command when the shell has no output. Diff rows keep their signs alongside the addition and deletion tints.
+
+Long code lines and wide Markdown tables scroll within the reading column. Code keeps its language and copy action in view while panning. Tables preserve the author's column alignment. Focus a wide table and use the left and right arrow keys to scroll it.
+
 Use `@container/main` for main-column breakpoints. Settings pins the navigation rail at 880px and above and wraps the tabs horizontally below it. The rail fits the longest translated label. Switching sections resets the content scroll position and keeps keyboard focus on the selected tab. Below 560px, each setting stacks its label above its control.
 
 The session title and metadata share the width left after the toolbar. The `identity` container sets the visibility thresholds for the branch (440px), workspace (360px), cost (320px) and remote badge (260px). The title keeps at least 96px.

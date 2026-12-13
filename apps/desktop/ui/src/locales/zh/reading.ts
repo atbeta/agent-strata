@@ -33,6 +33,8 @@ export default {
 
   "tool.status.denied": "已拒绝",
   "tool.status.needs_permission": "需要授权",
+  "tool.copyOutput": "复制输出",
+  "tool.copyCommand": "复制命令",
   "tool.output.hide": "隐藏输出",
   "tool.output.show": "显示输出",
 
