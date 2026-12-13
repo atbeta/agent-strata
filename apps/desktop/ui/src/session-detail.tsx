@@ -958,6 +958,7 @@ export function SessionDetail(props: {
                     ready={viewReady() && !(importing() && turns().length === 0)}
                     nav={viewReady() && replayPos() === null && !outlineIsPartial(displayed())}
                     latest={replayPos() === null}
+                    generating={composer.generating()}
                     class={paneWorkspace().mode === "multiplex" ? "min-h-0" : "min-h-[30vh]"}
                     empty={
                       <Show

@@ -3,6 +3,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { emptySessionView, type FileChangeView, type Turn } from "@agent-strata/projector";
 import { TurnBlock } from "./transcript";
+import { TranscriptView, type TranscriptApi } from "./transcript-view";
 import { PlanStrip } from "./plan-strip";
 import { writePlanChoice } from "./plan-progress";
 import { SessionRail } from "./session-rail";
@@ -44,6 +45,8 @@ beforeAll(() => {
   window.matchMedia ??= ((query: string) => ({
     matches: false,
     media: query,
+    addEventListener() {},
+    removeEventListener() {},
   })) as unknown as typeof window.matchMedia;
   // No service is listening: reads land as connection failures, the same
   // state the app itself boots through while the sidecar warms up.
@@ -419,6 +422,45 @@ test.each([
   } finally {
     dispose();
     copy.mockRestore();
+    host.remove();
+  }
+});
+
+test("back to latest follows generation while reading history and disappears on return", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const [generating, setGenerating] = createSignal(false);
+  const turns: Turn[] = ["first", "last"].map((turn_id) => ({ turn_id, user: [], assistant: [], tool_calls: [] }));
+  let api!: TranscriptApi;
+  const dispose = render(() => (
+    <TranscriptView
+      paneId="latest-pane"
+      sessionId="latest-session"
+      turns={turns}
+      ready
+      nav={false}
+      empty={null}
+      generating={generating()}
+      renderTurn={(turn) => <p>{turn().turn_id}</p>}
+      api={(handle) => { api = handle; }}
+    />
+  ), host);
+  try {
+    const latest = () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("nav.latest")}"]`);
+    expect(latest()).toBeNull();
+    api.jumpToIndex(0);
+    const button = latest()!;
+    expect(button.querySelector("svg")).not.toBeNull();
+    expect(button.querySelector(".tool-dot")).toBeNull();
+    setGenerating(true);
+    expect(latest()).toBe(button);
+    expect(button.querySelectorAll(".tool-dot")).toHaveLength(3);
+    setGenerating(false);
+    expect(button.querySelector(".tool-dot")).toBeNull();
+    setGenerating(true);
+    button.click();
+    expect(latest()).toBeNull();
+  } finally {
+    dispose();
     host.remove();
   }
 });

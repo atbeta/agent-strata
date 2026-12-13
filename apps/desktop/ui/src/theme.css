@@ -3403,6 +3403,14 @@ textarea {
     /* PaneStage's p-2.5 and the pane border. */
     --pane-inset: calc(0.625rem + 1px);
   }
+  /* Use the dock's top padding for half the button. Standalone panes
+     have no such space, so keep the whole control inside them. */
+  .jump-to-latest {
+    bottom: 0.5rem;
+  }
+  .transcript-view:has(+ .session-dock) > .jump-to-latest {
+    bottom: -1rem;
+  }
   .reading-column {
     --gutter: calc(var(--outline-gutter, 1.25rem) + var(--pane-inset, 0px));
     padding-inline: var(--gutter);
@@ -4085,10 +4093,8 @@ textarea {
       opacity: 0.4;
     }
   }
-  /* The waiting dots in a tool well: one dimming pulse that walks across the
-     three of them in sequence rather than a blink in unison. Reduced motion
-     stops the walk at resting opacity — a still row of dots says the same
-     thing without moving. */
+  /* The waiting dots in tool output and the jump button pulse in sequence.
+     Reduced motion keeps all three at resting opacity. */
   .tool-dot {
     animation: tool-dot 1.4s ease-in-out infinite;
   }

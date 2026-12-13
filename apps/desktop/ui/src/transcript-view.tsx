@@ -39,6 +39,7 @@ import { PromptNavigator } from "./prompt-navigator";
 import { promptAt, promptEntries, type PromptEntry } from "./prompt-outline";
 import { contentW } from "./session-chrome";
 import { Tip } from "./tip";
+import { PendingDots } from "./pending-dots";
 import { Button } from "@/components/ui/button";
 import { Icon } from "./icons";
 import { t } from "./i18n";
@@ -83,6 +84,7 @@ export function TranscriptView(props: {
   nav: boolean;
   /** "Back to latest" button allowed (default true). */
   latest?: boolean;
+  generating: boolean;
   /** The wrapper's layout classes, which differ between the two panes. */
   class?: string;
   /** One turn segment; the <div data-turn-id data-row-id> wrapper is added here. */
@@ -419,23 +421,28 @@ export function TranscriptView(props: {
                   props.turns.length > 0
                 }
               >
-                <Tip label={t("nav.latest")}>
+                <Tip label={t("nav.latest")} class="jump-to-latest absolute left-1/2 z-20 -translate-x-1/2">
                   <Button
                     type="button"
                     variant="secondary"
                     size="icon"
                     aria-label={t("nav.latest")}
-                    // Over the gutter, not over the column. Centred, this sat
-                    // on the middle of a paragraph the reader had scrolled
-                    // back to read; the outline rail already owns the left
-                    // edge, so the right is the one free corner.
-                    class="surface-popover absolute bottom-4 right-4 z-20"
+                    aria-description={props.generating ? t("status.running") : undefined}
+                    class="group/latest surface-popover size-8 rounded-full border border-foreground/10 text-foreground/85 hover:text-foreground"
                     onClick={() => {
                       wheel?.cancel();
                       owner.toLatest();
                     }}
                   >
-                    <Icon name="arrow-down" class="size-4" />
+                    <Show when={props.generating}>
+                      <PendingDots class="gap-0.5 group-hover/latest:hidden group-focus-visible/latest:hidden" />
+                    </Show>
+                    <Icon
+                      name="arrow-down"
+                      class={props.generating
+                        ? "hidden size-4 group-hover/latest:block group-focus-visible/latest:block"
+                        : "size-4"}
+                    />
                   </Button>
                 </Tip>
               </Show>

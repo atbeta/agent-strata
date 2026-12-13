@@ -16,6 +16,7 @@ import { Icon, type Name } from "./icons";
 import { openImage } from "./image-viewer";
 import { Md } from "./md";
 import { Tip } from "./tip";
+import { PendingDots } from "./pending-dots";
 import { stripAnsi } from "./ansi";
 import { Code, CodeTokens, CopyButton } from "./payload";
 import { t, tn } from "./i18n";
@@ -623,18 +624,6 @@ function TranscriptDivider(props: { icon?: Name; children: JSX.Element }) {
       {props.children}
       <span class="h-px flex-1 bg-border" />
     </div>
-  );
-}
-
-/** The three dots a call that has not answered yet writes under itself —
- *  quieter than naming the state, which the row's status already did. */
-function PendingDots() {
-  return (
-    <p class="flex items-center gap-1 px-2.5 py-2" aria-hidden="true">
-      <span class="tool-dot size-1 rounded-full bg-muted-foreground/50" />
-      <span class="tool-dot size-1 rounded-full bg-muted-foreground/50" style={{ "animation-delay": "150ms" }} />
-      <span class="tool-dot size-1 rounded-full bg-muted-foreground/50" style={{ "animation-delay": "300ms" }} />
-    </p>
   );
 }
 

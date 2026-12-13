@@ -362,6 +362,7 @@ const turns = () => shown().turns;
       ready={!booting() || shown().replay}
       nav={!booting() && !shown().replay && !outlineIsPartial(displayed())}
       latest={!shown().replay}
+      generating={peerGenerating()}
       class="min-h-0"
       workspace={() => displayed()?.workspace}
       onOpenPath={props.onOpenPath}
