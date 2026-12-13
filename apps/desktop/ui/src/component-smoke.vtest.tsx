@@ -636,7 +636,7 @@ test("a run summarizes before the turn ends and folds only when the writer moves
   host.remove();
 });
 
-test("adjacent tool-only messages share a summary, while visible messages and failures stay visible", () => {
+test("short runs on adjacent tool-only messages stay separate", () => {
   const turn: Turn = {
     turn_id: "consecutive",
     assistant: [
@@ -652,11 +652,50 @@ test("adjacent tool-only messages share a summary, while visible messages and fa
   const host = document.createElement("div");
   const dispose = render(() => <TurnBlock turn={turn} live={() => true} />, host);
   expect(host.textContent).toContain("Checking the result");
-  expect(host.textContent).toContain(locale() === "zh" ? "读取 4 个文件" : "Read 4 files");
   expect(Array.from(host.querySelectorAll(".tool-subject"), (row) => row.textContent)).toEqual([
-    "4.ts", "5.ts", "6.ts", "7.ts", "8.ts", "9.ts",
+    "0.ts", "1.ts", "2.ts", "3.ts", "4.ts", "5.ts", "6.ts", "7.ts", "8.ts", "9.ts",
   ]);
   dispose();
+});
+
+test("a manually folded run cannot hide a later failure before or after attribution", () => {
+  const [turn, setTurn] = createSignal<Turn>({
+    turn_id: "separate-runs",
+    assistant: [{ msg_id: "a", content: [], stop_reason: "tool-calls" }],
+    tool_calls: Array.from({ length: 4 }, (_, i) => ({
+      call_id: String(i), msg_id: "a", tool: "read", input: { path: i + ".ts" }, status: "ok",
+    })),
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <TurnBlock turn={turn()} live={() => true} />, host);
+  try {
+    const header = host.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!;
+    header.click();
+    expect(host.querySelectorAll(".tool-subject")).toHaveLength(0);
+    const first = turn();
+    const failed: Turn["tool_calls"][number] = {
+      call_id: "failed", msg_id: "b", tool: "read", input: { path: "missing.ts" },
+      status: "error", output: "File not found",
+    };
+    // The call can arrive before the message that owns it.
+    setTurn({ ...first, tool_calls: [...first.tool_calls, failed] });
+    const checkFailure = () => {
+      expect(header.getAttribute("aria-expanded")).toBe("false");
+      expect(header.textContent).toContain(locale() === "zh" ? "读取 4 个文件" : "Read 4 files");
+      expect(host.querySelectorAll(".tool-subject")).toHaveLength(1);
+      expect(host.querySelector(".tool-subject")?.textContent).toBe("missing.ts");
+      expect(host.textContent).toContain("File not found");
+    };
+    checkFailure();
+    setTurn((prev) => ({
+      ...prev,
+      assistant: [...prev.assistant, { msg_id: "b", content: [], stop_reason: "tool-calls" }],
+    }));
+    checkFailure();
+  } finally {
+    dispose();
+    host.remove();
+  }
 });
 
 test("a folded tool run stays prominent while its child is busy or failed", () => {

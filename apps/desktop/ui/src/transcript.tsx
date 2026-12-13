@@ -1573,28 +1573,14 @@ export function TurnBlock(props: {
     // the loose calls land in the part that ends the turn.
     const { byMessage, loose } = attributionOf(props.turn);
     const rows: FlowRow[] = [];
-    const appendCalls = (calls: ToolCallView[]) => {
-      const previous = rows.at(-1);
-      if (previous?.kind === "tools") {
-        // Preserve the first call's disclosure key and leave the shared attribution intact.
-        previous.calls = previous.calls.concat(calls);
-      } else {
-        rows.push({ kind: "tools", id: runKey(calls), calls });
-      }
-    };
     const from = props.part?.msgFrom ?? 0;
     const to = props.part?.msgTo ?? msgs.length;
     for (let i = from; i < to; i++) {
-      const message = msgs[i]!;
-      // A tool-only message paints no row. Text, thinking, structured replies
-      // and notices still separate the calls on either side.
-      const carrier = message.stop_reason === "tool-calls" && !message.error &&
-        message.structured === undefined && !hasMessageContent(message.content);
-      if (!carrier) rows.push({ kind: "message", id: `m${i}`, message, index: i });
+      rows.push({ kind: "message", id: `m${i}`, message: msgs[i]!, index: i });
       const mine = byMessage.get(i);
-      if (mine?.length) appendCalls(mine);
+      if (mine?.length) rows.push({ kind: "tools", id: runKey(mine), calls: mine });
     }
-    if (loose.length && lastPart()) appendCalls(loose);
+    if (loose.length && lastPart()) rows.push({ kind: "tools", id: runKey(loose), calls: loose });
     return rows;
   });
   /** Parked on a child session: the reply is paused, not cut off. */
