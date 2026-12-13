@@ -98,8 +98,10 @@ export function AttachmentStrip(props: { items: Attachment[]; onRemove: (id: str
                 <Tip
                   label={`${a.name}\n${a.mime}${a.size === undefined ? "" : ` · ${fmtBytes(a.size)}`}`}
                 >
-                  <div class="flex h-12 min-w-40 max-w-64 items-center gap-1.5 rounded-md bg-secondary px-2.5">
-                    <Icon name="files" class="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <div class="surface-card flex h-12 min-w-40 max-w-64 items-center gap-2 rounded-lg border border-border bg-card/70 px-2.5">
+                    <span class="grid size-7 shrink-0 place-items-center rounded-md border border-event-file/10 bg-event-file/10 text-event-file">
+                      <Icon name="files" class="size-3.5" />
+                    </span>
                     <span class="min-w-0 flex-1">
                       <span class="block truncate text-xs leading-tight">{a.name}</span>
                       <span class="block truncate text-2xs leading-tight text-muted-foreground">
@@ -118,7 +120,7 @@ export function AttachmentStrip(props: { items: Attachment[]; onRemove: (id: str
                 tabindex={0}
                 aria-label={t("transcript.image.view")}
                 draggable={false}
-                class="h-12 w-12 cursor-zoom-in rounded-md border border-border object-cover"
+                class="surface-card h-12 w-12 cursor-zoom-in rounded-lg border border-border object-cover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => openImage(a.url, a.name)}
                 onKeyDown={(e) => {
                   if (e.key !== "Enter" && e.key !== " ") return;

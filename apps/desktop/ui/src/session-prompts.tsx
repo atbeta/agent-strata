@@ -60,7 +60,7 @@ export function AskCard(props: {
     const view = detail();
     if (view.kind === "command") {
       return (
-        <pre class="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/70 bg-code-surface px-3.5 py-3 font-mono text-xs leading-6">
+        <pre class="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-code-surface px-3.5 py-3 font-mono text-xs leading-5">
           <CodeTokens source={view.command} label="sh" />
         </pre>
       );
@@ -81,7 +81,7 @@ export function AskCard(props: {
             </For>
           </ul>
           <Show when={view.command}>
-            <pre class="max-h-24 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/60 bg-code-surface px-3 py-2 font-mono text-2xs leading-5 text-muted-foreground">
+            <pre class="max-h-24 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-code-surface px-3 py-2 font-mono text-2xs leading-5 text-muted-foreground">
               {view.command}
             </pre>
           </Show>
@@ -90,7 +90,7 @@ export function AskCard(props: {
     }
     if (view.kind === "diff") {
       return (
-        <div class="overflow-hidden rounded-lg border border-border/70 bg-code-surface">
+        <div class="overflow-hidden rounded-md border border-border/70 bg-code-surface">
           <Show when={view.path}>
             <p class="truncate border-b border-border px-2.5 py-1 font-mono text-2xs text-muted-foreground">{view.path}</p>
           </Show>
@@ -108,7 +108,7 @@ export function AskCard(props: {
       // something the model will read in every later session, so the reader
       // approves it as a sentence.
       return (
-        <p class="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border/70 bg-code-surface px-3.5 py-3 text-xs leading-6 text-foreground/90">
+        <p class="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-code-surface px-3.5 py-3 text-xs leading-6 text-foreground/90">
           {view.text}
         </p>
       );
@@ -131,24 +131,24 @@ export function AskCard(props: {
       );
     }
     return (
-      <div class="max-h-32 overflow-auto rounded-md bg-secondary/50 px-2.5 py-1.5">
+      <div class="max-h-32 overflow-auto rounded-md border border-border/70 bg-code-surface px-3 py-2">
         <JsonView value={props.ask.input} />
       </div>
     );
   };
   return (
-    <Card class="overflow-hidden border-event-permission/25">
-      <div class="flex items-center gap-2.5 border-b border-event-permission/15 bg-event-permission/[0.045] px-3.5 py-2.5">
+    <Card class="overflow-hidden border-event-permission/20">
+      <div class="flex flex-wrap items-center gap-2.5 border-b border-event-permission/15 bg-event-permission/[0.04] px-3.5 py-2.5">
         <span class="flex size-7 shrink-0 items-center justify-center rounded-md border border-event-permission/15 bg-event-permission/10">
           <Icon name={askIcon(detail(), props.ask.tool, props.ask.input)} class="size-3.5 text-event-permission" />
         </span>
         <span class="min-w-0 truncate text-sm font-medium tracking-[-0.01em]" translate="no">{props.ask.tool}</span>
-        <span class="flex shrink-0 items-center gap-1.5 text-2xs text-event-permission">
+        <span class="ml-auto flex shrink-0 items-center gap-1.5 text-2xs text-event-permission">
           <span class="size-1.5 rounded-full bg-event-permission" />
           {t("permission.wants_to_run")}
         </span>
         <Show when={props.from}>
-          <span class="ml-auto min-w-0 truncate text-2xs text-muted-foreground">
+          <span class="-mt-0.5 basis-full pl-[38px] text-2xs text-muted-foreground">
             {t("prompt.from_child", { name: props.from ?? "" })}
           </span>
         </Show>
@@ -227,7 +227,7 @@ export function QuestionCard(props: { q: PendingQuestion; from?: string; onDone:
   };
 
   return (
-    <Card class="overflow-hidden border-event-user/25">
+    <Card class="overflow-hidden border-event-user/20">
       <Show when={props.from}>
         <div class="border-b border-border bg-secondary/40 px-3 py-1.5 text-2xs text-muted-foreground">
           {t("prompt.from_child", { name: props.from ?? "" })}

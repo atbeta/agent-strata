@@ -3705,6 +3705,9 @@ textarea {
     @apply rounded bg-code-header px-1 py-px font-mono text-xs;
     color: var(--md-inline-code);
   }
+  .md :is(pre, .md-table, .diagram-holder) {
+    box-shadow: var(--card-shadow);
+  }
   .md pre {
     @apply my-3 overflow-x-auto rounded-lg border border-border bg-code-surface p-3;
     overscroll-behavior-x: contain;
@@ -3802,7 +3805,7 @@ textarea {
   .md a { @apply text-event-user underline underline-offset-2; }
   .md hr { @apply my-4 border-border; }
   .md .md-table {
-    @apply my-3 max-w-full overflow-x-auto overscroll-x-contain rounded-lg border border-border;
+    @apply my-3 max-w-full overflow-x-auto overscroll-x-contain rounded-lg border border-border bg-card;
   }
   .md .md-table:focus-visible {
     outline: 2px solid var(--ring);

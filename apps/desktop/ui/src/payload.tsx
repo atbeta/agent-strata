@@ -99,6 +99,7 @@ function Code(props: {
   shell?: boolean;
   maxHeight?: string;
   class?: string;
+  elevated?: boolean;
   /** A failed call's output. The frame takes the destructive tint so the
       well reads as the error it is before a word of it is parsed. */
   danger?: boolean;
@@ -106,7 +107,8 @@ function Code(props: {
   return (
     <pre
       class={cn(
-        "group overflow-auto whitespace-pre-wrap break-words rounded-md p-2.5 font-mono text-2xs leading-5 text-foreground/85",
+        "group overflow-auto whitespace-pre-wrap break-words rounded-lg p-3 font-mono text-2xs leading-5 text-foreground/85",
+        props.elevated !== false && "surface-card",
         props.danger
           ? "border border-destructive/25 bg-destructive/6"
           : "border border-border bg-code-surface",
@@ -153,9 +155,9 @@ export function Payload(props: {
         }
       >
         <div
-          class={`overflow-auto rounded-md border border-border bg-code-surface p-1.5 ${
-            props.maxHeight ?? "max-h-96"
-          }`}
+          class={`surface-card overflow-auto rounded-lg border p-2 ${
+            props.danger ? "border-destructive/25 bg-destructive/6" : "border-border bg-code-surface"
+          } ${props.maxHeight ?? "max-h-96"}`}
         >
           <JsonView value={parsed()} />
         </div>

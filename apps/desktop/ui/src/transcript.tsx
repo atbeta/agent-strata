@@ -428,8 +428,10 @@ function FileChip(props: {
     >
       {/* An attachment: its own block, with room for the name to be read. */}
       <span
-        class={`my-1.5 flex w-fit max-w-full items-center gap-2.5 rounded-lg border border-border bg-background/60 px-2.5 py-2 ${
-          previewable() ? "cursor-pointer hover:bg-secondary/70" : ""
+        class={`surface-card my-1.5 flex w-fit max-w-full items-center gap-2.5 rounded-lg border border-border bg-card/70 px-2.5 py-2 transition-[background-color,border-color] ${
+          previewable()
+            ? "cursor-pointer hover:border-event-file/25 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            : ""
         }`}
         title={`${props.path}\n${props.mime}`}
         role={previewable() ? "button" : undefined}
@@ -445,7 +447,7 @@ function FileChip(props: {
             : undefined
         }
       >
-        <span class="grid size-8 shrink-0 place-items-center rounded-md bg-event-file/15 text-event-file">
+        <span class="grid size-8 shrink-0 place-items-center rounded-md border border-event-file/10 bg-event-file/10 text-event-file">
           <Icon name={previewable() ? "eye" : "files"} class="size-4" />
         </span>
         <span class="flex min-w-0 flex-col">
@@ -486,7 +488,7 @@ function ImageBlock(props: { block: Extract<ContentBlock, { type: "image" }> }) 
           tabindex={0}
           aria-label={t("transcript.image.view")}
           draggable={false}
-          class="my-2 max-h-80 max-w-full cursor-zoom-in rounded-lg border border-border object-contain"
+          class="surface-card my-2 max-h-80 max-w-full cursor-zoom-in rounded-lg border border-border object-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => openImage(s())}
           onKeyDown={(e) => {
             if (e.key !== "Enter" && e.key !== " ") return;
@@ -553,14 +555,18 @@ function TranscriptBlock(props: {
 function SubtaskBlock(props: { block: Extract<ContentBlock, { type: "subtask" }> }) {
   return (
     <div class="surface-card my-1 rounded-lg border border-border bg-card/60 px-3.5 py-3">
-      <p class="flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
-        <Icon name="fork" class="size-3 shrink-0 text-event-tool" />
-        {props.block.agent
-          ? t("message.subtask.named", { agent: props.block.agent })
-          : t("message.subtask")}
-        {props.block.description ? ` · ${props.block.description}` : ""}
+      <p class="flex items-center gap-2 text-2xs font-medium text-muted-foreground">
+        <span class="grid size-6 shrink-0 place-items-center rounded-md border border-event-tool/10 bg-event-tool/10 text-event-tool">
+          <Icon name="fork" class="size-3" />
+        </span>
+        <span class="min-w-0 break-words">
+          {props.block.agent
+            ? t("message.subtask.named", { agent: props.block.agent })
+            : t("message.subtask")}
+          {props.block.description ? ` · ${props.block.description}` : ""}
+        </span>
       </p>
-      <p class="mt-1 text-sm whitespace-pre-wrap">{props.block.prompt}</p>
+      <p class="mt-2 whitespace-pre-wrap text-sm leading-6">{props.block.prompt}</p>
     </div>
   );
 }
@@ -653,7 +659,7 @@ function ShellWell(props: {
         </Show>
         <Show when={props.output}>
           <div class={props.command ? "border-t border-border" : undefined}>
-            <Code source={props.output!} shell maxHeight="max-h-72" class="rounded-none border-0 bg-transparent px-3 py-2 text-xs" />
+            <Code source={props.output!} shell elevated={false} maxHeight="max-h-72" class="rounded-none border-0 bg-transparent px-3 py-2 text-xs" />
           </div>
         </Show>
         <Show when={!props.output && props.running}>
@@ -688,7 +694,7 @@ function OutputWell(props: { text: string; kind: ToolKind; danger?: boolean }) {
   return (
     <Show
       when={diff()}
-      fallback={<Code source={clean()} maxHeight="max-h-72" class="surface-card rounded-lg px-3.5 py-3 text-xs" danger={props.danger} />}
+      fallback={<Code source={clean()} maxHeight="max-h-72" class="px-3.5 text-xs" danger={props.danger} />}
     >
       <pre class="surface-card max-h-72 overflow-auto rounded-lg border border-border bg-code-surface py-2.5 font-mono text-xs leading-5">
         <For each={clean().split("\n")}>

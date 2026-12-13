@@ -38,8 +38,8 @@ export function ChoiceCard(raw: {
         "flex w-full items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-[background-color,border-color,box-shadow]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         local.selected
-          ? "surface-card border-ring/45 bg-secondary/80"
-          : "border-border bg-background/20 hover:border-foreground/15 hover:bg-secondary/50",
+          ? "surface-card border-ring/40 bg-secondary/70"
+          : "border-border bg-card/35 hover:border-foreground/15 hover:bg-secondary/45",
         local.class,
       )}
       onClick={local.onSelect}
@@ -47,7 +47,7 @@ export function ChoiceCard(raw: {
     >
       <span class="min-w-0 flex-1 break-words">{local.children}</span>
       <Show when={local.check && local.selected}>
-        <span class="flex h-[1lh] shrink-0 items-center">
+        <span class="grid size-5 shrink-0 place-items-center self-center rounded-sm border border-primary/15 bg-primary/10">
           <Icon name="check" class="size-3.5 text-primary" />
         </span>
       </Show>
