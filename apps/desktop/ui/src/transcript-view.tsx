@@ -76,6 +76,8 @@ export function TranscriptView(props: {
   paneId: string;
   sessionId: string;
   turns: readonly Turn[];
+  /** A resolved trace snapshot ends at the selected event. */
+  replay?: boolean;
   /** false → <LoadingTranscript /> */
   ready: boolean;
   /** Shown when ready and turns.length === 0. */
@@ -181,10 +183,16 @@ export function TranscriptView(props: {
       }
     : undefined;
 
+  const paneKey = () => layoutKey(props.paneId, props.sessionId);
   return (
     <div class={`transcript-view relative flex flex-1 flex-col ${props.class ?? ""}`} ref={(el) => (column = el)}>
-      <Show when={layoutKey(props.paneId, props.sessionId)} keyed>
-        {(key) => {
+      {/* Each replay starts at its own tail, even after scrolling up or
+          selecting another event in the same turn. Keep its partial row
+          heights and reading out of the live pane's cache. */}
+      <Show when={props.replay ? props.turns : paneKey()} keyed>
+        {(columnKey) => {
+          const replay = typeof columnKey !== "string";
+          const key = replay ? paneKey() : columnKey;
           const entries = createMemo<PromptEntry[]>((prev) => promptEntries(props.turns, prev));
           const showNav = () => props.nav && entries().length >= 2;
           // Rows are turn segments: a turn of hundreds of messages is mounted
@@ -199,8 +207,10 @@ export function TranscriptView(props: {
             // A turn's later segments continue the row above them; the turn
             // gap is between turns, not every SEGMENT_MESSAGES messages.
             joined: (i) => (segments()[i + 1]?.part ?? 0) > 0,
-            seed: readRowHeights(key),
-            onHeight: (id, height) => writeRowHeight(key, id, height),
+            ...(!replay && {
+              seed: readRowHeights(key),
+              onHeight: (id, height) => writeRowHeight(key, id, height),
+            }),
           });
           /**
            * How tall each row is expected to be, for the rows not yet measured.
@@ -253,8 +263,10 @@ export function TranscriptView(props: {
             scroller: () => scroller,
             host: () => host,
             layout,
-            initial: recallReading(key) ?? { pinned: true },
-            remember: (reading) => rememberReading(key, reading),
+            ...(replay ? { initial: { pinned: true }, remember: () => {} } : {
+              initial: recallReading(key) ?? { pinned: true },
+              remember: (reading) => rememberReading(key, reading),
+            }),
             // An owner write during an ease is a correction under the reader,
             // not input: stand aside until the notch has been spent.
             suspended: () => wheel?.active() ?? false,

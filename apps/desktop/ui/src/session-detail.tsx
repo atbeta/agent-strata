@@ -106,6 +106,7 @@ export function SessionDetail(props: {
   const {
     view,
     displayed,
+    replayTurns,
     viewReady,
     importing,
     endImport,
@@ -441,7 +442,7 @@ export function SessionDetail(props: {
    */
   const shown = createMemo(() => {
     const v = displayed();
-    const t = composer.decorateTurns(v?.turns ?? []);
+    const t = replayTurns() ?? composer.decorateTurns(v?.turns ?? []);
     return { turns: t, arriving: entrance.arriving(v?.session_id ?? "", t.map((x) => x.turn_id)) };
   });
   const turns = () => shown().turns;
@@ -925,7 +926,7 @@ export function SessionDetail(props: {
                     paneId={paneId}
                     sessions={props.sessions}
                     active={paneWorkspace().focusedPaneId === paneId && sessionId === props.id}
-                    replayTurns={() => (replayPos() !== null ? turns() : undefined)}
+                    replayTurns={replayTurns}
                     decorateTurns={composer.decorateTurns}
                     onEdit={composer.editTurn}
                     onRevert={caps()?.revert ? revertTurn : undefined}
@@ -952,6 +953,7 @@ export function SessionDetail(props: {
                     paneId={paneWorkspace().focusedPaneId}
                     sessionId={displayed()?.session_id ?? props.id}
                     turns={turns()}
+                    replay={replayTurns() !== undefined}
                     onScrollGate={onScrollGate}
                     workspace={() => realWorkspace(displayed()?.workspace)}
                     onOpenPath={openPathInRail}

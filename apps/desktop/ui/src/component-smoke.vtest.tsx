@@ -465,6 +465,45 @@ test("back to latest follows generation while reading history and disappears on 
   }
 });
 
+test("each resolved replay follows its tail and leaves the live reading intact", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const live: Turn[] = ["a", "b", "c"].map((turn_id) => ({ turn_id, user: [], assistant: [], tool_calls: [] }));
+  const [snapshot, setSnapshot] = createSignal<Turn[]>();
+  let api!: TranscriptApi;
+  let following = false;
+  const dispose = render(() => (
+    <TranscriptView
+      paneId="replay-pane"
+      sessionId="replay-session"
+      turns={snapshot() ?? live}
+      replay={snapshot() !== undefined}
+      ready
+      nav={false}
+      empty={null}
+      generating={false}
+      renderTurn={(turn) => <p>{turn().turn_id}</p>}
+      api={(handle) => { api = handle; }}
+      onScrollGate={(gate) => { following = gate.following; }}
+    />
+  ), host);
+  try {
+    api.jumpToIndex(0);
+    expect(following).toBe(false);
+    setSnapshot(live.slice(0, 2));
+    expect(following).toBe(true);
+    api.jumpToIndex(0);
+    expect(following).toBe(false);
+    // A reply and its prompt can have the same turn ids and count.
+    setSnapshot(live.slice(0, 2));
+    expect(following).toBe(true);
+    setSnapshot(undefined);
+    expect(following).toBe(false);
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
 test("a closing tool is inert and a quick reopen cancels its exit", () => {
   const turn: Turn = {
     turn_id: "disclosure",

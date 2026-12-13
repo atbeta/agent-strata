@@ -20,6 +20,9 @@ export function useSessionView(
   },
 ) {
   const { replayPos } = deps;
+  // The resource keeps the previous view while a selection loads. Identify
+  // the snapshot actually on screen, including while returning to live.
+  const replays = new WeakSet<SessionView>();
   const opening = peekView(props.id);
   /** the background re-import that lands after the stored view is already up */
   const [importing, setImporting] = createSignal(false);
@@ -51,6 +54,7 @@ export function useSessionView(
       forceFull = false;
       if (key.pos !== null) {
         const replay = await viewLoader.loadFull(key.id, key.pos, () => {});
+        if (replay) replays.add(replay);
         return replay ?? peekView(props.id)?.view;
       }
       if (fullNow) {
@@ -169,6 +173,10 @@ export function useSessionView(
     if (v?.session_id === props.id) return v;
     return peekView(props.id)?.view;
   });
+  const replayTurns = createMemo(() => {
+    const v = displayed();
+    return v && replays.has(v) ? v.turns : undefined;
+  });
   const viewReady = createMemo(() => {
     const id = props.id;
     return displayed()?.session_id === id;
@@ -249,5 +257,5 @@ export function useSessionView(
   };
   const endImport = () => setImporting(false);
 
-  return { view, displayed, viewReady, importing, endImport, refreshView, paintSnapshot, retryView, resetView };
+  return { view, displayed, replayTurns, viewReady, importing, endImport, refreshView, paintSnapshot, retryView, resetView };
 }

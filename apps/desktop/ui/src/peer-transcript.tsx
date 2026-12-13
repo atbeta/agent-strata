@@ -358,6 +358,7 @@ const turns = () => shown().turns;
       paneId={props.paneId}
       sessionId={displayed()?.session_id ?? props.sessionId}
       turns={turns()}
+      replay={shown().replay}
       onScrollGate={onScrollGate}
       ready={!booting() || shown().replay}
       nav={!booting() && !shown().replay && !outlineIsPartial(displayed())}
