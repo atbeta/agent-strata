@@ -206,6 +206,7 @@ export function createScrollOwner(opts: {
   const [reading, setReading] = createSignal<Reading>(opts.initial);
   const [top, setTop] = createSignal(0);
   const [viewport, setViewport] = createSignal(0);
+  const [tailCheck, recheckTail] = createSignal(undefined, { equals: false });
   const [gesturing, setGesturing] = createSignal(false);
   /** Latest reading, including pixel offsets the signal deliberately does not publish. */
   let live: Reading = opts.initial;
@@ -382,6 +383,17 @@ export function createScrollOwner(opts: {
     lastWritten = p.st;
     setTop(p.st);
     seen = { offsets, ids };
+
+    // During a jump after reflow, WebKit can report the old scrollHeight
+    // inside ResizeObserver even after the virtual list has grown. Recheck
+    // only that mismatch. The normal writer still honours intervening input.
+    if (live.pinned && p.ch > 0 && p.sh + 1 < p.orig + offsets[ids.length]!) {
+      tailCheck();
+      const frame = requestAnimationFrame(() => {
+        if (el.scrollHeight !== p.sh) recheckTail(undefined);
+      });
+      onCleanup(() => cancelAnimationFrame(frame));
+    }
   });
 
   onCleanup(() => {
