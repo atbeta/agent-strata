@@ -724,12 +724,18 @@ function ToolCallCard(props: {
   childOf?: (id: string) => ChildSession | undefined;
   onOpenChild?: (id: string) => void;
 }) {
-  const headline = () => toolHeadline(props.call);
+  const headline = createMemo(() => toolHeadline(props.call));
   const child = () => {
     const id = props.call.child_session_id;
     return id ? props.childOf?.(id) : undefined;
   };
   const title = () => child()?.title || headline().title;
+  const fileParts = createMemo(() => {
+    const { kind, title: path } = headline();
+    if ((kind !== "read" && kind !== "edit") || child()?.title) return;
+    const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
+    if (cut && cut < path.length) return { directory: path.slice(0, cut), name: path.slice(cut) };
+  });
   const childBusy = () => child()?.busy === true;
   const childError = () => child()?.status === "error";
   const answers = createMemo(() => questionAnswers(props.call));
@@ -876,7 +882,17 @@ function ToolCallCard(props: {
             when={answers()}
             fallback={
               <span class="tool-subject min-w-0 flex-1 truncate font-mono text-xs text-foreground/90" title={title()}>
-                {title()}
+                <Show when={fileParts()} fallback={title()}>
+                  {(file) => (
+                    <span class="flex">
+                      {/* Let the directory give up its leading segments before clipping the filename. */}
+                      <span dir="rtl" class="min-w-0 truncate opacity-75">
+                        <bdi dir="ltr">{file().directory}</bdi>
+                      </span>
+                      <span class="max-w-full shrink-0 truncate">{file().name}</span>
+                    </span>
+                  )}
+                </Show>
               </span>
             }
           >

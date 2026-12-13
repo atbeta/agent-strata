@@ -580,6 +580,30 @@ test("the main transcript uses category colour without hiding a failed tool", ()
   disposeFailed();
 });
 
+test("tool rows can clip directories separately without changing paths or commands", () => {
+  const path = "/work/桌面/src/session.tsx";
+  const win = "C:\\work\\src\\session.tsx";
+  const command = "cat /work/src/session.tsx";
+  const turn: Turn = {
+    turn_id: "paths",
+    assistant: [],
+    tool_calls: [
+      { call_id: "r", tool: "read", input: { filePath: path }, status: "ok" },
+      { call_id: "e", tool: "edit", input: { file_path: win }, status: "ok" },
+      { call_id: "b", tool: "bash", input: { command }, status: "ok" },
+    ],
+  };
+  const host = document.createElement("div");
+  const dispose = render(() => <TurnBlock turn={turn} />, host);
+  const rows = Array.from(host.querySelectorAll<HTMLElement>(".tool-subject"));
+  expect(rows.map((row) => row.textContent)).toEqual([path, win, command]);
+  expect(rows.map((row) => row.title)).toEqual([path, win, command]);
+  expect(rows.map((row) => row.querySelector("bdi")?.textContent)).toEqual([
+    "/work/桌面/src/", "C:\\work\\src\\", undefined,
+  ]);
+  dispose();
+});
+
 test("a folded tool run stays prominent while its child is busy or failed", () => {
   const [status, setStatus] = createSignal("busy");
   const turn: Turn = {
