@@ -88,6 +88,53 @@ describe("the overview's read of the schedules", () => {
     expect(latestScheduleRun(runs, "sch_denied")?.id).toBe("run_denied");
   });
 
+  test("the latest run decides: a clean retry clears an earlier denial", () => {
+    const rows = [row({ id: "sch_retried", last_result: "ok" })];
+    const denied = {
+      id: "run_denied",
+      schedule_id: "sch_retried",
+      trigger: "schedule",
+      ran_at: "2026-11-19T10:00:00.000Z",
+      result: "ok",
+      execution_status: "permission-denied",
+    } as ScheduleRun;
+    const clean = {
+      id: "run_clean",
+      schedule_id: "sch_retried",
+      trigger: "manual",
+      ran_at: "2026-11-19T11:00:00.000Z",
+      result: "ok",
+    } as ScheduleRun;
+    // A denial is terminal for the run that earned it, so the flag has to come
+    // from the newest run — otherwise a retry that ran clean still shows a
+    // badge the reader has no way to clear.
+    expect(attentionScheduleRows(rows, [denied, clean])).toEqual([]);
+    expect(attentionScheduleRows(rows, [clean, denied])).toEqual([]);
+    expect(latestScheduleRun([denied, clean], "sch_retried")?.id).toBe("run_clean");
+  });
+
+  test("a newer run that is itself waiting still asks for attention", () => {
+    const rows = [row({ id: "sch_waiting", last_result: "ok" })];
+    const runs = [
+      {
+        id: "run_old",
+        schedule_id: "sch_waiting",
+        trigger: "schedule",
+        ran_at: "2026-11-19T10:00:00.000Z",
+        result: "ok",
+      },
+      {
+        id: "run_new",
+        schedule_id: "sch_waiting",
+        trigger: "schedule",
+        ran_at: "2026-11-19T11:00:00.000Z",
+        result: "ok",
+        execution_status: "waiting-permission",
+      },
+    ] as ScheduleRun[];
+    expect(attentionScheduleRows(rows, runs).map((item) => item.id)).toEqual(["sch_waiting"]);
+  });
+
   test("upcoming runs sort soonest first and skip paused or dateless rows", () => {
     const rows = [
       row({ id: "sch_later", next_at: "2026-11-20T18:00:00.000Z" }),

@@ -356,6 +356,9 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     dataDir: desktopDir,
     workspaceOf: (sessionId) => directoryOf(sessionId) ?? driverFor(sessionId)?.directory,
     workspaces: async () => [...(await knownDirs()).keys()],
+    // Declared further down in this function, so it is read lazily — the
+    // plugin asks per request, long after startService has finished.
+    hiddenOrigins: () => hiddenOrigins(),
     terminalRemoteOf: (sessionId) => {
       const driver = driverFor(sessionId);
       const terminal = driver?.extension?.terminal;

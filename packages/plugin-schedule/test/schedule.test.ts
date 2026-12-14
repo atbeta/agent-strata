@@ -338,6 +338,47 @@ describe("application routes and run history", () => {
     await p.shutdown();
   });
 
+  test("an unchanged workspace is accepted once its directory is no longer known", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sched-"));
+    let known = [WS];
+    const p = createSchedulePlugin({
+      control: control(),
+      view: () => view(false),
+      workspaceOf: () => WS,
+      workspaces: async () => known,
+      listSessions: () => [],
+    });
+    await p.initialize(ctxOf(dir));
+    const made = await p.route!(
+      new Request("http://x", {
+        method: "POST",
+        body: JSON.stringify({ name: "app", prompt: "p", daily: "09:30", workspace: WS, new_session: true }),
+      }),
+      "/schedules",
+    );
+    expect(made!.status).toBe(200);
+    const id = ((await made!.json()) as { schedule: Schedule }).schedule.id;
+
+    // The project is gone from the list the app knows. Saving the schedule as
+    // it stands must still work — otherwise the only way out is deleting it.
+    known = [];
+    const kept = await p.route!(
+      new Request("http://x", { method: "PUT", body: JSON.stringify({ prompt: "p2", workspace: WS }) }),
+      `/schedules/${id}`,
+    );
+    expect(kept!.status).toBe(200);
+    expect(((await kept!.json()) as { schedule: Schedule }).schedule.prompt).toBe("p2");
+
+    // Moving it is different: a new directory has to exist.
+    const moved = await p.route!(
+      new Request("http://x", { method: "PUT", body: JSON.stringify({ workspace: "/gone" }) }),
+      `/schedules/${id}`,
+    );
+    expect(moved!.status).toBe(400);
+    expect(((await moved!.json()) as { error: string }).error).toContain("unknown workspace");
+    await p.shutdown();
+  });
+
   test("the application route refuses an unknown workspace", async () => {
     const { p } = await (async () => {
       const dir = mkdtempSync(join(tmpdir(), "sched-"));
@@ -426,6 +467,61 @@ describe("permission reconciliation", () => {
       permission_checked: true,
     });
     expect(reconcileSchedulePermissions(runs, () => session)).toBe(false);
+  });
+
+  test("a run whose turn is gone is watched, then settled", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sched-permission-"));
+    const runs = new ScheduleRunsFile(join(dir, "runs.json"));
+    runs.append({
+      id: "run_gone",
+      schedule_id: "sch_gone",
+      trigger: "schedule",
+      ran_at: new Date(NOW).toISOString(),
+      result: "ok",
+      session_id: CALLER,
+      execution_status: "waiting-permission",
+      permission_request_id: "perm_gone",
+    });
+    // Nothing in the session names the run: the turn it started was reverted
+    // away, or the prompt never landed.
+    const idle = view(false);
+    const busy = view(true);
+
+    // Young: the prompt may still be on its way, so the run is watched.
+    expect(reconcileSchedulePermissions(runs, () => idle, NOW + 60_000)).toBe(false);
+    expect(runs.load()[0]!.execution_status).toBe("waiting-permission");
+
+    // Old but still running: a turn can still appear.
+    expect(reconcileSchedulePermissions(runs, () => busy, NOW + 10 * 60_000)).toBe(false);
+
+    // Old and idle: settled, and never scanned again.
+    expect(reconcileSchedulePermissions(runs, () => idle, NOW + 10 * 60_000)).toBe(true);
+    const settledRun = runs.load()[0]!;
+    expect(settledRun.execution_status).toBeUndefined();
+    expect(settledRun.permission_request_id).toBeUndefined();
+    expect(settledRun.permission_checked).toBe(true);
+    expect(reconcileSchedulePermissions(runs, () => idle, NOW + 20 * 60_000)).toBe(false);
+  });
+
+  test("a run in a session that cannot be read is settled too", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sched-permission-"));
+    const runs = new ScheduleRunsFile(join(dir, "runs.json"));
+    runs.append({
+      id: "run_unreadable",
+      schedule_id: "sch_unreadable",
+      trigger: "schedule",
+      ran_at: new Date(NOW).toISOString(),
+      result: "ok",
+      session_id: CALLER,
+      execution_status: "waiting-permission",
+      permission_request_id: "perm_unreadable",
+    });
+    const unreadable = () => {
+      throw new Error("no events");
+    };
+    expect(reconcileSchedulePermissions(runs, unreadable, NOW + 60_000)).toBe(false);
+    expect(reconcileSchedulePermissions(runs, unreadable, NOW + 10 * 60_000)).toBe(true);
+    expect(runs.load()[0]!.permission_checked).toBe(true);
   });
 });
 
@@ -518,6 +614,47 @@ describe("tools", () => {
     );
     expect(out.isError).toBe(true);
     expect(out.output).toContain("not in this workspace");
+    await p.shutdown();
+  });
+
+  test("a session's tool call cannot choose a workspace, known or not", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sched-"));
+    const calls: ControlCalls = { created: [], prompted: [] };
+    const p = createSchedulePlugin({
+      control: control(calls),
+      view: (id: string) => ({
+        ...view(false),
+        session_id: id,
+        workspace: id === CALLER ? WS : "/other-repo",
+      }),
+      workspaceOf: (id: string) => (id === CALLER ? WS : id === OTHER ? "/other-repo" : undefined),
+      // Both directories are known, so what refuses the call is the boundary
+      // and not the list of projects.
+      workspaces: async () => [WS, "/other-repo"],
+      listSessions: () => [],
+    });
+    await p.initialize(ctxOf(dir));
+
+    const named = await p.callTool(
+      req("create", { name: "cross", prompt: "p", daily: "09:30", session_id: OTHER, workspace: "/other-repo" }),
+    );
+    expect(named.isError).toBe(true);
+    expect(named.output).toContain("a session cannot set workspace");
+
+    const spawned = await p.callTool(
+      req("create", { name: "spawn", prompt: "p", daily: "09:30", new_session: true, workspace: "/other-repo" }),
+    );
+    expect(spawned.isError).toBe(true);
+    expect(spawned.output).toContain("a session cannot set workspace");
+
+    // An update is the same door: a schedule the session owns may not be
+    // moved into another workspace either.
+    await p.callTool(req("create", { name: "mine", prompt: "p", daily: "09:30" }));
+    const moved = await p.callTool(req("update", { name: "mine", workspace: "/other-repo" }));
+    expect(moved.isError).toBe(true);
+    expect(moved.output).toContain("a session cannot set workspace");
+
+    expect((await p.callTool(req("list"))).output).not.toContain("cross");
     await p.shutdown();
   });
 

@@ -26,29 +26,44 @@ export function nextScheduleRow(rows: readonly ScheduleRow[]): ScheduleRow | und
  */
 const UNCLEAN = new Set(["failed", "missed", "skipped-busy", "skipped-waiting"]);
 
+/** The later of two runs of one schedule; equal stamps keep the first seen. */
+const isNewer = (run: ScheduleRun, than: ScheduleRun) => Date.parse(run.ran_at) > Date.parse(than.ran_at);
+
+/**
+ * Permission states ask for attention too, and only the latest run of a
+ * schedule is asked. A denial is terminal for the run that earned it, so
+ * reading the whole history would keep a schedule flagged for months after
+ * the reader retried it and it ran clean — a badge with no way to clear it.
+ */
 export function attentionScheduleRows(
   rows: readonly ScheduleRow[],
   runs: readonly ScheduleRun[] = [],
 ): ScheduleRow[] {
-  const permissionAttention = new Set(
-    runs
-      .filter((run) => run.execution_status === "waiting-permission" || run.execution_status === "permission-denied")
-      .map((run) => run.schedule_id),
-  );
-  return rows.filter(
-    (row) =>
-      permissionAttention.has(row.id) ||
-      (row.last_result !== undefined && UNCLEAN.has(row.last_result)),
-  );
+  const latest = new Map<string, ScheduleRun>();
+  for (const run of runs) {
+    const seen = latest.get(run.schedule_id);
+    if (!seen || isNewer(run, seen)) latest.set(run.schedule_id, run);
+  }
+  return rows.filter((row) => {
+    const status = latest.get(row.id)?.execution_status;
+    return (
+      status === "waiting-permission" ||
+      status === "permission-denied" ||
+      (row.last_result !== undefined && UNCLEAN.has(row.last_result))
+    );
+  });
 }
 
 export function latestScheduleRun(
   runs: readonly ScheduleRun[],
   scheduleId: string,
 ): ScheduleRun | undefined {
-  return runs
-    .filter((run) => run.schedule_id === scheduleId)
-    .sort((left, right) => Date.parse(right.ran_at) - Date.parse(left.ran_at))[0];
+  let latest: ScheduleRun | undefined;
+  for (const run of runs) {
+    if (run.schedule_id !== scheduleId) continue;
+    if (!latest || isNewer(run, latest)) latest = run;
+  }
+  return latest;
 }
 
 /**

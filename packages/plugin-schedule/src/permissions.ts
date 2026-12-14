@@ -4,6 +4,18 @@ import type { ScheduleRunsFile } from "./runs-file";
 
 const SCAN_LIMIT = 100;
 const RUN_HEADER = /^\[scheduled: .+?\] \[run: ([^\]]+)]\r?\n\r?\n/;
+/**
+ * How long a run whose turn cannot be found is still watched.
+ *
+ * Two things make a run's turn missing for a while: a prompt the backend
+ * accepted but has not delivered, and a turn the reader reverted away. The
+ * first resolves itself in seconds, and an open permission request is
+ * auto-denied after five minutes, so past that window there is nothing left
+ * to reconcile. Marking the run checked then is what stops a run that can
+ * never be resolved from being rescanned forever and from reporting a
+ * request nobody can answer.
+ */
+const GIVE_UP_AFTER_MS = 5 * 60 * 1000;
 
 function runIdOf(turn: Turn): string | undefined {
   for (const block of turn.user ?? []) {
@@ -46,9 +58,11 @@ function apply(run: ScheduleRun, state: PermissionState, checked: boolean): bool
 export function reconcileSchedulePermissions(
   runs: ScheduleRunsFile,
   view: (sessionId: string) => SessionView,
+  now: number = Date.now(),
 ): boolean {
   let changed = false;
   const views = new Map<string, SessionView>();
+  const settled = (run: ScheduleRun) => now - Date.parse(run.ran_at) > GIVE_UP_AFTER_MS;
   const candidates = runs
     .load()
     .reverse()
@@ -67,10 +81,21 @@ export function reconcileSchedulePermissions(
       session = views.get(sessionId) ?? view(sessionId);
       views.set(sessionId, session);
     } catch {
+      // A session that cannot be read has no permission to report. It is
+      // watched for the grace window in case it comes back, then dropped.
+      if (settled(run)) changed = runs.update(run.id, (current) => apply(current, {}, true)) || changed;
       continue;
     }
     const turn = session.turns.find((candidate) => runIdOf(candidate) === run.id);
-    if (!turn) continue;
+    if (!turn) {
+      // The prompt never landed, or the turn it started is gone. While the
+      // session is running or the run is young that may still change; past
+      // both, the run is settled with no permission state to show.
+      if (!session.busy && settled(run)) {
+        changed = runs.update(run.id, (current) => apply(current, {}, true)) || changed;
+      }
+      continue;
+    }
     const waitingCall = turn.tool_calls.find((call) => call.permission?.decision === undefined);
     const latestTurn = session.turns.at(-1) === turn;
     const waitingLoose = latestTurn

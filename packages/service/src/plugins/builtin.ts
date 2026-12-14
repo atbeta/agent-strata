@@ -47,9 +47,16 @@ export interface BuiltinOptions {
     | undefined;
   /** Known workspace roots for app-level schedules. */
   workspaces: () => Promise<string[]>;
+  /** Origins the reader forgot; a schedule may not be aimed at their sessions. */
+  hiddenOrigins?: () => readonly string[];
   /** Read access to the session store, for plugins that let an agent look at other sessions. */
   sessions: {
-    list(opts: { workspace?: string; limit?: number; rootsOnly?: boolean }): SessionSummary[];
+    list(opts: {
+      workspace?: string;
+      limit?: number;
+      rootsOnly?: boolean;
+      exceptOrigins?: readonly string[];
+    }): SessionSummary[];
     search(
       query: string,
       opts: { workspace?: string; sessionId?: string; limit?: number },
@@ -105,15 +112,22 @@ export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {
           view: options.sessions.view,
           workspaceOf: options.workspaceOf,
           workspaces: options.workspaces,
-          // The target picker lists sessions by name. The workspace is
-          // passed by the plugin, and the store filters on it, so the
-          // list holds one workspace's sessions and no others.
+          // The target picker lists sessions by name. The automation page
+          // asks for every workspace at once, so this is the whole store
+          // minus the origins the reader forgot; the form narrows it to the
+          // chosen root. The filter is applied before the limit, so a page
+          // of candidates is never filled with sessions that are not offered.
           listSessions: (opts) =>
-            options.sessions.list(opts).map((s) => ({
-              session_id: s.session_id,
-              title: s.title,
-              workspace: s.workspace,
-            })),
+            options.sessions
+              .list({
+                ...opts,
+                ...(options.hiddenOrigins ? { exceptOrigins: options.hiddenOrigins() } : {}),
+              })
+              .map((s) => ({
+                session_id: s.session_id,
+                title: s.title,
+                workspace: s.workspace,
+              })),
         }),
     },
   ];

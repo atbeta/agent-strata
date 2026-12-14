@@ -326,8 +326,13 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
    * Build a schedule from an input.
    *
    * The tools and the application form both make schedules, so the rules live
-   * here once: the same name, prompt, timing and target checks, and the
-   * same workspace boundary.
+   * here once: the same name, prompt, timing and target checks. The workspace
+   * is the one place the two callers differ. A session's schedule stays in
+   * that session's workspace and may not name another, so a tool call that
+   * carries `workspace` is refused rather than quietly ignored — the agent
+   * asked for something it did not get, and saying so is the only way it can
+   * learn the boundary. Only the application, which owns every schedule and
+   * names no session of its own, chooses a workspace.
    */
   const makeSchedule = async (
     input: Record<string, unknown>,
@@ -342,6 +347,9 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
     if (when.kind === "at" && when.at <= Date.now()) return { error: "at is in the past" };
 
     const requestedWorkspace = str(input, "workspace");
+    if (requestedWorkspace && sessionId) {
+      return { error: "a session cannot set workspace" };
+    }
     if (requestedWorkspace && !(await host.workspaces()).includes(requestedWorkspace)) {
       return { error: `unknown workspace: ${requestedWorkspace}` };
     }
@@ -416,7 +424,8 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
    *
    * The tools may only touch a schedule they created; the application
    * owns them all. The rules are the same either way, so they live here
-   * once.
+   * once — except the workspace, which a session may not choose for the
+   * same reason {@link makeSchedule} refuses it.
    */
   const applyTo = async (
     target: Schedule,
@@ -443,11 +452,24 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
     const enabled = typeof input.enabled === "boolean" ? input.enabled : target.enabled;
 
     const requestedWorkspace = str(input, "workspace");
-    if (requestedWorkspace && !(await host.workspaces()).includes(requestedWorkspace)) {
-      return { error: `unknown workspace: ${requestedWorkspace}` };
+    if (requestedWorkspace && sessionId) {
+      return { error: "a session cannot set workspace" };
     }
     const ownerId = sessionId ?? (target.created_by || undefined);
-    const workspace = requestedWorkspace ?? target.workspace ?? (ownerId ? host.workspaceOf(ownerId) : undefined);
+    const currentWorkspace = target.workspace ?? (ownerId ? host.workspaceOf(ownerId) : undefined);
+    // A workspace the schedule already sits in is not checked again. A project
+    // the reader closed, or one whose sessions are all gone, drops out of the
+    // known list, and a schedule that has not moved must still be editable —
+    // otherwise the only way out is deleting it. A move is different: it has
+    // to name a directory that exists.
+    if (
+      requestedWorkspace &&
+      requestedWorkspace !== currentWorkspace &&
+      !(await host.workspaces()).includes(requestedWorkspace)
+    ) {
+      return { error: `unknown workspace: ${requestedWorkspace}` };
+    }
+    const workspace = requestedWorkspace ?? currentWorkspace;
 
     const newSession = input.new_session === true ? true : input.new_session === false ? false : target.target.kind === "new_session";
     let next: Schedule["target"] = target.target;
