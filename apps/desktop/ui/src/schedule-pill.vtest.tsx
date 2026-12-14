@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { SchedulePill } from "./schedule-pill";
 import { setLocale } from "./i18n";
@@ -30,12 +31,17 @@ test("the session pill announces existing schedules and opens their editor", () 
   expect(opened).toBe(true);
 });
 
-test("an empty session still has a quiet path to create a schedule", () => {
+test("the pill appears with the first related task and leaves with the last", () => {
   setLocale("zh");
-  const host = document.createElement("div");
+  const host = document.body.appendChild(document.createElement("div"));
+  const [count, setCount] = createSignal(0);
   dispose = render(() => (
-    <SchedulePill count={() => 0} names={() => []} next={() => ""} open={() => {}} />
+    <SchedulePill count={count} names={() => ["巡检"]} next={() => ""} open={() => {}} />
   ), host);
-  expect(host.textContent).toContain("定时任务");
-  expect(host.querySelector("button")?.getAttribute("aria-label")).toBe("新建自动化");
+  expect(host.querySelector("button")).toBeNull();
+  setCount(1);
+  expect(host.querySelector("button")?.getAttribute("aria-label")).toBe("1 个定时任务");
+  setCount(0);
+  expect(host.querySelector("button")).toBeNull();
+  expect(host.textContent).toBe("");
 });

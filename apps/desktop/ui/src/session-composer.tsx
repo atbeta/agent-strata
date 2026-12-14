@@ -1651,7 +1651,7 @@ export function SessionComposer(props: {
         <Show
           when={
             (props.background?.count() ?? 0) > 0 ||
-            props.schedules !== undefined ||
+            (props.schedules?.count() ?? 0) > 0 ||
             (props.terminals?.count() ?? 0) > 0
           }
         >

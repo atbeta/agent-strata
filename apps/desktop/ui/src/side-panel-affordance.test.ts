@@ -14,8 +14,8 @@ const read = (file: string) => readFileSync(join(import.meta.dir, file), "utf8")
  * between two different elements and nothing about it could be transitioned.
  *
  * It is a button in the header row now, where the reader's eye already is, and
- * the reading column got the 24 pixels back. Export came out of the overflow
- * menu to make room; that menu held one item and is gone.
+ * the reading column got the 24 pixels back. Export shares its slot with
+ * More when the session also offers scheduled tasks.
  */
 describe("the side panel is opened from the header, not from a strip on the edge", () => {
   const detail = read("session-detail.tsx");
@@ -52,14 +52,17 @@ describe("the side panel is opened from the header, not from a strip on the edge
     expect(headerFile).toContain('<Icon name="panel-right" />');
   });
 
-  test("only a narrow header moves secondary actions into overflow", () => {
+  test("both header widths offer schedule creation alongside export when available", () => {
     const header = headerFile.slice(headerFile.indexOf("<header"), headerFile.indexOf("</header>"));
     expect(headerFile).toContain("downloadExport(");
     expect(header).toContain("onClick={exportSession}");
-    expect(header).toContain("onSelect={exportSession}");
+    expect(headerFile).toContain("onSelect={exportSession}");
+    expect(headerFile).toContain('t("header.newSchedule")');
+    expect(header.match(/{sessionActions\(\)}/g)).toHaveLength(2);
+    expect(header).toContain("when={props.onCreateSchedule}");
     expect(header).toContain('aria-label={t("header.export")}');
     // Tailwind @max is exclusive. Both groups must disappear at the same
-    // threshold that reveals More, including fractional container widths.
+    // threshold that reveals the compact menu, including fractional widths.
     expect(header.match(/@max-\[720px\]:hidden/g)).toHaveLength(2);
     expect(header).toContain("@min-[720px]:hidden");
     expect(header).toContain("header.more");

@@ -10,6 +10,10 @@ import { scheduleFacts, targetText, whenText } from "./schedule-format";
 import { ScheduleForm } from "./schedule-form";
 import type { SchedulesController } from "./use-schedules";
 
+export function openNewSchedule(sessionId: string) {
+  location.hash = `/automations?create=1&session=${encodeURIComponent(sessionId)}`;
+}
+
 export function sessionScheduleRows(rows: readonly ScheduleRow[], sessionId: string): ScheduleRow[] {
   return rows.filter((row) =>
     row.created_by === sessionId ||
@@ -48,17 +52,17 @@ export function SessionSchedules(props: {
             >
                   <div class="flex h-14 shrink-0 items-center gap-2 border-b border-border px-4">
                     <span class="grid size-7 place-items-center rounded-md bg-secondary text-muted-foreground">
-                      <Icon name="clock" class="size-3.5" />
+                      <Icon name="clock" class="size-4" />
                     </span>
                     <div class="min-w-0 flex-1">
                       <h2 class="text-sm font-semibold">{t("plugin.schedule.name")}</h2>
                       <p class="mt-0.5 text-2xs text-muted-foreground">{t("automation.sessionHint")}</p>
                     </div>
-                    <Button size="xs" onClick={() => {
-                      location.hash = `/automations?create=1&session=${encodeURIComponent(props.sessionId())}`;
+                    <Button size="xs" class="gap-1" onClick={() => {
+                      openNewSchedule(props.sessionId());
                       close();
                     }}>
-                      <Icon name="plus" class="size-3" />{t("schedule.panel.new")}
+                      <Icon name="plus" class="size-4" />{t("schedule.panel.new")}
                     </Button>
                     <Button variant="icon" size="icon-xs" aria-label={t("schedule.panel.cancel")} onClick={close}>
                       <Icon name="x" class="size-3.5" />

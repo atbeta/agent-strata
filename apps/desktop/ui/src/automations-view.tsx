@@ -157,8 +157,8 @@ export function AutomationsView(props: {
                   })}
                 </p>
               </div>
-              <Button size="sm" disabled={props.controller.loadState() === "loading" || handoff.loading} onClick={() => setForm({ mode: "create", key: "new" })}>
-                <Icon name="plus" class="size-3.5" />
+              <Button size="sm" class="gap-1" disabled={props.controller.loadState() === "loading" || handoff.loading} onClick={() => setForm({ mode: "create", key: "new" })}>
+                <Icon name="plus" class="size-4" />
                 {t("automation.new")}
               </Button>
             </div>
@@ -213,8 +213,8 @@ export function AutomationsView(props: {
                     title={t("automation.empty")}
                     description={t("automation.emptyHint")}
                     action={
-                      <Button size="sm" onClick={() => setForm({ mode: "create", key: "empty" })}>
-                        <Icon name="plus" class="size-3.5" />
+                      <Button size="sm" class="gap-1" onClick={() => setForm({ mode: "create", key: "empty" })}>
+                        <Icon name="plus" class="size-4" />
                         {t("automation.new")}
                       </Button>
                     }
@@ -298,16 +298,18 @@ export function AutomationsView(props: {
                             </span>
                           </div>
                           <p class="mt-2 line-clamp-3 whitespace-pre-wrap break-words text-xs leading-5 text-muted-foreground">{row().prompt}</p>
-                          <div class="mt-3.5 flex flex-wrap items-center gap-1.5">
-                            <Button size="xs" class="h-7" disabled={busy()} onClick={() => void act(() => runSchedule(row().id))}>
-                              <Icon name="play" class="size-3" />{t("automation.runNow")}
+                          <div class="mt-3.5 flex flex-wrap items-center gap-1">
+                            <Button size="xs" class="h-7 gap-1" disabled={busy()} onClick={() => void act(() => runSchedule(row().id))}>
+                              <Icon name="play" class="-ml-1 -mr-0.5 size-5" />{t("automation.runNow")}
                             </Button>
-                            <Button size="xs" variant="outline" class="h-7" onClick={() => edit(row())}>
-                              <Icon name="pencil" class="size-3" />{t("schedule.panel.edit")}
+                            <Button size="xs" variant="outline" class="h-7 gap-1" onClick={() => edit(row())}>
+                              <Icon name="pencil" class="size-3.5" />{t("schedule.panel.edit")}
                             </Button>
-                            <Button size="xs" variant="quiet" class="h-7" onClick={() => duplicate(row())}>{t("automation.duplicate")}</Button>
-                            <Button size="xs" variant="quiet" class="ml-auto h-7 px-2 text-destructive" onClick={() => setPendingRemove(row())}>
-                              <Icon name="trash" class="size-3" />{t("schedule.panel.remove")}
+                            <Button size="xs" variant="quiet" class="h-7 gap-1 px-1.5" onClick={() => duplicate(row())}>
+                              <Icon name="copy" class="size-3.5" />{t("automation.duplicate")}
+                            </Button>
+                            <Button size="xs" variant="quiet" class="ml-auto h-7 gap-1 px-1.5 text-destructive" onClick={() => setPendingRemove(row())}>
+                              <Icon name="trash" class="size-3.5" />{t("schedule.panel.remove")}
                             </Button>
                           </div>
                         </div>
@@ -346,10 +348,10 @@ export function AutomationsView(props: {
                                             type="button"
                                             variant="quiet"
                                             size="xs"
-                                            class="h-5 px-1 text-2xs font-normal text-muted-foreground hover:text-foreground"
+                                            class="h-5 gap-1 px-1 text-2xs font-normal text-muted-foreground hover:text-foreground"
                                             onClick={() => (location.hash = `/session/${encodeURIComponent(run.session_id!)}`)}
                                           >
-                                            <Icon name="message" class="size-3" />{run.execution_status === "waiting-permission" ? t("automation.permission.handle") : t("automation.openSession")}
+                                            <Icon name="message" class="size-3.5" />{run.execution_status === "waiting-permission" ? t("automation.permission.handle") : t("automation.openSession")}
                                           </Button>
                                         </Show>
                                       </div>
@@ -395,10 +397,10 @@ export function AutomationsView(props: {
                               <Button
                                 variant="quiet"
                                 size="xs"
-                                class="mt-1 h-6 w-full justify-center text-2xs text-muted-foreground"
+                                class="mt-1 h-6 w-full justify-center gap-1 text-2xs text-muted-foreground"
                                 onClick={() => setExpandedRunsFor(runsExpanded() ? undefined : selected()?.id)}
                               >
-                                <Icon name={runsExpanded() ? "chevron" : "chevron-right"} class={cn("size-3", runsExpanded() && "rotate-180")} />
+                                <Icon name={runsExpanded() ? "chevron" : "chevron-right"} class={cn("size-3.5", runsExpanded() && "rotate-180")} />
                                 {runsExpanded() ? t("fleet.status.less") : t("fleet.status.all", { n: selectedRuns().length })}
                               </Button>
                             </Show>

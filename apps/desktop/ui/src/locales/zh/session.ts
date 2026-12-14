@@ -138,6 +138,7 @@ export default {
   "goal.met_reply": "目标已完成",
   "goal.restart": "再开始",
   "goal.err": "没能保存目标",
+  "header.newSchedule": "新建定时任务",
   "header.more": "更多会话操作",
   "mcp.title": "MCP",
   "mcp.loading": "正在读取",
