@@ -26,7 +26,7 @@ import type { RegisteredPlugin } from "./host";
 import { manifest as backgroundManifest, createBackgroundPlugin } from "@agent-strata/plugin-background";
 import { manifest as devManifest, createDevPlugin } from "@agent-strata/plugin-dev-process";
 import { manifest as memoryManifest, createMemoryPlugin } from "@agent-strata/plugin-memory";
-import { manifest as scheduleManifest, createSchedulePlugin } from "@agent-strata/plugin-schedule";
+import { manifest as scheduleManifest, createSchedulePlugin, type ScheduleHost } from "@agent-strata/plugin-schedule";
 import { manifest as sessionsManifest, createSessionsPlugin } from "@agent-strata/plugin-sessions";
 import { manifest as terminalManifest, createTerminalPlugin } from "@agent-strata/plugin-terminal";
 import type { SessionView } from "@agent-strata/projector";
@@ -45,7 +45,8 @@ export interface BuiltinOptions {
   terminalRemoteOf?: (sessionId: string) =>
     | { api: import("@agent-strata/plugin-terminal").RemotePtyApi; directory: string }
     | undefined;
-  isPending?: (sessionId: string, requestId: string) => boolean;
+  isPending?: ScheduleHost["isPending"];
+  pendingToolAsk?: ScheduleHost["pendingToolAsk"];
   /** Known workspace roots for app-level schedules. */
   workspaces: () => Promise<string[]>;
   /** Origins the reader forgot; a schedule may not be aimed at their sessions. */
@@ -115,6 +116,7 @@ export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {
           workspaceOf: options.workspaceOf,
           workspaces: options.workspaces,
           isPending: options.isPending,
+          pendingToolAsk: options.pendingToolAsk,
           // Picker and exact handoff lookups both exclude forgotten origins.
           listSessions: (opts) =>
             options.sessions

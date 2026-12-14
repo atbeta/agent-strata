@@ -29,16 +29,15 @@ import type {
 import type { SessionView } from "@agent-strata/projector";
 import { ScheduleEngine, type ScheduleControl } from "./engine";
 import { describeWhen, firstAt, parseClock, parseWeekly, type Schedule, type When } from "./model";
-import { reconcileSchedulePermissions } from "./permissions";
+import { reconcileSchedulePermissions, type LivePermissions } from "./permissions";
 import { ScheduleRunsFile } from "./runs-file";
 import { SchedulesFile } from "./schedules-file";
 
 /** What the plugin is injected with — the ceiling of what its timer may do. */
-export interface ScheduleHost {
+export interface ScheduleHost extends LivePermissions {
   control: ScheduleControl;
   view(sessionId: string): SessionView;
   workspaceOf(sessionId: string): string | undefined;
-  isPending?: (sessionId: string, requestId: string) => boolean;
   /** Known workspace roots, read when an app-level schedule is saved. */
   workspaces(): Promise<string[]>;
   /**
@@ -567,7 +566,7 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
       await engine.start();
       const reconcilePermissions = () => {
         try {
-          if (reconcileSchedulePermissions(runs, host.view, Date.now(), host.isPending)) ctx.emit({ type: "changed" });
+          if (reconcileSchedulePermissions(runs, host.view, Date.now(), host)) ctx.emit({ type: "changed" });
         } catch (error) {
           ctx.logger.warn("schedule permission reconciliation failed", error);
         }

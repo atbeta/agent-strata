@@ -227,11 +227,37 @@ test("run now uses the manual route and creation names its workspace", async () 
   });
 });
 
+test("a new session waits for its own workspace before opening the form", async () => {
+  vi.useFakeTimers();
+  try {
+    const data = payload();
+    data.candidates = [];
+    mount(data, () => "opencode:s1");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(host!.querySelector("textarea")).toBeNull();
+    data.candidates = [{ session_id: "opencode:s1", workspace: "unknown" }];
+    await vi.advanceTimersByTimeAsync(150);
+    expect(host!.querySelector("textarea")).toBeNull();
+    data.candidates = [{ session_id: "opencode:s1", workspace: "/other", title: "new session" }];
+    await vi.advanceTimersByTimeAsync(400);
+    expect(host!.querySelector("textarea")).not.toBeNull();
+    expect(host!.querySelector("input")!.value).toContain("new session");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a missing handoff never assigns the first workspace", async () => {
-  const requests = mount(payload(), () => "opencode:missing");
-  await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')).not.toBeNull());
-  expect(host!.querySelector("textarea")).toBeNull();
-  expect(requests.every((request) => request.method === "GET")).toBe(true);
+  vi.useFakeTimers();
+  try {
+    const requests = mount(payload(), () => "opencode:missing");
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(host!.querySelector('[role="alert"]')).not.toBeNull();
+    expect(host!.querySelector("textarea")).toBeNull();
+    expect(requests.every((request) => request.method === "GET")).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("navigation within a polling mode keeps the pending refresh", async () => {

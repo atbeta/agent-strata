@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { TextFieldInput } from "@/components/ui/text-field";
 import { Icon } from "@/icons";
 import { cn } from "@/lib/utils";
-import { deleteSchedule, runSchedule, scheduleCandidates, toggleSchedule, type ScheduleRow } from "./api";
+import { deleteSchedule, realWorkspace, runSchedule, scheduleCandidates, toggleSchedule, type ScheduleRow } from "./api";
 import { t } from "./i18n";
 import { dateTimeText, permissionByText, runStatusText, runStatusTone, scheduleFacts, targetText, whenText } from "./schedule-format";
 import { latestScheduleRuns } from "./schedule-summary";
@@ -95,9 +95,21 @@ export function AutomationsView(props: {
       source: { ...row, name: t("automation.copyName", { name: row.name }) },
       key: `copy-${row.id}`,
     });
+  // The create response can precede session.created (v1) or a real
+  // workspace (v2). Retry only this handoff while its route is current.
+  let disposed = false;
+  onCleanup(() => { disposed = true; });
   const [handoff] = createResource(
     () => props.createSession?.(),
-    async (session) => (await scheduleCandidates({ session })).find((item) => item.session_id === session),
+    async (session) => {
+      for (const delay of [0, 150, 400, 800, 1_600]) {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        if (disposed || props.createSession?.() !== session) return;
+        const match = (await scheduleCandidates({ session })).find((item) => item.session_id === session);
+        if (realWorkspace(match?.workspace)) return match;
+      }
+      return undefined;
+    },
   );
   createEffect(() => {
     const sessionId = props.createSession?.();
@@ -145,7 +157,7 @@ export function AutomationsView(props: {
                   })}
                 </p>
               </div>
-              <Button size="sm" disabled={props.controller.loadState() === "loading"} onClick={() => setForm({ mode: "create", key: "new" })}>
+              <Button size="sm" disabled={props.controller.loadState() === "loading" || handoff.loading} onClick={() => setForm({ mode: "create", key: "new" })}>
                 <Icon name="plus" class="size-3.5" />
                 {t("automation.new")}
               </Button>

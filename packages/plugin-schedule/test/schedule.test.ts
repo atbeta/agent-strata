@@ -461,6 +461,33 @@ describe("application routes and run history", () => {
 });
 
 describe("permission reconciliation", () => {
+  test("a tool ask preceding its frame is shown only on the latest scheduled turn", () => {
+    const runs = new ScheduleRunsFile(join(mkdtempSync(join(tmpdir(), "sched-")), "runs.json"));
+    const session = view(true);
+    for (const id of ["prior", "current"]) {
+      runs.append({
+        id, schedule_id: "sch", trigger: "manual", result: "ok",
+        ran_at: new Date(NOW).toISOString(), session_id: CALLER,
+      });
+      session.turns.push({
+        turn_id: id, user: [{ type: "text", text: `[scheduled: task] [run: ${id}]\n\ngo` }],
+        assistant: [], tool_calls: [],
+      });
+    }
+    const live = { pendingToolAsk: () => ({ request_id: "ask", tool: "shell" }) };
+    expect(reconcileSchedulePermissions(runs, () => session, NOW, live)).toBe(true);
+    expect(runs.load()[0]!.execution_status).toBeUndefined();
+    expect(runs.load()[1]).toMatchObject({
+      execution_status: "waiting-permission", permission_request_id: "ask", permission_tool: "shell",
+    });
+    session.turns[1]!.tool_calls.push({
+      call_id: "c", tool: "bash", status: "error", input: {},
+      permission: { request_id: "ask", decision: "deny", by: "user" },
+    });
+    expect(reconcileSchedulePermissions(runs, () => session, NOW)).toBe(true);
+    expect(runs.load()[1]).toMatchObject({ execution_status: "permission-denied", permission_request_id: "ask" });
+  });
+
   test("a live ask past the cutoff uses the pending index and records its final decision", () => {
     const runs = new ScheduleRunsFile(join(mkdtempSync(join(tmpdir(), "sched-")), "runs.json"));
     runs.append({
@@ -481,12 +508,12 @@ describe("permission reconciliation", () => {
     expect(reconcileSchedulePermissions(runs, read, NOW)).toBe(true);
     for (const minute of [30, 31, 60]) {
       expect(reconcileSchedulePermissions(runs, read, NOW + minute * 60_000,
-        (session, id) => session === CALLER && id === "p")).toBe(false);
+        { isPending: (session, id) => session === CALLER && id === "p" })).toBe(false);
     }
     expect(reads).toBe(1);
     expect(runs.load()[0]!.execution_status).toBe("waiting-permission");
     permission.decision = "deny";
-    expect(reconcileSchedulePermissions(runs, read, NOW + 61 * 60_000, () => false)).toBe(true);
+    expect(reconcileSchedulePermissions(runs, read, NOW + 61 * 60_000, { isPending: () => false })).toBe(true);
     expect(runs.load()[0]!.execution_status).toBe("permission-denied");
     expect(reconcileSchedulePermissions(runs, read, NOW + 62 * 60_000)).toBe(false);
     expect(reads).toBe(2);

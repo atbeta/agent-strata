@@ -218,6 +218,17 @@ export class PermissionRequests {
     );
   }
 
+  /** OpenCode can ask before its tool is visible, especially on a v2
+   * stream. Never lend a previous turn's attached request to the latest. */
+  pendingToolAsk(sessionId: string, session: SessionView): { request_id: string; tool: string } | undefined {
+    for (const ask of this.pendingAsks.values()) {
+      if (ask.session_id !== sessionId || !ask.call_id) continue;
+      if (session.turns.some((turn) => turn.tool_calls.some((call) => call.call_id === ask.call_id))) continue;
+      return { request_id: ask.request_id, tool: ask.tool };
+    }
+    return undefined;
+  }
+
   hasPending(sessionId: string): boolean {
     return (
       [...this.pendingAsks.values()].some((ask) => ask.session_id === sessionId) ||

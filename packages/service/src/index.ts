@@ -357,6 +357,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     workspaceOf: (sessionId) => directoryOf(sessionId) ?? driverFor(sessionId)?.directory,
     workspaces: async () => [...(await knownDirs()).keys()],
     isPending: (sessionId, requestId) => permissionRequests.pendingAsks.get(requestId)?.session_id === sessionId,
+    pendingToolAsk: (sessionId, session) => permissionRequests.pendingToolAsk(sessionId, session),
     // Declared further down in this function, so it is read lazily — the
     // plugin asks per request, long after startService has finished.
     hiddenOrigins: () => hiddenOrigins(),

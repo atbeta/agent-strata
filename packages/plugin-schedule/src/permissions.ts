@@ -51,12 +51,17 @@ function apply(run: ScheduleRun, state: PermissionState, checked: boolean): bool
   return true;
 }
 
+export interface LivePermissions {
+  isPending?: (sessionId: string, requestId: string) => boolean;
+  pendingToolAsk?: (sessionId: string, session: SessionView) => { request_id: string; tool: string } | undefined;
+}
+
 /** Reconcile the permission attached to the exact turn a run started. */
 export function reconcileSchedulePermissions(
   runs: ScheduleRunsFile,
   view: (sessionId: string) => SessionView,
   now: number = Date.now(),
-  isPending?: (sessionId: string, requestId: string) => boolean,
+  { isPending, pendingToolAsk }: LivePermissions = {},
 ): boolean {
   return runs.updateAll((all) => {
     const candidates = all.filter((run) => {
@@ -103,14 +108,18 @@ export function reconcileSchedulePermissions(
       }
       const { session } = current;
       const waitingCall = turn.tool_calls.find((call) => call.permission && call.permission.decision === undefined);
-      const permission = waitingCall?.permission ?? (session.turns.at(-1) === turn
+      // A tool request may be live before the tool frame reaches the
+      // transcript. Like a loose request, only the latest turn can claim it.
+      const latest = session.turns.at(-1) === turn && !turn.reverted;
+      const early = latest && session.busy && !waitingCall ? pendingToolAsk?.(sessionId, session) : undefined;
+      const permission = waitingCall?.permission ?? early ?? (latest
         ? session.pending_permissions.find((item) => item.decision === undefined)
         : undefined);
       if (permission && (!expired || isPending?.(sessionId, permission.request_id))) {
         changed = apply(run, {
           status: "waiting-permission",
           requestId: permission.request_id,
-          tool: waitingCall?.tool,
+          tool: waitingCall?.tool ?? early?.tool,
         }, false) || changed;
         continue;
       }

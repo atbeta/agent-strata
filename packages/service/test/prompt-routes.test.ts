@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { SessionView } from "@agent-strata/projector";
+import { emptySessionView, type SessionView } from "@agent-strata/projector";
 import { makeEvent, type EventInput } from "@agent-strata/schema";
 import { openStore } from "@agent-strata/store";
 import { PermissionRequests, type PendingAsk, type PendingQuestion } from "../src/permission-requests";
@@ -470,4 +470,25 @@ describe("a question on an unattended session", () => {
     expect(question).toBeDefined();
     store.close();
   });
+});
+
+test("only a live tool ask without its tool frame is available to the current automation", () => {
+  const pending = { ...ask(), call_id: "c1" };
+  const { requests, store } = harness({ asks: [{ ...ask(), request_id: "loose" }, pending] });
+  const id = pending.session_id;
+  const session = emptySessionView(id, "opencode");
+  try {
+    expect(requests.pendingToolAsk("opencode:other", session)).toBeUndefined();
+    expect(requests.pendingToolAsk(id, session)).toEqual({ request_id: "perm1", tool: "bash" });
+    session.turns.push({
+      turn_id: "prior", assistant: [],
+      tool_calls: [{ call_id: "c1", tool: "bash", status: "pending", input: {} }],
+    });
+    expect(requests.pendingToolAsk(id, session)).toBeUndefined();
+    requests.settleAsk("perm1", "allow");
+    session.turns.length = 0;
+    expect(requests.pendingToolAsk(id, session)).toBeUndefined();
+  } finally {
+    store.close();
+  }
 });
