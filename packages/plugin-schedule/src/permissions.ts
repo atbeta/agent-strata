@@ -4,27 +4,15 @@ import type { ScheduleRunsFile } from "./runs-file";
 
 const SCAN_LIMIT = 100;
 const RUN_HEADER = /^\[scheduled: .+?\] \[run: ([^\]]+)]\r?\n\r?\n/;
-/**
- * How long a run whose turn cannot be found is still watched.
- *
- * Two things make a run's turn missing for a while: a prompt the backend
- * accepted but has not delivered, and a turn the reader reverted away. The
- * first resolves itself in seconds, and an open permission request is
- * auto-denied after five minutes, so past that window there is nothing left
- * to reconcile. Marking the run checked then is what stops a run that can
- * never be resolved from being rescanned forever and from reporting a
- * request nobody can answer.
- */
+// A submitted turn can take a while to appear. A reverted turn may never return.
 const GIVE_UP_AFTER_MS = 5 * 60 * 1000;
-/**
- * How long a run that is waiting on a permission is still watched.
- *
- * An open request is auto-denied after five minutes, so a run still marked
- * waiting well past that is describing a question nobody can answer any more.
- * Watching it would re-project its session on every tick for nothing, and a
- * `waiting-permission` run is a candidate whatever `permission_checked` says.
- */
+// After this window use the service's pending index for outstanding asks.
+// Backend-owned permissions can outlive the desktop's five-minute timeout.
 const PERMISSION_WATCH_MS = 30 * 60 * 1000;
+
+// Rotate when more than one batch is eligible. A hundred busy sessions
+// must not block older history from being checked.
+const nextBatch = new WeakMap<ScheduleRunsFile, number>();
 
 function runIdOf(turn: Turn): string | undefined {
   for (const block of turn.user ?? []) {
@@ -68,80 +56,82 @@ export function reconcileSchedulePermissions(
   runs: ScheduleRunsFile,
   view: (sessionId: string) => SessionView,
   now: number = Date.now(),
+  isPending?: (sessionId: string, requestId: string) => boolean,
 ): boolean {
-  let changed = false;
-  const views = new Map<string, SessionView>();
-  const settled = (run: ScheduleRun) => now - Date.parse(run.ran_at) > GIVE_UP_AFTER_MS;
-  const candidates = runs
-    .load()
-    .reverse()
-    .filter((run) =>
-      (run.result === "ok" || run.result === "late") &&
-      run.session_id !== undefined &&
-      run.execution_status !== "permission-denied" &&
-      (
-        // A run still waiting past the watch window is describing a question
-        // nobody can answer any more; stop re-projecting its session.
-        (run.execution_status === "waiting-permission" &&
-          now - Date.parse(run.ran_at) < PERMISSION_WATCH_MS) ||
-        // An unchecked run is read once, however old: its status is a fact the
-        // history should hold.
-        run.permission_checked !== true
-      ),
-    )
-    .slice(0, SCAN_LIMIT);
+  return runs.updateAll((all) => {
+    const candidates = all.filter((run) => {
+      if ((run.result !== "ok" && run.result !== "late") || !run.session_id) return false;
+      if (run.execution_status === "permission-denied") return false;
+      if (run.execution_status !== "waiting-permission") return run.permission_checked !== true;
+      // A live ask needs no projection. Once it leaves the index, read the
+      // final decision once, including a denial that arrived while offline.
+      return now - Date.parse(run.ran_at) < PERMISSION_WATCH_MS ||
+        !run.permission_request_id || !isPending?.(run.session_id, run.permission_request_id);
+    }).reverse();
+    if (!candidates.length) return false;
+    const start = (nextBatch.get(runs) ?? 0) % candidates.length;
+    const count = Math.min(candidates.length, SCAN_LIMIT);
+    nextBatch.set(runs, candidates.length > count ? (start + count) % candidates.length : 0);
 
-  for (const run of candidates) {
-    const sessionId = run.session_id!;
-    let session: SessionView;
-    try {
-      session = views.get(sessionId) ?? view(sessionId);
-      views.set(sessionId, session);
-    } catch {
-      // A session that cannot be read has no permission to report. It is
-      // watched for the grace window in case it comes back, then dropped.
-      if (settled(run)) changed = runs.update(run.id, (current) => apply(current, {}, true)) || changed;
-      continue;
-    }
-    const turn = session.turns.find((candidate) => runIdOf(candidate) === run.id);
-    if (!turn) {
-      // The prompt never landed, or the turn it started is gone. While the
-      // session is running or the run is young that may still change; past
-      // both, the run is settled with no permission state to show.
-      if (!session.busy && settled(run)) {
-        changed = runs.update(run.id, (current) => apply(current, {}, true)) || changed;
+    const views = new Map<string, { session: SessionView; turns: Map<string, Turn> } | null>();
+    let changed = false;
+    for (let i = 0; i < count; i++) {
+      const run = candidates[(start + i) % candidates.length]!;
+      const sessionId = run.session_id!;
+      if (!views.has(sessionId)) {
+        try {
+          const session = view(sessionId);
+          const turns = new Map<string, Turn>();
+          for (const turn of session.turns) {
+            const id = runIdOf(turn);
+            if (id && !turns.has(id)) turns.set(id, turn);
+          }
+          views.set(sessionId, { session, turns });
+        } catch {
+          views.set(sessionId, null);
+        }
       }
-      continue;
+      const current = views.get(sessionId);
+      const turn = current?.turns.get(run.id);
+      const age = now - Date.parse(run.ran_at);
+      const expired = age >= PERMISSION_WATCH_MS;
+      if (!current || !turn) {
+        if (expired || (!current?.session.busy && age > GIVE_UP_AFTER_MS)) {
+          changed = apply(run, {}, true) || changed;
+        }
+        continue;
+      }
+      const { session } = current;
+      const waitingCall = turn.tool_calls.find((call) => call.permission && call.permission.decision === undefined);
+      const permission = waitingCall?.permission ?? (session.turns.at(-1) === turn
+        ? session.pending_permissions.find((item) => item.decision === undefined)
+        : undefined);
+      if (permission && (!expired || isPending?.(sessionId, permission.request_id))) {
+        changed = apply(run, {
+          status: "waiting-permission",
+          requestId: permission.request_id,
+          tool: waitingCall?.tool,
+        }, false) || changed;
+        continue;
+      }
+      const denied = turn.tool_calls.find((call) => call.permission?.decision === "deny");
+      if (denied?.permission) {
+        changed = apply(run, {
+          status: "permission-denied",
+          requestId: denied.permission.request_id,
+          tool: denied.tool,
+          reason: denied.permission.reason,
+          by: denied.permission.by,
+        }, true) || changed;
+      } else {
+        // An old turn with a stale ask is finished. An active long-running
+        // turn with no ask yet may still request permission later.
+        const done = !session.busy || (expired && (!!permission || session.turns.at(-1) !== turn));
+        if (done || run.execution_status === "waiting-permission") {
+          changed = apply(run, {}, done) || changed;
+        }
+      }
     }
-    const waitingCall = turn.tool_calls.find((call) => call.permission && call.permission.decision === undefined);
-    const latestTurn = session.turns.at(-1) === turn;
-    const waitingLoose = latestTurn
-      ? session.pending_permissions.find((permission) => permission.decision === undefined)
-      : undefined;
-    if (waitingCall?.permission || waitingLoose) {
-      const permission = waitingCall?.permission ?? waitingLoose!;
-      changed = runs.update(run.id, (current) => apply(current, {
-        status: "waiting-permission",
-        requestId: permission.request_id,
-        tool: waitingCall?.tool,
-      }, false)) || changed;
-      continue;
-    }
-    const deniedCall = turn.tool_calls.find((call) => call.permission?.decision === "deny");
-    if (deniedCall?.permission) {
-      const permission = deniedCall.permission;
-      changed = runs.update(run.id, (current) => apply(current, {
-        status: "permission-denied",
-        requestId: permission.request_id,
-        tool: deniedCall.tool,
-        reason: permission.reason,
-        by: permission.by,
-      }, true)) || changed;
-      continue;
-    }
-    if (run.execution_status === "waiting-permission" || !session.busy) {
-      changed = runs.update(run.id, (current) => apply(current, {}, !session.busy)) || changed;
-    }
-  }
-  return changed;
+    return changed;
+  });
 }

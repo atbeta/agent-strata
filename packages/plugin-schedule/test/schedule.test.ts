@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginContext, ToolCallRequest } from "@agent-strata/plugin-sdk";
@@ -339,6 +339,30 @@ describe("application routes and run history", () => {
     }
   });
 
+  test("repeated targets share a title lookup only for the current response", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sched-"));
+    seed(dir, { id: "sch_a", enabled: false });
+    seed(dir, { id: "sch_b", enabled: false });
+    let reads = 0;
+    const p = createSchedulePlugin({
+      control: control(),
+      view: () => ({ ...view(), title: String(++reads) }),
+      workspaceOf: () => WS,
+      workspaces: async () => [WS],
+      listSessions: () => [],
+    });
+    await p.initialize(ctxOf(dir));
+    try {
+      for (const title of ["1", "2"]) {
+        const response = await p.route!(new Request("http://x"), "/schedules");
+        const data = await response!.json() as { schedules: { target_title: string }[] };
+        expect(data.schedules.map((row) => row.target_title)).toEqual([title, title]);
+      }
+    } finally {
+      await p.shutdown();
+    }
+  });
+
   test("the application route creates with an explicit workspace and lists global history", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sched-"));
     const calls: ControlCalls = { created: [], prompted: [] };
@@ -437,6 +461,90 @@ describe("application routes and run history", () => {
 });
 
 describe("permission reconciliation", () => {
+  test("a live ask past the cutoff uses the pending index and records its final decision", () => {
+    const runs = new ScheduleRunsFile(join(mkdtempSync(join(tmpdir(), "sched-")), "runs.json"));
+    runs.append({
+      id: "run_long", schedule_id: "sch_long", trigger: "schedule", result: "ok",
+      session_id: CALLER, ran_at: new Date(NOW).toISOString(),
+    });
+    let reads = 0;
+    const permission: { request_id: string; decision?: "deny" } = { request_id: "p" };
+    const read = () => {
+      reads++;
+      const session = view(true);
+      session.turns.push({
+        turn_id: "t", user: [{ type: "text", text: "[scheduled: task] [run: run_long]\n\ngo" }],
+        assistant: [], tool_calls: [{ call_id: "c", tool: "read", status: "pending", input: {}, permission }],
+      });
+      return session;
+    };
+    expect(reconcileSchedulePermissions(runs, read, NOW)).toBe(true);
+    for (const minute of [30, 31, 60]) {
+      expect(reconcileSchedulePermissions(runs, read, NOW + minute * 60_000,
+        (session, id) => session === CALLER && id === "p")).toBe(false);
+    }
+    expect(reads).toBe(1);
+    expect(runs.load()[0]!.execution_status).toBe("waiting-permission");
+    permission.decision = "deny";
+    expect(reconcileSchedulePermissions(runs, read, NOW + 61 * 60_000, () => false)).toBe(true);
+    expect(runs.load()[0]!.execution_status).toBe("permission-denied");
+    expect(reconcileSchedulePermissions(runs, read, NOW + 62 * 60_000)).toBe(false);
+    expect(reads).toBe(2);
+  });
+
+  test("a stale wait is cleared once, even with the old unchecked flag", () => {
+    const runs = new ScheduleRunsFile(join(mkdtempSync(join(tmpdir(), "sched-")), "runs.json"));
+    runs.append({
+      id: "run_stale", schedule_id: "sch_stale", trigger: "schedule", result: "ok",
+      session_id: CALLER, ran_at: new Date(NOW).toISOString(), permission_checked: false,
+      execution_status: "waiting-permission", permission_request_id: "old",
+    });
+    let reads = 0;
+    const read = () => {
+      reads++;
+      const session = view(true);
+      session.turns.push({
+        turn_id: "t", user: [{ type: "text", text: "[scheduled: task] [run: run_stale]\n\ngo" }],
+        assistant: [], tool_calls: [],
+      });
+      session.pending_permissions.push({ request_id: "old" });
+      return session;
+    };
+    expect(reconcileSchedulePermissions(runs, read, NOW + 30 * 60_000)).toBe(true);
+    expect(runs.load()[0]!.execution_status).toBeUndefined();
+    expect(reconcileSchedulePermissions(runs, read, NOW + 31 * 60_000)).toBe(false);
+    expect(reads).toBe(1);
+  });
+
+  test("a full batch shares one history read and does not starve the oldest run", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "sched-")), "runs.json");
+    const batch = Array.from({ length: 101 }, (_, i) => ({
+      id: "run_" + i, schedule_id: "sch_" + i, ran_at: new Date(NOW).toISOString(),
+      result: "ok", trigger: "schedule", session_id: i === 0 ? OTHER : CALLER,
+    }));
+    writeFileSync(path, JSON.stringify({ runs: batch }));
+    let loads = 0;
+    class CountingFile extends ScheduleRunsFile {
+      override load() {
+        loads++;
+        return super.load();
+      }
+    }
+    const runs = new CountingFile(path);
+    const ids: string[] = [];
+    const read = (id: string) => {
+      ids.push(id);
+      return view(id === CALLER);
+    };
+    expect(reconcileSchedulePermissions(runs, read, NOW + 600_000)).toBe(false);
+    expect(ids).toEqual([CALLER]);
+    expect(reconcileSchedulePermissions(runs, read, NOW + 600_000)).toBe(true);
+    expect(loads).toBe(2);
+    expect(ids).toEqual([CALLER, OTHER, CALLER]);
+    expect(runs.load().map((r) => r.id)).toEqual(batch.map((r) => r.id));
+    expect(runs.load()[0]!.permission_checked).toBe(true);
+  });
+
   test("tracks waiting, clears an allow, and persists a denial for the exact run", () => {
     const dir = mkdtempSync(join(tmpdir(), "sched-permission-"));
     const runs = new ScheduleRunsFile(join(dir, "runs.json"));

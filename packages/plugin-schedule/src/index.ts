@@ -38,6 +38,7 @@ export interface ScheduleHost {
   control: ScheduleControl;
   view(sessionId: string): SessionView;
   workspaceOf(sessionId: string): string | undefined;
+  isPending?: (sessionId: string, requestId: string) => boolean;
   /** Known workspace roots, read when an app-level schedule is saved. */
   workspaces(): Promise<string[]>;
   /**
@@ -269,6 +270,24 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
   let runs: ScheduleRunsFile;
   let engine: ScheduleEngine;
   let permissionTimer: ReturnType<typeof setInterval> | undefined;
+
+  // Memoize per response, including missing sessions. A live view may
+  // require projecting the whole event log, and many schedules can share it.
+  const namedSchedules = () => {
+    const titles = new Map<string, string | undefined>();
+    return file.load().map((schedule) => {
+      if (schedule.target.kind !== "session") return schedule;
+      const id = schedule.target.session_id;
+      if (!titles.has(id)) {
+        try {
+          titles.set(id, host.view(id).title);
+        } catch {
+          titles.set(id, undefined);
+        }
+      }
+      return { ...schedule, target_title: titles.get(id) };
+    });
+  };
 
   const find = (idOrName: { id?: string; name?: string }): Schedule | undefined => {
     const all = file.load();
@@ -548,7 +567,7 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
       await engine.start();
       const reconcilePermissions = () => {
         try {
-          if (reconcileSchedulePermissions(runs, host.view)) ctx.emit({ type: "changed" });
+          if (reconcileSchedulePermissions(runs, host.view, Date.now(), host.isPending)) ctx.emit({ type: "changed" });
         } catch (error) {
           ctx.logger.warn("schedule permission reconciliation failed", error);
         }
@@ -628,21 +647,7 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
     async readResource(req) {
       if (req.key !== "schedules") throw new Error(`no resource ${req.key}`);
       if (!req.sessionId) throw new Error("session required");
-      // The reader's first question about a schedule is which session it
-      // lands in, and a session id answers nothing to a human. The title is
-      // looked up here, because the plugin is the only side that can see
-      // sessions the panel did not create.
-      const titleOf = (sessionId: string): string | undefined => {
-        try {
-          return host.view(sessionId).title;
-        } catch {
-          return undefined;
-        }
-      };
-      const schedules = file.load().map((s) => ({
-        ...s,
-        target_title: s.target.kind === "session" ? titleOf(s.target.session_id) : undefined,
-      }));
+      const schedules = namedSchedules();
       // The sessions a schedule may name, so the reader picks one by its
       // name instead of by an id they cannot see. The list is one
       // workspace's and no other: a target outside the creator's
@@ -683,17 +688,9 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
       }
 
       if (subpath === "/schedules" && req.method === "GET") {
-        const titleOf = (sessionId: string): string | undefined => {
-          try {
-            return host.view(sessionId).title;
-          } catch {
-            return undefined;
-          }
-        };
-        const schedules = file.load().map((schedule) => ({
+        const schedules = namedSchedules().map((schedule) => ({
           ...schedule,
           workspace: schedule.workspace ?? host.workspaceOf(schedule.created_by),
-          target_title: schedule.target.kind === "session" ? titleOf(schedule.target.session_id) : undefined,
         }));
         // Keep the original response for older clients. The desktop poll
         // skips this query and the form requests its own candidates.

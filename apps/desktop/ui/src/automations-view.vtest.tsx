@@ -157,7 +157,7 @@ test("a waiting run links directly to its permission request", async () => {
   };
   mount(data);
   await vi.waitFor(() => expect(host!.textContent).toContain("等待授权"));
-  expect(host!.textContent).toContain("5 分钟未响应将自动拒绝");
+  expect(host!.textContent).toContain("后端请求的时限由后端决定");
   const handle = [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("去处理"));
   handle!.click();
   expect(location.hash).toBe("#/session/opencode%3Arun1");
@@ -202,7 +202,7 @@ test("run now uses the manual route and creation names its workspace", async () 
 
   const createOpen = [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("新建自动化"));
   createOpen!.click();
-  expect(host!.textContent).toContain("等待超过 5 分钟将自动拒绝");
+  expect(host!.textContent).toContain("桌面端发起的请求在 5 分钟后自动拒绝");
   expect(host!.textContent).toContain("查看权限规则");
   const name = host!.querySelector<HTMLInputElement>("input");
   expect(name!.className).toContain("placeholder:text-faint-foreground");

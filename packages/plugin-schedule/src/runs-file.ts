@@ -35,10 +35,10 @@ export class ScheduleRunsFile {
     this.save(retained.reverse());
   }
 
-  update(id: string, change: (run: ScheduleRun) => boolean): boolean {
+  /** One synchronous reconciliation pass, with at most one atomic replacement. */
+  updateAll(change: (runs: ScheduleRun[]) => boolean): boolean {
     const all = this.load();
-    const run = all.find((item) => item.id === id);
-    if (!run || !change(run)) return false;
+    if (!change(all)) return false;
     this.save(all);
     return true;
   }

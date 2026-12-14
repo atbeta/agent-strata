@@ -45,6 +45,7 @@ export interface BuiltinOptions {
   terminalRemoteOf?: (sessionId: string) =>
     | { api: import("@agent-strata/plugin-terminal").RemotePtyApi; directory: string }
     | undefined;
+  isPending?: (sessionId: string, requestId: string) => boolean;
   /** Known workspace roots for app-level schedules. */
   workspaces: () => Promise<string[]>;
   /** Origins the reader forgot; a schedule may not be aimed at their sessions. */
@@ -113,6 +114,7 @@ export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {
           view: options.sessions.view,
           workspaceOf: options.workspaceOf,
           workspaces: options.workspaces,
+          isPending: options.isPending,
           // Picker and exact handoff lookups both exclude forgotten origins.
           listSessions: (opts) =>
             options.sessions
