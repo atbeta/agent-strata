@@ -198,6 +198,7 @@ export default {
   "automation.trigger.manual": "Manual",
   "automation.openSession": "Open session",
   "automation.viewAll": "View all",
+  "automation.err.sessionUnavailable": "Could not load the target session. Check that the session and workspace are still available.",
   "automation.err.workspaceRequired": "Choose a workspace",
   "automation.permission.waiting": "Waiting for permission",
   "automation.permission.denied": "Permission denied",

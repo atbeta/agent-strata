@@ -1,4 +1,4 @@
-import { createSignal, For, Show } from "solid-js";
+import { createResource, createSignal, For, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { fieldVariants } from "@/components/ui/field";
@@ -7,7 +7,7 @@ import { Picker } from "@/components/ui/picker";
 import { TextField, TextFieldInput, TextFieldLabel } from "@/components/ui/text-field";
 import { Icon } from "@/icons";
 import { cn } from "@/lib/utils";
-import { createSchedule, updateSchedule, type ScheduleRow } from "./api";
+import { createSchedule, scheduleCandidates, updateSchedule, type ScheduleRow } from "./api";
 import { t } from "./i18n";
 import { ScheduleDateTimeField } from "./schedule-date-time";
 import { ScheduleSessionPicker } from "./schedule-session-picker";
@@ -28,11 +28,7 @@ export function ScheduleForm(props: {
   const source = props.source;
   const initialTarget = source?.target.kind === "session" ? "named" : "new";
   const initialSession = source?.target.kind === "session" ? String(source.target.session_id ?? "") : "";
-  const initialWorkspace = () =>
-    source?.workspace ??
-    props.controller.candidates().find((candidate) => candidate.session_id === initialSession)?.workspace ??
-    props.workspaces()[0] ??
-    "";
+  const initialWorkspace = () => source?.workspace ?? (initialSession ? "" : props.workspaces()[0] ?? "");
   const initialKind = (): Kind => {
     const kind = source?.when.kind;
     return kind === "weekly" || kind === "every" || kind === "at" ? kind : "daily";
@@ -64,11 +60,15 @@ export function ScheduleForm(props: {
     if (workspace()) values.add(workspace());
     return [...values].filter(Boolean).map((value) => ({ value, label: value }));
   };
+  const [candidates] = createResource(
+    () => target() === "named" && workspace() ? workspace() : undefined,
+    (workspace) => scheduleCandidates({ workspace }),
+  );
   const targetOptions = () => {
-    const options = props.controller
-      .candidates()
-      .filter((candidate) => candidate.workspace === workspace());
-    if (sessionId() && !options.some((candidate) => candidate.session_id === sessionId()) && source?.target_title) {
+    // A resource retains its last result while the next workspace loads.
+    const options = candidates.error ? [] : (candidates() ?? []).filter((item) => item.workspace === workspace());
+    if (sessionId() === initialSession && initialSession && source?.target_title &&
+        !options.some((item) => item.session_id === initialSession)) {
       return [
         { session_id: sessionId(), title: source.target_title, workspace: workspace() },
         ...options,
@@ -285,6 +285,9 @@ export function ScheduleForm(props: {
           <TextField class="mt-3 gap-1.5">
             <TextFieldLabel class="text-xs font-normal text-muted-foreground">{t("schedule.panel.sessionId")}</TextFieldLabel>
             <ScheduleSessionPicker value={sessionId()} options={targetOptions()} onChange={setSessionId} />
+            <Show when={candidates.error}>
+              <p class="text-xs text-status-error">{t("automation.err.sessionUnavailable")}</p>
+            </Show>
           </TextField>
         </Show>
         <div class="mt-3 rounded-md bg-secondary/40 px-3 py-2 text-2xs leading-4 text-muted-foreground">

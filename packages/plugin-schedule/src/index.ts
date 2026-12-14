@@ -48,7 +48,7 @@ export interface ScheduleHost {
    * session in the creator's workspace, so offering one from elsewhere
    * would be offering a save that is refused.
    */
-  listSessions(opts: { workspace?: string; limit?: number }): {
+  listSessions(opts: { sessionId?: string; workspace?: string; limit?: number }): {
     session_id: string;
     title?: string | null;
     workspace?: string | null;
@@ -672,6 +672,16 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
         return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : undefined;
       };
 
+      // Read targets only when opening a named-session form. Search runs
+      // over the chosen workspace, including sessions beyond the global page.
+      if (subpath === "/schedules/candidates" && req.method === "GET") {
+        const workspace = url.searchParams.get("workspace");
+        const sessionId = url.searchParams.get("session");
+        if (sessionId) return Response.json({ candidates: host.listSessions({ sessionId }) });
+        if (workspace) return Response.json({ candidates: host.listSessions({ workspace }) });
+        return Response.json({ error: "workspace or session is required" }, { status: 400 });
+      }
+
       if (subpath === "/schedules" && req.method === "GET") {
         const titleOf = (sessionId: string): string | undefined => {
           try {
@@ -685,14 +695,9 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
           workspace: schedule.workspace ?? host.workspaceOf(schedule.created_by),
           target_title: schedule.target.kind === "session" ? titleOf(schedule.target.session_id) : undefined,
         }));
-        // The form narrows these to one workspace, so a page of candidates is
-        // enough for the picker. A thousand rows every poll was a session
-        // query and a JSON body the page never needed.
-        const candidates = host.listSessions({ limit: 200 }).map((session) => ({
-          session_id: session.session_id,
-          title: session.title,
-          workspace: session.workspace,
-        }));
+        // Keep the original response for older clients. The desktop poll
+        // skips this query and the form requests its own candidates.
+        const candidates = url.searchParams.get("candidates") === "0" ? [] : host.listSessions({ limit: 200 });
         const history = runs.load().sort((a, b) => Date.parse(b.ran_at) - Date.parse(a.ran_at));
         return Response.json({ schedules, candidates, runs: history });
       }

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { TextFieldInput } from "@/components/ui/text-field";
 import { Icon } from "@/icons";
 import { cn } from "@/lib/utils";
-import { deleteSchedule, runSchedule, toggleSchedule, type ScheduleRow } from "./api";
+import { deleteSchedule, runSchedule, scheduleCandidates, toggleSchedule, type ScheduleRow } from "./api";
 import { t } from "./i18n";
 import { dateTimeText, permissionByText, runStatusText, runStatusTone, scheduleFacts, targetText, whenText } from "./schedule-format";
 import { latestScheduleRun } from "./schedule-summary";
@@ -93,11 +93,20 @@ export function AutomationsView(props: {
       source: { ...row, name: t("automation.copyName", { name: row.name }) },
       key: `copy-${row.id}`,
     });
+  const [handoff] = createResource(
+    () => props.createSession?.(),
+    async (session) => (await scheduleCandidates({ session })).find((item) => item.session_id === session),
+  );
   createEffect(() => {
     const sessionId = props.createSession?.();
-    if (!sessionId || props.controller.loadState() !== "ready") return;
-    const candidate = props.controller.candidates().find((item) => item.session_id === sessionId);
-    const title = candidate?.title?.trim() || t("schedule.panel.target.thisSession");
+    if (!sessionId || props.controller.loadState() !== "ready" || handoff.loading) return;
+    const candidate = handoff.error ? undefined : handoff();
+    if (!candidate?.workspace || candidate.session_id !== sessionId) {
+      setActionError(t("automation.err.sessionUnavailable"));
+      location.hash = "/automations";
+      return;
+    }
+    const title = candidate.title?.trim() || t("schedule.panel.target.thisSession");
     setForm({
       mode: "create",
       key: `session-${sessionId}`,
@@ -106,7 +115,8 @@ export function AutomationsView(props: {
         name: t("automation.sessionTaskName", { title }),
         prompt: "",
         created_by: sessionId,
-        workspace: candidate?.workspace ?? props.workspaces()[0] ?? "",
+        workspace: candidate.workspace,
+        target_title: title,
         enabled: true,
         when: { kind: "daily", hour: 9, minute: 0 },
         target: { kind: "session", session_id: sessionId },

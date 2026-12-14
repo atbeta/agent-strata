@@ -55,7 +55,6 @@ afterEach(() => {
 function controller(): SchedulesController {
   return {
     rows: () => rows,
-    candidates: () => [{ session_id: "opencode:me", title: "当前会话", workspace: "/repo" }],
     runs: () => [],
     attention: () => [],
     loadState: () => "ready",

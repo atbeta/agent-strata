@@ -307,6 +307,38 @@ describe("application routes and run history", () => {
     expect(runs.load()[0]).toMatchObject({ schedule_id: s.id, trigger: "manual", result: "ok", session_id: CALLER });
   });
 
+  test("a poll skips candidates, a handoff and a workspace lookup reach beyond the global page", async () => {
+    const sessions = Array.from({ length: 201 }, (_, i) => ({ session_id: `s${i}`, workspace: WS }));
+    sessions.push({ session_id: OTHER, workspace: "/other" });
+    let reads = 0;
+    const p = createSchedulePlugin({
+      control: control(),
+      view: () => view(false),
+      workspaceOf: () => WS,
+      workspaces: async () => [WS, "/other"],
+      listSessions: ({ sessionId, workspace, limit }) => {
+        reads++;
+        return sessions.filter((s) => (!workspace || workspace === s.workspace) &&
+          (!sessionId || sessionId === s.session_id)).slice(0, limit);
+      },
+    });
+    await p.initialize(ctxOf(mkdtempSync(join(tmpdir(), "sched-"))));
+    try {
+      const read = async (query: string) => {
+        const url = new URL("/schedules" + query, "http://x");
+        const response = await p.route!(new Request(url), url.pathname);
+        return (await response!.json() as { candidates: typeof sessions }).candidates;
+      };
+      expect(await read("?candidates=0")).toEqual([]);
+      expect(reads).toBe(0);
+      expect(await read("/candidates?session=" + encodeURIComponent(OTHER))).toEqual([sessions.at(-1)!]);
+      expect(await read("/candidates?workspace=/other")).toEqual([sessions.at(-1)!]);
+      expect(await read("/candidates?workspace=/repo")).toHaveLength(201);
+    } finally {
+      await p.shutdown();
+    }
+  });
+
   test("the application route creates with an explicit workspace and lists global history", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sched-"));
     const calls: ControlCalls = { created: [], prompted: [] };
@@ -433,7 +465,7 @@ describe("permission reconciliation", () => {
         turn_id: "turn_1",
         user: [{ type: "text", text: "[scheduled: nightly] [run: run_wait]\n\ndo the thing" }],
         assistant: [],
-        tool_calls: [{
+        tool_calls: [{ call_id: "first", tool: "read", status: "ok", input: {} }, {
           call_id: "call_1",
           tool: "bash",
           input: {},

@@ -109,6 +109,7 @@ export interface Store {
    * sessions and render as an empty list over a store that is full.
    */
   listSessions(opts?: {
+    sessionId?: string;
     limit?: number;
     backend?: string;
     rootsOnly?: boolean;
@@ -801,11 +802,15 @@ export function openStore(path: string | ":memory:"): Store {
       return rows.map((r) => parseEvent(JSON.parse(r.body)));
     },
 
-    listSessions({ limit, backend, rootsOnly, workspace, exceptOrigins } = {}) {
+    listSessions({ sessionId, limit, backend, rootsOnly, workspace, exceptOrigins } = {}) {
       let sql =
         "SELECT session_id,backend,workspace,title,started_at,last_seq,last_ts,mapper,parent_session_id,origin FROM sessions";
       const where: string[] = [];
       const params: (string | number)[] = [];
+      if (sessionId !== undefined) {
+        where.push("session_id=?");
+        params.push(sessionId);
+      }
       if (backend !== undefined) {
         where.push("backend=?");
         params.push(backend);

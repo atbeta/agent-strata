@@ -413,6 +413,8 @@ describe("store", () => {
       "a2",
     ]);
     expect(s.listSessions({ workspace: "/nowhere" })).toEqual([]);
+    expect(s.listSessions({ sessionId: "a1", limit: 1 }).map((x) => x.session_id)).toEqual(["a1"]);
+    expect(s.listSessions({ sessionId: "a1", workspace: "/b" })).toEqual([]);
     s.close();
   });
 });

@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { AutomationsView } from "./automations-view";
 import { setLocale } from "./i18n";
@@ -71,7 +72,8 @@ function mount(
     const method = init?.method ?? "GET";
     if (url.includes("/plugins/schedule/schedules")) {
       requests.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-      if (method === "GET") return Promise.resolve(Response.json(data));
+      if (url.includes("/schedules/candidates?")) return Promise.resolve(Response.json({ candidates: data.candidates }));
+      if (method === "GET") return Promise.resolve(Response.json({ schedules: data.schedules, runs: data.runs }));
       return Promise.resolve(Response.json({ ok: true }));
     }
     return Promise.reject(new Error(`unexpected ${url}`));
@@ -163,10 +165,14 @@ test("a waiting run links directly to its permission request", async () => {
 
 test("a session handoff opens one prefilled full-page form and consumes the route", async () => {
   setLocale("zh");
-  const requests = mount(payload(), () => location.hash === "#/automations" ? undefined : "opencode:s1");
+  const data = payload();
+  data.candidates[0]!.workspace = "/other";
+  const requests = mount(data, () => location.hash === "#/automations" ? undefined : "opencode:s1");
   await vi.waitFor(() => expect(host!.querySelector("textarea")).not.toBeNull());
   const name = host!.querySelector<HTMLInputElement>("input");
   expect(name!.value).toBe("发布流水线 · 定时任务");
+  expect(requests.some((r) => r.url.endsWith("/candidates?session=opencode%3As1"))).toBe(true);
+  expect(requests.some((r) => r.url.endsWith("/candidates?workspace=%2Fother"))).toBe(true);
   expect(location.hash).toBe("#/automations");
   const prompt = host!.querySelector<HTMLTextAreaElement>("textarea");
   prompt!.value = "从会话带入的定时任务";
@@ -178,7 +184,7 @@ test("a session handoff opens one prefilled full-page form and consumes the rout
     expect(request?.body).toMatchObject({
       name: "发布流水线 · 定时任务",
       prompt: "从会话带入的定时任务",
-      workspace: "/repo",
+      workspace: "/other",
       session_id: "opencode:s1",
       new_session: false,
     });
@@ -218,4 +224,39 @@ test("run now uses the manual route and creation names its workspace", async () 
       daily: "09:00",
     });
   });
+});
+
+test("a missing handoff never assigns the first workspace", async () => {
+  const requests = mount(payload(), () => "opencode:missing");
+  await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')).not.toBeNull());
+  expect(host!.querySelector("textarea")).toBeNull();
+  expect(requests.every((request) => request.method === "GET")).toBe(true);
+});
+
+test("navigation within a polling mode keeps the pending refresh", async () => {
+  vi.useFakeTimers();
+  try {
+    const fetch = vi.fn(async () => Response.json(payload()));
+    vi.stubGlobal("fetch", fetch);
+    const [route, setRoute] = createSignal({ name: "session", id: 0 });
+    host = document.body.appendChild(document.createElement("div"));
+    dispose = render(() => {
+      useSchedules(() => true, () => route().name === "automations");
+      return null;
+    }, host);
+    for (let id = 1; id <= 40; id++) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      setRoute({ name: "session", id });
+    }
+    expect(fetch).toHaveBeenCalledTimes(14);
+    setRoute({ name: "automations", id: 0 });
+    await vi.advanceTimersByTimeAsync(3_000);
+    setRoute({ name: "automations", id: 1 });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetch).toHaveBeenCalledTimes(15);
+  } finally {
+    dispose?.();
+    dispose = undefined;
+    vi.useRealTimers();
+  }
 });

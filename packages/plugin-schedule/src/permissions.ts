@@ -113,7 +113,7 @@ export function reconcileSchedulePermissions(
       }
       continue;
     }
-    const waitingCall = turn.tool_calls.find((call) => call.permission?.decision === undefined);
+    const waitingCall = turn.tool_calls.find((call) => call.permission && call.permission.decision === undefined);
     const latestTurn = session.turns.at(-1) === turn;
     const waitingLoose = latestTurn
       ? session.pending_permissions.find((permission) => permission.decision === undefined)

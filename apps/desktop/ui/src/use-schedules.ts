@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createResource, onCleanup } from "solid-js";
-import { listSchedules, type ScheduleCandidate, type ScheduleRow, type ScheduleRun } from "./api";
+import { listSchedules, type ScheduleRow, type ScheduleRun } from "./api";
 import { settled } from "./resource";
 import { registryVersion } from "./plugin-registry";
 import { attentionScheduleRows } from "./schedule-summary";
@@ -18,7 +18,6 @@ export function useSchedules(enabled: () => boolean = () => true, hot: () => boo
     () => listSchedules(),
   );
   const rows = createMemo<ScheduleRow[]>(() => settled(data)?.schedules ?? []);
-  const candidates = createMemo<ScheduleCandidate[]>(() => settled(data)?.candidates ?? []);
   const runs = createMemo<ScheduleRun[]>(() => settled(data)?.runs ?? []);
   const attention = createMemo(() => attentionScheduleRows(rows(), runs()));
   const loadState = (): "loading" | "ready" | "error" => {
@@ -34,13 +33,12 @@ export function useSchedules(enabled: () => boolean = () => true, hot: () => boo
     void refetch();
   };
 
+  // Route changes inside either mode must not postpone the next refresh.
+  const interval = createMemo(() => enabled() ? (hot() ? 5_000 : 30_000) : 0);
   createEffect(() => {
-    if (!enabled()) return;
-    // The badge only has to be roughly current. The page that lists the
-    // schedules themselves is the one watched as it changes, and it is the
-    // only place a short beat earns its cost: every poll reads the runs file
-    // and asks the service for a page of candidate sessions.
-    const timer = setInterval(reload, hot() ? 5_000 : 30_000);
+    const ms = interval();
+    if (!ms) return;
+    const timer = setInterval(reload, ms);
     onCleanup(() => clearInterval(timer));
   });
 
@@ -63,5 +61,5 @@ export function useSchedules(enabled: () => boolean = () => true, hot: () => boo
     rememberAutomationPermissions(permissionSeen, current);
   });
 
-  return { rows, candidates, runs, attention, loadState, error, reload };
+  return { rows, runs, attention, loadState, error, reload };
 }

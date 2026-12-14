@@ -195,6 +195,7 @@ export default {
   "automation.trigger.manual": "手动触发",
   "automation.openSession": "查看会话",
   "automation.viewAll": "查看全部",
+  "automation.err.sessionUnavailable": "无法加载目标会话，请确认会话和工作区仍然可用。",
   "automation.err.workspaceRequired": "请选择工作区",
   "automation.permission.waiting": "等待授权",
   "automation.permission.denied": "权限被拒绝",

@@ -1693,26 +1693,24 @@ export interface ScheduleCandidate {
   workspace?: string;
 }
 
-/**
- * Every schedule the plugin holds, and the sessions one may name.
- *
- * The candidates come with the schedules because the plugin enforces the
- * workspace boundary. The application form narrows them to the chosen root.
- */
+export async function scheduleCandidates(scope: { workspace: string } | { session: string }): Promise<ScheduleCandidate[]> {
+  const query = new URLSearchParams(scope);
+  const data = await getJson<{ candidates: ScheduleCandidate[] }>(`/plugins/schedule/schedules/candidates?${query}`);
+  return data.candidates ?? [];
+}
+
 export async function listSchedules(): Promise<{
   schedules: ScheduleRow[];
-  candidates: ScheduleCandidate[];
   runs: ScheduleRun[];
 }> {
-  const res = await apiFetch(`/plugins/schedule/schedules`);
-  if (res.status === 404) return { schedules: [], candidates: [], runs: [] };
+  const res = await apiFetch("/plugins/schedule/schedules?candidates=0");
+  if (res.status === 404) return { schedules: [], runs: [] };
   if (!res.ok) await throwOnError(res);
   const parsed = (await res.json().catch(() => null)) as
-    | { schedules?: ScheduleRow[]; candidates?: ScheduleCandidate[]; runs?: ScheduleRun[] }
+    | { schedules?: ScheduleRow[]; runs?: ScheduleRun[] }
     | null;
   return {
     schedules: parsed?.schedules ?? [],
-    candidates: parsed?.candidates ?? [],
     runs: parsed?.runs ?? [],
   };
 }

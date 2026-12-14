@@ -52,6 +52,7 @@ export interface BuiltinOptions {
   /** Read access to the session store, for plugins that let an agent look at other sessions. */
   sessions: {
     list(opts: {
+      sessionId?: string;
       workspace?: string;
       limit?: number;
       rootsOnly?: boolean;
@@ -112,11 +113,7 @@ export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {
           view: options.sessions.view,
           workspaceOf: options.workspaceOf,
           workspaces: options.workspaces,
-          // The target picker lists sessions by name. The automation page
-          // asks for every workspace at once, so this is the whole store
-          // minus the origins the reader forgot; the form narrows it to the
-          // chosen root. The filter is applied before the limit, so a page
-          // of candidates is never filled with sessions that are not offered.
+          // Picker and exact handoff lookups both exclude forgotten origins.
           listSessions: (opts) =>
             options.sessions
               .list({
