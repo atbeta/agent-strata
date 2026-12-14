@@ -55,6 +55,7 @@ afterEach(() => {
 function controller(): SchedulesController {
   return {
     rows: () => rows,
+    now: Date.now,
     runs: () => [],
     attention: () => [],
     loadState: () => "ready",

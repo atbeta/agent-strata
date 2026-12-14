@@ -1695,8 +1695,16 @@ export interface ScheduleCandidate {
 
 export async function scheduleCandidates(scope: { workspace: string } | { session: string }): Promise<ScheduleCandidate[]> {
   const query = new URLSearchParams(scope);
-  const data = await getJson<{ candidates: ScheduleCandidate[] }>(`/plugins/schedule/schedules/candidates?${query}`);
-  return data.candidates ?? [];
+  type Candidates = { candidates?: ScheduleCandidate[] };
+  const base = "/plugins/schedule/schedules";
+  const data = await getPluginJson<Candidates | undefined>(`${base}/candidates?${query}`, undefined);
+  if (data) return data.candidates ?? [];
+  // An older service can outlive a UI refresh. Only its original global
+  // page is available there, so still enforce the requested scope.
+  const legacy = await getPluginJson<Candidates>(base, {});
+  return (legacy.candidates ?? []).filter((row) =>
+    "session" in scope ? row.session_id === scope.session : row.workspace === scope.workspace,
+  );
 }
 
 export async function listSchedules(): Promise<{

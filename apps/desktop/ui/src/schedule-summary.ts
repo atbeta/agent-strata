@@ -29,6 +29,15 @@ const UNCLEAN = new Set(["failed", "missed", "skipped-busy", "skipped-waiting"])
 /** The later of two runs of one schedule; equal stamps keep the first seen. */
 const isNewer = (run: ScheduleRun, than: ScheduleRun) => Date.parse(run.ran_at) > Date.parse(than.ran_at);
 
+export function latestScheduleRuns(runs: readonly ScheduleRun[]): ReadonlyMap<string, ScheduleRun> {
+  const latest = new Map<string, ScheduleRun>();
+  for (const run of runs) {
+    const seen = latest.get(run.schedule_id);
+    if (!seen || isNewer(run, seen)) latest.set(run.schedule_id, run);
+  }
+  return latest;
+}
+
 /**
  * Permission states ask for attention too, and only the latest run of a
  * schedule is asked. A denial is terminal for the run that earned it, so
@@ -39,11 +48,7 @@ export function attentionScheduleRows(
   rows: readonly ScheduleRow[],
   runs: readonly ScheduleRun[] = [],
 ): ScheduleRow[] {
-  const latest = new Map<string, ScheduleRun>();
-  for (const run of runs) {
-    const seen = latest.get(run.schedule_id);
-    if (!seen || isNewer(run, seen)) latest.set(run.schedule_id, run);
-  }
+  const latest = latestScheduleRuns(runs);
   return rows.filter((row) => {
     const status = latest.get(row.id)?.execution_status;
     return (

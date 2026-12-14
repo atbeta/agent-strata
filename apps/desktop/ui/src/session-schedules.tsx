@@ -79,7 +79,7 @@ export function SessionSchedules(props: {
                       <div class="divide-y divide-border/70">
                         <For each={rows()}>
                           {(row) => {
-                            const facts = () => scheduleFacts(row, props.sessionId());
+                            const facts = () => scheduleFacts(row, props.sessionId(), props.controller.now());
                             return (
                               <div class="group flex items-center gap-3 px-2 py-3">
                                 <Button

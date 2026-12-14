@@ -12,6 +12,7 @@ import {
   readMcp,
   readSkills,
   runCommand,
+  scheduleCandidates,
   setPluginLifecycle,
   stopDevProcess,
 } from "./api";
@@ -314,4 +315,21 @@ describe("connecting and disconnecting an MCP server", () => {
     await expect(connectMcp("s", "srv")).rejects.toThrow("nope");
     await expect(disconnectMcp("s", "srv")).rejects.toThrow("nope");
   });
+});
+
+test("an older schedule endpoint only supplies candidates inside the requested scope", async () => {
+  const realFetch = globalThis.fetch;
+  const first = { session_id: "opencode:first", workspace: "/first" };
+  const second = { session_id: "opencode:second", workspace: "/second" };
+  try {
+    globalThis.fetch = (async (url: string) =>
+      url.endsWith("/schedules")
+        ? Response.json({ candidates: [first, second] })
+        : new Response("", { status: 404 })) as unknown as typeof fetch;
+    expect(await scheduleCandidates({ session: second.session_id })).toEqual([second]);
+    expect(await scheduleCandidates({ workspace: first.workspace })).toEqual([first]);
+    expect(await scheduleCandidates({ session: "opencode:missing" })).toEqual([]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

@@ -179,7 +179,7 @@ export function SessionDetail(props: {
   );
   const scheduleNext = () => {
     const next = nextScheduleRow(scheduleRows());
-    if (next) return scheduleFacts(next, props.id).next;
+    if (next) return scheduleFacts(next, props.id, props.schedules?.now()).next;
     return scheduleRows().length > 0 ? t("schedule.panel.noUpcoming") : "";
   };
   createEffect(on(() => props.id, () => setSchedulesOpen(false)));

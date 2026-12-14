@@ -65,6 +65,7 @@ afterEach(() => {
 function mount(
   data: ReturnType<typeof payload> = payload(),
   createSession?: () => string | undefined,
+  clock: () => number = Date.now,
 ) {
   const requests: { url: string; method: string; body?: unknown }[] = [];
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
@@ -81,7 +82,7 @@ function mount(
   host = document.createElement("div");
   document.body.appendChild(host);
   dispose = render(() => {
-    const controller = useSchedules(() => true);
+    const controller = useSchedules(() => true, () => true, clock);
     return (
       <AutomationsView
         controller={controller}
@@ -250,10 +251,50 @@ test("navigation within a polling mode keeps the pending refresh", async () => {
     }
     expect(fetch).toHaveBeenCalledTimes(14);
     setRoute({ name: "automations", id: 0 });
+    // The last result is ten seconds old, so entering the list refreshes it.
     await vi.advanceTimersByTimeAsync(3_000);
+    expect(fetch).toHaveBeenCalledTimes(15);
     setRoute({ name: "automations", id: 1 });
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(fetch).toHaveBeenCalledTimes(15);
+    expect(fetch).toHaveBeenCalledTimes(16);
+    for (let id = 0; id < 6; id++) {
+      setRoute({ name: id % 2 ? "automations" : "session", id });
+      await vi.advanceTimersByTimeAsync(3_000);
+    }
+    expect(fetch).toHaveBeenCalledTimes(19);
+  } finally {
+    dispose?.();
+    dispose = undefined;
+    vi.useRealTimers();
+  }
+});
+
+test("identical polls keep focus and history rows while the clock and changed runs still update", async () => {
+  setLocale("zh");
+  vi.useFakeTimers();
+  try {
+    const data = payload();
+    const [clock, tick] = createSignal(now);
+    data.schedules[0]!.next_at = new Date(now + 180_000).toISOString();
+    const requests = mount(data, undefined, clock);
+    await vi.advanceTimersByTimeAsync(1);
+    const button = [...host!.querySelectorAll("button")].find((item) => item.textContent?.includes("每日站会"))!;
+    const history = host!.querySelector("ol li")!;
+    button.focus();
+    expect(button.textContent).toContain("3 分钟后");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(requests).toHaveLength(2);
+    expect(document.activeElement).toBe(button);
+    expect(history.isConnected).toBe(true);
+
+    tick(now + 60_000);
+    expect(button.textContent).toContain("2 分钟后");
+    data.schedules[1]!.name = "另一项任务";
+    data.runs[0]!.execution_status = "waiting-permission";
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(host!.textContent).toContain("另一项任务");
+    expect(button.textContent).toContain("等待授权");
+    expect(document.activeElement).toBe(button);
   } finally {
     dispose?.();
     dispose = undefined;

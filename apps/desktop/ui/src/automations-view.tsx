@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { deleteSchedule, runSchedule, scheduleCandidates, toggleSchedule, type ScheduleRow } from "./api";
 import { t } from "./i18n";
 import { dateTimeText, permissionByText, runStatusText, runStatusTone, scheduleFacts, targetText, whenText } from "./schedule-format";
-import { latestScheduleRun } from "./schedule-summary";
+import { latestScheduleRuns } from "./schedule-summary";
 import { ScheduleForm } from "./schedule-form";
 import type { SchedulesController } from "./use-schedules";
 
@@ -34,7 +34,9 @@ export function AutomationsView(props: {
   const [pendingRemove, setPendingRemove] = createSignal<ScheduleRow>();
   const [expandedRunsFor, setExpandedRunsFor] = createSignal<string>();
 
-  const isAttention = (row: ScheduleRow) => props.controller.attention().some((item) => item.id === row.id);
+  const attentionIds = createMemo(() => new Set(props.controller.attention().map((row) => row.id)));
+  const isAttention = (row: ScheduleRow) => attentionIds().has(row.id);
+  const latestBySchedule = createMemo(() => latestScheduleRuns(props.controller.runs()));
   const filtered = createMemo(() => {
     const q = query().trim().toLocaleLowerCase();
     return props.controller
@@ -211,8 +213,8 @@ export function AutomationsView(props: {
                   <Card class="min-w-0 divide-y divide-border/70 overflow-hidden">
                     <For each={filtered()}>
                       {(row) => {
-                        const facts = () => scheduleFacts(row, "");
-                        const latest = () => latestScheduleRun(props.controller.runs(), row.id);
+                        const facts = createMemo(() => scheduleFacts(row, "", props.controller.now()));
+                        const latest = createMemo(() => latestBySchedule().get(row.id));
                         const lastText = () => latest()?.execution_status ? runStatusText(latest()!) : facts().last;
                         const lastTone = () => latest()?.execution_status ? runStatusTone(latest()!) : facts().tone;
                         return (
