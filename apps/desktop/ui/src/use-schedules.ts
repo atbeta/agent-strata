@@ -12,7 +12,7 @@ import {
 
 export type SchedulesController = ReturnType<typeof useSchedules>;
 
-export function useSchedules(enabled: () => boolean = () => true) {
+export function useSchedules(enabled: () => boolean = () => true, hot: () => boolean = () => false) {
   const [data, { refetch }] = createResource(
     () => (enabled() ? registryVersion() : undefined),
     () => listSchedules(),
@@ -36,7 +36,11 @@ export function useSchedules(enabled: () => boolean = () => true) {
 
   createEffect(() => {
     if (!enabled()) return;
-    const timer = setInterval(reload, 5_000);
+    // The badge only has to be roughly current. The page that lists the
+    // schedules themselves is the one watched as it changes, and it is the
+    // only place a short beat earns its cost: every poll reads the runs file
+    // and asks the service for a page of candidate sessions.
+    const timer = setInterval(reload, hot() ? 5_000 : 30_000);
     onCleanup(() => clearInterval(timer));
   });
 

@@ -443,7 +443,7 @@ describe("permission reconciliation", () => {
       }],
     } as unknown as SessionView;
 
-    expect(reconcileSchedulePermissions(runs, () => session)).toBe(true);
+    expect(reconcileSchedulePermissions(runs, () => session, NOW)).toBe(true);
     expect(runs.load().find((run) => run.id === "run_wait")).toMatchObject({
       execution_status: "waiting-permission",
       permission_request_id: "perm_1",
@@ -453,20 +453,20 @@ describe("permission reconciliation", () => {
 
     permission.decision = "allow";
     permission.by = "user";
-    expect(reconcileSchedulePermissions(runs, () => session)).toBe(true);
+    expect(reconcileSchedulePermissions(runs, () => session, NOW)).toBe(true);
     expect(runs.load().find((run) => run.id === "run_wait")!.execution_status).toBeUndefined();
 
     permission.decision = "deny";
     permission.by = "auto";
     permission.reason = "timeout";
-    expect(reconcileSchedulePermissions(runs, () => session)).toBe(true);
+    expect(reconcileSchedulePermissions(runs, () => session, NOW)).toBe(true);
     expect(runs.load().find((run) => run.id === "run_wait")).toMatchObject({
       execution_status: "permission-denied",
       permission_by: "auto",
       permission_reason: "timeout",
       permission_checked: true,
     });
-    expect(reconcileSchedulePermissions(runs, () => session)).toBe(false);
+    expect(reconcileSchedulePermissions(runs, () => session, NOW)).toBe(false);
   });
 
   test("a run whose turn is gone is watched, then settled", () => {

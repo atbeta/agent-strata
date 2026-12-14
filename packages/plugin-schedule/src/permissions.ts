@@ -16,6 +16,15 @@ const RUN_HEADER = /^\[scheduled: .+?\] \[run: ([^\]]+)]\r?\n\r?\n/;
  * request nobody can answer.
  */
 const GIVE_UP_AFTER_MS = 5 * 60 * 1000;
+/**
+ * How long a run that is waiting on a permission is still watched.
+ *
+ * An open request is auto-denied after five minutes, so a run still marked
+ * waiting well past that is describing a question nobody can answer any more.
+ * Watching it would re-project its session on every tick for nothing, and a
+ * `waiting-permission` run is a candidate whatever `permission_checked` says.
+ */
+const PERMISSION_WATCH_MS = 30 * 60 * 1000;
 
 function runIdOf(turn: Turn): string | undefined {
   for (const block of turn.user ?? []) {
@@ -70,7 +79,15 @@ export function reconcileSchedulePermissions(
       (run.result === "ok" || run.result === "late") &&
       run.session_id !== undefined &&
       run.execution_status !== "permission-denied" &&
-      (run.execution_status === "waiting-permission" || run.permission_checked !== true),
+      (
+        // A run still waiting past the watch window is describing a question
+        // nobody can answer any more; stop re-projecting its session.
+        (run.execution_status === "waiting-permission" &&
+          now - Date.parse(run.ran_at) < PERMISSION_WATCH_MS) ||
+        // An unchecked run is read once, however old: its status is a fact the
+        // history should hold.
+        run.permission_checked !== true
+      ),
     )
     .slice(0, SCAN_LIMIT);
 

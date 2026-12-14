@@ -554,7 +554,11 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
         }
       };
       reconcilePermissions();
-      permissionTimer = setInterval(reconcilePermissions, 1_000);
+      // Every second re-read the runs file and re-projected any session with
+      // an open permission. Nothing here changes faster than a person can
+      // answer, and a long session's projection is not free, so the beat is
+      // the same one the schedules list uses.
+      permissionTimer = setInterval(reconcilePermissions, 5_000);
       permissionTimer.unref?.();
     },
 
@@ -681,7 +685,10 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
           workspace: schedule.workspace ?? host.workspaceOf(schedule.created_by),
           target_title: schedule.target.kind === "session" ? titleOf(schedule.target.session_id) : undefined,
         }));
-        const candidates = host.listSessions({ limit: 1_000 }).map((session) => ({
+        // The form narrows these to one workspace, so a page of candidates is
+        // enough for the picker. A thousand rows every poll was a session
+        // query and a JSON body the page never needed.
+        const candidates = host.listSessions({ limit: 200 }).map((session) => ({
           session_id: session.session_id,
           title: session.title,
           workspace: session.workspace,

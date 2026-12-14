@@ -136,7 +136,7 @@ export function App() {
     },
   });
   const boot = useStartup({ conns, list, ws });
-  const schedules = useSchedules(() => boot.ready());
+  const schedules = useSchedules(() => boot.ready(), () => route().name === "automations");
 
   /**
    * Where an undirected "+" lands: the session being read first — the eye is
