@@ -94,7 +94,6 @@ export function SessionHeader(props: {
   onToggleTerminal: () => void;
   traceOn: boolean;
   onToggleTrace: () => void;
-  onCreateSchedule?: () => void;
   panelVisible: boolean;
   onTogglePanel: () => void;
   workspace: PaneWorkspaceState;
@@ -111,22 +110,6 @@ export function SessionHeader(props: {
     void downloadExport(props.view.session_id, props.view.title).catch((err) =>
       props.onError(err instanceof Error ? err.message : t("err.network")),
     );
-  const sessionActions = () => (
-    <>
-      <Show when={props.onCreateSchedule}>
-        {(create) => (
-          <DropdownMenuItem onSelect={() => create()()}>
-            <Icon name="clock" class="size-3.5 text-muted-foreground" />
-            <span class="flex-1">{t("header.newSchedule")}</span>
-          </DropdownMenuItem>
-        )}
-      </Show>
-      <DropdownMenuItem onSelect={exportSession}>
-        <Icon name="export" class="size-3.5 text-muted-foreground" />
-        <span class="flex-1">{t("header.export")}</span>
-      </DropdownMenuItem>
-    </>
-  );
   const [copied, setCopied] = createSignal<"path" | "branch">();
   let copyToken = 0;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -306,29 +289,17 @@ export function SessionHeader(props: {
           onToggleZoom={props.onToggleZoom}
         />
         <span class="inline-flex @max-[720px]:hidden">
-          <Show
-            when={props.onCreateSchedule}
-            fallback={
-              <Tip label={t("header.export")}>
-                <Button
-                  type="button"
-                  variant="icon"
-                  size="icon-sm"
-                  aria-label={t("header.export")}
-                  onClick={exportSession}
-                >
-                  <Icon name="export" />
-                </Button>
-              </Tip>
-            }
-          >
-            <DropdownMenu placement="bottom-end">
-              <DropdownMenuTrigger variant="icon" size="icon-sm" aria-label={t("header.more")}>
-                <Icon name="more" class="size-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent>{sessionActions()}</DropdownMenuContent>
-            </DropdownMenu>
-          </Show>
+          <Tip label={t("header.export")}>
+            <Button
+              type="button"
+              variant="icon"
+              size="icon-sm"
+              aria-label={t("header.export")}
+              onClick={exportSession}
+            >
+              <Icon name="export" />
+            </Button>
+          </Tip>
         </span>
         <DropdownMenu placement="bottom-end">
           <DropdownMenuTrigger
@@ -364,7 +335,10 @@ export function SessionHeader(props: {
                 <Show when={props.tools.toolsOpen()}><Icon name="check" class="size-3.5" /></Show>
               </DropdownMenuItem>
             </Show>
-            {sessionActions()}
+            <DropdownMenuItem onSelect={exportSession}>
+              <Icon name="export" class="size-3.5 text-muted-foreground" />
+              <span class="flex-1">{t("header.export")}</span>
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         <Tip label={t(props.panelVisible ? "panel.hide" : "panel.show")}>

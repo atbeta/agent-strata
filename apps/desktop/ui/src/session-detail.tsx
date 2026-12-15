@@ -70,7 +70,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { clearPaneBusy, publishPaneBusy } from "./pane-activity";
 import { SessionHeader } from "./session-header";
 import { SessionDock } from "./session-dock";
-import { openNewSchedule, SessionSchedules, sessionScheduleRows } from "./session-schedules";
+import { SessionSchedules, sessionScheduleRows } from "./session-schedules";
 import { nextScheduleRow } from "./schedule-summary";
 import { scheduleFacts } from "./schedule-format";
 import type { SchedulesController } from "./use-schedules";
@@ -879,7 +879,6 @@ export function SessionDetail(props: {
                 onToggleTerminal={toggleTerminal}
                 traceOn={traceOn()}
                 onToggleTrace={toggleTrace}
-                onCreateSchedule={schedulesEnabled() && replayPos() === null ? () => openNewSchedule(props.id) : undefined}
                 panelVisible={panelVisible()}
                 onTogglePanel={togglePanel}
                 workspace={paneWorkspace()}

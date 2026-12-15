@@ -138,7 +138,6 @@ export default {
   "goal.met_reply": "Goal met",
   "goal.restart": "Start again",
   "goal.err": "Could not save the goal",
-  "header.newSchedule": "New scheduled task",
   "header.more": "More session actions",
   "mcp.title": "MCP",
   "mcp.loading": "Reading",
