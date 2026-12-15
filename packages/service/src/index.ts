@@ -39,6 +39,7 @@ import {
 } from "./connections";
 import { extensionRoute } from "./extension-route";
 import { providerRoute } from "./provider-auth";
+import { probeV2Plugin } from "./plugin-probe";
 import { availableBackupName, fileInfo, listBackups, listLegacy, maintenanceDirs } from "./maintenance";
 import { maintenanceRoute } from "./maintenance-routes";
 import { refused, shellCors } from "./shell-origin";
@@ -817,22 +818,14 @@ export function startService(opts: ServiceOpts = {}): RunningService {
         // early and an empty set reads every backend as incapable.
         await pluginsReady;
         if (ext.apiVersion === "v2") {
-          // v2 has no tool-id list. The plugin catalogue says whether our
-          // shim loaded: a failed v1-shaped file in the same directory does
-          // not count, and a missing entry is "not capable", not "unknown".
-          const res = await ext.get("/plugin", new URLSearchParams(), driver.directory);
-          if (!res.ok) return;
-          const body = (await res.json()) as unknown;
-          if (!Array.isArray(body)) return;
-          pluginProbes.set(
-            driver.id,
-            body.some((row) => {
-              if (!row || typeof row !== "object") return false;
-              const item = row as { id?: unknown; source?: { path?: unknown }; state?: { status?: unknown } };
-              const path = typeof item.source?.path === "string" ? item.source.path : "";
-              const ours = item.id === "strata" || path.includes("strata-shim-v2");
-              return ours && item.state?.status === "active";
-            }),
+          // v2 has no tool-id list. Its plugins load asynchronously, so a cold
+          // catalog needs the same short client-side wait as OpenCode's CLI.
+          await probeV2Plugin(
+            async () => {
+              const res = await ext.get("/plugin", new URLSearchParams(), driver.directory);
+              return res.ok ? ((await res.json()) as unknown) : undefined;
+            },
+            (active) => pluginProbes.set(driver.id, active),
           );
           return;
         }

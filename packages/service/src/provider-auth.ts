@@ -83,18 +83,26 @@ export function apiCredential(key: unknown): { type: "api"; key: string } | unde
 }
 
 /**
- * Providers OpenCode can sign in: an API key, OAuth, or both.
- * `key`, `options`, and `models` on the upstream objects are dropped on purpose.
- * `index` is the method's place in OpenCode's list, which authorize requires.
+ * Providers OpenCode can sign in: an API key, OAuth, or both. V1 supplies an
+ * `{ all, connected }` catalog; v2's location envelope lists active providers
+ * in `data`. `key`, `options`, and `models` are dropped on purpose. `index` is
+ * the method's place in OpenCode's list, which authorize requires.
  */
 export function apiProviders(list: unknown, methods: unknown): ApiProvider[] {
   const catalog =
-    list && typeof list === "object" ? (list as { all?: unknown; connected?: unknown }) : {};
-  const all = Array.isArray(catalog.all) ? catalog.all : [];
+    list && typeof list === "object" ? (list as { all?: unknown; connected?: unknown; data?: unknown }) : {};
+  const active = Array.isArray(list) ? list : Array.isArray(catalog.data) ? catalog.data : undefined;
+  const all = active ?? (Array.isArray(catalog.all) ? catalog.all : []);
   const connected = new Set(
-    Array.isArray(catalog.connected)
-      ? catalog.connected.filter((id): id is string => typeof id === "string")
-      : [],
+    active
+      ? active.flatMap((row) => {
+          if (!row || typeof row !== "object") return [];
+          const id = (row as { id?: unknown }).id;
+          return typeof id === "string" ? [id] : [];
+        })
+      : Array.isArray(catalog.connected)
+        ? catalog.connected.filter((id): id is string => typeof id === "string")
+        : [],
   );
   const names = new Map<string, string>();
   for (const row of all) {

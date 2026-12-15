@@ -63,6 +63,31 @@ describe("api providers", () => {
     ]);
   });
 
+  test("v2 active providers in a location envelope stay connected", () => {
+    const rows = apiProviders(
+      {
+        location: { directory: "/work" },
+        data: [
+          { id: "deepseek", name: "DeepSeek" },
+          { id: "opencode", name: "OpenCode" },
+        ],
+      },
+      {
+        deepseek: [{ type: "api", label: "API key" }],
+        zhipuai: [{ type: "api", label: "API key" }],
+      },
+    );
+    expect(rows.filter((row) => row.connected).map((row) => row.id)).toEqual(["deepseek", "opencode"]);
+    expect(rows.find((row) => row.id === "deepseek")).toEqual({
+      id: "deepseek",
+      name: "DeepSeek",
+      connected: true,
+      methods: [{ index: 0, type: "api", label: "API key" }],
+      canKey: true,
+    });
+    expect(rows.find((row) => row.id === "zhipuai")?.connected).toBe(false);
+  });
+
   test("a key saved this second is already connected", () => {
     // Verbatim the shape opencode answers with straight after a PUT: named as
     // connected, still labelled "custom" because it only relabels on restart.
