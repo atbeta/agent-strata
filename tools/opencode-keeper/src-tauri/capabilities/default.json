@@ -1,0 +1,12 @@
+{
+  "identifier": "default",
+  "description": "The keeper window may open a database file and call the archive commands.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "dialog:default"
+  ]
+}

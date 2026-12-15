@@ -1,6 +1,5 @@
 /** The local window. One page: the file, the sessions, then the confirmations. */
 export function page(initialPath: string): string {
-  const path = escapeAttr(initialPath)
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -107,14 +106,13 @@ export function page(initialPath: string): string {
     <h1>OpenCode 1.x 归档</h1>
     <p class="lede">看清 <code>message</code> 和 <code>part</code> 里什么还新、什么可以整条搬走。近窗口里的消息留在原库。更早的消息和它的全部分片写进旁边的归档库，再从原库删除。会话行只在没有任何还活着的引用时才一起走。</p>
     <form class="lookup" id="lookup">
-      <label class="grow">数据库路径
-        <input id="path" type="text" name="path" required value="${path}" spellcheck="false" autocomplete="off">
-      </label>
+      <button type="button" id="choose">选择数据库</button>
       <label>保留最近
         <input id="days" type="number" name="days" min="1" max="3650" value="30">
       </label>
-      <button type="submit">查看</button>
+      <button type="submit" id="reload" class="secondary" disabled>重新查看</button>
     </form>
+    <p id="chosen" class="lede"></p>
     <p id="status" role="status"></p>
     <section id="report" hidden>
       <h2>文件</h2>
@@ -171,12 +169,21 @@ export function page(initialPath: string): string {
   <script>
     const status = document.querySelector("#status");
     const report = document.querySelector("#report");
-    const pathInput = document.querySelector("#path");
     const daysInput = document.querySelector("#days");
     const archiveButton = document.querySelector("#archive");
+    const reloadButton = document.querySelector("#reload");
     const confirmDialog = document.querySelector("#confirm");
     const vacuumDialog = document.querySelector("#vacuum-dialog");
+    const tauri = window.__TAURI__;
+    let path = ${JSON.stringify(initialPath)};
     let lastPlan = null;
+
+    if (!tauri) {
+      status.textContent = "这是桌面窗口里的界面。请运行桌面应用，而不是在浏览器里打开这个文件。";
+    } else if (path) {
+      document.querySelector("#chosen").textContent = path;
+      reloadButton.disabled = false;
+    }
 
     const bytes = (n) => {
       if (n < 1024) return n + " B";
@@ -185,15 +192,9 @@ export function page(initialPath: string): string {
       return (n / 1024 / 1024 / 1024).toFixed(2) + " GB";
     };
 
-    async function post(url, body) {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || "请求失败");
-      return payload;
+    async function call(command, args) {
+      if (!tauri) throw new Error("桌面接口不在");
+      return tauri.core.invoke(command, args);
     }
 
     function render(data) {
@@ -242,16 +243,35 @@ export function page(initialPath: string): string {
       }
     }
 
-    document.querySelector("#lookup").addEventListener("submit", async (event) => {
-      event.preventDefault();
+    async function refresh() {
       status.textContent = "正在读库…";
       try {
-        const data = await post("/api/inspect", { path: pathInput.value, days: Number(daysInput.value) });
+        const data = await call("inspect", { path, days: Number(daysInput.value) });
         render(data);
         status.textContent = "";
       } catch (error) {
-        status.textContent = error.message;
+        status.textContent = error.message || String(error);
       }
+    }
+
+    document.querySelector("#choose").addEventListener("click", async () => {
+      if (!tauri) return;
+      const picked = await tauri.dialog.open({
+        title: "选择 OpenCode 1.x 数据库",
+        filters: [{ name: "SQLite", extensions: ["db"] }],
+        multiple: false,
+      });
+      if (typeof picked !== "string") return;
+      path = picked;
+      document.querySelector("#chosen").textContent = path;
+      reloadButton.disabled = false;
+      await refresh();
+    });
+
+    document.querySelector("#lookup").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!path) return;
+      await refresh();
     });
 
     archiveButton.addEventListener("click", () => {
@@ -268,10 +288,9 @@ export function page(initialPath: string): string {
       status.textContent = "正在写入归档…";
       archiveButton.disabled = true;
       try {
-        const result = await post("/api/archive", { path: pathInput.value, days: Number(daysInput.value) });
+        const result = await call("archive", { path, days: Number(daysInput.value) });
         status.textContent = "已归档 " + result.archivedMessages + " 条消息。归档库在 " + result.archivePath;
-        const data = await post("/api/inspect", { path: pathInput.value, days: Number(daysInput.value) });
-        render(data);
+        await refresh();
       } catch (error) {
         status.textContent = error.message;
         archiveButton.disabled = false;
@@ -283,10 +302,9 @@ export function page(initialPath: string): string {
       if (vacuumDialog.returnValue !== "go") return;
       status.textContent = "正在备份并压缩…";
       try {
-        const result = await post("/api/vacuum", { path: pathInput.value });
+        const result = await call("vacuum", { path });
         status.textContent = "备份在 " + result.backup + "。文件从 " + bytes(result.before) + " 到 " + bytes(result.after);
-        const data = await post("/api/inspect", { path: pathInput.value, days: Number(daysInput.value) });
-        render(data);
+        await refresh();
       } catch (error) {
         status.textContent = error.message;
       }
@@ -297,10 +315,7 @@ export function page(initialPath: string): string {
       const hits = document.querySelector("#hits");
       hits.replaceChildren();
       try {
-        const params = new URLSearchParams({ path: pathInput.value, q: document.querySelector("#q").value });
-        const response = await fetch("/api/search?" + params);
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error || "搜索失败");
+        const payload = await call("search", { path, q: document.querySelector("#q").value });
         if (payload.hits.length === 0) {
           const item = document.createElement("li");
           item.textContent = "归档里没有匹配。";
@@ -326,6 +341,3 @@ export function page(initialPath: string): string {
 </html>`
 }
 
-function escapeAttr(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")
-}
