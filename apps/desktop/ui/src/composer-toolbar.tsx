@@ -158,7 +158,10 @@ function ComposerActionMenu(props: { groups: ComposerActionGroup[]; anchor?: () 
           class="shrink-0"
           aria-label={t("composer.actions")}
         >
-          <Icon name="plus" class="size-4" />
+          <Icon
+            name="plus"
+            class={`size-4 transition-transform duration-150 motion-reduce:transition-none ${open() ? "rotate-45" : ""}`}
+          />
         </PopoverTrigger>
       </Tip>
       <PopoverContent

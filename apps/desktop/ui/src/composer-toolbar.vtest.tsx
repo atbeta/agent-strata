@@ -60,6 +60,8 @@ test("the plus menu groups actions and runs the selected capability", async () =
   const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   try {
     await openMenu();
+    const trigger = host!.querySelector(`button[aria-label="${t("composer.actions")}"]`)!;
+    expect(trigger.querySelector("svg")?.classList.contains("rotate-45")).toBe(true);
     const menu = document.querySelector('[role="menu"]')!;
     expect(menu.textContent).toContain("添加");
     expect(menu.textContent).toContain("命令");
@@ -69,6 +71,7 @@ test("the plus menu groups actions and runs the selected capability", async () =
     await vi.waitFor(() => {
       expect(host!.querySelector(`button[aria-label="${t("composer.actions")}"]`)?.getAttribute("aria-expanded")).toBe("false");
     });
+    expect(trigger.querySelector("svg")?.classList.contains("rotate-45")).toBe(false);
   } finally {
     scroll.mockRestore();
   }

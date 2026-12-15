@@ -98,7 +98,7 @@ export function AttachmentStrip(props: { items: Attachment[]; onRemove: (id: str
                 <Tip
                   label={`${a.name}\n${a.mime}${a.size === undefined ? "" : ` · ${fmtBytes(a.size)}`}`}
                 >
-                  <div class="surface-card flex h-12 min-w-40 max-w-64 items-center gap-2 rounded-lg border border-border bg-card/70 px-2.5">
+                  <div class="attachment-card surface-card flex h-12 min-w-40 max-w-64 items-center gap-2 rounded-lg border border-border bg-card/70 px-2.5">
                     <span class="grid size-7 shrink-0 place-items-center rounded-md border border-event-file/10 bg-event-file/10 text-event-file">
                       <Icon name="files" class="size-3.5" />
                     </span>
@@ -120,7 +120,7 @@ export function AttachmentStrip(props: { items: Attachment[]; onRemove: (id: str
                 tabindex={0}
                 aria-label={t("transcript.image.view")}
                 draggable={false}
-                class="surface-card h-12 w-12 cursor-zoom-in rounded-lg border border-border object-cover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                class="attachment-card surface-card h-12 w-12 cursor-zoom-in rounded-lg border border-border object-cover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => openImage(a.url, a.name)}
                 onKeyDown={(e) => {
                   if (e.key !== "Enter" && e.key !== " ") return;
@@ -131,7 +131,7 @@ export function AttachmentStrip(props: { items: Attachment[]; onRemove: (id: str
             </Show>
             <button
               type="button"
-              class="absolute -right-1.5 -top-1.5 grid h-4 w-4 place-items-center rounded-full bg-foreground text-2xs leading-none text-background opacity-0 transition-opacity focus:opacity-100 group-hover:opacity-100"
+              class="attachment-remove absolute -right-1.5 -top-1.5 grid h-4 w-4 place-items-center rounded-full bg-foreground text-2xs leading-none text-background opacity-0 transition-[opacity,scale] focus:opacity-100 group-hover:opacity-100 motion-safe:scale-90 motion-safe:focus:scale-100 motion-safe:group-hover:scale-100"
               aria-label={t("composer.attach.remove", { name: a.name })}
               onClick={() => props.onRemove(a.id)}
             >

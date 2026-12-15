@@ -1661,6 +1661,8 @@ export function SessionComposer(props: {
     () => props.goalBlockedReason,
   );
   const ro = createMemo(() => props.readOnly?.());
+  const [dragging, setDragging] = createSignal(false);
+  createEffect(on(props.sessionId, () => setDragging(false), { defer: true }));
   const placeholder = () =>
     ro() ??
     (paneWorkspace().mode === "multiplex"
@@ -1911,13 +1913,18 @@ export function SessionComposer(props: {
         </Show>
         <div
           ref={(el) => (composerEl = el)}
-          class={`@container/composer surface-composer rounded-2xl bg-card ${c().queued().length > 0 || planVisible(props.plan, c().generating()) || g.shown() ? "-mt-2" : ""}`}
+          class={`@container/composer surface-composer rounded-2xl bg-card ${dragging() ? "composer-dragover" : ""} ${c().queued().length > 0 || planVisible(props.plan, c().generating()) || g.shown() ? "-mt-2" : ""}`}
           onDragOver={(e) => {
             if (!c().canAttach() || !e.dataTransfer?.types.includes("Files")) return;
             e.preventDefault();
             e.dataTransfer.dropEffect = "copy";
+            setDragging(true);
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
           }}
           onDrop={(e) => {
+            setDragging(false);
             if (!c().canAttach() || !e.dataTransfer?.files.length) return;
             e.preventDefault();
             void c().addFiles(e.dataTransfer.files);
