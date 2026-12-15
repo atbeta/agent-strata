@@ -174,6 +174,18 @@ export function createSessionImport(args: {
     const msgs = await client.session.messages({ sessionID, directory: directory ?? opts.directory });
     return snapshotEvents(sessionID, info, msgs.data ?? []);
   };
+  /**
+   * How many recent messages an incremental read asks for.
+   *
+   * A transcript can be tens of megabytes — one session of 19k parts is 65MB
+   * — and the server serializes that whole body on its one thread, so every
+   * other request waits behind it. The tail is where an update is: the rest
+   * is already in the store, and the store skips an event id it has already
+   * written, so appending the overlapping part again is harmless. A tail that
+   * does not reach back to the revision we hold is read once more in full,
+   * which is the old behaviour and still correct.
+   */
+  const SYNC_TAIL_MESSAGES = 20;
   const fetchSnapshot = async (
     sessionID: string,
     directory?: string,
@@ -185,10 +197,18 @@ export function createSessionImport(args: {
     // exactly what the store already holds, so a click on a session the
     // listener already imported costs one small GET instead.
     const updated = info.time?.updated ?? info.time?.created ?? 0;
-    if (!options.force && knownRevision(sessionID) === updated) return null;
+    const prev = knownRevision(sessionID);
+    if (!options.force && prev === updated) return null;
     const dir = directory ?? opts.directory;
+    // An imported session is read from the tail; one we have never read (or a
+    // forced read) still gets the whole transcript.
+    const anchor = options.force ? undefined : prev;
     const [msgs, todos] = await Promise.all([
-      client.session.messages({ sessionID, directory: dir }),
+      client.session.messages(
+        anchor !== undefined
+          ? { sessionID, directory: dir, limit: SYNC_TAIL_MESSAGES }
+          : { sessionID, directory: dir },
+      ),
       // The todo table answers where the transcript cannot prove a plan —
       // a compacted or partial replay holds no completed todowrite — while a
       // transcript that does prove one still wins in the projector. The table
@@ -199,7 +219,18 @@ export function createSessionImport(args: {
         () => undefined,
       ),
     ]);
-    const events = snapshotEvents(sessionID, info, msgs.data ?? []);
+    let messages = msgs.data ?? [];
+    if (anchor !== undefined && messages.length >= SYNC_TAIL_MESSAGES) {
+      const oldest = messages[0]?.info?.time?.created;
+      // The oldest message we got predates the revision we last imported: we
+      // overlap what the store holds and nothing is missed. An oldest newer
+      // than that (or an unreadable stamp) can have a gap behind it, and a
+      // full read is the only safe answer.
+      if (typeof oldest !== "number" || oldest > anchor) {
+        messages = (await client.session.messages({ sessionID, directory: dir })).data ?? [];
+      }
+    }
+    const events = snapshotEvents(sessionID, info, messages);
     if (todos !== undefined) {
       events.push({
         id: `import:${sessionID}:todos`,
@@ -238,6 +269,15 @@ export function createSessionImport(args: {
 
   /** Sync crawl fans out over session trees; bound it so one idle poll is cheap. */
   const SYNC_CONCURRENCY = 6;
+  /**
+   * How many transcripts are read at once.
+   *
+   * The server is one Bun process and a transcript body is serialized on its
+   * thread, so six at once is not six times the throughput — it is every
+   * other request (a prompt, a status read, a session's view) queueing behind
+   * them. Two keep the wire busy without blocking the rest.
+   */
+  const IMPORT_CONCURRENCY = 2;
   const mapLimit = async <T>(items: T[], limit: number, fn: (item: T) => Promise<void>) => {
     let i = 0;
     await Promise.all(
@@ -499,7 +539,7 @@ export function createSessionImport(args: {
       );
       return run;
     };
-    await mapLimit(found, SYNC_CONCURRENCY, async ({ info, directory }) => {
+    await mapLimit(found, IMPORT_CONCURRENCY, async ({ info, directory }) => {
       const updated = info.time?.updated ?? info.time?.created ?? 0;
       if (knownRevision(info.id) === updated || (!catchUp && args.following?.(info.id))) {
         tick();
