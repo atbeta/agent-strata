@@ -40,6 +40,7 @@ export type ThemeId =
   | "candy-vivid"
   | "forest-vivid"
   | "midnight-vivid"
+  | "geist-vivid"
   | "ink";
 
 /** Three marks that identify a palette in a picker: page, surface, accent. */
@@ -228,6 +229,14 @@ export const THEMES: readonly Theme[] = [
     swatch: {
       dark: { background: "#0a1024", surface: "#111a35", accent: "#8fa8ff" },
       light: { background: "#f5f7ff", surface: "#ffffff", accent: "#365bb5" },
+    },
+  },
+  {
+    id: "geist-vivid",
+    name: "Geist Vivid",
+    swatch: {
+      dark: { background: "#000000", surface: "#1a1a1a", accent: "#ededed" },
+      light: { background: "#ffffff", surface: "#ffffff", accent: "#171717" },
     },
   },
 ];
