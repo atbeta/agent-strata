@@ -6,7 +6,8 @@ import { Icon } from "@/icons";
 import { cn } from "@/lib/utils";
 import type { ScheduleRow } from "./api";
 import { t } from "./i18n";
-import { scheduleFacts, targetText, whenText } from "./schedule-format";
+import { scheduleFacts, whenText } from "./schedule-format";
+import { ScheduleRowAction, ScheduleTarget } from "./schedule-row";
 import { ScheduleForm } from "./schedule-form";
 import type { SchedulesController } from "./use-schedules";
 
@@ -86,22 +87,25 @@ export function SessionSchedules(props: {
                             const facts = () => scheduleFacts(row, props.sessionId(), props.controller.now());
                             return (
                               <div class="group flex items-center gap-3 px-2 py-3">
-                                <Button
-                                  variant="quiet"
-                                  class="block h-auto min-w-0 flex-1 p-0 text-left font-normal"
-                                  onClick={() => setForm({ mode: "edit", source: row })}
-                                >
-                                  <div class="flex items-center gap-2">
-                                    <span class={cn("truncate text-sm font-medium", !row.enabled && "text-muted-foreground")}>{row.name}</span>
-                                    <Show when={!row.enabled}>
-                                      <span class="rounded-full bg-secondary px-1.5 py-0.5 text-2xs text-faint-foreground">{t("schedule.panel.paused")}</span>
-                                    </Show>
-                                  </div>
-                                  <p class="mt-1 line-clamp-1 text-xs text-muted-foreground">{row.prompt}</p>
-                                  <p class="mt-1.5 text-2xs text-faint-foreground">
-                                    {whenText(row.when)} · {targetText(row, props.sessionId())} · {facts().next || t("schedule.panel.noUpcoming")}
+                                <div class="relative min-w-0 flex-1">
+                                  <ScheduleRowAction
+                                    class="block w-full"
+                                    onClick={() => setForm({ mode: "edit", source: row })}
+                                  >
+                                    <span class="flex items-center gap-2">
+                                      <span class={cn("truncate text-sm font-medium", !row.enabled && "text-muted-foreground")}>{row.name}</span>
+                                      <Show when={!row.enabled}>
+                                        <span class="rounded-full bg-secondary px-1.5 py-0.5 text-2xs text-faint-foreground">{t("schedule.panel.paused")}</span>
+                                      </Show>
+                                    </span>
+                                    <span class="mt-1 line-clamp-1 text-xs text-muted-foreground">{row.prompt}</span>
+                                  </ScheduleRowAction>
+                                  <p class="mt-1.5 truncate text-2xs text-faint-foreground">
+                                    {whenText(row.when)}{" · "}
+                                    <ScheduleTarget row={row} currentSessionId={props.sessionId()} onNavigate={close} />
+                                    {" · "}{facts().next || t("schedule.panel.noUpcoming")}
                                   </p>
-                                </Button>
+                                </div>
                                 <Button
                                   variant="icon"
                                   size="icon-xs"

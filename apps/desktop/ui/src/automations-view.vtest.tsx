@@ -106,6 +106,55 @@ test("the application page lists global schedules and their run history", async 
   expect(host!.textContent).not.toContain("成功，1 小时前");
 });
 
+test("the card and its detail link only existing session targets, independently of selecting the task", async () => {
+  setLocale("zh");
+  const data = payload();
+  data.schedules[0]!.target = { kind: "session", session_id: "opencode:team/a#1" };
+  data.schedules[0]!.target_title = "今天的站会";
+  data.schedules[1]!.target = { kind: "new_session" };
+  data.schedules[1]!.target_title = undefined;
+  mount(data);
+  await vi.waitFor(() => expect(host!.textContent).toContain("每日站会"));
+  const links = host!.querySelectorAll<HTMLAnchorElement>('a[href^="#/session/"]');
+  expect(links).toHaveLength(2);
+  for (const link of links) {
+    expect(link.textContent).toBe("今天的站会");
+    expect(link.hash).toBe("#/session/opencode%3Ateam%2Fa%231");
+    expect(link.closest("button")).toBeNull();
+  }
+  expect(host!.textContent).toContain("每次新建会话");
+  const row = [...host!.querySelectorAll("button")].find((button) => button.textContent === "每日站会");
+  row!.click();
+  expect(location.hash).toBe("#/automations/sch_daily");
+});
+
+test("workspace search filters by path and resets after a keyboard selection", async () => {
+  Element.prototype.scrollIntoView ??= () => {};
+  setLocale("zh");
+  mount();
+  await vi.waitFor(() => expect(host!.textContent).toContain("每日站会"));
+  // jsdom otherwise leaves the popover waiting for a closing animation.
+  host!.appendChild(document.createElement("style")).textContent = "[role=dialog] { animation-name: none }";
+  const trigger = host!.querySelector<HTMLButtonElement>('button[aria-label="工作区"]')!;
+  const open = async () => {
+    trigger.click();
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute("role")).toBe("combobox"));
+    return document.activeElement as HTMLInputElement;
+  };
+  const search = await open();
+  search.value = " /OTH ";
+  search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+  expect(document.querySelector('[role="option"]')!.textContent).toBe("/other");
+  search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }));
+  expect(trigger.textContent).toBe("全部工作区");
+  search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(trigger.textContent).toBe("/other");
+  await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+  expect((await open()).value).toBe("");
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(3);
+});
+
 test("run history starts with five compact rows and expands on request", async () => {
   setLocale("zh");
   const data = payload();
@@ -305,21 +354,22 @@ test("identical polls keep focus and history rows while the clock and changed ru
     const requests = mount(data, undefined, clock);
     await vi.advanceTimersByTimeAsync(1);
     const button = [...host!.querySelectorAll("button")].find((item) => item.textContent?.includes("每日站会"))!;
+    const card = button.parentElement!;
     const history = host!.querySelector("ol li")!;
     button.focus();
-    expect(button.textContent).toContain("3 分钟后");
+    expect(card.textContent).toContain("3 分钟后");
     await vi.advanceTimersByTimeAsync(5_000);
     expect(requests).toHaveLength(2);
     expect(document.activeElement).toBe(button);
     expect(history.isConnected).toBe(true);
 
     tick(now + 60_000);
-    expect(button.textContent).toContain("2 分钟后");
+    expect(card.textContent).toContain("2 分钟后");
     data.schedules[1]!.name = "另一项任务";
     data.runs[0]!.execution_status = "waiting-permission";
     await vi.advanceTimersByTimeAsync(5_000);
     expect(host!.textContent).toContain("另一项任务");
-    expect(button.textContent).toContain("等待授权");
+    expect(card.textContent).toContain("等待授权");
     expect(document.activeElement).toBe(button);
   } finally {
     dispose?.();

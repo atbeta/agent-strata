@@ -184,6 +184,8 @@ export default {
   "automation.status.attention": "Needs attention",
   "automation.workspace": "Workspace",
   "automation.workspace.all": "All workspaces",
+  "automation.workspaceSearch": "Search workspace name or path",
+  "automation.workspaceNoMatch": "No matching workspaces",
   "automation.workspacePick": "Choose a workspace",
   "automation.empty": "No automations yet",
   "automation.emptyHint": "Create a schedule to have an agent start work on time.",

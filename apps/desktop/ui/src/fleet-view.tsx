@@ -37,6 +37,7 @@ import { modelIdLabel } from "./provider-visibility";
 import { FleetDevSection } from "./fleet-dev";
 import { displayTitle } from "./session-title";
 import { runStatusText, scheduleFacts } from "./schedule-format";
+import { ScheduleRowAction, ScheduleTarget } from "./schedule-row";
 import { attentionScheduleRows, latestScheduleRun, upcomingScheduleRows } from "./schedule-summary";
 import { Icon } from "./icons";
 import { Tip } from "./tip";
@@ -510,31 +511,29 @@ function ScheduleGroup(props: {
             {(row) => {
               const facts = () => scheduleFacts(row, "", props.now);
               return (
-                <li>
-                  <RowButton
-                    class="rounded-none px-4 py-2"
+                <li class="relative flex items-center gap-2 px-4 py-2 transition-colors hover:bg-secondary/70">
+                  <ScheduleRowAction
+                    class="min-w-0 flex-1 focus-visible:after:ring-inset"
                     onClick={() => props.onOpen(row.id)}
                   >
                     <span class="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground">
                       <Icon name="clock" class="h-3.5 w-3.5" />
                     </span>
                     <span class="min-w-0 flex-1 truncate text-sm text-foreground">{row.name}</span>
-                    <Show when={row.target_title}>
-                      {(title) => (
-                        <span class="min-w-0 max-w-40 shrink-0 truncate text-right text-2xs text-muted-foreground">
-                          {title()}
-                        </span>
-                      )}
-                    </Show>
-                    <span
-                      class={cn(
-                        "shrink-0 text-2xs tabular-nums",
-                        props.accent ? "text-event-permission" : "text-muted-foreground",
-                      )}
-                    >
-                      {props.line(row, facts())}
+                  </ScheduleRowAction>
+                  <Show when={row.target_title}>
+                    <span class="min-w-0 max-w-40 truncate text-right text-2xs text-muted-foreground">
+                      <ScheduleTarget row={row} />
                     </span>
-                  </RowButton>
+                  </Show>
+                  <span
+                    class={cn(
+                      "shrink-0 text-2xs tabular-nums",
+                      props.accent ? "text-event-permission" : "text-muted-foreground",
+                    )}
+                  >
+                    {props.line(row, facts())}
+                  </span>
                 </li>
               );
             }}

@@ -4,14 +4,15 @@ import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { MiniTabs } from "@/components/ui/mini-tabs";
-import { Picker } from "@/components/ui/picker";
 import { Switch } from "@/components/ui/switch";
 import { TextFieldInput } from "@/components/ui/text-field";
 import { Icon } from "@/icons";
 import { cn } from "@/lib/utils";
 import { deleteSchedule, realWorkspace, runSchedule, scheduleCandidates, toggleSchedule, type ScheduleRow } from "./api";
 import { t } from "./i18n";
-import { dateTimeText, permissionByText, runStatusText, runStatusTone, scheduleFacts, targetText, whenText } from "./schedule-format";
+import { ScheduleWorkspacePicker } from "./schedule-workspace-picker";
+import { dateTimeText, permissionByText, runStatusText, runStatusTone, scheduleFacts, whenText } from "./schedule-format";
+import { ScheduleRowAction, ScheduleTarget } from "./schedule-row";
 import { latestScheduleRuns } from "./schedule-summary";
 import { ScheduleForm } from "./schedule-form";
 import type { SchedulesController } from "./use-schedules";
@@ -68,11 +69,11 @@ export function AutomationsView(props: {
   );
   const runsExpanded = () => expandedRunsFor() === selected()?.id;
   const visibleRuns = () => runsExpanded() ? selectedRuns() : selectedRuns().slice(0, 5);
-  const workspaceOptions = () => {
+  const workspaceOptions = createMemo(() => {
     const values = new Set(props.workspaces());
     for (const row of props.controller.rows()) if (row.workspace) values.add(row.workspace);
-    return [...values].sort().map((value) => ({ value, label: value }));
-  };
+    return [...values].sort();
+  });
   const select = (id?: string) => {
     location.hash = id ? `/automations/${encodeURIComponent(id)}` : "/automations";
   };
@@ -189,13 +190,10 @@ export function AutomationsView(props: {
                 ]}
                 onChange={(value) => setStatus(value as StatusFilter)}
               />
-              <Picker
-                label={t("automation.workspace")}
+              <ScheduleWorkspacePicker
+                filter
                 value={workspace()}
-                options={workspaceOptions()}
-                emptyOption={t("automation.workspace.all")}
-                allowEmpty
-                placeholder={t("automation.workspace.all")}
+                workspaces={workspaceOptions()}
                 onChange={setWorkspace}
               />
             </div>
@@ -235,26 +233,24 @@ export function AutomationsView(props: {
                             selected()?.id === row.id && "bg-accent/45",
                           )}>
                             <div class="flex items-start gap-3">
-                              <Button
-                                type="button"
-                                variant="quiet"
-                                class="block h-auto min-w-0 flex-1 justify-start rounded-sm p-0 text-left font-normal outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                onClick={() => select(row.id)}
-                              >
-                                <div class="flex items-center gap-2">
+                              <div class="relative min-w-0 flex-1">
+                                <ScheduleRowAction
+                                  class="min-w-0"
+                                  onClick={() => select(row.id)}
+                                >
                                   <span class={cn("truncate text-sm font-medium", !row.enabled && "text-muted-foreground")}>
                                     {row.name}
                                   </span>
                                   <Show when={isAttention(row)}>
                                     <span class="size-1.5 shrink-0 rounded-full bg-status-error" aria-label={t("automation.status.attention")} />
                                   </Show>
-                                </div>
+                                </ScheduleRowAction>
                                 <div class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-2xs text-muted-foreground">
                                   <span class="inline-flex items-center gap-1"><Icon name="clock" class="size-3" />{whenText(row.when)}</span>
-                                  <span class="inline-flex min-w-0 items-center gap-1"><Icon name="message" class="size-3" /><span class="truncate">{targetText(row, "")}</span></span>
+                                  <ScheduleTarget row={row} icon />
                                   <Show when={row.workspace}>
-                                    <span class="inline-flex items-center gap-1 text-faint-foreground" title={row.workspace}>
-                                      <Icon name="folder" class="size-3" />{workspaceName(row.workspace!)}
+                                    <span class="inline-flex min-w-0 items-center gap-1 text-faint-foreground" title={row.workspace}>
+                                      <Icon name="folder" class="size-3 shrink-0" /><span class="truncate">{workspaceName(row.workspace!)}</span>
                                     </span>
                                   </Show>
                                 </div>
@@ -263,7 +259,7 @@ export function AutomationsView(props: {
                                   <span> · </span>
                                   <span class={toneClass(lastTone())}>{lastText()}</span>
                                 </p>
-                              </Button>
+                              </div>
                               <Switch
                                 checked={row.enabled}
                                 disabled={busy()}
@@ -306,7 +302,7 @@ export function AutomationsView(props: {
                               <Icon name="pencil" class="size-3.5" />{t("schedule.panel.edit")}
                             </Button>
                             <Button size="xs" variant="quiet" class="h-7 gap-1 px-1.5" onClick={() => duplicate(row())}>
-                              <Icon name="copy" class="size-3.5" />{t("automation.duplicate")}
+                              <Icon name="fork" class="size-3.5" />{t("automation.duplicate")}
                             </Button>
                             <Button size="xs" variant="quiet" class="ml-auto h-7 gap-1 px-1.5 text-destructive" onClick={() => setPendingRemove(row())}>
                               <Icon name="trash" class="size-3.5" />{t("schedule.panel.remove")}
@@ -317,7 +313,7 @@ export function AutomationsView(props: {
                           <dt class="text-faint-foreground">{t("schedule.panel.sectionTiming")}</dt>
                           <dd class="text-foreground/85">{whenText(row().when)}</dd>
                           <dt class="text-faint-foreground">{t("schedule.panel.sectionTarget")}</dt>
-                          <dd class="min-w-0 truncate text-foreground/85" title={targetText(row(), "")}>{targetText(row(), "")}</dd>
+                          <dd class="min-w-0 truncate text-foreground/85"><ScheduleTarget row={row()} /></dd>
                           <dt class="text-faint-foreground">{t("automation.workspace")}</dt>
                           <dd class="min-w-0 truncate font-mono text-muted-foreground" title={row().workspace}>{row().workspace || "—"}</dd>
                           <dt class="text-faint-foreground">{t("automation.next")}</dt>

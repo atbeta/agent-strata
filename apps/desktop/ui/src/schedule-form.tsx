@@ -1,14 +1,14 @@
-import { createResource, createSignal, For, Show } from "solid-js";
+import { createMemo, createResource, createSignal, For, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { fieldVariants } from "@/components/ui/field";
 import { MiniTabs } from "@/components/ui/mini-tabs";
-import { Picker } from "@/components/ui/picker";
 import { TextField, TextFieldInput, TextFieldLabel } from "@/components/ui/text-field";
 import { Icon } from "@/icons";
 import { cn } from "@/lib/utils";
 import { createSchedule, scheduleCandidates, updateSchedule, type ScheduleRow } from "./api";
 import { t } from "./i18n";
+import { ScheduleWorkspacePicker } from "./schedule-workspace-picker";
 import { ScheduleDateTimeField } from "./schedule-date-time";
 import { ScheduleSessionPicker } from "./schedule-session-picker";
 import { clockText, fromLocalInputValue, parseClock, toLocalInputValue, weekdayName } from "./schedule-format";
@@ -55,11 +55,11 @@ export function ScheduleForm(props: {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
 
-  const workspaceOptions = () => {
+  const workspaceOptions = createMemo(() => {
     const values = new Set(props.workspaces());
     if (workspace()) values.add(workspace());
-    return [...values].filter(Boolean).map((value) => ({ value, label: value }));
-  };
+    return [...values].filter(Boolean);
+  });
   const [candidates] = createResource(
     () => target() === "named" && workspace() ? workspace() : undefined,
     (workspace) => scheduleCandidates({ workspace }),
@@ -172,15 +172,12 @@ export function ScheduleForm(props: {
             onInput={(event) => setName(event.currentTarget.value)}
           />
         </TextField>
-        <TextField class="gap-1.5">
+        <TextField id="automation-workspace" class="gap-1.5">
           <TextFieldLabel class="text-xs font-normal text-muted-foreground">{t("automation.workspace")}</TextFieldLabel>
-          <Picker
-            label={t("automation.workspace")}
+          <ScheduleWorkspacePicker
+            id="automation-workspace"
             value={workspace()}
-            options={workspaceOptions()}
-            placeholder={t("automation.workspacePick")}
-            class={cn(fieldVariants({ size: "sm" }), "flex max-w-none justify-between bg-transparent font-normal")}
-            contentClass="max-w-[var(--kb-popper-anchor-width)]"
+            workspaces={workspaceOptions()}
             onChange={(value) => {
               setWorkspace(value);
               setSessionId("");

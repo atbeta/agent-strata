@@ -181,6 +181,8 @@ export default {
   "automation.status.attention": "需注意",
   "automation.workspace": "工作区",
   "automation.workspace.all": "全部工作区",
+  "automation.workspaceSearch": "搜索工作区名称或路径",
+  "automation.workspaceNoMatch": "没有匹配的工作区",
   "automation.workspacePick": "选择工作区",
   "automation.empty": "还没有自动化",
   "automation.emptyHint": "创建一项定时任务，让 agent 按计划开始工作。",
