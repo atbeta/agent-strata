@@ -1105,6 +1105,7 @@ export function SessionDetail(props: {
                           }
                         : undefined
                     }
+                    onOpenTools={opencode() ? tools.toggleTools : undefined}
                     terminals={
                       terminalEnabled()
                         ? {

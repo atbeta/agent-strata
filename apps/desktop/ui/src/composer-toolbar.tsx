@@ -1,12 +1,26 @@
-import { Show, type JSX } from "solid-js";
+import { createSignal, For, Show, type JSX } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Icon } from "./icons";
+import { Icon, type Name as IconName } from "./icons";
 import { Tip } from "./tip";
 import { t } from "./i18n";
 
+export interface ComposerAction {
+  id: string;
+  label: string;
+  detail?: string;
+  icon: IconName;
+  onSelect: () => void;
+}
+
+export interface ComposerActionGroup {
+  id: string;
+  label: string;
+  items: ComposerAction[];
+}
+
 /**
- * The composer's footer row: attachments and session context on the left, the
+ * The composer's footer row: actions and session context on the left, the
  * model and its effort on the right, then send and stop. Pickers arrive as
  * slot functions rather than elements because agent and effort render twice —
  * inline on wide columns and inside the compact popover the narrow one gets —
@@ -17,7 +31,8 @@ export function ComposerToolbar(props: {
   agent?: () => JSX.Element;
   model?: () => JSX.Element;
   effort?: () => JSX.Element;
-  onAttach?: () => void;
+  actionGroups?: ComposerActionGroup[];
+  actionAnchor?: () => HTMLElement | undefined;
   /**
    * The auto-accept switch, next to attach and for the same reason: both are
    * about what happens when this message goes out, and the reader is already
@@ -36,21 +51,8 @@ export function ComposerToolbar(props: {
   const gear = () => props.agent !== undefined || props.effort !== undefined;
   return (
     <div class="composer-toolbar flex items-center gap-1.5 px-2.5 pb-2.5">
-      <Show when={props.onAttach}>
-        {(attach) => (
-          <Tip label={t("composer.attach")}>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="icon"
-              class="shrink-0"
-              aria-label={t("composer.attach")}
-              onClick={() => attach()()}
-            >
-              <Icon name="plus" class="size-4" />
-            </Button>
-          </Tip>
-        )}
+      <Show when={props.actionGroups?.some((group) => group.items.length > 0)}>
+        <ComposerActionMenu groups={props.actionGroups ?? []} anchor={props.actionAnchor} />
       </Show>
       {props.permission?.()}
       {props.goal?.()}
@@ -133,5 +135,100 @@ export function ComposerToolbar(props: {
         </Tip>
       </div>
     </div>
+  );
+}
+
+function ComposerActionMenu(props: { groups: ComposerActionGroup[]; anchor?: () => HTMLElement | undefined }) {
+  const [open, setOpen] = createSignal(false);
+  let panel: HTMLDivElement | undefined;
+  let restoreFocus = true;
+  const buttons = () =>
+    Array.from(panel?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+  const choose = (action: ComposerAction) => {
+    restoreFocus = false;
+    setOpen(false);
+    action.onSelect();
+  };
+  return (
+    <Popover open={open()} onOpenChange={setOpen} anchorRef={props.anchor} gutter={8} placement="top-start">
+      <Tip label={t("composer.actions")} disabled={open()}>
+        <PopoverTrigger
+          variant="icon"
+          size="icon-sm"
+          class="shrink-0"
+          aria-label={t("composer.actions")}
+        >
+          <Icon name="plus" class="size-4" />
+        </PopoverTrigger>
+      </Tip>
+      <PopoverContent
+        ref={(el: HTMLDivElement) => (panel = el)}
+        class="max-h-[calc(100vh-6rem)] w-[min(22rem,calc(100vw-1rem))] overflow-y-auto p-1.5"
+        aria-label={t("composer.actions")}
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          buttons()[0]?.focus();
+        }}
+        onCloseAutoFocus={(e) => {
+          if (!restoreFocus) e.preventDefault();
+          restoreFocus = true;
+        }}
+        onKeyDown={(e) => {
+          const rows = buttons();
+          if (e.key === "Enter") {
+            const current = rows.find((row) => row === document.activeElement);
+            if (current) {
+              e.preventDefault();
+              current.click();
+            }
+            return;
+          }
+          if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (!rows.length) return;
+          const current = rows.indexOf(document.activeElement as HTMLButtonElement);
+          const next =
+            e.key === "Home"
+              ? 0
+              : e.key === "End"
+                ? rows.length - 1
+                : e.key === "ArrowDown"
+                  ? (current + 1) % rows.length
+                  : (current - 1 + rows.length) % rows.length;
+          rows[next]?.focus();
+        }}
+      >
+        <div role="menu" aria-label={t("composer.actions")}>
+          <For each={props.groups}>
+            {(group) => (
+              <Show when={group.items.length > 0}>
+                <div class="px-2 pb-1 pt-1.5 text-2xs font-medium text-muted-foreground">{group.label}</div>
+                <For each={group.items}>
+                  {(action) => (
+                    <Button
+                      type="button"
+                      variant="quiet"
+                      role="menuitem"
+                      class="h-auto w-full justify-start gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-normal text-foreground hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:ring-0"
+                      data-action={action.id}
+                      onClick={() => choose(action)}
+                    >
+                      <Icon name={action.icon} class="size-3.5 shrink-0 text-muted-foreground" />
+                      <span class="shrink-0">{action.label}</span>
+                      <Show when={action.detail}>
+                        <span class="ml-auto min-w-0 truncate pl-2 text-right text-2xs text-muted-foreground">
+                          {action.detail}
+                        </span>
+                      </Show>
+                    </Button>
+                  )}
+                </For>
+              </Show>
+            )}
+          </For>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }

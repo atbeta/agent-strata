@@ -37,7 +37,7 @@ import { PlanStrip } from "./plan-strip";
 import { GoalButton, GoalStrip, useGoal } from "./goal-bar";
 import { runInProgress, SEND_GRACE_MS } from "./live";
 import { createSessionStop } from "./session-stop";
-import { ComposerToolbar } from "./composer-toolbar";
+import { ComposerToolbar, type ComposerAction, type ComposerActionGroup } from "./composer-toolbar";
 import { createComposerDelivery } from "./composer-delivery";
 import {
   createSessionQueues,
@@ -1459,6 +1459,30 @@ export function useSessionComposer(args: {
     setTrigger(undefined);
   };
 
+  const startInput = (prefix: "@" | "/" | "! ") => {
+    const current = draft();
+    const caret = prefix === "@" ? (draftEl?.selectionStart ?? current.length) : 0;
+    const end = prefix === "@" ? (draftEl?.selectionEnd ?? caret) : current.length;
+    const before = current.slice(0, caret);
+    const spacer = prefix === "@" && /[A-Za-z0-9._%+-]$/.test(before) ? " " : "";
+    const next = `${before}${spacer}${prefix}${current.slice(end)}`;
+    const nextCaret = before.length + spacer.length + prefix.length;
+    setDismissedAt(undefined);
+    setDraft(next);
+    queueMicrotask(() => {
+      autogrow();
+      draftEl?.setSelectionRange(nextCaret, nextCaret);
+      draftEl?.focus();
+      track();
+    });
+  };
+
+  const runQuickCommand = (name: string) => {
+    void Promise.resolve(args.onBuiltin(name, "")).catch((err) => {
+      setSendErr(explainSend(err instanceof Error ? err.message : "", t("err.send")));
+    });
+  };
+
   return {
     draft,
     setDraft,
@@ -1479,6 +1503,11 @@ export function useSessionComposer(args: {
     attachments,
     addFiles,
     canAttach,
+    canMention: () => writable() && opencode(),
+    canStartCommand: () => writable() && !draft().trim() && (args.commands()?.length ?? 0) > 0,
+    canStartShell: () => writable() && !draft().trim() && attachments().length === 0 && args.caps()?.shell === true,
+    hasBuiltin: (name: string) =>
+      (args.commands() ?? []).some((command) => command.name === name && command.source === "builtin"),
     menuOpen,
     menuItems,
     menuActive,
@@ -1494,6 +1523,8 @@ export function useSessionComposer(args: {
     track,
     autogrow,
     citeLine,
+    startInput,
+    runQuickCommand,
     editTurn,
     editQueued,
     editQueuedTurn,
@@ -1614,10 +1645,13 @@ export function SessionComposer(props: {
   background?: BackgroundSummary;
   /** This session's schedules and the lightweight schedule editor. */
   schedules?: ScheduleSummary;
+  /** Opens the existing MCP servers and skills panel. */
+  onOpenTools?: () => void;
   /** Interactive terminals someone started, even while the rail is closed. */
   terminals?: TerminalSummary;
 }) {
   const c = () => props.c;
+  let composerEl: HTMLDivElement | undefined;
   const g = useGoal(
     props.sessionId,
     () => props.goal,
@@ -1632,6 +1666,110 @@ export function SessionComposer(props: {
     (paneWorkspace().mode === "multiplex"
       ? t("pane.composer.target", { title: displayTitle(props.title) ?? t("session.untitled") })
       : t("composer.placeholder.message"));
+  const actionGroups = (): ComposerActionGroup[] => {
+    const groups: ComposerActionGroup[] = [
+      {
+        id: "add",
+        label: t("composer.actions.add"),
+        items: [
+          ...(c().canAttach()
+            ? [{
+                id: "attach",
+                label: t("composer.attach"),
+                detail: t("composer.actions.attach_hint"),
+                icon: "attach",
+                onSelect: c().openFilePicker,
+              } satisfies ComposerAction]
+            : []),
+          ...(c().canMention()
+            ? [{
+                id: "mention",
+                label: t("composer.actions.mention"),
+                detail: "@",
+                icon: "files",
+                onSelect: () => c().startInput("@"),
+              } satisfies ComposerAction]
+            : []),
+          ...(c().canStartCommand()
+            ? [{
+                id: "commands",
+                label: t("composer.actions.commands"),
+                detail: "/",
+                icon: "spark",
+                onSelect: () => c().startInput("/"),
+              } satisfies ComposerAction]
+            : []),
+          ...(c().canStartShell()
+            ? [{
+                id: "shell",
+                label: t("composer.actions.shell"),
+                detail: "!",
+                icon: "terminal",
+                onSelect: () => c().startInput("! "),
+              } satisfies ComposerAction]
+            : []),
+        ],
+      },
+      {
+        id: "session",
+        label: t("composer.actions.session"),
+        items: [
+          ...(!ro()
+            ? [{
+                id: "goal",
+                label: t("composer.actions.goal"),
+                detail: g.shown() ? t("composer.actions.goal_edit") : t("composer.actions.goal_hint"),
+                icon: "target",
+                onSelect: g.openEditor,
+              } satisfies ComposerAction]
+            : []),
+          ...(props.schedules
+            ? [{
+                id: "schedules",
+                label: t("composer.actions.schedules"),
+                detail: t("composer.actions.schedules_hint"),
+                icon: "clock",
+                onSelect: props.schedules.open,
+              } satisfies ComposerAction]
+            : []),
+          ...(props.onOpenTools
+            ? [{
+                id: "tools",
+                label: t("header.tools"),
+                detail: t("composer.actions.tools_hint"),
+                icon: "plug",
+                onSelect: props.onOpenTools,
+              } satisfies ComposerAction]
+            : []),
+        ],
+      },
+      {
+        id: "commands",
+        label: t("composer.menu.commands"),
+        items: [
+          ...(c().hasBuiltin("compact")
+            ? [{
+                id: "compact",
+                label: t("composer.actions.compact"),
+                detail: t("cmd.compact"),
+                icon: "compact",
+                onSelect: () => c().runQuickCommand("compact"),
+              } satisfies ComposerAction]
+            : []),
+          ...(c().hasBuiltin("export")
+            ? [{
+                id: "export",
+                label: t("composer.actions.export"),
+                detail: t("cmd.export"),
+                icon: "download",
+                onSelect: () => c().runQuickCommand("export"),
+              } satisfies ComposerAction]
+            : []),
+        ],
+      },
+    ];
+    return groups.filter((group) => group.items.length > 0);
+  };
   return (
     <>
       <div class="relative">
@@ -1772,6 +1910,7 @@ export function SessionComposer(props: {
           </div>
         </Show>
         <div
+          ref={(el) => (composerEl = el)}
           class={`@container/composer surface-composer rounded-2xl bg-card ${c().queued().length > 0 || planVisible(props.plan, c().generating()) || g.shown() ? "-mt-2" : ""}`}
           onDragOver={(e) => {
             if (!c().canAttach() || !e.dataTransfer?.types.includes("Files")) return;
@@ -1837,7 +1976,8 @@ export function SessionComposer(props: {
             agent={!ro() && c().optionsAgents() > 0 ? c().agentSlot : undefined}
             model={!ro() && c().modelAvailable() ? c().modelSlot : undefined}
             effort={!ro() && c().effortVariants() > 0 ? c().effortSlot : undefined}
-            onAttach={c().canAttach() ? c().openFilePicker : undefined}
+            actionGroups={actionGroups()}
+            actionAnchor={() => composerEl}
             permission={ro() ? undefined : props.permission}
             goal={ro() ? undefined : () => <GoalButton g={g} />}
             generating={c().generating()}
