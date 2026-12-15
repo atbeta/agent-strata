@@ -80,21 +80,39 @@ export interface TranscriptMessage extends SnapshotMessage {
 }
 
 /**
+ * How many recent messages an incremental read asks for.
+ *
+ * A transcript can be tens of megabytes — one session of 19k parts is 65MB
+ * — and the server serializes that whole body on its one thread, so every
+ * other request waits behind it. The tail is where an update is. It is
+ * appended only when `transcriptTail` can prove it overlaps the messages
+ * already stored. Anything else is read in full and replaces the session,
+ * so a gap is never inserted after the tail.
+ *
+ * Fifty reaches back past a busy run: at twenty, a session that added more
+ * than a page's worth of messages between two syncs could not prove the
+ * overlap and paid for a full read and a replace instead.
+ */
+export const SYNC_TAIL_MESSAGES = 50;
+
+/**
  * Whether a limited page may be appended.
  *
  * A page shorter than `limit` is the whole session. A full page is only the
  * tail when its oldest message is already stored — the page then overlaps the
  * prefix the store holds, and the messages past that prefix are a suffix.
- * The revision is not that proof. It only rejects a page whose newest message
- * is older than the transcript we already imported, which is a page of the
- * beginning rather than the tail. Either failure writes nothing from the
- * page: the caller reads the whole session and replaces it, because appending
- * the missing middle later would put those messages after the tail.
+ * Anything that cannot prove the overlap writes nothing: the caller reads
+ * the whole session and replaces it, because appending the missing middle
+ * later would put those messages after the tail.
+ *
+ * The session's updated stamp is deliberately not part of the proof. It moves
+ * when a streamed part or a title changes without any message being added,
+ * and refusing on it would make every such sync a full read and a
+ * whole-session replace.
  */
 export function transcriptTail<T extends { info: TailInfo }>(
   messages: readonly T[],
   limit: number,
-  revision: number,
   known: (messageId: string) => boolean,
   turnOf?: (messageId: string) => string | undefined,
 ): { accept: true; messages: T[] } | { accept: false } {
@@ -103,9 +121,8 @@ export function transcriptTail<T extends { info: TailInfo }>(
     return { accept: false };
   }
   const ordered = orderTranscript(messages);
-  const newest = ordered.at(-1)?.info.time?.created;
   const oldest = ordered[0];
-  if (newest === undefined || newest < revision || !oldest || !known(oldest.info.id)) return { accept: false };
+  if (!oldest || !known(oldest.info.id)) return { accept: false };
   const attributed = attributeParents(ordered, known, turnOf);
   if (!attributed) return { accept: false };
   return { accept: true, messages: attributed };
@@ -278,17 +295,6 @@ export function createSessionImport(args: {
     const msgs = await client.session.messages({ sessionID, directory: directory ?? opts.directory });
     return snapshotEvents(sessionID, info, msgs.data ?? []);
   };
-  /**
-   * How many recent messages an incremental read asks for.
-   *
-   * A transcript can be tens of megabytes — one session of 19k parts is 65MB
-   * — and the server serializes that whole body on its one thread, so every
-   * other request waits behind it. The tail is where an update is. It is
-   * appended only when `transcriptTail` can prove it overlaps the messages
-   * already stored. Anything else is read in full and replaces the session,
-   * so a gap is never inserted after the tail.
-   */
-  const SYNC_TAIL_MESSAGES = 20;
   const commitSnapshot = async (sessionID: string, events: Event[], mode: "append" | "replace"): Promise<number> => {
     if (mode === "append" || !opts.sink.replaceSession) {
       ingestor.handleBatch(events);
@@ -347,7 +353,6 @@ export function createSessionImport(args: {
       const decided = transcriptTail(
         messages,
         SYNC_TAIL_MESSAGES,
-        anchor,
         (id) => opts.sink.hasMessage?.(casfId, id) === true,
         (id) => opts.sink.messageTurn?.(casfId, id) ?? undefined,
       );

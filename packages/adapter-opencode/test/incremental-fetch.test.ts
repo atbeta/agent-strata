@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { OpencodeClient, Session } from "@opencode-ai/sdk/v2";
-import { createSessionImport, transcriptTail } from "../src/import";
+import { createSessionImport, SYNC_TAIL_MESSAGES, transcriptTail } from "../src/import";
 
 /** One message with a readable id and a creation stamp. */
 function message(id: string, created: number, role: "user" | "assistant" = "user") {
@@ -26,7 +26,7 @@ describe("transcript tail proof", () => {
 
   test("a page shorter than the limit is the whole session", () => {
     const page = newestFirst(5, 50);
-    const decided = transcriptTail(page, limit, 1, () => false);
+    const decided = transcriptTail(page, limit, () => false);
     expect(decided.accept).toBe(true);
     if (!decided.accept) return;
     expect(decided.messages.map((m) => m.info.id)).toEqual(["m46", "m47", "m48", "m49", "m50"]);
@@ -35,7 +35,7 @@ describe("transcript tail proof", () => {
   test("a full page is a suffix only when its oldest message is already stored", () => {
     const page = newestFirst(limit, 2_000);
     const oldest = "m1981";
-    const accepted = transcriptTail(page, limit, 1_000, (id) => id === oldest);
+    const accepted = transcriptTail(page, limit, (id) => id === oldest);
     expect(accepted.accept).toBe(true);
     if (!accepted.accept) return;
     expect(accepted.messages[0]!.info.id).toBe(oldest);
@@ -43,21 +43,23 @@ describe("transcript tail proof", () => {
 
     // The first element is the newest message. Its stamp is newer than the
     // revision we hold, which used to be read as "the oldest is too new".
-    const rejected = transcriptTail(page, limit, 1_000, () => false);
+    const rejected = transcriptTail(page, limit, () => false);
     expect(rejected.accept).toBe(false);
   });
 
-  test("a page whose newest message predates the revision we hold is not the tail", () => {
+  test("a full page whose oldest message is stored is the tail, however old its newest stamp is", () => {
     const page = chronological(limit, 500);
-    const decided = transcriptTail(page, limit, 5_000, () => true);
-    expect(decided.accept).toBe(false);
+    const decided = transcriptTail(page, limit, (id) => id === "m481");
+    expect(decided.accept).toBe(true);
+    if (!decided.accept) return;
+    expect(decided.messages[0]!.info.id).toBe("m481");
   });
 
   test("a message with no creation stamp cannot prove a boundary", () => {
     const page = chronological(limit, 2_000).map((entry, index) =>
       index === 0 ? { ...entry, info: { ...entry.info, time: undefined } } : entry,
     );
-    const decided = transcriptTail(page, limit, 1_000, () => true);
+    const decided = transcriptTail(page, limit, () => true);
     expect(decided.accept).toBe(false);
   });
 
@@ -67,13 +69,12 @@ describe("transcript tail proof", () => {
     const rest = chronological(18, 2_000);
     const page = [oldest, fresh, ...rest];
     const known = new Set(["a0"]);
-    const refused = transcriptTail(page, limit, 500, (id) => known.has(id));
+    const refused = transcriptTail(page, limit, (id) => known.has(id));
     expect(refused.accept).toBe(false);
 
     const accepted = transcriptTail(
       page,
       limit,
-      500,
       (id) => known.has(id),
       (id) => (id === "a0" ? "u0" : undefined),
     );
@@ -142,8 +143,8 @@ describe("incremental transcript fetch", () => {
 
   test("a later read keeps the tail when its oldest message is already stored", async () => {
     const updated = { at: 1_000 };
-    const page = () => newestFirst(20, 2_000);
-    const { importer, calls, writes } = harness(updated, page, (id) => id === "m1981");
+    const page = () => newestFirst(SYNC_TAIL_MESSAGES, 2_000);
+    const { importer, calls, writes } = harness(updated, page, (id) => id === "m1951");
     await importer.importSession("s1");
     expect(calls).toEqual([{ limit: undefined }]);
     calls.length = 0;
@@ -151,7 +152,7 @@ describe("incremental transcript fetch", () => {
 
     updated.at = 2_000;
     await importer.importSession("s1");
-    expect(calls).toEqual([{ limit: 20 }]);
+    expect(calls).toEqual([{ limit: SYNC_TAIL_MESSAGES }]);
     expect(writes).toEqual(["append"]);
   });
 
@@ -165,7 +166,7 @@ describe("incremental transcript fetch", () => {
           full = true;
           return chronological(3, 900);
         }
-        return chronological(20, 5_000);
+        return chronological(SYNC_TAIL_MESSAGES, 5_000);
       },
       () => false,
     );
@@ -177,7 +178,7 @@ describe("incremental transcript fetch", () => {
     updated.at = 3_000;
     await importer.importSession("s1");
     expect(full).toBe(true);
-    expect(calls.map((c) => c.limit)).toEqual([20, undefined]);
+    expect(calls.map((c) => c.limit)).toEqual([SYNC_TAIL_MESSAGES, undefined]);
     expect(writes).toEqual(["replace"]);
     expect(revisions.get("opencode:s1")).toBe(3_000);
   });
@@ -187,7 +188,7 @@ describe("incremental transcript fetch", () => {
     let armed = false;
     const { importer, revisions } = harness(updated, (q) => {
       if (!armed) return chronological(3, 900);
-      if (q.limit === 20) return chronological(20, 5_000);
+      if (q.limit === SYNC_TAIL_MESSAGES) return chronological(SYNC_TAIL_MESSAGES, 5_000);
       throw new Error("full read failed");
     });
     await importer.importSession("s1");
@@ -206,7 +207,7 @@ describe("incremental transcript fetch", () => {
 
     updated.at = 3_000;
     await importer.importSession("s1");
-    expect(calls).toEqual([{ limit: 20 }]);
+    expect(calls).toEqual([{ limit: SYNC_TAIL_MESSAGES }]);
     expect(writes).toEqual(["append"]);
   });
 });

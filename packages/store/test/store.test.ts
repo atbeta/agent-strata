@@ -1345,6 +1345,20 @@ describe("a stored message", () => {
     expect(s.messageTurn(session, "missing")).toBeNull();
     s.close();
   });
+
+  test("finds an assistant message stored under a stop tag", () => {
+    const s = openStore(":memory:");
+    const session = "opencode:s1";
+    const event = mk(session, "turn.assistant", {
+      turn_id: "u1",
+      msg_id: "a2",
+      content: [{ type: "text", text: "cut short" }],
+    });
+    s.append([{ ...event, id: "opencode:a2:turn.assistant:interrupted" }]);
+    expect(s.hasMessage(session, "a2")).toBe(true);
+    expect(s.messageTurn(session, "a2")).toBe("u1");
+    s.close();
+  });
 });
 
 describe("a store that has been closed", () => {

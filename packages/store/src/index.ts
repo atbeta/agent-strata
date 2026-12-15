@@ -716,9 +716,12 @@ export function openStore(path: string | ":memory:"): Store {
       .query("SELECT 1 AS ok FROM events WHERE session_id=? AND id>=? AND id<? LIMIT 1")
       .get(session_id, userStart, userEnd) as { ok: number } | null;
     if (user) return messageId;
+    // A stopped or interrupted open message is written under a tag after the
+    // plain id, so this is the same primary-key range the user turn uses.
+    const assistantStart = `opencode:${messageId}:turn.assistant`;
     const row = db
-      .query("SELECT body FROM events WHERE session_id=? AND id=?")
-      .get(session_id, `opencode:${messageId}:turn.assistant`) as { body: string } | null;
+      .query("SELECT body FROM events WHERE session_id=? AND id>=? AND id<? LIMIT 1")
+      .get(session_id, assistantStart, `${assistantStart};`) as { body: string } | null;
     if (!row) return null;
     try {
       const event = parseEvent(JSON.parse(row.body));
