@@ -62,6 +62,7 @@ part.run(
   now - 70 * day,
   JSON.stringify({ type: "tool", tool: "read", state: { output: "发布说明里写着 WAL 要在 VACUUM 之后截断" } }),
 )
+part.run("p-pinned", "pinned", "child", now - 90 * day, JSON.stringify({ type: "text", text: "滚动位置又跳回去了，我还停在原来那一句。" }))
 part.run("p-fresh", "fresh", "child", now - day, JSON.stringify({ type: "text", text: "滚动锚点还在原来那一句" }))
 part.run("p-ancient", "ancient", "gone", now - 200 * day, JSON.stringify({ type: "text", text: "实验会话的旧笔记" }))
 db.prepare("INSERT INTO todo (session_id, content, position) VALUES (?, ?, ?)").run("child", "核对回滚点", 0)

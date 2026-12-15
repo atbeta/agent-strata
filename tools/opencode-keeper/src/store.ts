@@ -130,6 +130,112 @@ export type SearchHit = {
   snippet: string
 }
 
+export type ReadingPart = {
+  id: string
+  kind: string
+  body: string
+}
+
+export type ReadingMessage = {
+  id: string
+  role: string
+  timeCreated: number | null
+  place: "live" | "archive"
+  action: "keep" | "archive"
+  reason: string
+  parts: ReadingPart[]
+}
+
+export type SessionReading = {
+  sessionId: string
+  title: string
+  directory: string
+  messages: ReadingMessage[]
+}
+
+/**
+ * The messages of one session, live rows first in time order, then anything
+ * that already lives only in the archive. Each live message carries the same
+ * keep-or-archive decision as the plan, so reading is how you check the move.
+ */
+export function readSession(dbPath: string, sessionId: string, now: number, keepDays: number): SessionReading {
+  const inspected = inspectDatabase(dbPath, now, keepDays)
+  const decision = new Map(inspected.plan.messages.map((message) => [message.id, message]))
+  const live = openRead(dbPath)
+  const archive = openArchiveRead(inspected.facts.archivePath)
+  try {
+    const session = findSession(live, sessionId) ?? findSession(archive, sessionId)
+    if (!session) throw new Error(`没有会话 ${sessionId}`)
+    const seen = new Set<string>()
+    const messages = [
+      ...loadMessages(live, sessionId, "live", decision, seen),
+      ...loadMessages(archive, sessionId, "archive", decision, seen),
+    ]
+    messages.sort((a, b) => (a.timeCreated ?? 0) - (b.timeCreated ?? 0) || a.id.localeCompare(b.id))
+    return { sessionId, title: session.title, directory: session.directory, messages }
+  } finally {
+    live.close()
+    archive?.close()
+  }
+}
+
+function openArchiveRead(path: string): Database | null {
+  if (!existsSync(path)) return null
+  return openRead(path)
+}
+
+function findSession(db: Database | null, sessionId: string): { title: string; directory: string } | null {
+  if (!db || !tableExists(db, "session")) return null
+  const row = db
+    .query("SELECT title, directory FROM session WHERE id = ?")
+    .get(sessionId) as { title: string | null; directory: string | null } | null
+  if (!row) return null
+  return { title: row.title ?? sessionId, directory: row.directory ?? "" }
+}
+
+function loadMessages(
+  db: Database | null,
+  sessionId: string,
+  place: ReadingMessage["place"],
+  decision: Map<string, { action: "keep" | "archive"; reason: string }>,
+  seen: Set<string>,
+): ReadingMessage[] {
+  if (!db || !tableExists(db, "message")) return []
+  const rows = db
+    .query(
+      "SELECT id, time_created AS timeCreated, data FROM message WHERE session_id = ? ORDER BY time_created, id",
+    )
+    .all(sessionId) as { id: string; timeCreated: number | null; data: string }[]
+  const parts = tableExists(db, "part")
+    ? (db
+        .query("SELECT id, message_id AS messageId, data FROM part WHERE session_id = ? ORDER BY time_created, id")
+        .all(sessionId) as { id: string; messageId: string; data: string }[])
+    : []
+  const byMessage = new Map<string, ReadingPart[]>()
+  for (const part of parts) {
+    const text = partText(parseJson(part.data))
+    const list = byMessage.get(part.messageId) ?? []
+    list.push({ id: part.id, kind: text.role || "part", body: text.body })
+    byMessage.set(part.messageId, list)
+  }
+  const out: ReadingMessage[] = []
+  for (const row of rows) {
+    if (seen.has(row.id)) continue
+    seen.add(row.id)
+    const planned = decision.get(row.id)
+    out.push({
+      id: row.id,
+      role: messageRole(parseJson(row.data)),
+      timeCreated: row.timeCreated,
+      place,
+      action: planned?.action ?? "archive",
+      reason: planned?.reason ?? (place === "archive" ? "已在归档库" : "留在原库"),
+      parts: byMessage.get(row.id) ?? [],
+    })
+  }
+  return out
+}
+
 export function searchArchive(archivePath: string, query: string, limit = 20): SearchHit[] {
   if (!existsSync(archivePath)) return []
   const trimmed = query.trim()

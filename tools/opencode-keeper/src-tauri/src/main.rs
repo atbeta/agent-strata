@@ -61,10 +61,18 @@ fn search(path: String, q: String) -> Result<serde_json::Value, String> {
     run("search", serde_json::json!({ "path": path, "q": q }))
 }
 
+#[tauri::command]
+fn read_session(path: String, session_id: String, days: u32) -> Result<serde_json::Value, String> {
+    run(
+        "read",
+        serde_json::json!({ "path": path, "sessionId": session_id, "days": days }),
+    )
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![inspect, archive, vacuum, search])
+        .invoke_handler(tauri::generate_handler![inspect, archive, vacuum, search, read_session])
         .run(tauri::generate_context!())
         .expect("opencode keeper window failed");
 }

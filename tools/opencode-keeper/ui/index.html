@@ -91,6 +91,23 @@
     #hits { list-style: none; padding: 0; }
     #hits li { padding: 8px 0; border-bottom: 1px solid var(--line); }
     #hits .meta { color: var(--muted); font-size: 14px; }
+    button.link { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+    tr.selected th { background: #efe6d4; }
+    .transcript {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-block-size: min(640px, 72vh);
+      overflow: auto;
+      padding-bottom: 12px;
+    }
+    article.message { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+    article.message header { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+    .tag { border-radius: 999px; padding: 0 8px; }
+    .tag.keep { color: var(--keep); }
+    .tag.archive { color: var(--archive); }
+    .part { margin: 0 0 10px; white-space: pre-wrap; }
+    .kind { display: block; font-size: 12px; letter-spacing: 0.02em; color: var(--muted); }
     @container (max-width: 640px) {
       thead { display: none; }
       tr { display: block; padding: 8px 0; border-bottom: 1px solid var(--line); }
@@ -134,6 +151,11 @@
           <tbody id="sessions"></tbody>
         </table>
       </div>
+      <section id="reading" hidden>
+        <h2 id="reading-title">阅读</h2>
+        <p id="reading-meta" class="lede"></p>
+        <div id="transcript" class="transcript" tabindex="0"></div>
+      </section>
       <div class="actions">
         <button type="button" id="archive" disabled>归档早于窗口的消息</button>
         <button type="button" class="secondary" id="vacuum">收回空页</button>
@@ -181,6 +203,7 @@
     } else if (path) {
       document.querySelector("#chosen").textContent = path;
       reloadButton.disabled = false;
+      refresh();
     }
 
     const bytes = (n) => {
@@ -226,7 +249,13 @@
       for (const session of plan.sessions) {
         const row = document.createElement("tr");
         const title = document.createElement("th");
-        title.textContent = session.title;
+        const open = document.createElement("button");
+        open.type = "button";
+        open.className = "link";
+        open.textContent = session.title;
+        open.dataset.session = session.id;
+        open.addEventListener("click", () => openReading(session.id));
+        title.append(open);
         const keep = document.createElement("td");
         keep.textContent = String(session.keepMessages);
         const archived = document.createElement("td");
@@ -238,6 +267,70 @@
         notes.textContent = session.notes.join("；");
         row.append(title, keep, archived, action, notes);
         body.append(row);
+      }
+    }
+
+    const roleLabel = (role) => {
+      if (role === "user") return "你";
+      if (role === "assistant") return "助手";
+      if (role === "tool") return "工具";
+      if (role === "text") return "正文";
+      if (role === "reasoning") return "思考";
+      return role || "消息";
+    };
+    const when = (ms) => ms == null ? "没有时间" : new Date(ms).toLocaleString("zh-CN", { hour12: false });
+
+    async function openReading(sessionId, focusId) {
+      status.textContent = "正在打开会话…";
+      try {
+        const reading = await call("read_session", { path, sessionId, days: Number(daysInput.value) });
+        document.querySelector("#reading").hidden = false;
+        document.querySelector("#reading-title").textContent = reading.title;
+        document.querySelector("#reading-meta").textContent = reading.directory + " · " + reading.messages.length + " 条";
+        const transcript = document.querySelector("#transcript");
+        transcript.replaceChildren();
+        for (const message of reading.messages) {
+          const article = document.createElement("article");
+          article.className = "message";
+          article.id = "msg-" + message.id;
+          const header = document.createElement("header");
+          const who = document.createElement("span");
+          who.textContent = roleLabel(message.role);
+          const tag = document.createElement("span");
+          const archived = message.place === "archive";
+          tag.className = "tag " + (message.action === "keep" && !archived ? "keep" : "archive");
+          tag.textContent = archived ? "已在归档" : message.action === "keep" ? "留下" : "将归档";
+          const clock = document.createElement("span");
+          clock.textContent = when(message.timeCreated);
+          const why = document.createElement("span");
+          why.textContent = message.reason;
+          header.append(who, tag, clock, why);
+          article.append(header);
+          if (message.parts.length === 0) {
+            const empty = document.createElement("p");
+            empty.className = "part";
+            empty.textContent = "这条消息没有可阅读的正文。";
+            article.append(empty);
+          }
+          for (const part of message.parts) {
+            const block = document.createElement("p");
+            block.className = "part";
+            const kind = document.createElement("span");
+            kind.className = "kind";
+            kind.textContent = roleLabel(part.kind);
+            block.append(kind, document.createTextNode(part.body || "（空）"));
+            article.append(block);
+          }
+          transcript.append(article);
+        }
+        for (const row of document.querySelectorAll("#sessions tr")) row.classList.remove("selected");
+        const match = [...document.querySelectorAll("#sessions button.link")].find((button) => button.dataset.session === sessionId);
+        match?.closest("tr")?.classList.add("selected");
+        const target = focusId ? document.getElementById("msg-" + focusId) : transcript;
+        target?.scrollIntoView({ block: "nearest" });
+        status.textContent = "";
+      } catch (error) {
+        status.textContent = error.message || String(error);
       }
     }
 
@@ -322,12 +415,14 @@
         }
         for (const hit of payload.hits) {
           const item = document.createElement("li");
-          const meta = document.createElement("div");
-          meta.className = "meta";
-          meta.textContent = hit.title + " · " + hit.directory;
+          const open = document.createElement("button");
+          open.type = "button";
+          open.className = "link";
+          open.textContent = hit.title + " · " + hit.directory;
+          open.addEventListener("click", () => openReading(hit.sessionId, hit.messageId));
           const body = document.createElement("div");
           body.textContent = hit.snippet;
-          item.append(meta, body);
+          item.append(open, body);
           hits.append(item);
         }
       } catch (error) {

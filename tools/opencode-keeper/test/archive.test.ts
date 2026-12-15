@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { archiveDatabase, inspectDatabase, searchArchive } from "../src/store"
+import { archiveDatabase, inspectDatabase, readSession, searchArchive } from "../src/store"
 
 const NOW = Date.parse("2026-12-15T00:00:00Z")
 const DAY = 24 * 60 * 60 * 1000
@@ -101,6 +101,15 @@ describe("archive a 1.x database", () => {
 
     const again = archiveDatabase(path, NOW, 30)
     expect(again.archivedMessages).toBe(0)
+
+    const reading = readSession(path, "parent", NOW, 30)
+    expect(reading.title).toBe("父会话")
+    expect(reading.messages.map((message) => message.place)).toEqual(["archive"])
+    expect(reading.messages[0]?.parts[0]?.body).toContain("SECRET_OLD_OUTPUT")
+    const child = readSession(path, "child", NOW, 30)
+    expect(child.messages.map((message) => `${message.id}:${message.action}`)).toEqual(["pinned:keep", "fresh:keep"])
+    expect(child.messages[0]?.reason).toBe("回滚点还指向这条消息")
+    expect(child.messages[1]?.parts[0]?.body).toBe("still here")
   })
 
   test("session_message rows block the move", () => {
