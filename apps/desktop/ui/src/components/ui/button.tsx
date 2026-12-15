@@ -27,7 +27,7 @@ const buttonVariants = cva(
         /* A bordered-icon toolbar button: header tools, find arrows, panel
            closers. Muted at rest, a quiet fill on hover — not the accent that
            `ghost` reserves for the selected row. */
-        icon: "text-muted-foreground hover:bg-secondary hover:text-foreground",
+        icon: "button-icon text-muted-foreground hover:bg-secondary hover:text-foreground",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {

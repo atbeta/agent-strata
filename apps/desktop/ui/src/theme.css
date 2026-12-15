@@ -44,8 +44,10 @@
   --accent-foreground: hsl(240 10% 93%);
   --destructive: hsl(0 72% 59%);
   --destructive-foreground: hsl(0 40% 12%);
-  --border: hsl(0 0% 100% / 0.07);
-  --input: hsl(0 0% 100% / 0.09);
+  --soft-border: hsl(0 0% 100% / 0.07);
+  --border: var(--soft-border);
+  --soft-input: hsl(0 0% 100% / 0.09);
+  --input: var(--soft-input);
   --ring: hsl(222 72% 64%);
   --status-active: hsl(152 62% 52%);
   --status-completed: hsl(217 91% 60%);
@@ -102,7 +104,8 @@
   --diagram-note-bg: hsl(45 40% 20%);
   --diagram-note-text: hsl(45 60% 88%);
   --diagram-note-border: hsl(45 40% 40%);
-  --scrollbar: hsl(0 0% 100% / 0.12);
+  --soft-scrollbar: hsl(0 0% 100% / 0.12);
+  --scrollbar: var(--soft-scrollbar);
   --shadow-color: hsl(0 0% 0%);
   /* Some palettes put cards *below* the canvas. Measure elevation from
      the canvas itself and lift the small text with it, only on raised UI. */
@@ -119,20 +122,24 @@
   /* Elevation follows the opencode recipe: the edge of a floating surface is
      a 0.5px ring inside the shadow, not a CSS border, so on retina it reads
      as a hairline. The trailing -0.5px layer lifts the bottom edge. */
-  --popover-shadow:
+  --soft-popover-shadow:
     0 12px 32px hsl(0 0% 0% / 0.22), 0 2px 8px hsl(0 0% 0% / 0.12),
     0 0 0 0.5px hsl(0 0% 100% / 0.08), 0 -0.5px 0 hsl(0 0% 100% / 0.03);
-  --dialog-shadow:
+  --popover-shadow: var(--soft-popover-shadow);
+  --soft-dialog-shadow:
     0 24px 64px hsl(0 0% 0% / 0.28), 0 8px 24px hsl(0 0% 0% / 0.14),
     0 0 0 0.5px hsl(0 0% 100% / 0.1), 0 -0.5px 0 hsl(0 0% 100% / 0.03);
-  --composer-shadow:
+  --dialog-shadow: var(--soft-dialog-shadow);
+  --soft-composer-shadow:
     0 0 0 1px var(--border), 0 2px 4px -1px hsl(0 0% 0% / 0.12),
     0 8px 22px -6px hsl(0 0% 0% / 0.2);
+  --composer-shadow: var(--soft-composer-shadow);
   /* The one contrast action (send, stop): tiny drop, 0.5px edge ring, and an
      inset top highlight — the same three layers opencode gives its submit. */
-  --action-shadow:
+  --soft-action-shadow:
     0 1px 2px hsl(0 0% 0% / 0.3), 0 0 0 0.5px hsl(0 0% 0% / 0.25),
     inset 0 1px 0 hsl(0 0% 100% / 0.12);
+  --action-shadow: var(--soft-action-shadow);
 }
 
 /* The default palette's light rendering. Named themes below override only the
@@ -157,8 +164,10 @@ html[data-scheme="light"] {
   --accent-foreground: hsl(240 10% 12%);
   --destructive: hsl(0 72% 46%);
   --destructive-foreground: hsl(0 0% 100%);
-  --border: hsl(240 6% 12% / 0.08);
-  --input: hsl(240 6% 12% / 0.11);
+  --soft-border: hsl(240 6% 12% / 0.08);
+  --border: var(--soft-border);
+  --soft-input: hsl(240 6% 12% / 0.11);
+  --input: var(--soft-input);
   --ring: hsl(222 72% 48%);
   --status-active: hsl(152 62% 32%);
   --status-completed: hsl(217 80% 46%);
@@ -207,7 +216,8 @@ html[data-scheme="light"] {
   --diagram-note-bg: hsl(45 70% 92%);
   --diagram-note-text: hsl(45 30% 20%);
   --diagram-note-border: hsl(45 50% 72%);
-  --scrollbar: hsl(240 6% 12% / 0.12);
+  --soft-scrollbar: hsl(240 6% 12% / 0.12);
+  --scrollbar: var(--soft-scrollbar);
   --shadow-color: hsl(240 10% 20%);
   /* On paper the shadow does the lifting. Keep the palette's paper tint. */
   --lift-card: var(--card);
@@ -218,18 +228,22 @@ html[data-scheme="light"] {
   --lift-error: var(--status-error);
   --lift-destructive: var(--destructive);
   --lift-highlight: color-mix(in srgb, var(--card) 65%, transparent);
-  --popover-shadow:
+  --soft-popover-shadow:
     0 12px 32px hsl(240 10% 20% / 0.06), 0 2px 8px hsl(240 10% 20% / 0.05),
     0 0 0 0.5px hsl(240 6% 12% / 0.08);
-  --dialog-shadow:
+  --popover-shadow: var(--soft-popover-shadow);
+  --soft-dialog-shadow:
     0 24px 64px hsl(240 10% 20% / 0.09), 0 8px 24px hsl(240 10% 20% / 0.06),
     0 0 0 0.5px hsl(240 6% 12% / 0.1);
-  --composer-shadow:
+  --dialog-shadow: var(--soft-dialog-shadow);
+  --soft-composer-shadow:
     0 0 0 1px var(--border), 0 2px 4px -1px hsl(240 10% 20% / 0.04),
     0 8px 22px -6px hsl(240 10% 20% / 0.08);
-  --action-shadow:
+  --composer-shadow: var(--soft-composer-shadow);
+  --soft-action-shadow:
     0 1px 1.5px hsl(240 10% 20% / 0.18), 0 0 0 0.5px hsl(240 10% 20% / 0.15),
     inset 0 1px 0 hsl(0 0% 100% / 0.3);
+  --action-shadow: var(--soft-action-shadow);
 }
 
 /* --- named themes ---------------------------------------------------------
@@ -3045,7 +3059,25 @@ html[data-theme="geist-vivid"][data-scheme="light"] {
    and fails if a palette block ever carries geometry — which would quietly
    turn one axis back into two. */
 
-html[data-shape="lifted"] {
+[data-shape="soft"] {
+  --radius-sm: 0.25rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.625rem;
+  --radius-2xl: 0.75rem;
+  --card-shadow: none;
+  --popover-fill: color-mix(in srgb, var(--popover) 94%, transparent);
+  --popover-blur: 12px;
+  --border: var(--soft-border);
+  --input: var(--soft-input);
+  --scrollbar: var(--soft-scrollbar);
+  --popover-shadow: var(--soft-popover-shadow);
+  --dialog-shadow: var(--soft-dialog-shadow);
+  --composer-shadow: var(--soft-composer-shadow);
+  --action-shadow: var(--soft-action-shadow);
+}
+
+[data-shape="lifted"] {
   --radius-sm: 0.375rem;
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
@@ -3079,7 +3111,7 @@ html[data-shape="lifted"] {
     0 2px 5px color-mix(in srgb, var(--shadow-color) 22%, transparent);
 }
 
-html[data-shape="outline"] {
+[data-shape="outline"] {
   --radius-sm: 0.125rem;
   --radius-md: 0.125rem;
   --radius-lg: 0.25rem;
@@ -3097,7 +3129,7 @@ html[data-shape="outline"] {
   --action-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 28%, transparent);
 }
 
-html[data-shape="angular"] {
+[data-shape="angular"] {
   /* Drawn, not rounded: a corner is where two rules meet. The ladder is the
      whole shape of the app — 144 call sites name a step — so zeroing it is
      what makes this theme look like a different product rather than a
@@ -3109,6 +3141,7 @@ html[data-shape="angular"] {
   --radius-2xl: 0;
   --popover-fill: var(--popover);
   --popover-blur: 0px;
+  --card-shadow: none;
   /* A rule you can see. The scheme's hairline is ~7% of the ink, which is
      right for a lifted surface and too quiet for a drawn one: with no shadow
      and no radius, the line is the only thing separating two surfaces. */
@@ -3311,6 +3344,9 @@ html[data-density="relaxed"] {
   }
   *:hover {
     scrollbar-color: var(--scrollbar) transparent;
+  }
+  *:active {
+    scrollbar-color: color-mix(in srgb, var(--ring) 45%, var(--scrollbar)) transparent;
   }
   /* Top strips are the window chrome. Do not set app-region on html/body:
      WebKit then ignores drag on every descendant, so the window cannot move.
@@ -3594,6 +3630,12 @@ textarea {
   .surface-action {
     box-shadow: var(--action-shadow);
   }
+  .surface-action:disabled {
+    box-shadow: none;
+  }
+  [data-shape="lifted"] .button-icon:enabled:active {
+    box-shadow: inset 0 1px 2px color-mix(in srgb, var(--shadow-color) 20%, transparent);
+  }
   :root:not([data-shape="angular"], [data-shape="outline"]) .surface-action:enabled:hover {
     box-shadow: var(--action-shadow), 0 4px 10px -2px color-mix(in srgb, var(--shadow-color) 26%, transparent);
   }
@@ -3615,6 +3657,34 @@ textarea {
   .bg-sidebar :is([aria-current="true"], [aria-current="page"], [aria-pressed="true"]),
   nav[role="tablist"] [aria-selected="true"] {
     box-shadow: inset 0 0 0 1px var(--border);
+  }
+
+  [role="separator"][aria-valuenow]:empty::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 2px;
+    height: 28px;
+    margin: auto;
+    border-radius: 999px;
+    background: var(--muted-foreground);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--motion-fast) var(--ease-out), background-color var(--motion-fast) var(--ease-out);
+  }
+  [role="separator"][aria-valuenow]:empty[aria-orientation="horizontal"]::before {
+    width: 28px;
+    height: 2px;
+  }
+  [role="separator"][aria-valuenow]:empty:is(:hover, :focus-visible)::before {
+    opacity: 0.55;
+  }
+  [role="separator"][aria-valuenow]:empty:active::before {
+    background: var(--ring);
+    opacity: 1;
+  }
+  [data-shape="lifted"] [role="separator"][aria-valuenow]:empty:is(:hover, :focus-visible, :active)::before {
+    box-shadow: inset 0 1px 0 var(--lift-highlight), 0 1px 2px color-mix(in srgb, var(--shadow-color) 18%, transparent);
   }
 
   /* Menus mount the moment they open, so a keyframe on the content is the
@@ -4124,19 +4194,19 @@ textarea {
   @keyframes menu-in {
     from {
       opacity: 0;
-      transform: scale(0.96);
+      transform: translateY(2px) scale(0.98);
     }
   }
   @keyframes menu-out {
     to {
       opacity: 0;
-      transform: scale(0.97);
+      transform: translateY(-1px) scale(0.99);
     }
   }
   /* Command overlays arrive with their backdrop and leave through the same
      short path. Kobalte holds the surface until the closing animation ends. */
   .dialog-pop[data-expanded] {
-    animation: dialog-in var(--motion-slow) var(--ease-out);
+    animation: dialog-in var(--motion-base) var(--ease-out);
   }
   .dialog-pop[data-closed] {
     animation: dialog-out var(--motion-fast) var(--ease-in) both;
@@ -4144,13 +4214,13 @@ textarea {
   @keyframes dialog-in {
     from {
       opacity: 0;
-      transform: translateY(-6px) scale(0.98);
+      transform: translateY(2px) scale(0.98);
     }
   }
   @keyframes dialog-out {
     to {
       opacity: 0;
-      transform: translateY(-3px) scale(0.99);
+      transform: translateY(-1px) scale(0.99);
     }
   }
   .fade-in {

@@ -62,6 +62,7 @@ import { SkillSettings } from "./skill-settings";
 import { WorktreeSettings } from "./worktree-settings";
 import { SETTINGS_SECTIONS, settingsSection } from "./settings-sections";
 import { handleRovingKey } from "./roving-key";
+import { ShapePicker } from "./shape-picker";
 
 const CODE_PRESETS = [
   "Cascadia Code",
@@ -500,10 +501,11 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
           </Row>
 
           <Row label={t("settings.shape")} hint={t("settings.shape.hint")}>
-            <Segmented
+            <ShapePicker
               label={t("settings.shape")}
               value={shape()}
-              onChange={(id) => pickShape(id as Shape)}
+              scheme={resolvedScheme(scheme())}
+              onChange={pickShape}
               options={SHAPE_OPTIONS()}
             />
           </Row>

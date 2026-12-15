@@ -102,11 +102,11 @@ describe("the transcript's flow is keyed so motion is possible", () => {
     expect(theme).toContain("animation: rise-in var(--motion-base) var(--ease-out) both;");
     // Overlays use the shared timing tokens and remain mounted for their exit.
     expect(theme).toContain(".dialog-pop[data-expanded]");
-    expect(theme).toContain("animation: dialog-in var(--motion-slow) var(--ease-out);");
+    expect(theme).toContain("animation: dialog-in var(--motion-base) var(--ease-out);");
     expect(theme).toContain(".dialog-pop[data-closed]");
     expect(theme).toContain("animation: dialog-out var(--motion-fast) var(--ease-in) both;");
     const dialog = theme.indexOf("@keyframes dialog-in");
-    expect(theme.slice(dialog, dialog + 180)).toContain("translateY(-6px)");
+    expect(theme.slice(dialog, dialog + 180)).toContain("translateY(2px)");
     expect(theme).toContain("animation: menu-out var(--motion-fast) var(--ease-in) both;");
     // Two pixels. A reader should not be able to catch a block travelling.
     const at = theme.indexOf("@keyframes rise-in");

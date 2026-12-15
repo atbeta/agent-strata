@@ -76,6 +76,24 @@ describe("quiet visual consistency", () => {
     expect(rule).not.toContain("0 0 0 2px");
   });
 
+  test("press, disabled and resize states share the material contract", () => {
+    const button = read("components/ui/button.tsx");
+    expect(button).toContain("motion-safe:active:translate-y-px");
+    expect(button).toContain("focus-visible:ring-2");
+    expect(button).toContain("disabled:opacity-40");
+    expect(button).toContain('icon: "button-icon');
+
+    const theme = read("theme.css");
+    const disabled = /\.surface-action:disabled\s*\{([^}]*)\}/.exec(theme)?.[1] ?? "";
+    expect(disabled).toContain("box-shadow: none");
+    expect(theme).toContain('[data-shape="lifted"] .button-icon:enabled:active');
+    expect(theme).toContain('[role="separator"][aria-valuenow]:empty:is(:hover, :focus-visible)::before');
+    expect(theme).toContain('[role="separator"][aria-valuenow]:empty:active::before');
+
+    const base = theme.slice(theme.indexOf("@layer base"), theme.indexOf("/* Top strips", theme.indexOf("@layer base")));
+    expect(base.replace(/\/\*[\s\S]*?\*\//g, "")).not.toContain("::-webkit-scrollbar");
+  });
+
   test("backend fields keep the primitive's font size and padding", () => {
     const src = read("backend-settings.tsx");
     const inputs = src.match(/<TextFieldInput[\s\S]*?\/>/g) ?? [];

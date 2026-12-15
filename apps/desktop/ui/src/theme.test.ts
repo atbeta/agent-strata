@@ -327,6 +327,13 @@ describe("theme.css", () => {
     "--border",
     "--input",
     "--scrollbar",
+    "--soft-border",
+    "--soft-input",
+    "--soft-scrollbar",
+    "--soft-popover-shadow",
+    "--soft-dialog-shadow",
+    "--soft-composer-shadow",
+    "--soft-action-shadow",
     "--shadow-color",
     "--lift-card",
     "--lift-panel",
@@ -345,7 +352,7 @@ describe("theme.css", () => {
   const themes = [...css.matchAll(/html\[data-theme="([a-z-]+)"\]\[data-scheme="(dark|light)"\]/g)];
   // A shape recipe is qualified by neither a theme nor a scheme: it is its own
   // axis, and none of what it says depends on the amount of light.
-  const shapes = [...css.matchAll(/html\[data-shape="([a-z-]+)"\] \{/g)].map((match) => match[1]!);
+  const shapes = [...css.matchAll(/^\[data-shape="([a-z-]+)"\] \{/gm)].map((match) => match[1]!);
   const densities = [...css.matchAll(/html\[data-density="([a-z-]+)"\] \{/g)].map((match) => match[1]!);
 
   /**
@@ -407,12 +414,12 @@ describe("theme.css", () => {
     }
   });
 
-  test("every shape but the default has a recipe, and nothing else has one", () => {
+  test("every shape has a recipe, and nothing else has one", () => {
     // The axis is what the settings row offers and the block is what the
     // browser reads. A shape offered without a block would be a switch that
     // changes nothing, and a block nobody offered would redraw the corners of
     // every palette without a word anywhere saying so.
-    expect([...shapes].sort()).toEqual(SHAPES.filter((shape) => shape !== DEFAULT_SHAPE).sort());
+    expect([...shapes].sort()).toEqual([...SHAPES].sort());
   });
 
   test("every density but the default has a recipe, and nothing else has one", () => {
@@ -440,7 +447,7 @@ describe("theme.css", () => {
 
   test("a shape recipe restates geometry and chrome, never a palette colour", () => {
     for (const id of shapes) {
-      const recipe = tokens(block(`html[data-shape="${id}"]`));
+      const recipe = tokens(block(`[data-shape="${id}"]`));
       expect([...recipe.keys()].filter((token) => !SHAPE_TOKENS.has(token)), id).toEqual([]);
     }
   });
@@ -453,7 +460,7 @@ describe("theme.css", () => {
     // would be drawn in a colour its palette never chose, and none of the
     // contrast tests above would see it.
     for (const id of shapes) {
-      const recipe = tokens(block(`html[data-shape="${id}"]`));
+      const recipe = tokens(block(`[data-shape="${id}"]`));
       for (const [token, value] of recipe) {
         if (token.startsWith("--radius-")) {
           expect(value, `${id} ${token}`).toMatch(/^(0|none|[\d.]+(px|rem|em))$/);
@@ -470,13 +477,15 @@ describe("theme.css", () => {
     }
   });
 
-  test("outline cards use their existing border as their only edge", () => {
-    const outline = tokens(block('html[data-shape="outline"]'));
-    expect(outline.get("--card-shadow") ?? "none").toBe("none");
+  test("flat shape cards never inherit a lifted shadow in a preview", () => {
+    for (const id of ["soft", "outline", "angular"]) {
+      const recipe = tokens(block(`[data-shape="${id}"]`));
+      expect(recipe.get("--card-shadow"), id).toBe("none");
+    }
   });
 
   test("raised surfaces separate from the dark canvas and keep text legible across palettes", () => {
-    const lifted = tokens(block('html[data-shape="lifted"]'));
+    const lifted = tokens(block('[data-shape="lifted"]'));
     expect(lifted.get("--composer-fill")).toBe("var(--lift-panel)");
     expect(lifted.get("--popover-fill")).toBe("var(--lift-overlay)");
     expect(lifted.get("--dialog-fill")).toBe("var(--lift-overlay)");
