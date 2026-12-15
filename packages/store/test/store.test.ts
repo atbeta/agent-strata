@@ -1322,6 +1322,31 @@ describe("store locking", () => {
   });
 });
 
+describe("a stored message", () => {
+  test("is found by the id the importer writes, including the turn it belongs to", () => {
+    const s = openStore(":memory:");
+    const session = "opencode:s1";
+    s.append([
+      mk(session, "turn.user", { turn_id: "u1", content: [{ type: "text", text: "hi" }] }, "2026-01-01T00:00:00.000Z"),
+      mk(session, "turn.assistant", {
+        turn_id: "u1",
+        msg_id: "a1",
+        content: [{ type: "text", text: "hello" }],
+      }),
+    ].map((event, i) =>
+      i === 0 ? { ...event, id: "opencode:u1:turn.user:abc" } : { ...event, id: "opencode:a1:turn.assistant" },
+    ));
+    expect(s.hasMessage(session, "u1")).toBe(true);
+    expect(s.hasMessage(session, "a1")).toBe(true);
+    expect(s.hasMessage(session, "missing")).toBe(false);
+    expect(s.hasMessage("opencode:other", "u1")).toBe(false);
+    expect(s.messageTurn(session, "u1")).toBe("u1");
+    expect(s.messageTurn(session, "a1")).toBe("u1");
+    expect(s.messageTurn(session, "missing")).toBeNull();
+    s.close();
+  });
+});
+
 describe("a store that has been closed", () => {
   test("a write that arrives afterwards is dropped, not thrown", () => {
     const s = openStore(":memory:");

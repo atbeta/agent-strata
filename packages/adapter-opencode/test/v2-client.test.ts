@@ -97,6 +97,78 @@ describe("OpenCode client versions", () => {
     expect(messages.data?.[0]?.parts[0]).toMatchObject({ type: "text", text: "Reply with OK" });
   });
 
+  test("a limited read is one newest page, returned oldest first", async () => {
+    const urls: string[] = [];
+    const assistant = {
+      id: "msg_assistant",
+      type: "assistant",
+      agent: "build",
+      model: { id: "m", providerID: "p" },
+      content: [{ type: "text", text: "OK" }],
+      finish: "stop",
+      cost: 0,
+      tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 4, completed: 5 },
+    };
+    const client = createVersionedOpencodeClient({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: (async (input: Request | URL | string) => {
+        const req = requestOf(input);
+        const url = new URL(req.url);
+        urls.push(`${url.pathname}?${url.searchParams}`);
+        return Response.json({
+          data: [assistant, user],
+          cursor: { next: "older-page" },
+        });
+      }) as typeof fetch,
+    });
+    const messages = await client.session.messages({ sessionID: info.id, limit: 2 });
+    expect(urls).toHaveLength(1);
+    const asked = new URL(`http://fake${urls[0]}`);
+    expect(asked.pathname).toBe("/api/session/ses_v2/message");
+    expect(asked.searchParams.get("limit")).toBe("2");
+    expect(asked.searchParams.get("order")).toBe("desc");
+    expect(asked.searchParams.get("cursor")).toBeNull();
+    expect(messages.data?.map((row) => row.info.id)).toEqual(["msg_user", "msg_assistant"]);
+    expect(messages.data?.[1]?.info).toMatchObject({ role: "assistant", parentID: "msg_user" });
+  });
+
+  test("a limited read of an assistant with no content reads the whole session", async () => {
+    const urls: string[] = [];
+    const assistant = {
+      id: "msg_assistant",
+      type: "assistant",
+      agent: "build",
+      model: { id: "m", providerID: "p" },
+      content: [],
+      finish: "stop",
+      cost: 0,
+      tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 4, completed: 5 },
+    };
+    const client = createVersionedOpencodeClient({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: (async (input: Request | URL | string) => {
+        const req = requestOf(input);
+        const url = new URL(req.url);
+        urls.push(`${url.pathname}?${url.searchParams}`);
+        if (url.pathname.endsWith("/history")) return new Response("{}", { status: 404 });
+        const order = url.searchParams.get("order");
+        return Response.json({
+          data: order === "desc" ? [assistant, user] : [user, { ...assistant, content: [{ type: "text", text: "OK" }] }],
+          cursor: { next: order === "desc" ? "older-page" : null },
+        });
+      }) as typeof fetch,
+    });
+    const messages = await client.session.messages({ sessionID: info.id, limit: 2 });
+    expect(urls.some((url) => url.includes("order=desc"))).toBe(true);
+    expect(urls.some((url) => url.includes("order=asc"))).toBe(true);
+    expect(urls.some((url) => url.includes("cursor="))).toBe(false);
+    expect(messages.data?.[1]?.parts[0]).toMatchObject({ type: "text", text: "OK" });
+  });
+
   test("a v2 prompt carries the id the composer minted", async () => {
     let promptBody: Record<string, unknown> | undefined;
     const client = createVersionedOpencodeClient({

@@ -21,6 +21,18 @@ export interface Sink {
   sessionRevision?(sessionId: string): number | null;
   markRevision?(sessionId: string, rev: number): void;
   /**
+   * Whether this session's log already holds the message.
+   *
+   * A tail import may append only when its oldest message is here. The id is
+   * the backend's message id, and `sessionId` is the store's (`opencode:…`).
+   */
+  hasMessage?(sessionId: string, messageId: string): boolean;
+  /**
+   * The turn a stored message belongs to, when the tail page no longer
+   * contains the user message that opened it.
+   */
+  messageTurn?(sessionId: string, messageId: string): string | null;
+  /**
    * What the store's projection still says about a session's run.
    *
    * A correction at connect time has to act on sessions this connection never

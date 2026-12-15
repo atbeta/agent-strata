@@ -16,6 +16,10 @@ export interface BackendSink {
   /** the transcript revision stored for a session; absent until one is marked */
   sessionRevision(sessionId: string): number | null;
   markRevision(sessionId: string, rev: number): void;
+  /** whether the log already holds this backend message; see the adapter sink */
+  hasMessage?(sessionId: string, messageId: string): boolean;
+  /** the turn a stored message belongs to, when a tail page no longer shows its user message */
+  messageTurn?(sessionId: string, messageId: string): string | null;
   /**
    * Whether the stored projection still says this session is running.
    *

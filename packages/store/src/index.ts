@@ -127,6 +127,22 @@ export interface Store {
    */
   sessionRevision(session_id: string): number | null;
   markRevision(session_id: string, rev: number): void;
+  /**
+   * Whether the log already holds this backend message.
+   *
+   * Importers append a tail only when its oldest message is already here.
+   * The id is the one the OpenCode mapper writes (`opencode:<message>:turn.user:…`
+   * or `opencode:<message>:turn.assistant`), looked up directly so a long
+   * transcript is not read to answer it.
+   */
+  hasMessage(session_id: string, messageId: string): boolean;
+  /**
+   * The turn a stored message belongs to.
+   *
+   * A user message is its own turn. An assistant message records the user
+   * turn on `turn.assistant`. Absent when the message is not stored.
+   */
+  messageTurn(session_id: string, messageId: string): string | null;
   lastSeq(session_id: string): number;
   /**
    * Whether the stored projection still says this session is running, and the
@@ -689,6 +705,30 @@ export function openStore(path: string | ":memory:"): Store {
     return { out, inserted };
   };
 
+  const storedMessageTurn = (session_id: string, messageId: string): string | null => {
+    if (!messageId) return null;
+    // The user-turn id carries a hash of the text, so it is a range on the
+    // primary key rather than one exact id. The end is the same prefix with
+    // the final ':' moved to the next character.
+    const userStart = `opencode:${messageId}:turn.user:`;
+    const userEnd = `opencode:${messageId}:turn.user;`;
+    const user = db
+      .query("SELECT 1 AS ok FROM events WHERE session_id=? AND id>=? AND id<? LIMIT 1")
+      .get(session_id, userStart, userEnd) as { ok: number } | null;
+    if (user) return messageId;
+    const row = db
+      .query("SELECT body FROM events WHERE session_id=? AND id=?")
+      .get(session_id, `opencode:${messageId}:turn.assistant`) as { body: string } | null;
+    if (!row) return null;
+    try {
+      const event = parseEvent(JSON.parse(row.body));
+      if (event.type === "turn.assistant" && typeof event.data.turn_id === "string") return event.data.turn_id;
+    } catch {
+      return null;
+    }
+    return null;
+  };
+
   const store: Store = {
     append(inputs, opts) {
       if (closed) {
@@ -867,6 +907,14 @@ export function openStore(path: string | ":memory:"): Store {
       db.query(
         "INSERT INTO session_rev(session_id,rev) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET rev=excluded.rev",
       ).run(session_id, rev);
+    },
+
+    hasMessage(session_id, messageId) {
+      return storedMessageTurn(session_id, messageId) !== null;
+    },
+
+    messageTurn(session_id, messageId) {
+      return storedMessageTurn(session_id, messageId);
     },
 
     lastSeq(session_id) {

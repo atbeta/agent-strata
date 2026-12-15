@@ -1,6 +1,12 @@
 import type { Event, OpencodeClient, Session } from "@opencode-ai/sdk/v2";
 import type { EventInput } from "@agent-strata/schema";
-import { OPENCODE_MAPPER_VERSION, OPENCODE_REBUILT_TYPES, rebuildEvents, snapshotEvents } from "./map";
+import {
+  OPENCODE_MAPPER_VERSION,
+  OPENCODE_REBUILT_TYPES,
+  rebuildEvents,
+  snapshotEvents,
+  type SnapshotMessage,
+} from "./map";
 import type { OpencodeSyncGuard, Sink } from "./types";
 
 /**
@@ -53,6 +59,104 @@ export const ROOT_FURTHER_PAGES = 20;
 function updatedAt(info: { time?: { updated?: number; created?: number } }): number | undefined {
   const t = info.time?.updated ?? info.time?.created;
   return typeof t === "number" ? t : undefined;
+}
+
+/** The fields a tail proof reads. The parts ride along untouched. */
+interface TailInfo {
+  id: string;
+  role: string;
+  time?: { created?: number };
+  parentID?: string;
+}
+
+/**
+ * One stored message, plus the parent the mapper needs when the page itself
+ * does not name it. v1 carries `parentID` on the message. v2 does not: the
+ * client recovers it by walking the page, and a tail can start after the user
+ * message that owns the first assistant.
+ */
+export interface TranscriptMessage extends SnapshotMessage {
+  info: SnapshotMessage["info"] & { parentID?: string };
+}
+
+/**
+ * Whether a limited page may be appended.
+ *
+ * A page shorter than `limit` is the whole session. A full page is only the
+ * tail when its oldest message is already stored — the page then overlaps the
+ * prefix the store holds, and the messages past that prefix are a suffix.
+ * The revision is not that proof. It only rejects a page whose newest message
+ * is older than the transcript we already imported, which is a page of the
+ * beginning rather than the tail. Either failure writes nothing from the
+ * page: the caller reads the whole session and replaces it, because appending
+ * the missing middle later would put those messages after the tail.
+ */
+export function transcriptTail<T extends { info: TailInfo }>(
+  messages: readonly T[],
+  limit: number,
+  revision: number,
+  known: (messageId: string) => boolean,
+  turnOf?: (messageId: string) => string | undefined,
+): { accept: true; messages: T[] } | { accept: false } {
+  if (messages.length < limit) return { accept: true, messages: orderTranscript(messages) };
+  if (!messages.every((message) => message.info.id !== "" && typeof message.info.time?.created === "number")) {
+    return { accept: false };
+  }
+  const ordered = orderTranscript(messages);
+  const newest = ordered.at(-1)?.info.time?.created;
+  const oldest = ordered[0];
+  if (newest === undefined || newest < revision || !oldest || !known(oldest.info.id)) return { accept: false };
+  const attributed = attributeParents(ordered, known, turnOf);
+  if (!attributed) return { accept: false };
+  return { accept: true, messages: attributed };
+}
+
+/** Chronological order when every message is stamped. Otherwise the server's order stands. */
+function orderTranscript<T extends { info: TailInfo }>(messages: readonly T[]): T[] {
+  const copy = [...messages];
+  if (!copy.every((message) => typeof message.info.time?.created === "number")) return copy;
+  return copy.sort((a, b) => (a.info.time?.created ?? 0) - (b.info.time?.created ?? 0));
+}
+
+/**
+ * Fill in a parent the page did not name.
+ *
+ * A new assistant with no parent in the page and none remembered for it would
+ * be stored on a turn of its own. A message the store already holds can keep
+ * the row it has — a repeat of its id does not overwrite that row — so only
+ * a new one with nowhere to go refuses the page.
+ */
+function attributeParents<T extends { info: TailInfo }>(
+  messages: readonly T[],
+  known: (messageId: string) => boolean,
+  turnOf?: (messageId: string) => string | undefined,
+): T[] | undefined {
+  let parent: string | undefined;
+  const out: T[] = [];
+  for (const message of messages) {
+    if (message.info.role === "user") {
+      parent = message.info.id;
+      out.push(message);
+      continue;
+    }
+    if (message.info.parentID) {
+      parent = message.info.parentID;
+      out.push(message);
+      continue;
+    }
+    if (!parent) {
+      const stored = turnOf?.(message.info.id);
+      if (stored) parent = stored;
+      else if (known(message.info.id)) {
+        out.push(message);
+        continue;
+      } else {
+        return undefined;
+      }
+    }
+    out.push({ ...message, info: { ...message.info, parentID: parent } });
+  }
+  return out;
 }
 
 /** The oldest update time on a page. The next page asks for sessions strictly before it. */
@@ -179,18 +283,35 @@ export function createSessionImport(args: {
    *
    * A transcript can be tens of megabytes — one session of 19k parts is 65MB
    * — and the server serializes that whole body on its one thread, so every
-   * other request waits behind it. The tail is where an update is: the rest
-   * is already in the store, and the store skips an event id it has already
-   * written, so appending the overlapping part again is harmless. A tail that
-   * does not reach back to the revision we hold is read once more in full,
-   * which is the old behaviour and still correct.
+   * other request waits behind it. The tail is where an update is. It is
+   * appended only when `transcriptTail` can prove it overlaps the messages
+   * already stored. Anything else is read in full and replaces the session,
+   * so a gap is never inserted after the tail.
    */
   const SYNC_TAIL_MESSAGES = 20;
+  const commitSnapshot = async (sessionID: string, events: Event[], mode: "append" | "replace"): Promise<number> => {
+    if (mode === "append" || !opts.sink.replaceSession) {
+      ingestor.handleBatch(events);
+      return events.length;
+    }
+    const fresh = rebuildEvents(
+      events,
+      opts.directory,
+      opts.sink.spillAttachment?.bind(opts.sink),
+    );
+    const prior = opts.sink.readEvents?.(`opencode:${sessionID}`) ?? [];
+    const rebuilt = withHeldUserTurns(fresh, prior);
+    await opts.sink.replaceSession(`opencode:${sessionID}`, rebuilt, {
+      replaceTypes: OPENCODE_REBUILT_TYPES,
+      mapper: OPENCODE_MAPPER_VERSION,
+    });
+    return rebuilt.length;
+  };
   const fetchSnapshot = async (
     sessionID: string,
     directory?: string,
     options: { force?: boolean } = {},
-  ): Promise<{ updated: number; events: Event[] } | null> => {
+  ): Promise<{ updated: number; events: Event[]; mode: "append" | "replace" } | null> => {
     const info = await sessionInfo(sessionID, directory);
     // The session doc carries its own revision. An unchanged one means the
     // messages fetch — the expensive part, the whole transcript — would replay
@@ -219,15 +340,26 @@ export function createSessionImport(args: {
         () => undefined,
       ),
     ]);
-    let messages = msgs.data ?? [];
-    if (anchor !== undefined && messages.length >= SYNC_TAIL_MESSAGES) {
-      const oldest = messages[0]?.info?.time?.created;
-      // The oldest message we got predates the revision we last imported: we
-      // overlap what the store holds and nothing is missed. An oldest newer
-      // than that (or an unreadable stamp) can have a gap behind it, and a
-      // full read is the only safe answer.
-      if (typeof oldest !== "number" || oldest > anchor) {
-        messages = (await client.session.messages({ sessionID, directory: dir })).data ?? [];
+    let messages = (msgs.data ?? []) as TranscriptMessage[];
+    let mode: "append" | "replace" = "append";
+    if (anchor !== undefined) {
+      const casfId = `opencode:${sessionID}`;
+      const decided = transcriptTail(
+        messages,
+        SYNC_TAIL_MESSAGES,
+        anchor,
+        (id) => opts.sink.hasMessage?.(casfId, id) === true,
+        (id) => opts.sink.messageTurn?.(casfId, id) ?? undefined,
+      );
+      if (decided.accept) messages = decided.messages;
+      else {
+        messages = ((await client.session.messages({ sessionID, directory: dir })).data ??
+          []) as TranscriptMessage[];
+        messages = orderTranscript(messages);
+        // Replacing rewrites the session in server order. Appending the full
+        // read on top of a tail that did not overlap would leave the gap at
+        // the end of the transcript.
+        mode = opts.sink.replaceSession ? "replace" : "append";
       }
     }
     const events = snapshotEvents(sessionID, info, messages);
@@ -238,7 +370,7 @@ export function createSessionImport(args: {
         properties: { sessionID, todos },
       } as unknown as Event);
     }
-    return { updated, events };
+    return { updated, events, mode };
   };
   const importSession = async (
     sessionID: string,
@@ -247,24 +379,13 @@ export function createSessionImport(args: {
   ): Promise<boolean> => {
     const snap = await fetchSnapshot(sessionID, directory, options);
     if (!snap) return false;
-    ingestor.handleBatch(snap.events);
+    await commitSnapshot(sessionID, snap.events, snap.mode);
     noteRevision(sessionID, snap.updated);
     return true;
   };
   const rebuildSession = async (sessionID: string, directory?: string): Promise<number> => {
     if (!opts.sink.replaceSession) throw new Error("this sink cannot rebuild sessions");
-    const fresh = rebuildEvents(
-      await readSession(sessionID, directory),
-      opts.directory,
-      opts.sink.spillAttachment?.bind(opts.sink),
-    );
-    const prior = opts.sink.readEvents?.(`opencode:${sessionID}`) ?? [];
-    const events = withHeldUserTurns(fresh, prior);
-    await opts.sink.replaceSession(`opencode:${sessionID}`, events, {
-      replaceTypes: OPENCODE_REBUILT_TYPES,
-      mapper: OPENCODE_MAPPER_VERSION,
-    });
-    return events.length;
+    return commitSnapshot(sessionID, await readSession(sessionID, directory), "replace");
   };
 
   /** Sync crawl fans out over session trees; bound it so one idle poll is cheap. */
@@ -560,7 +681,7 @@ export function createSessionImport(args: {
             const settling = args.carried?.(info.id) === true && guard?.known?.(casfId) === true;
             if (!settling) guard?.importing?.();
             await turn(async () => {
-              ingestor.handleBatch(snap.events);
+              await commitSnapshot(info.id, snap.events, snap.mode);
               noteRevision(info.id, snap.updated);
               imported += 1;
             });

@@ -849,22 +849,46 @@ export function createVersionedOpencodeClient(
         }
         return { ...result, data: created ? legacySession(created) : undefined };
       },
-      messages: async (options: { sessionID: string }) => {
-        const all: unknown[] = [];
-        let cursor: string | undefined;
-        for (;;) {
-          const result = await client.v2.session.messages({
-            sessionID: options.sessionID,
-            ...(cursor ? { cursor } : { limit: 50, order: "asc" }),
-          });
-          if (result.error) throw new Error(JSON.stringify(result.error));
-          const body = object(result.data);
-          const rows = (body.data ?? []) as unknown[];
-          all.push(...rows);
-          const next = object(body.cursor).next;
-          if (typeof next !== "string" || rows.length < 50) break;
-          cursor = next;
-        }
+      messages: async (options: { sessionID: string; limit?: number }) => {
+        // A limit is the newest page only. The server's default order is
+        // newest first, so the page is reversed into the record order the
+        // mapper walks. Following the cursor would pull the rest of the
+        // transcript, which is the read this limit exists to avoid.
+        const load = async (pageLimit: number | undefined) => {
+          const limited = typeof pageLimit === "number";
+          const rows: unknown[] = [];
+          let cursor: string | undefined;
+          for (;;) {
+            const result = await client.v2.session.messages({
+              sessionID: options.sessionID,
+              ...(cursor
+                ? { cursor }
+                : limited
+                  ? { limit: pageLimit, order: "desc" as const }
+                  : { limit: 50, order: "asc" as const }),
+            });
+            if (result.error) throw new Error(JSON.stringify(result.error));
+            const body = object(result.data);
+            const page = (body.data ?? []) as unknown[];
+            rows.push(...page);
+            if (limited) break;
+            const next = object(body.cursor).next;
+            if (typeof next !== "string" || page.length < 50) break;
+            cursor = next;
+          }
+          if (limited) rows.reverse();
+          return rows;
+        };
+        let all = await load(options.limit);
+        // An assistant with no content gets its text from the durable history,
+        // and that history is the whole session. A tail cannot carry it: the
+        // parts would be every message's, glued onto this one. Read the
+        // session in full instead of storing the reply empty.
+        const contentMissing = (raw: unknown) => {
+          const message = object(raw);
+          return message.type === "assistant" && (!Array.isArray(message.content) || message.content.length === 0);
+        };
+        if (typeof options.limit === "number" && all.some(contentMissing)) all = await load(undefined);
         const needsHistory = all.some((raw) => {
           const message = object(raw);
           return message.type === "assistant" && (!Array.isArray(message.content) || message.content.length === 0);
