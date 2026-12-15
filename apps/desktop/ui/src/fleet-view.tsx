@@ -1,4 +1,4 @@
-import { createResource, createSignal, For, Show, type JSX } from "solid-js";
+import { createMemo, createResource, createSignal, For, Show, type JSX } from "solid-js";
 import {
   fetchDailyUsage,
   fmtUsd,
@@ -36,7 +36,7 @@ import { compactNum, num, t, tn } from "./i18n";
 import { modelIdLabel } from "./provider-visibility";
 import { FleetDevSection } from "./fleet-dev";
 import { displayTitle } from "./session-title";
-import { runStatusText, scheduleFacts } from "./schedule-format";
+import { dateTimeText, runResultText, runStatusText, scheduleFacts } from "./schedule-format";
 import { ScheduleRowAction, ScheduleTarget } from "./schedule-row";
 import { attentionScheduleRows, latestScheduleRun, upcomingScheduleRows } from "./schedule-summary";
 import { Icon } from "./icons";
@@ -158,8 +158,12 @@ export function FleetView(props: {
     return rows ? fleetTrend(props.sessions, rows, props.now, TREND_DAYS) : [];
   };
 
-  const attentionSchedules = () => attentionScheduleRows(props.schedules, props.runs ?? []);
-  const upcomingSchedules = () => upcomingScheduleRows(props.schedules);
+  const attentionSchedules = createMemo(() => attentionScheduleRows(props.schedules, props.runs ?? []));
+  const upcomingSchedules = createMemo(() => {
+    // Deduplicate before each group applies its own display limit.
+    const seen = new Set(attentionSchedules().map((row) => row.id));
+    return upcomingScheduleRows(props.schedules.filter((row) => !seen.has(row.id)));
+  });
 
   const shownRecent = () => (allRecent() ? recent() : recent().slice(0, RECENT_SHOWN));
   /** Both breakdown tabs share one cap: a ranking past the head stops ranking. */
@@ -475,7 +479,14 @@ function StatusCard(props: {
           accent
           line={(row, facts) => {
             const run = latestScheduleRun(props.runs, row.id);
-            return run?.execution_status ? runStatusText(run) : facts.last;
+            const permission = run?.execution_status && runStatusText(run);
+            if (!row.enabled || !facts.next) return permission || facts.last;
+            return (
+              <>
+                {permission || runResultText(row.last_result)}
+                <span class="text-muted-foreground"> · {facts.next}</span>
+              </>
+            );
           }}
           onOpen={props.onOpenAutomation}
         />
@@ -489,7 +500,7 @@ function ScheduleGroup(props: {
   rows: ScheduleRow[];
   now: number;
   accent?: boolean;
-  line: (row: ScheduleRow, facts: ReturnType<typeof scheduleFacts>) => string;
+  line: (row: ScheduleRow, facts: ReturnType<typeof scheduleFacts>) => JSX.Element;
   onOpen: (id?: string) => void;
 }) {
   const [expanded, setExpanded] = createSignal(false);
@@ -510,10 +521,14 @@ function ScheduleGroup(props: {
           <For each={shown()}>
             {(row) => {
               const facts = () => scheduleFacts(row, "", props.now);
+              const lastRun = () => props.accent && row.last_run_at && dateTimeText(Date.parse(row.last_run_at));
               return (
-                <li class="relative flex items-center gap-2 px-4 py-2 transition-colors hover:bg-secondary/70">
+                <li
+                  class="relative flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2 transition-colors hover:bg-secondary/70"
+                  title={lastRun() ? `${t("schedule.panel.lastRun")} · ${lastRun()}` : undefined}
+                >
                   <ScheduleRowAction
-                    class="min-w-0 flex-1 focus-visible:after:ring-inset"
+                    class="min-w-28 flex-1 focus-visible:after:ring-inset"
                     onClick={() => props.onOpen(row.id)}
                   >
                     <span class="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground">
@@ -528,7 +543,7 @@ function ScheduleGroup(props: {
                   </Show>
                   <span
                     class={cn(
-                      "shrink-0 text-2xs tabular-nums",
+                      "ml-auto text-right text-2xs tabular-nums",
                       props.accent ? "text-event-permission" : "text-muted-foreground",
                     )}
                   >

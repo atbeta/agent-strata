@@ -99,6 +99,38 @@ test("a schedule summary opens its automation detail instead of a session", asyn
   expect(opened).toBe("nightly");
 });
 
+test("a busy skip shares its row with the next fire and leaves no empty upcoming card", () => {
+  setLocale("zh");
+  const view = mount([{
+    ...missed,
+    enabled: true,
+    when: { kind: "every", everyMs: 600_000 },
+    last_result: "skipped-busy",
+    next_at: new Date(Date.now() + 60_000).toISOString(),
+  }]);
+  expect(view.textContent?.match(/夜间构建/g)).toHaveLength(1);
+  const row = [...view.querySelectorAll("li")].find((item) => item.textContent?.includes("夜间构建"));
+  expect(row?.textContent).toContain("会话忙，已跳过 · 下次 1 分钟后");
+  expect(row?.title).toContain("最近运行");
+  expect(view.textContent).not.toContain("即将运行");
+});
+
+test("a permission alert keeps its next fire while a second task for the same session stays upcoming", () => {
+  setLocale("zh");
+  const task = { ...missed, enabled: true, last_result: "ok", next_at: new Date(Date.now() + 120_000).toISOString() };
+  const view = mount([task, { ...task, id: "second", name: "构建检查" }], () => {}, [{
+    id: "waiting",
+    schedule_id: task.id,
+    trigger: "schedule",
+    ran_at: new Date().toISOString(),
+    result: "ok",
+    execution_status: "waiting-permission",
+  }]);
+  expect(view.textContent?.match(/夜间构建/g)).toHaveLength(1);
+  expect(view.textContent).toContain("等待授权 · 下次 2 分钟后");
+  expect(view.textContent).toContain("即将运行1构建检查");
+});
+
 test("the overview reports a permission denial instead of stopping at accepted", async () => {
   setLocale("zh");
   mount([{ ...missed, last_result: "ok" }], () => {}, [{
@@ -112,4 +144,5 @@ test("the overview reports a permission denial instead of stopping at accepted",
   }], false);
   await vi.waitFor(() => expect(host!.textContent).toContain("权限被拒绝"));
   expect(host!.textContent).not.toContain("已发送，");
+  expect(host!.textContent).not.toContain("权限被拒绝 ·");
 });
