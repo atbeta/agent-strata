@@ -18,48 +18,44 @@
    once per theme. */
 :root {
   color-scheme: dark;
-  --background: hsl(240 6% 6.5%);
-  --sidebar: var(--background);
-  --foreground: hsl(240 10% 93%);
-  --card: hsl(240 5% 9%);
-  --card-foreground: hsl(240 10% 93%);
-  --popover: hsl(240 5% 10%);
-  --popover-foreground: hsl(240 10% 93%);
-  --primary: hsl(222 72% 64%);
-  /* White on this blue is 3.4:1. The fill stays; the label goes dark, which is
-     how the louder palettes already treat a bright primary. */
-  --primary-foreground: hsl(222 40% 12%);
-  --secondary: hsl(240 4% 13%);
-  --secondary-foreground: hsl(240 10% 93%);
-  --muted: hsl(240 4% 12%);
+  --background: #121318;
+  --sidebar: #0e0f13;
+  --foreground: #e8eaf0;
+  --card: #1b1d24;
+  --card-foreground: #e8eaf0;
+  --popover: #20232b;
+  --popover-foreground: #e8eaf0;
+  --primary: #82a2f2;
+  --primary-foreground: #12182a;
+  --secondary: #262a34;
+  --secondary-foreground: #e8eaf0;
+  --muted: #1e2129;
   /* The text ladder is three steps, not one gray plus ad-hoc opacity: prose
      reads at `foreground`, anything with a name (row labels, previews,
      secondary copy) at `muted-foreground`, and anything only glanced at
-     (durations, dates, counts) at `faint-foreground`. 66/52 keeps a real gap
-     between the lower two — ~8:1 vs ~5:1 on this background — so a label
-     never sits at the same weight as the metadata beside it. */
-  --muted-foreground: hsl(240 5% 66%);
-  --faint-foreground: hsl(240 4% 52%);
-  --accent: hsl(240 4% 15%);
-  --accent-foreground: hsl(240 10% 93%);
-  --destructive: hsl(0 72% 59%);
+     (durations, dates, counts) at `faint-foreground`. */
+  --muted-foreground: #b0b5c3;
+  --faint-foreground: #979eae;
+  --accent: #2d3340;
+  --accent-foreground: #e8eaf0;
+  --destructive: #f0757d;
   --destructive-foreground: hsl(0 40% 12%);
   --soft-border: hsl(0 0% 100% / 0.07);
   --border: var(--soft-border);
   --soft-input: hsl(0 0% 100% / 0.09);
   --input: var(--soft-input);
-  --ring: hsl(222 72% 64%);
+  --ring: #82a2f2;
   --status-active: hsl(152 62% 52%);
   --status-completed: hsl(217 91% 60%);
-  --status-error: hsl(0 72% 59%);
+  --status-error: #f0757d;
   --status-cancelled: hsl(33 90% 55%);
   --status-pending: hsl(218 14% 55%);
   --event-user: hsl(217 91% 68%);
   --event-assistant: hsl(152 62% 52%);
-  --event-tool: hsl(262 66% 65%);
+  --event-tool: #bf9df2;
   --event-permission: hsl(33 90% 55%);
   --event-file: hsl(190 80% 55%);
-  --cost-up: hsl(0 72% 59%);
+  --cost-up: #f0757d;
   --cost-down: hsl(152 62% 52%);
   --cost-flat: hsl(218 14% 62%);
   /* Categorical marks. A chart needs a palette, and every other colour in this
@@ -78,8 +74,8 @@
   --diff-add-bg: hsl(150 60% 40% / 0.14);
   --diff-del-fg: hsl(0 76% 68%);
   --diff-del-bg: hsl(0 72% 50% / 0.14);
-  --code-surface: hsl(240 7% 8%);
-  --code-header: hsl(240 6% 11%);
+  --code-surface: #0f1117;
+  --code-header: #1b1d24;
   --syntax-comment: hsl(240 8% 56%);
   --syntax-string: hsl(152 58% 62%);
   --syntax-number: hsl(33 85% 65%);
@@ -92,15 +88,15 @@
      utilities, so its palette lives here with the rest of the theme.
      mermaid.ts resolves these with getComputedStyle at render time; do not
      restate the values in JS. */
-  --diagram-node: hsl(240 6% 18%);
-  --diagram-node-text: hsl(240 12% 88%);
-  --diagram-node-border: hsl(240 6% 32%);
-  --diagram-line: hsl(240 8% 55%);
-  --diagram-secondary: hsl(240 6% 22%);
-  --diagram-tertiary: hsl(240 6% 20%);
-  --diagram-cluster: hsl(240 6% 15%);
-  --diagram-cluster-border: hsl(240 6% 30%);
-  --diagram-label-bg: hsl(240 8% 12%);
+  --diagram-node: #262a34;
+  --diagram-node-text: #e8eaf0;
+  --diagram-node-border: #3f4656;
+  --diagram-line: #979eae;
+  --diagram-secondary: #2d3340;
+  --diagram-tertiary: #222630;
+  --diagram-cluster: #1b1d24;
+  --diagram-cluster-border: #2d3340;
+  --diagram-label-bg: #121318;
   --diagram-note-bg: hsl(45 40% 20%);
   --diagram-note-text: hsl(45 60% 88%);
   --diagram-note-border: hsl(45 40% 40%);
@@ -146,38 +142,38 @@
    palette tokens; the border, scrollbar and elevation recipes stay here. */
 html[data-scheme="light"] {
   color-scheme: light;
-  --background: hsl(240 20% 99%);
-  --sidebar: hsl(240 9% 96.5%);
-  --foreground: hsl(240 10% 12%);
-  --card: hsl(0 0% 100%);
-  --card-foreground: hsl(240 10% 12%);
-  --popover: hsl(0 0% 100%);
-  --popover-foreground: hsl(240 10% 12%);
-  --primary: hsl(222 72% 48%);
-  --primary-foreground: hsl(0 0% 100%);
-  --secondary: hsl(240 8% 94%);
-  --secondary-foreground: hsl(240 10% 12%);
-  --muted: hsl(240 8% 95%);
-  --muted-foreground: hsl(240 4% 40%);
-  --faint-foreground: hsl(240 4% 46%);
-  --accent: hsl(240 8% 92%);
-  --accent-foreground: hsl(240 10% 12%);
+  --background: #f7f8fb;
+  --sidebar: #eff1f5;
+  --foreground: #20242e;
+  --card: #ffffff;
+  --card-foreground: #20242e;
+  --popover: #ffffff;
+  --popover-foreground: #20242e;
+  --primary: #3b62c4;
+  --primary-foreground: #ffffff;
+  --secondary: #e8ebf2;
+  --secondary-foreground: #20242e;
+  --muted: #f0f2f6;
+  --muted-foreground: #555e70;
+  --faint-foreground: #5e6678;
+  --accent: #dfe4ee;
+  --accent-foreground: #20242e;
   --destructive: hsl(0 72% 46%);
   --destructive-foreground: hsl(0 0% 100%);
   --soft-border: hsl(240 6% 12% / 0.08);
   --border: var(--soft-border);
   --soft-input: hsl(240 6% 12% / 0.11);
   --input: var(--soft-input);
-  --ring: hsl(222 72% 48%);
-  --status-active: hsl(152 62% 32%);
+  --ring: #3b62c4;
+  --status-active: #1d7d4b;
   --status-completed: hsl(217 80% 46%);
   --status-error: hsl(0 72% 44%);
-  --status-cancelled: hsl(28 80% 39%);
+  --status-cancelled: #965313;
   --status-pending: hsl(220 6% 46%);
   --event-user: hsl(217 80% 44%);
   --event-assistant: hsl(152 55% 30%);
   --event-tool: hsl(262 48% 46%);
-  --event-permission: hsl(28 80% 38%);
+  --event-permission: #965313;
   --event-file: hsl(190 70% 30%);
   --cost-up: hsl(0 72% 44%);
   --cost-down: hsl(152 55% 30%);
@@ -194,8 +190,8 @@ html[data-scheme="light"] {
   --diff-add-bg: hsl(150 60% 40% / 0.16);
   --diff-del-fg: hsl(0 70% 40%);
   --diff-del-bg: hsl(0 72% 50% / 0.13);
-  --code-surface: hsl(240 12% 97%);
-  --code-header: hsl(240 10% 94%);
+  --code-surface: #eff1f5;
+  --code-header: #e6e9f0;
   --syntax-comment: hsl(240 6% 44%);
   --syntax-string: hsl(152 65% 30%);
   --syntax-number: hsl(28 85% 36%);
@@ -204,15 +200,15 @@ html[data-scheme="light"] {
   --syntax-property: hsl(190 75% 32%);
   --syntax-type: hsl(174 70% 28%);
   --syntax-punctuation: hsl(240 6% 45%);
-  --diagram-node: hsl(240 8% 92%);
-  --diagram-node-text: hsl(240 10% 12%);
-  --diagram-node-border: hsl(240 6% 76%);
-  --diagram-line: hsl(240 4% 42%);
-  --diagram-secondary: hsl(240 8% 88%);
-  --diagram-tertiary: hsl(240 8% 90%);
-  --diagram-cluster: hsl(240 8% 96%);
-  --diagram-cluster-border: hsl(240 6% 82%);
-  --diagram-label-bg: hsl(0 0% 100%);
+  --diagram-node: #ffffff;
+  --diagram-node-text: #20242e;
+  --diagram-node-border: #cbd1dc;
+  --diagram-line: #5e6678;
+  --diagram-secondary: #e8ebf2;
+  --diagram-tertiary: #f0f2f6;
+  --diagram-cluster: #f7f8fb;
+  --diagram-cluster-border: #dfe4ee;
+  --diagram-label-bg: #ffffff;
   --diagram-note-bg: hsl(45 70% 92%);
   --diagram-note-text: hsl(45 30% 20%);
   --diagram-note-border: hsl(45 50% 72%);
@@ -2909,12 +2905,147 @@ html[data-theme="midnight-vivid"][data-scheme="light"] {
   --diagram-note-border: #d5ae52;
 }
 
+/* Palenight Vivid keeps OpenCode Desktop's blue-grey character with a deeper
+   canvas, brighter accents and the Vivid Markdown colour mapping. */
+html[data-theme="palenight-vivid"][data-scheme="dark"] {
+  --background: #1e2033;
+  --sidebar: #191b2c;
+  --foreground: #f0f2ff;
+  --card: #292c47;
+  --card-foreground: #f0f2ff;
+  --popover: #343857;
+  --popover-foreground: #f0f2ff;
+  --primary: #8fa8ff;
+  --primary-foreground: #1e2033;
+  --secondary: #343857;
+  --secondary-foreground: #f0f2ff;
+  --muted: #252840;
+  --muted-foreground: #b7bdd9;
+  --faint-foreground: #b7bdd9;
+  --accent: #3d4163;
+  --accent-foreground: #f0f2ff;
+  --destructive: #ff8290;
+  --destructive-foreground: #1e2033;
+  --ring: #8fa8ff;
+  --status-active: #b9ed9f;
+  --status-completed: #8fa8ff;
+  --status-error: #ff8290;
+  --status-cancelled: #ffd479;
+  --status-pending: #b7bdd9;
+  --event-user: #8fa8ff;
+  --event-assistant: #b9ed9f;
+  --event-tool: #d2a0ff;
+  --event-permission: #ffd479;
+  --event-file: #89ddff;
+  --cost-up: #ff8290;
+  --cost-down: #b9ed9f;
+  --cost-flat: #b7bdd9;
+  --chart-1: #8fa8ff;
+  --chart-2: #b9ed9f;
+  --chart-3: #ffd479;
+  --chart-4: #89ddff;
+  --chart-5: #d2a0ff;
+  --diff-add-fg: #b9ed9f;
+  --diff-add-bg: #b9ed9f24;
+  --diff-del-fg: #ff8290;
+  --diff-del-bg: #ff829024;
+  --code-surface: #191b2c;
+  --code-header: #292c47;
+  --syntax-comment: #b7bdd9;
+  --syntax-string: #b9ed9f;
+  --syntax-number: #ffab91;
+  --syntax-keyword: #d2a0ff;
+  --syntax-function: #8fa8ff;
+  --syntax-property: #89ddff;
+  --syntax-type: #ffd479;
+  --syntax-punctuation: #b7bdd9;
+  --diagram-node: #343857;
+  --diagram-node-text: #f0f2ff;
+  --diagram-node-border: #676e9e;
+  --diagram-line: #b7bdd9;
+  --diagram-secondary: #3d4163;
+  --diagram-tertiary: #303450;
+  --diagram-cluster: #292c47;
+  --diagram-cluster-border: #454a6c;
+  --diagram-label-bg: #1e2033;
+  --diagram-note-bg: #403b35;
+  --diagram-note-text: #ffd479;
+  --diagram-note-border: #806b3f;
+}
+
+html[data-theme="palenight-vivid"][data-scheme="light"] {
+  --background: #f7f7ff;
+  --sidebar: #ededf7;
+  --foreground: #29243e;
+  --card: #ffffff;
+  --card-foreground: #29243e;
+  --popover: #ffffff;
+  --popover-foreground: #29243e;
+  --primary: #4f46c8;
+  --primary-foreground: #ffffff;
+  --secondary: #ececfb;
+  --secondary-foreground: #29243e;
+  --muted: #f0effa;
+  --muted-foreground: #55516e;
+  --faint-foreground: #55516e;
+  --accent: #e1def7;
+  --accent-foreground: #29243e;
+  --destructive: #bd2c40;
+  --destructive-foreground: #ffffff;
+  --ring: #4f46c8;
+  --status-active: #3f7716;
+  --status-completed: #4f46c8;
+  --status-error: #bd2c40;
+  --status-cancelled: #7a5500;
+  --status-pending: #55516e;
+  --event-user: #4f46c8;
+  --event-assistant: #3f7716;
+  --event-tool: #7c3aed;
+  --event-permission: #a84300;
+  --event-file: #006c7c;
+  --cost-up: #bd2c40;
+  --cost-down: #3f7716;
+  --cost-flat: #55516e;
+  --chart-1: #4f46c8;
+  --chart-2: #3f7716;
+  --chart-3: #a84300;
+  --chart-4: #006c7c;
+  --chart-5: #7c3aed;
+  --diff-add-fg: #3f7716;
+  --diff-add-bg: #3f771624;
+  --diff-del-fg: #bd2c40;
+  --diff-del-bg: #bd2c4024;
+  --code-surface: #f0effa;
+  --code-header: #e5e3f5;
+  --syntax-comment: #55516e;
+  --syntax-string: #3f7716;
+  --syntax-number: #a84300;
+  --syntax-keyword: #7c3aed;
+  --syntax-function: #4f46c8;
+  --syntax-property: #006c7c;
+  --syntax-type: #7a5500;
+  --syntax-punctuation: #55516e;
+  --diagram-node: #ffffff;
+  --diagram-node-text: #29243e;
+  --diagram-node-border: #c4c0dc;
+  --diagram-line: #55516e;
+  --diagram-secondary: #ececfb;
+  --diagram-tertiary: #f0effa;
+  --diagram-cluster: #f7f7ff;
+  --diagram-cluster-border: #dedaf0;
+  --diagram-label-bg: #f7f7ff;
+  --diagram-note-bg: #fff0c2;
+  --diagram-note-text: #7a5500;
+  --diagram-note-border: #d5ae52;
+}
+
 /* Geist Vivid uses Vercel's Geist sRGB scales (https://vercel.com/geist/colors).
-   Background 200 is the black canvas. Gray 1000 supplies the primary action,
-   and the 900 steps supply the semantic and syntax colours. */
+   Background 100 is the canvas and Background 200 recesses the sidebar. Gray
+   1000 supplies the primary action, and the 900 steps supply the semantic and
+   syntax colours. */
 html[data-theme="geist-vivid"][data-scheme="dark"] {
-  --background: #000000;
-  --sidebar: #0a0a0a;
+  --background: #0a0a0a;
+  --sidebar: #000000;
   --foreground: #ededed;
   --card: #1a1a1a;
   --card-foreground: #ededed;

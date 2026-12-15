@@ -40,6 +40,7 @@ export type ThemeId =
   | "candy-vivid"
   | "forest-vivid"
   | "midnight-vivid"
+  | "palenight-vivid"
   | "geist-vivid"
   | "ink";
 
@@ -67,8 +68,8 @@ export const THEMES: readonly Theme[] = [
     id: "default",
     name: "Strata",
     swatch: {
-      dark: { background: "#101012", surface: "#161618", accent: "#6189e5" },
-      light: { background: "#fcfcfd", surface: "#ffffff", accent: "#2257d3" },
+      dark: { background: "#121318", surface: "#1b1d24", accent: "#82a2f2" },
+      light: { background: "#f7f8fb", surface: "#ffffff", accent: "#3b62c4" },
     },
   },
   {
@@ -232,10 +233,18 @@ export const THEMES: readonly Theme[] = [
     },
   },
   {
+    id: "palenight-vivid",
+    name: "Palenight Vivid",
+    swatch: {
+      dark: { background: "#1e2033", surface: "#292c47", accent: "#8fa8ff" },
+      light: { background: "#f7f7ff", surface: "#ffffff", accent: "#4f46c8" },
+    },
+  },
+  {
     id: "geist-vivid",
     name: "Geist Vivid",
     swatch: {
-      dark: { background: "#000000", surface: "#1a1a1a", accent: "#ededed" },
+      dark: { background: "#0a0a0a", surface: "#1a1a1a", accent: "#ededed" },
       light: { background: "#ffffff", surface: "#ffffff", accent: "#171717" },
     },
   },
