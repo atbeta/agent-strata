@@ -93,7 +93,7 @@ export function ComposerToolbar(props: {
               type="button"
               size="icon-sm"
               variant="icon"
-              class="surface-action shrink-0 bg-foreground text-background transition-opacity hover:bg-foreground hover:text-background hover:opacity-80 motion-safe:active:scale-95"
+              class="surface-action shrink-0 bg-foreground text-background transition-opacity hover:bg-foreground hover:text-background hover:opacity-90"
               disabled={props.stopping}
               aria-label={props.stopping ? t("composer.stopping_aria") : t("composer.stop")}
               onClick={() => props.onStop()}
@@ -113,7 +113,7 @@ export function ComposerToolbar(props: {
             variant={props.canSend ? "default" : "secondary"}
             class={
               props.canSend
-                ? "surface-action shrink-0 transition-opacity motion-safe:active:scale-95"
+                ? "surface-action shrink-0 transition-opacity"
                 : "shrink-0 text-muted-foreground shadow-none transition-opacity disabled:opacity-100"
             }
             disabled={!props.canSend}

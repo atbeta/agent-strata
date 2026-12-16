@@ -4,6 +4,8 @@ import { Icon } from "./icons";
 import { Tip } from "./tip";
 import { cn } from "./lib/utils";
 import { backendLabel } from "./api";
+import { projectName } from "./fleet";
+import type { WorkspaceCtl } from "./use-workspace";
 import type { GroupBy, PeriodLens, ScopeLens, StatusLens } from "./project-view";
 import type { SessionListCtl } from "./use-session-list";
 import {
@@ -97,7 +99,7 @@ function LensRow(props: {
  * only wants to see that the time is set to "today" reads it off the row
  * without hunting for it.
  */
-export function ProjectLensMenu(props: { list: SessionListCtl }) {
+export function ProjectLensMenu(props: { list: SessionListCtl; ws: WorkspaceCtl }) {
   const lens = () => props.list.lens();
 
   const groupOptions = (): Option[] => [
@@ -228,6 +230,30 @@ export function ProjectLensMenu(props: { list: SessionListCtl }) {
           options={emptyOptions()}
           onSelect={(id) => props.list.setHideEmpty(id === "hide")}
         />
+        <Show when={props.ws.hiddenDirs().size > 0}>
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <span class="flex-1 truncate">{t("sidebar.project.hidden")}</span>
+              <span class="text-2xs tabular-nums text-muted-foreground">{props.ws.hiddenDirs().size}</span>
+              <Icon name="chevron-right" class="size-3 text-faint-foreground" />
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent class="max-h-[60vh] w-72 max-w-[85vw] overflow-y-auto">
+              <For each={[...props.ws.hiddenDirs()]}>
+                {(dir) => (
+                  <DropdownMenuItem title={dir} onSelect={() => props.ws.setProjectHidden(dir, false)}>
+                    <span class="min-w-0 flex-1">
+                      <span class="block truncate">{projectName(dir)}</span>
+                      <span dir="rtl" class="block truncate text-left text-2xs text-muted-foreground">
+                        <bdi dir="ltr">{dir}</bdi>
+                      </span>
+                    </span>
+                    <span class="shrink-0 text-xs text-muted-foreground">{t("sidebar.project.restore")}</span>
+                  </DropdownMenuItem>
+                )}
+              </For>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        </Show>
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={() => props.list.clearLens()}>
           {t("sidebar.project.filter.reset")}

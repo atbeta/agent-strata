@@ -20,11 +20,12 @@ import { checkPath, type PathErrorCode } from "./paths";
 export function revealTarget(
   raw: unknown,
   roots: readonly string[],
+  platform: NodeJS.Platform = process.platform,
 ): { cmd: string[] } | { error: string; code: PathErrorCode } {
   const check = checkPath(raw, roots);
   if (!check.ok) return { error: check.detail, code: check.code };
   const { path, real, dir } = check;
-  switch (process.platform) {
+  switch (platform) {
     case "darwin":
       // `open` on an application bundle launches it. A folder opens in
       // Finder — unless it is a bundle, which is selected rather than run.
@@ -32,7 +33,9 @@ export function revealTarget(
         ? { cmd: ["open", path] }
         : { cmd: ["open", "-R", path] };
     case "win32":
-      return { cmd: ["explorer", dir ? path : `/select,${path}`] };
+      // Explorer can misparse a combined, quoted /select,path argument when
+      // the path contains spaces. Keep the switch and the path separate.
+      return { cmd: ["explorer.exe", ...(dir ? [path] : ["/select,", path])] };
     default:
       return { cmd: ["xdg-open", dir ? path : dirname(real)] };
   }

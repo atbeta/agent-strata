@@ -200,7 +200,7 @@ export function SessionListItem(props: {
                 variant="icon"
                 size="icon-xs"
                 disabled={props.deleting}
-                class={`absolute right-1 top-1/2 -translate-y-1/2 hover:bg-background ${
+                class={`absolute inset-y-0 right-1 my-auto hover:bg-background ${
                   reveal()
                     ? ""
                     : "invisible pointer-events-none group-focus-within:visible group-focus-within:pointer-events-auto"

@@ -16,6 +16,9 @@ export default {
   // Projects
   "project.root": "Root",
   "sidebar.projects": "Projects",
+  "sidebar.projects.pinned": "Pinned projects",
+  "sidebar.projects.other": "Other projects",
+  "sidebar.project.pinned": "Pinned",
   "sidebar.toggle": "Show or hide the session list",
   "sidebar.resize": "Resize the session list",
   "sidebar.recent": "Recent",
@@ -26,6 +29,17 @@ export default {
   "sidebar.project.actions": "Project actions",
   "sidebar.project.pin": "Pin project",
   "sidebar.project.unpin": "Unpin project",
+  "sidebar.project.search": "Search in project",
+  "sidebar.project.copy": "Copy project path",
+  "sidebar.project.copied": "Project path copied",
+  "sidebar.project.copyFailed": "Could not copy the project path.",
+  "sidebar.project.reveal": "Open in file manager",
+  "sidebar.project.hide": "Hide project",
+  "sidebar.project.didHide": "Hidden {name}",
+  "sidebar.project.undo": "Undo",
+  "sidebar.project.hidden": "Hidden projects",
+  "sidebar.project.restore": "Show again",
+  "sidebar.project.hiddenEmpty": "Restore hidden projects from the filter menu.",
   "sidebar.project.collapseAll": "Collapse all folders",
   "sidebar.project.expandAll": "Expand all folders",
   "sidebar.project.filter": "Filter projects",
@@ -77,7 +91,7 @@ export default {
   // Sidebar groups. A pin is the only lane above the projects: sessions
   // stopped on a person used to be lifted into a group of their own as well,
   // which said the same thing as the filter row above it.
-  "sidebar.group.pinned": "Pinned",
+  "sidebar.group.pinned": "Pinned sessions",
 
   // The window's own views. These two are the counts the list below cannot
   // give: what is waiting on a person, and what is still working.

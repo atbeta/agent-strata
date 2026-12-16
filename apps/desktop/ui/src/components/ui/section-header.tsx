@@ -39,6 +39,8 @@ export function SectionHeader(props: {
   /** A glyph before the label — a folder for project groups. When the row
       folds, the fold arrow replaces this glyph under the pointer. */
   icon?: Name;
+  /** Announce the pinned state without adding another icon beside the count. */
+  pinnedLabel?: string;
   /** An inline control at the row's right edge — a group-level action that is
       not part of the fold toggle (a "+" to start a session in this project). */
   action?: JSX.Element;
@@ -92,6 +94,9 @@ export function SectionHeader(props: {
         <span class="shrink-0 font-mono text-2xs text-faint-foreground tabular-nums">
           {props.count}
         </span>
+      </Show>
+      <Show when={props.pinnedLabel}>
+        {(label) => <span class="sr-only">{label()}</span>}
       </Show>
       <Show when={props.hint}>
         {/* Truncates from the start: a path's distinguishing end is its tail,

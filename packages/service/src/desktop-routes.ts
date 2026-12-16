@@ -98,7 +98,13 @@ export async function desktopRoute(
     const bin = Bun.which(target.cmd[0]!);
     if (!bin) return Response.json({ error: "file manager is not available" }, { status: 400 });
     try {
-      Bun.spawn({ cmd: [bin, ...target.cmd.slice(1)], stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      Bun.spawn({
+        cmd: [bin, ...target.cmd.slice(1)],
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+        windowsHide: true,
+      });
     } catch (error) {
       return Response.json({ error: String(error) }, { status: 500 });
     }

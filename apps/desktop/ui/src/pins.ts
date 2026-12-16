@@ -5,28 +5,10 @@
  * person looking, not of the session or the OpenCode project. Storage here
  * keeps that preference off the backend.
  */
+import { readStoredIds, writeStoredIds } from "./stored-ids";
+
 export const PINS_KEY = "strata.pins.v1";
 export const PROJECT_PINS_KEY = "strata.projectPins.v1";
-
-function readStoredIds(key: string, storage: Pick<Storage, "getItem">): string[] {
-  try {
-    const raw = storage.getItem(key);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return [...new Set(parsed.filter((x): x is string => typeof x === "string" && x.length > 0))];
-  } catch {
-    return [];
-  }
-}
-
-function writeStoredIds(key: string, ids: string[], storage: Pick<Storage, "setItem">): void {
-  try {
-    storage.setItem(key, JSON.stringify(ids));
-  } catch {
-    // Private mode can refuse storage; pins simply do not persist.
-  }
-}
 
 export function readPins(storage: Pick<Storage, "getItem"> = localStorage): string[] {
   return readStoredIds(PINS_KEY, storage);

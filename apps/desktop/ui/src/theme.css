@@ -3889,7 +3889,7 @@ textarea {
   --accent: var(--background);
 }
 .surface-action {
-  transition-property: color, background-color, opacity, box-shadow, translate, scale;
+  transition-property: color, background-color, opacity, box-shadow, translate;
 }
 .segments > :is(button, .segment-indicator) {
   border-radius: max(0px, calc(var(--radius-md) - 2px));

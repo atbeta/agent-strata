@@ -1,6 +1,7 @@
 import { createEffect, createMemo, For, onCleanup, Show, createSignal } from "solid-js";
 import {
   archiveSession,
+  revealPath,
   removeWorktree,
   renameSession,
   type SessionRow,
@@ -15,7 +16,9 @@ import { Tip } from "./tip";
 import { openSessionInSplit } from "./session-chrome";
 import { hostsTrafficLights, inDesktopShell, usesCustomCaption } from "./shell";
 import { sessionStatus } from "./session-status";
-import { explain } from "./errors";
+import { explain, fadeSignal } from "./errors";
+import { copyText } from "./clipboard";
+import { readStoredIds, writeStoredIds } from "./stored-ids";
 import { archivedDeleteWarning } from "./archived-warning";
 import { deleteSession, readSessionData, type SessionData } from "./maintenance-api";
 import { TopLeftControls } from "./chrome";
@@ -47,6 +50,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { TextField, TextFieldInput, TextFieldLabel } from "@/components/ui/text-field";
@@ -71,6 +75,7 @@ export type SidebarSearch = {
  * that falls back to it does not rebuild its rows around a fresh identity.
  */
 const EMPTY_GROUP: SidebarGroup = { key: "", label: "", rows: [], total: 0 };
+const PROJECT_FOLDS_KEY = "strata.projectFolds.v1";
 
 /**
  * A count of the sessions that want something from the reader.
@@ -140,6 +145,7 @@ export function Sidebar(props: {
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   onOpenPalette: () => void;
+  onSearchProject: (dir: string) => void;
   fleetActive: boolean;
   automationActive?: boolean;
   automationAttention?: number;
@@ -180,11 +186,9 @@ export function Sidebar(props: {
   /**
    * The counts the window's own views answer with.
    *
-   * Taken from the whole library rather than from the filtered list: these
-   * numbers say what is happening in the fleet, and a filter must not be able
-   * to change the answer to that.
+   * Ignore the temporary filters, but count only sessions this sidebar can show.
    */
-  const counts = createMemo(() => fleetStatus(list().sessions()));
+  const counts = createMemo(() => fleetStatus(list().sidebarSessions()));
   const waitingCount = () => counts().waiting.length;
   const runningCount = () => counts().running.length;
 
@@ -208,14 +212,20 @@ export function Sidebar(props: {
     return buckets.size >= 2;
   });
 
-  /**
-   * Per-group visibility. `collapsed` hides a group entirely behind its
-   * header; `expanded` opens a long one past the first page of rows. Both are
-   * keyed by group key so a poll that rebuilds the groups keeps the reader's
-   * folds. Neither is persisted — they answer "what am I looking at right
-   * now", and a fold that survives restarts would hide sessions the reader
-   * forgot they tucked away.
-   */
+  // Only explicit project folds persist. Lanes, days, worktrees and extra
+  // pages remain local to the current mount.
+  const [projectFolds, setProjectFolds] = createSignal(new Set(readStoredIds(PROJECT_FOLDS_KEY)));
+  const foldProjects = (keys: string[], fold: boolean) => {
+    const next = foldGroups(keys, projectFolds(), fold);
+    setProjectFolds(next);
+    writeStoredIds(PROJECT_FOLDS_KEY, [...next]);
+  };
+  const [notice, setNotice] = fadeSignal("", 2400);
+  const [justHidden, setJustHidden] = fadeSignal("", 6000);
+  const copyProjectPath = async (dir: string) => {
+    if (await copyText(dir)) setNotice(t("sidebar.project.copied"));
+    else list().setActionErr(t("sidebar.project.copyFailed"));
+  };
   const [collapsed, setCollapsed] = createSignal<Set<string>>(new Set());
   const [expanded, setExpanded] = createSignal<Set<string>>(new Set());
   /** Directories whose off-page sessions the reader has asked to see. */
@@ -240,12 +250,8 @@ export function Sidebar(props: {
     });
     const group = list().groups().find((g) => g.key === dir);
     if (group && (group.held ?? 0) > 0 && group.rows.length === 0) list().loadDirectory(dir);
-    setCollapsed((s) => {
-      if (!s.has(dir)) return s;
-      const next = new Set(s);
-      next.delete(dir);
-      return next;
-    });
+    if (projectFolds().has(dir)) foldProjects([dir], false);
+    setCollapsed((s) => foldGroups([dir], s, false));
     props.clearFocusDir?.();
     // After the uncollapse settles, not before — the group may not be in the
     // DOM on the frame the effect runs.
@@ -270,10 +276,10 @@ export function Sidebar(props: {
     sectionGroups()
       .filter((g) => g.dir !== undefined && !((g.held ?? 0) > 0 && g.rows.length === 0))
       .map((g) => g.key);
-  const allFolded = () => everyGroupFolded(folderKeys(), collapsed());
+  const allFolded = () => everyGroupFolded(folderKeys(), projectFolds());
   const toggleAllFolds = () => {
     const fold = !allFolded();
-    setCollapsed((s) => foldGroups(folderKeys(), s, fold));
+    foldProjects(folderKeys(), fold);
   };
   const [worktreesOpen, setWorktreesOpen] = createSignal(false);
   /**
@@ -400,8 +406,14 @@ export function Sidebar(props: {
   const repoBase = (repo: string) => repo.split(/[/\\]/).filter(Boolean).at(-1) ?? repo;
 
   /** What the section is called: the places, or the days they are cut by. */
-  const sectionLabel = () =>
-    list().lens().groupBy === "day" ? t("sidebar.recent") : t("sidebar.projects");
+  const hasProjectPins = () => sectionGroups()[0]?.pinned === true;
+  const firstOtherProject = createMemo(() =>
+    hasProjectPins() ? sectionGroups().find((group) => !group.pinned)?.key : undefined,
+  );
+  const sectionLabel = () => {
+    if (list().lens().groupBy === "day") return t("sidebar.recent");
+    return hasProjectPins() ? t("sidebar.projects.pinned") : t("sidebar.projects");
+  };
 
   /**
    * A directory is a place, so opening one brings the places back into view.
@@ -426,16 +438,28 @@ export function Sidebar(props: {
     // the empty shape; the `<For>` disposes the section on the same pass.
     const group = createMemo<SidebarGroup>((prev) => groupsByKey().get(key) ?? prev ?? EMPTY_GROUP);
     const [menuOpen, setMenuOpen] = createSignal(false);
+    let searchRequested = false;
+    const afterMenuClose = () => {
+      if (!searchRequested) return;
+      searchRequested = false;
+      queueMicrotask(() => props.onSearchProject(key));
+    };
     const byId = createMemo(() => new Map(group().rows.map((s) => [s.summary.session_id, s])));
     const rowIds = () =>
       (expanded().has(key) ? group().rows : group().rows.slice(0, PAGE)).map(
         (s) => s.summary.session_id,
       );
-    const open = () =>
-      !collapsed().has(key) && !offPageClosed(group().held, group().rows.length, revealed().has(key));
     // The label stays the worktree's slug — its own name; what it cannot say
     // is which repo it answers to, so the hint names that repo.
     const wt = () => props.ws.worktreeOf(group().dir);
+    const project = () => group().dir !== undefined && !wt();
+    const folded = () => (project() ? projectFolds() : collapsed()).has(key);
+    const open = () =>
+      !folded() && !offPageClosed(group().held, group().rows.length, revealed().has(key));
+    const setFolded = (fold: boolean) => {
+      if (project()) foldProjects([key], fold);
+      else setCollapsed((s) => foldGroups([key], s, fold));
+    };
     /** the hover-revealed buttons share one look: quiet until the section is hovered */
     const ghost = (extra?: string) =>
       cn(
@@ -469,15 +493,14 @@ export function Sidebar(props: {
           }
           icon={
             group().dir !== undefined
-              ? group().pinned
-                ? "pin"
-                : wt()
-                  ? "branch"
-                  : open()
-                    ? "folder-open"
-                    : "folder"
+              ? wt()
+                ? "branch"
+                : open()
+                  ? "folder-open"
+                  : "folder"
               : undefined
           }
+          pinnedLabel={group().pinned ? t("sidebar.project.pinned") : undefined}
           chevron={group().dir === undefined}
           lane={group().key === "__pinned__"}
           open={open()}
@@ -490,11 +513,11 @@ export function Sidebar(props: {
                   next.add(key);
                   return next;
                 });
-                setCollapsed((s) => foldGroups([key], s, false));
+                setFolded(false);
                 const dir = group().dir;
                 return dir ? list().loadDirectory(dir) : undefined;
               }
-              setCollapsed((s) => flip(s, key));
+              setFolded(!folded());
             }, key);
           }}
           action={
@@ -562,10 +585,14 @@ export function Sidebar(props: {
                     >
                       <Icon name="more" class="size-3.5" />
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent class="min-w-60">
+                    <DropdownMenuContent class="min-w-60" onCloseAutoFocus={afterMenuClose}>
                       <DropdownMenuItem onSelect={() => props.ws.toggleProjectPin(group().dir!)}>
                         <Icon name={group().pinned ? "unpin" : "pin"} class="size-3.5" />
                         {t(group().pinned ? "sidebar.project.unpin" : "sidebar.project.pin")}
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => { searchRequested = true; }}>
+                        <Icon name="search" class="size-3.5" />
+                        {t("sidebar.project.search")}
                       </DropdownMenuItem>
                       <Show when={props.ws.repoOf(group().dir) !== undefined}>
                         <DropdownMenuItem
@@ -579,6 +606,27 @@ export function Sidebar(props: {
                           {t("action.newWorktreeSession")}
                         </DropdownMenuItem>
                       </Show>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onSelect={() => void copyProjectPath(key)}>
+                        <Icon name="copy" class="size-3.5" />
+                        {t("sidebar.project.copy")}
+                      </DropdownMenuItem>
+                      <Show when={inDesktopShell()}>
+                        <DropdownMenuItem
+                          onSelect={() => void revealPath(key).catch((err) => list().setActionErr(explain(err)))}
+                        >
+                          <Icon name="folder-open" class="size-3.5" />
+                          {t("sidebar.project.reveal")}
+                        </DropdownMenuItem>
+                      </Show>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onSelect={() => {
+                        setJustHidden(key);
+                        props.ws.setProjectHidden(key, true);
+                      }}>
+                        <Icon name="eye-off" class="size-3.5" />
+                        {t("sidebar.project.hide")}
+                      </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </Show>
@@ -908,7 +956,7 @@ export function Sidebar(props: {
             </Show>
             {/* The lens on this section, and the directory that adds to it.
                 Both are about which projects are here, so they sit together. */}
-            <ProjectLensMenu list={props.list} />
+            <ProjectLensMenu list={props.list} ws={props.ws} />
             {/* Open a directory that has no sessions yet — the one place a
               project the list does not already know can enter it. In the
               desktop shell the button goes straight to the native picker; a
@@ -1009,7 +1057,9 @@ export function Sidebar(props: {
                                 ? t("error.serviceUnreachable")
                                 : kind === "needBackend"
                                   ? t("sidebar.empty.needBackend")
-                                  : t("sidebar.empty.none");
+                          : props.ws.hiddenDirs().size > 0
+                            ? t("sidebar.project.hiddenEmpty")
+                            : t("sidebar.empty.none");
                     return (
                       <EmptyState
                         icon={danger ? "alert" : kind === "connecting" ? "plug" : "list"}
@@ -1053,7 +1103,20 @@ export function Sidebar(props: {
             </Show>
           }
         >
-          <For each={sectionKeys()}>{renderGroup}</For>
+          {/* Keep one keyed list so moving a project across the divider
+              preserves its rows, including any inline editor. */}
+          <For each={sectionKeys()}>
+            {(key) => (
+              <>
+                <Show when={key === firstOtherProject()}>
+                  <div class="mx-2 mt-2 border-t border-border pb-1 pt-2 text-xs font-medium text-muted-foreground">
+                    {t("sidebar.projects.other")}
+                  </div>
+                </Show>
+                {renderGroup(key)}
+              </>
+            )}
+          </For>
           <Show when={list().scopeCapped()}>
             <p class="px-2 pb-1 pt-2 text-2xs text-faint-foreground">
               {t("sidebar.project.scopeCapped")}
@@ -1086,6 +1149,22 @@ export function Sidebar(props: {
           list it sank below every project and every session the reader had,
           and the only way back to it was to scroll to the very end. A place
           you have to look for is not a place. */}
+      <Show when={notice()}>
+        <p role="status" class="mx-3 mb-2 text-xs text-muted-foreground">{notice()}</p>
+      </Show>
+      <Show when={justHidden() && props.ws.hiddenDirs().has(justHidden())}>
+        <div role="status" class="mx-3 mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+          <span class="flex-1 truncate" title={justHidden()}>
+            {t("sidebar.project.didHide", { name: repoBase(justHidden()) })}
+          </span>
+          <Button size="xs" variant="quiet" onClick={() => {
+            props.ws.setProjectHidden(justHidden(), false);
+            setJustHidden("");
+          }}>
+            {t("sidebar.project.undo")}
+          </Button>
+        </div>
+      </Show>
       <SessionActionAlert list={props.list} />
       <ArchivedSection list={props.list} now={props.clock} onOpen={props.onOpenSession} />
       <ConnectionsFooter conns={props.conns} />

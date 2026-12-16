@@ -78,7 +78,10 @@ describe("quiet visual consistency", () => {
 
   test("press, disabled and resize states share the material contract", () => {
     const button = read("components/ui/button.tsx");
-    expect(button).toContain("motion-safe:active:translate-y-px");
+    expect(button).toContain("enabled:active:opacity-");
+    for (const source of [button, read("composer-toolbar.tsx")]) {
+      expect(source).not.toMatch(/active:-?(translate|scale)-/);
+    }
     expect(button).toContain("focus-visible:ring-2");
     expect(button).toContain("disabled:opacity-40");
     expect(button).toContain('icon: "button-icon');

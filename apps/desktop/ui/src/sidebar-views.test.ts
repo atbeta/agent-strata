@@ -13,9 +13,8 @@ const read = (file: string) => readFileSync(join(import.meta.dir, file), "utf8")
  * what is still working, where to start something new — had to be found
  * somewhere else.
  *
- * These rows are answers, and they answer from the whole library: a filter
- * that happens to be on must not be able to make "is anything waiting for me"
- * read as zero.
+ * These rows ignore temporary lens filters, while manually hidden projects
+ * stay out of the counts just as they stay out of the list.
  */
 describe("the views at the top of the rail", () => {
   const sidebar = read("sidebar.tsx");
@@ -27,8 +26,8 @@ describe("the views at the top of the rail", () => {
     expect(sidebar).toContain("props.onNewSession()");
   });
 
-  test("the counts come from the whole library, not from the filter", () => {
-    expect(sidebar).toContain("fleetStatus(list().sessions())");
+  test("the counts ignore temporary filters and follow hidden projects", () => {
+    expect(sidebar).toContain("fleetStatus(list().sidebarSessions())");
   });
 
   test("a row with nothing behind it stays on screen and goes quiet", () => {
@@ -77,9 +76,9 @@ describe("the views at the top of the rail", () => {
     // fold stayed on, so the screen answered the click with nothing at all.
     const toggle = sidebar.slice(
       sidebar.indexOf("if (offPageClosed"),
-      sidebar.indexOf("setCollapsed((s) => flip(s, key))"),
+      sidebar.indexOf("setFolded(!folded())"),
     );
-    expect(toggle).toContain("foldGroups([key], s, false)");
+    expect(toggle).toContain("setFolded(false)");
   });
 
   test("the permission policy sits in the footer, beside the gear", () => {

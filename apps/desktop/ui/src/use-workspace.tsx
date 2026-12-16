@@ -2,9 +2,11 @@ import { createMemo, createResource, createSignal } from "solid-js";
 import { getJson, type WorkspaceInfo } from "./api";
 import { settled } from "./resource";
 import { readProjectPins, togglePin, writeProjectPins } from "./pins";
+import { readStoredIds, writeStoredIds } from "./stored-ids";
 
 const LAST_DIR_KEY = "strata.lastDir";
 const ADDED_DIRS_KEY = "strata.projectDirs";
+const HIDDEN_DIRS_KEY = "strata.hiddenProjects.v1";
 
 function readDirs(): string[] {
   try {
@@ -29,6 +31,15 @@ export function useWorkspace() {
   const [lastDir, setLastDir] = createSignal<string | null>(localStorage.getItem(LAST_DIR_KEY));
   const [addedDirs, setAddedDirs] = createSignal<string[]>(readDirs());
   const [projectPins, setProjectPins] = createSignal(readProjectPins());
+  const [hiddenDirs, setHiddenDirs] = createSignal<ReadonlySet<string>>(new Set(readStoredIds(HIDDEN_DIRS_KEY)));
+  const setProjectHidden = (dir: string, hidden: boolean) => {
+    if (!dir || hiddenDirs().has(dir) === hidden) return;
+    const next = new Set(hiddenDirs());
+    if (hidden) next.add(dir);
+    else next.delete(dir);
+    setHiddenDirs(next);
+    writeStoredIds(HIDDEN_DIRS_KEY, [...next]);
+  };
   const toggleProjectPin = (dir: string) => {
     const next = togglePin(projectPins(), dir);
     setProjectPins(next);
@@ -116,6 +127,7 @@ export function useWorkspace() {
   const addDir = (dir: string): boolean => {
     const d = dir.trim();
     if (!d) return false;
+    setProjectHidden(d, false);
     if (!addedDirs().includes(d)) {
       const next = [...addedDirs(), d];
       setAddedDirs(next);
@@ -174,6 +186,8 @@ export function useWorkspace() {
     projectDirs,
     projectPins,
     toggleProjectPin,
+    hiddenDirs,
+    setProjectHidden,
     dirSessions,
     dormantDirs,
     worktreeOf,

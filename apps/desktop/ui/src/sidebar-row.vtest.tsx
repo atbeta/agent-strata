@@ -43,6 +43,11 @@ test("session actions keep editing together and separate removal from navigation
   );
 
   const trigger = host.querySelector<HTMLButtonElement>("[data-row-menu]")!;
+  // The menu anchors to the button on pointerdown. Keep centering independent
+  // of translate so a press cannot move the anchor by half its height.
+  expect(trigger.classList.contains("inset-y-0")).toBe(true);
+  expect(trigger.classList.contains("my-auto")).toBe(true);
+  expect(trigger.className).not.toContain("translate-y-");
   trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
   trigger.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
   trigger.click();

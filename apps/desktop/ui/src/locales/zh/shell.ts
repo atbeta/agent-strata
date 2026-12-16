@@ -17,6 +17,9 @@ export default {
   // Projects
   "project.root": "根目录",
   "sidebar.projects": "项目",
+  "sidebar.projects.pinned": "置顶项目",
+  "sidebar.projects.other": "其他项目",
+  "sidebar.project.pinned": "已置顶",
   "sidebar.toggle": "显示或隐藏会话列表",
   "sidebar.resize": "调整会话列表宽度",
   "sidebar.recent": "最近",
@@ -27,6 +30,17 @@ export default {
   "sidebar.project.actions": "项目操作",
   "sidebar.project.pin": "置顶项目",
   "sidebar.project.unpin": "取消置顶项目",
+  "sidebar.project.search": "在项目中搜索",
+  "sidebar.project.copy": "复制项目路径",
+  "sidebar.project.copied": "已复制项目路径",
+  "sidebar.project.copyFailed": "无法复制项目路径。",
+  "sidebar.project.reveal": "在文件管理器中打开",
+  "sidebar.project.hide": "隐藏项目",
+  "sidebar.project.didHide": "已隐藏 {name}",
+  "sidebar.project.undo": "撤销",
+  "sidebar.project.hidden": "已隐藏项目",
+  "sidebar.project.restore": "恢复显示",
+  "sidebar.project.hiddenEmpty": "可在筛选菜单中恢复已隐藏的项目。",
   "sidebar.project.collapseAll": "收起全部文件夹",
   "sidebar.project.expandAll": "展开全部文件夹",
   "sidebar.project.filter": "筛选项目",
@@ -78,7 +92,7 @@ export default {
   // Sidebar groups. A pin is the only lane above the projects: sessions
   // stopped on a person used to be lifted into a group of their own as well,
   // which said the same thing as the filter row above it.
-  "sidebar.group.pinned": "置顶",
+  "sidebar.group.pinned": "置顶会话",
 
   // The window's own views. These two are the counts the list below cannot
   // give: what is waiting on a person, and what is still working.

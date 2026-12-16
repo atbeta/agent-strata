@@ -14,6 +14,18 @@ describe("revealing a path in the file manager", () => {
     expect(revealTarget(dir, [dir])).toEqual({ cmd: ["open", dir] });
   });
 
+  test("Windows opens a directory and selects a file with separate arguments", () => {
+    const root = mkdtempSync(join(tmpdir(), "strata-reveal-win-"));
+    const dir = join(root, "folder with spaces");
+    mkdirSync(dir);
+    const file = join(dir, "a file.txt");
+    writeFileSync(file, "a");
+    expect(revealTarget(dir, [root], "win32")).toEqual({ cmd: ["explorer.exe", dir] });
+    expect(revealTarget(file, [root], "win32")).toEqual({
+      cmd: ["explorer.exe", "/select,", file],
+    });
+  });
+
   test("~ expands against the service's home", () => {
     const target = revealTarget("~", [homedir()]);
     expect("error" in target).toBe(false);

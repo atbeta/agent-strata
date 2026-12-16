@@ -102,6 +102,7 @@ export function App() {
   const list = useSessionList({
     extraDirs: () => ws.projectDirs(),
     projectPins: ws.projectPins,
+    hiddenDirs: ws.hiddenDirs,
     dirSessions: () => ws.dirSessions(),
     dormantDirs: () => ws.dormantDirs(),
     keepDir: () => ws.lastDir() ?? undefined,
@@ -154,10 +155,10 @@ export function App() {
       if (dir) return dir;
     }
     const last = ws.lastDir();
-    if (last) return last;
+    if (last && !ws.hiddenDirs().has(last)) return last;
     for (const s of list.library()) {
       const dir = list.sessionWorkspace(s);
-      if (dir) return dir;
+      if (dir && !ws.hiddenDirs().has(dir)) return dir;
     }
     return undefined;
   };
@@ -169,6 +170,12 @@ export function App() {
    * pointed at twice.
    */
   const [focusDir, setFocusDir] = createSignal<string | undefined>(undefined);
+  const focusProject = (dir: string) => {
+    ws.setProjectHidden(dir, false);
+    if (list.lens().groupBy !== "project") list.setGroupBy("project");
+    setSidebarOpen(true);
+    setFocusDir(dir);
+  };
 
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   // A historical hit can be open without being on the sidebar's page.
@@ -252,6 +259,20 @@ export function App() {
     setSidebarOpen(next);
   };
   const openPalette = () => setPaletteOpen(true);
+  // A project shortcut borrows the palette for one visit. Preserve the scope
+  // of the user's regular global searches, including on Escape and shortcuts.
+  let previousScope: string | undefined;
+  const searchProject = (dir: string) => {
+    previousScope = searchWorkspace();
+    setSearchWorkspace(dir);
+    openPalette();
+  };
+  createEffect(on(paletteOpen, (open) => {
+    if (!open && previousScope !== undefined) {
+      setSearchWorkspace(previousScope);
+      previousScope = undefined;
+    }
+  }));
 
   /**
    * Sessions this window made and never heard a word from. One is reaped as
@@ -948,6 +969,7 @@ export function App() {
             sidebarOpen={sidebarOpen()}
             onToggleSidebar={toggleSidebar}
             onOpenPalette={openPalette}
+            onSearchProject={searchProject}
             fleetActive={route().name === "fleet"}
             automationActive={route().name === "automations"}
             automationAttention={schedules.attention().length}
@@ -1015,7 +1037,7 @@ export function App() {
                     notice={<ConnectionNotice conns={conns} />}
                     onOpen={openSession}
                     onOpenAutomation={openAutomation}
-                    onOpenProject={(dir) => setFocusDir(dir)}
+                    onOpenProject={focusProject}
                   />
                 </Show>
               }
@@ -1028,7 +1050,7 @@ export function App() {
                 refreshKey={usageKey()}
                 onOpen={openSession}
                 onOpenAutomation={openAutomation}
-                onOpenProject={(dir) => setFocusDir(dir)}
+                onOpenProject={focusProject}
               />
             </Show>
           </PageShell>

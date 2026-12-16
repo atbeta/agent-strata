@@ -2,6 +2,7 @@ import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { Sidebar } from "./sidebar";
+import * as clipboard from "./clipboard";
 import { t, tn } from "./i18n";
 import { NO_LENS } from "./project-view";
 import type { SessionRow } from "./api";
@@ -30,6 +31,7 @@ beforeAll(() => {
 afterEach(() => {
   dispose?.();
   dispose = undefined;
+  vi.restoreAllMocks();
   localStorage.clear();
   document.body.innerHTML = "";
 });
@@ -57,6 +59,10 @@ function mountSidebar(
     loaded?: () => boolean;
     onLoadDir?: (dir: string) => void;
     onPin?: (dir: string) => void;
+    onSearchProject?: (dir: string) => void;
+    onHidden?: (dir: string, hidden: boolean) => void;
+    hiddenDirs?: () => ReadonlySet<string>;
+    groups?: () => SidebarGroup[];
     onNewSession?: (dir?: string, worktree?: boolean) => void;
     repoOf?: string;
   } = {},
@@ -79,8 +85,10 @@ function mountSidebar(
   const list = {
     data,
     sessions: () => rows(),
+    sidebarSessions: () => rows(),
+    types: () => [],
     archived: () => [],
-    groups,
+    groups: over.groups ?? groups,
     pins: () => [],
     lens: () => NO_LENS,
     lensActive: () => false,
@@ -102,6 +110,8 @@ function mountSidebar(
     worktreeOf: () => undefined,
     repoOf: () => over.repoOf,
     toggleProjectPin: (dir: string) => over.onPin?.(dir),
+    hiddenDirs: over.hiddenDirs ?? (() => new Set<string>()),
+    setProjectHidden: over.onHidden,
     isBookmark: () => false,
     dirOpen: () => false,
     dirDraft: () => "",
@@ -130,6 +140,7 @@ function mountSidebar(
         sidebarOpen={true}
         onToggleSidebar={() => {}}
         onOpenPalette={() => {}}
+        onSearchProject={over.onSearchProject ?? (() => {})}
         fleetActive={false}
         compareWith={undefined}
         onCompare={() => {}}
@@ -154,6 +165,102 @@ function mountSidebar(
   const highlighted = () => host.querySelector<HTMLElement>('[role="button"][aria-current="true"]');
   return { host, setActive, setRows, opened, rowEl, highlighted };
 }
+
+function enter(element: HTMLElement, key = "Enter") {
+  element.focus();
+  element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+}
+
+async function chooseItem(label: string, key = "Enter") {
+  const item = await vi.waitFor(() => {
+    const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find((el) => el.textContent?.includes(label));
+    expect(found).toBeDefined();
+    return found!;
+  });
+  enter(item, key);
+}
+
+async function finishMenuExit() {
+  const closing = await vi.waitFor(() => {
+    const menu = document.querySelector<HTMLElement>(".menu-pop[data-closed]");
+    expect(menu).not.toBeNull();
+    return menu!;
+  });
+  // jsdom does not run the CSS exit animation that releases Kobalte's focus scope.
+  const end = new Event("animationend");
+  Object.defineProperty(end, "animationName", { value: getComputedStyle(closing).animationName });
+  closing.dispatchEvent(end);
+}
+
+test("only project folds survive remounts and expand-all clears them", async () => {
+  const row = session("ses_a", "alpha");
+  const groups = () => [
+    { key: "__pinned__", label: "pins", rows: [session("ses_b", "beta")], total: 1 },
+    { key: "/tmp/proj", dir: "/tmp/proj", label: "proj", rows: [row], total: 1 },
+  ];
+  const first = mountSidebar([row], { groups });
+  first.host.querySelectorAll<HTMLButtonElement>("section[data-group] h2 button:first-child")
+    .forEach((button) => { if (button.hasAttribute("aria-expanded")) button.click(); });
+  expect(first.rowEl("alpha")).toBeUndefined();
+  expect(first.rowEl("beta")).toBeUndefined();
+  dispose!();
+  const second = mountSidebar([row], { groups });
+  expect(second.rowEl("alpha")).toBeUndefined();
+  expect(second.rowEl("beta")).toBeTruthy();
+  second.host.querySelector<HTMLButtonElement>('[aria-label="展开全部文件夹"]')!.click();
+  dispose!();
+  expect(mountSidebar([row], { groups }).rowEl("alpha")).toBeTruthy();
+});
+
+test("project actions copy and search the full path", async () => {
+  const copy = vi.spyOn(clipboard, "copyText").mockResolvedValue(true);
+  const search = vi.fn();
+  const row = session("ses_a", "alpha");
+  const { host } = mountSidebar([row], { onSearchProject: search });
+  const trigger = host.querySelector<HTMLButtonElement>('[aria-label="项目操作"]')!;
+  enter(trigger);
+  await chooseItem("复制项目路径");
+  await vi.waitFor(() => expect(copy).toHaveBeenCalledWith("/tmp/proj"));
+  enter(trigger);
+  await chooseItem("在项目中搜索");
+  await finishMenuExit();
+  await vi.waitFor(() => expect(search).toHaveBeenCalledWith("/tmp/proj"));
+});
+
+test("hiding and undoing a project keeps its sessions intact", async () => {
+  const [hidden, setHidden] = createSignal(new Set<string>());
+  const row = session("ses_a", "alpha");
+  const { host, rowEl } = mountSidebar([row], {
+    groups: () => hidden().size ? [] : [
+      { key: "/tmp/proj", dir: "/tmp/proj", label: "proj", rows: [row], total: 1 },
+    ],
+    hiddenDirs: hidden,
+    onHidden: (dir, value) => setHidden(new Set(value ? [dir] : [])),
+  });
+  enter(host.querySelector<HTMLButtonElement>('[aria-label="项目操作"]')!);
+  await chooseItem("隐藏项目");
+  await vi.waitFor(() => expect(rowEl("alpha")).toBeUndefined());
+  expect(hidden().has("/tmp/proj")).toBe(true);
+  const undo = [...host.querySelectorAll<HTMLButtonElement>('[role="status"] button')]
+    .find((button) => button.textContent === t("sidebar.project.undo"))!;
+  undo.click();
+  expect(hidden().size).toBe(0);
+  await vi.waitFor(() => expect(rowEl("alpha")).toBeTruthy());
+});
+
+test("the filter menu restores an exact hidden path even when no projects remain", async () => {
+  const restore = vi.fn();
+  const { host } = mountSidebar([], {
+    groups: () => [],
+    hiddenDirs: () => new Set(["/a/proj", "/b/proj"]),
+    onHidden: restore,
+  });
+  enter(host.querySelector<HTMLButtonElement>('[aria-label="筛选项目"]')!);
+  await chooseItem("已隐藏项目", "ArrowRight");
+  await chooseItem("/b/proj");
+  await vi.waitFor(() => expect(restore).toHaveBeenCalledWith("/b/proj", false));
+});
 
 test("the highlighted row follows the session on screen", async () => {
   const { host, setActive, highlighted } = mountSidebar([
@@ -259,7 +366,6 @@ test("a row the group drops leaves the list, and the rest keep drawing", async (
   await vi.waitFor(() => expect(highlighted()?.textContent).toContain("alpha"));
 });
 
-
 test("the project menu owns pinning and the advanced worktree action", async () => {
   const onPin = vi.fn();
   const onNewSession = vi.fn();
@@ -294,4 +400,52 @@ test("the project menu owns pinning and the advanced worktree action", async () 
   worktree.focus();
   worktree.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   await vi.waitFor(() => expect(onNewSession).toHaveBeenCalledWith("/tmp/proj", true));
+});
+
+test("pinning preserves the row and announces its state without adding an icon", async () => {
+  const [pinned, setPinned] = createSignal(false);
+  const row = session("ses_a", "alpha");
+  const project = { key: "/tmp/proj", dir: "/tmp/proj", label: "proj", rows: [row], total: 1 };
+  const other = { key: "/tmp/other", dir: "/tmp/other", label: "other", rows: [], total: 0 };
+  const { host, rowEl } = mountSidebar([row], {
+    groups: () => pinned() ? [{ ...project, pinned: true }, other] : [other, project],
+    onPin: () => setPinned((prev) => !prev),
+  });
+  const section = host.querySelector<HTMLElement>('[data-group="/tmp/proj"]')!;
+  const header = section.querySelector<HTMLButtonElement>("h2 button")!;
+  const trigger = section.querySelector<HTMLButtonElement>('[aria-label="项目操作"]')!;
+  const original = rowEl("alpha")!;
+  const iconCount = header.querySelectorAll("svg").length;
+  const toggle = async (label: string) => {
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const item = await vi.waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === label);
+      expect(found).toBeDefined();
+      return found!;
+    });
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).not.toBe("true"));
+  };
+
+  expect(host.textContent).not.toContain("其他项目");
+  await toggle("置顶项目");
+  expect(host.querySelector("[data-group]")).toBe(section);
+  expect(rowEl("alpha")).toBe(original);
+  expect(section.previousElementSibling?.textContent).toContain("置顶项目");
+  expect(section.nextElementSibling?.textContent).toBe("其他项目");
+  expect(header.querySelectorAll("svg")).toHaveLength(iconCount);
+  expect(header.querySelector(".sr-only")?.textContent).toBe("已置顶");
+  header.click();
+  expect(header.getAttribute("aria-expanded")).toBe("false");
+  expect(header.querySelectorAll("svg")).toHaveLength(iconCount);
+  expect(header.querySelector(".sr-only")?.textContent).toBe("已置顶");
+
+  await toggle("取消置顶项目");
+  expect(host.querySelector("[data-group]")?.getAttribute("data-group")).toBe("/tmp/other");
+  expect(header.isConnected).toBe(true);
+  expect(header.getAttribute("aria-expanded")).toBe("false");
+  expect(header.textContent).not.toContain("已置顶");
+  expect(host.textContent).not.toContain("其他项目");
 });

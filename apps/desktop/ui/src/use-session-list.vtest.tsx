@@ -303,5 +303,17 @@ test("project pins lead in pin order without changing the ordinary activity orde
   expect(ctl!.groups()[0]).toMatchObject({ pinned: true, total: 0 });
 
   setPins(["/older", "/empty"]);
-  await vi.waitFor(() => expect(ctl!.groups().map((group) => group.key)).toEqual(["/older", "/empty", "/recent"]));
+  expect(ctl!.groups().map((group) => group.key)).toEqual(["/older", "/empty", "/recent"]);
+  expect(ctl!.groups().map((group) => group.pinned)).toEqual([true, true, false]);
+
+  setPins(["/empty"]);
+  expect(ctl!.groups().map((group) => group.key)).toEqual(["/empty", "/recent", "/older"]);
+  expect(ctl!.groups().map((group) => group.pinned)).toEqual([true, false, false]);
+
+  // Pinning the first project can change only its mark, with no reorder.
+  setPins([]);
+  setPins(["/recent"]);
+  expect(ctl!.groups()[0]).toMatchObject({ key: "/recent", pinned: true });
+  setPins([]);
+  expect(ctl!.groups()[0]).toMatchObject({ key: "/recent", pinned: false });
 });

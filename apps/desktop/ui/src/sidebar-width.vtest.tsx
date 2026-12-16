@@ -36,6 +36,7 @@ function mountSidebar() {
   const list = {
     data,
     sessions: () => [],
+    sidebarSessions: () => [],
     archived: () => [],
     groups: () => [],
     pins: () => [],
@@ -48,6 +49,7 @@ function mountSidebar() {
   } as unknown as SessionListCtl;
   const ws = {
     worktreeOf: () => undefined,
+    hiddenDirs: () => new Set<string>(),
     repoOf: () => undefined,
     isBookmark: () => false,
     dirOpen: () => false,
@@ -76,6 +78,7 @@ function mountSidebar() {
         sidebarOpen={true}
         onToggleSidebar={() => {}}
         onOpenPalette={() => {}}
+        onSearchProject={() => {}}
         fleetActive={true}
         compareWith={undefined}
         onCompare={() => {}}

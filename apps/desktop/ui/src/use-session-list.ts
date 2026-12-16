@@ -129,6 +129,8 @@ export function useSessionList(opts: {
   extraDirs: () => string[];
   /** Complete workspace paths kept above ordinary projects by this window. */
   projectPins?: () => readonly string[];
+  /** Manual exclusions from the sidebar, independent of the empty-project filter. */
+  hiddenDirs?: () => ReadonlySet<string>;
   /**
    * Visible roots per directory, from the workspace list.
    *
@@ -374,8 +376,19 @@ export function useSessionList(opts: {
     writePins(next);
   };
 
+  // A session pinned separately has its own place above the project list.
+  // Keep the full library available to search, the overview and notifications.
+  const hiddenProject = (dir: string | undefined) =>
+    !!dir && opts.hiddenDirs?.().has(dir) === true && !opts.isWorktree?.(dir);
+  const sidebarSessions = createMemo(() => {
+    const rows = sessions();
+    if (!opts.hiddenDirs?.().size) return rows;
+    const pinned = new Set(pins());
+    return rows.filter((row) => pinned.has(row.summary.session_id) || !hiddenProject(sessionWorkspace(row)));
+  });
+
   /** The backends the list holds — what the type menu offers. */
-  const types = () => lensTypes(sessions().map((s) => s.summary.backend));
+  const types = () => lensTypes(sidebarSessions().map((s) => s.summary.backend));
 
   /** A session, as the lens looks at it. */
   const lensSession = (s: SessionRow): LensSession => ({
@@ -424,7 +437,8 @@ export function useSessionList(opts: {
     const pinned: SessionRow[] = [];
     const loose: SessionRow[] = [];
     for (const s of rows) {
-      (pinSet.has(s.summary.session_id) ? pinned : loose).push(s);
+      if (pinSet.has(s.summary.session_id)) pinned.push(s);
+      else if (!hiddenProject(sessionWorkspace(s))) loose.push(s);
     }
     pinned.sort((a, b) => b.summary.last_ts.localeCompare(a.summary.last_ts));
 
@@ -487,7 +501,7 @@ export function useSessionList(opts: {
     const dormant = opts.dormantDirs?.();
     const standing = opts.keepDir?.();
     for (const dir of opts.extraDirs()) {
-      if (!dir || byWs.has(dir)) continue;
+      if (!dir || byWs.has(dir) || hiddenProject(dir)) continue;
       // The place a new session is aimed at stays, even when its old roots are all archived.
       if (dormant?.has(dir) && dir !== standing) continue;
       sorted.push([dir, []]);
@@ -588,6 +602,8 @@ export function useSessionList(opts: {
         a.label === b.label &&
         a.hint === b.hint &&
         a.title === b.title &&
+        a.pinned === b.pinned &&
+        a.total === b.total &&
         a.held === b.held &&
         a.count === b.count &&
         a.loaded === b.loaded &&
@@ -645,6 +661,7 @@ export function useSessionList(opts: {
     sessionWorkspace,
     library,
     sessions,
+    sidebarSessions,
     archived,
     pins,
     togglePinned,

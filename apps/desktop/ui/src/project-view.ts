@@ -8,9 +8,8 @@ import { date, t } from "./i18n";
  * A lens is window-side, like a pin: it says what this window shows, not what
  * the backend holds. So it lives in storage here rather than on the service,
  * and it survives a restart — a reader who keeps the list down to the projects
- * they work in wants that on the next open. Unlike a fold, a lens hides
- * nothing that was there to be found: what it leaves out is what the reader
- * asked to leave out.
+ * they work in wants that on the next open. Resetting a lens leaves project
+ * folds and manually hidden directories alone.
  */
 
 /** How the list under the header is cut up. */
