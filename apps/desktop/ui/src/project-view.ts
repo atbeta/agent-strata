@@ -22,6 +22,14 @@ export type StatusLens = "all" | "busy" | "waiting" | "idle";
 /** How far back to look. */
 export type PeriodLens = "all" | "today" | "week" | "month";
 
+/**
+ * How much of the library the sidebar loads.
+ *
+ * `recent` is the opening window; `all` asks for the wide page. Older
+ * sessions stay reachable from the project that holds them either way.
+ */
+export type ScopeLens = "recent" | "all";
+
 export type ProjectLens = {
   /** the text the reader typed — a project's name or path has to contain it */
   query: string;
@@ -29,6 +37,8 @@ export type ProjectLens = {
   hideEmpty: boolean;
   /** by the place a session lives, or by the day it last ran */
   groupBy: GroupBy;
+  /** the opening window, or the wide page of recent sessions */
+  scope: ScopeLens;
   /** which sessions come through */
   status: StatusLens;
   /** how far back to look */
@@ -49,6 +59,7 @@ export const NO_LENS: ProjectLens = {
   query: "",
   hideEmpty: false,
   groupBy: "project",
+  scope: "recent",
   status: "all",
   period: "all",
   type: "",
@@ -60,6 +71,10 @@ function statusOf(value: unknown): StatusLens {
 
 function periodOf(value: unknown): PeriodLens {
   return value === "today" || value === "week" || value === "month" ? value : "all";
+}
+
+function scopeOf(value: unknown): ScopeLens {
+  return value === "all" ? "all" : "recent";
 }
 
 /**
@@ -83,6 +98,7 @@ function parseLens(raw: string | null): ProjectLens | null {
     query: typeof rec.query === "string" ? rec.query : "",
     hideEmpty: rec.hideEmpty === true,
     groupBy: rec.groupBy === "day" ? "day" : "project",
+    scope: scopeOf(rec.scope),
     status: statusOf(rec.status),
     period: periodOf(rec.period),
     type: typeof rec.type === "string" ? rec.type : "",
@@ -241,24 +257,26 @@ export function groupVisible(
 }
 
 /**
- * How many axes are hiding sessions.
+ * How many lens settings are away from the default view.
  *
  * Hiding an empty project, and grouping by day instead of by project, arrange
  * the list the reader keeps. They are not news: a chip that stays lit because
  * empty directories are hidden stops meaning anything. The button wears this
- * count only for a search, a status, a period, or a backend — the cuts that
- * take a session off the list the reader would otherwise see.
+ * count for a search, a status, a period, a backend, or the wider scope — the
+ * settings that change which sessions are on the list, so a reader can see
+ * the wide view is on and reset it.
  */
 export function lensCount(lens: ProjectLens): number {
   let n = 0;
   if (lens.query.trim().length > 0) n += 1;
+  if (lens.scope !== NO_LENS.scope) n += 1;
   if (lens.status !== NO_LENS.status) n += 1;
   if (lens.period !== NO_LENS.period) n += 1;
   if (lens.type !== NO_LENS.type) n += 1;
   return n;
 }
 
-/** Whether a session the reader would otherwise see is being left out. */
+/** Whether the lens is away from the default view. */
 export function lensActive(lens: ProjectLens): boolean {
   return lensCount(lens) > 0;
 }

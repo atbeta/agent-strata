@@ -223,6 +223,21 @@ describe("the project lens", () => {
     expect(readLens(half)).toEqual(NO_LENS);
   });
 
+  test("the range is part of the lens: wide counts as set, reset puts recent back", () => {
+    expect(lensCount({ ...NO_LENS, scope: "all" })).toBe(1);
+    expect(lensActive({ ...NO_LENS, scope: "all" })).toBe(true);
+    const storage = memoryStorage();
+    writeLens({ ...NO_LENS, scope: "all" }, storage);
+    expect(readLens(storage).scope).toBe("all");
+    writeLens(NO_LENS, storage);
+    expect(readLens(storage).scope).toBe("recent");
+
+    const junk = memoryStorage({
+      "strata.projectLens.v2": JSON.stringify({ scope: "every" }),
+    });
+    expect(readLens(junk).scope).toBe("recent");
+  });
+
   test("a lens from before the categories keeps what it had", () => {
     const storage = memoryStorage({
       "strata.projectLens.v1": JSON.stringify({ query: "beta", hideEmpty: true }),

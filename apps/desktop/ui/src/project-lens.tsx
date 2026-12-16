@@ -4,7 +4,7 @@ import { Icon } from "./icons";
 import { Tip } from "./tip";
 import { cn } from "./lib/utils";
 import { backendLabel } from "./api";
-import type { GroupBy, PeriodLens, StatusLens } from "./project-view";
+import type { GroupBy, PeriodLens, ScopeLens, StatusLens } from "./project-view";
 import type { SessionListCtl } from "./use-session-list";
 import {
   DropdownMenu,
@@ -33,6 +33,11 @@ const PERIOD_LABEL: Record<PeriodLens, string> = {
   today: "sidebar.project.filter.period.today",
   week: "sidebar.project.filter.period.week",
   month: "sidebar.project.filter.period.month",
+};
+
+const SCOPE_LABEL: Record<ScopeLens, string> = {
+  recent: "sidebar.project.filter.scope.recent",
+  all: "sidebar.project.filter.scope.all",
 };
 
 /**
@@ -119,6 +124,11 @@ export function ProjectLensMenu(props: { list: SessionListCtl }) {
     { id: "month", label: t("sidebar.project.filter.period.month") },
   ];
 
+  const scopeOptions = (): Option[] => [
+    { id: "recent", label: t("sidebar.project.filter.scope.recent") },
+    { id: "all", label: t("sidebar.project.filter.scope.all") },
+  ];
+
   const emptyOptions = (): Option[] => [
     { id: "show", label: t("sidebar.project.filter.show") },
     { id: "hide", label: t("sidebar.project.filter.hide") },
@@ -203,6 +213,13 @@ export function ProjectLensMenu(props: { list: SessionListCtl }) {
           current={lens().period}
           options={periodOptions()}
           onSelect={(id) => props.list.setPeriod(id as PeriodLens)}
+        />
+        <LensRow
+          label={t("sidebar.project.filter.scope")}
+          value={t(SCOPE_LABEL[lens().scope] as Parameters<typeof t>[0])}
+          current={lens().scope}
+          options={scopeOptions()}
+          onSelect={(id) => props.list.setScope(id as ScopeLens)}
         />
         <LensRow
           label={t("sidebar.project.filter.emptyProjects")}

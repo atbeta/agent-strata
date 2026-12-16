@@ -42,12 +42,18 @@ export default {
   "sidebar.project.filter.period.today": "今天",
   "sidebar.project.filter.period.week": "近 7 天",
   "sidebar.project.filter.period.month": "本月",
+  "sidebar.project.filter.scope": "范围",
+  "sidebar.project.filter.scope.recent": "最近 200 个",
+  "sidebar.project.filter.scope.all": "最近 2000 个",
   "sidebar.project.filter.emptyProjects": "空项目",
   "sidebar.project.filter.show": "显示",
   "sidebar.project.filter.hide": "隐藏",
   "sidebar.project.filter.all": "全部",
   "sidebar.project.filter.reset": "重置",
   "sidebar.project.filter.noMatch": "没有匹配的项目。",
+  "sidebar.project.loadOlder": "加载更早的 {n} 个会话",
+  "sidebar.project.loadCapped": "按项目最多只能加载最近 2000 个会话。",
+  "sidebar.project.scopeCapped": "仅显示最近 2000 个会话；更早的可在对应项目中加载。",
 
   // Session rows
   "common.untitled": "未命名",

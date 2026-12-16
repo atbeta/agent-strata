@@ -25,6 +25,7 @@ import {
   type LensSession,
   type PeriodLens,
   type ProjectLens,
+  type ScopeLens,
   type StatusLens,
 } from "./project-view";
 import { t } from "./i18n";
@@ -45,6 +46,11 @@ import {
 import { playSound } from "./sound";
 import { recordError } from "./error-log";
 
+/** The opening window: the most recently active roots, across the library. */
+const RECENT_SESSIONS_LIMIT = 200;
+/** The wide page: the most recent roots the server will return at once. */
+const ALL_SESSIONS_LIMIT = 2000;
+
 export type SidebarGroup = {
   key: string;
   label: string;
@@ -57,6 +63,8 @@ export type SidebarGroup = {
   total: number;
   /** Visible roots that live here but are not on the loaded page. */
   held?: number;
+  /** Visible roots the workspace tally reports for this directory. */
+  count?: number;
   /** A real project directory — only project groups carry one. It is what a
       group-level "+" aims a new session at, and what marks the group as
       worth showing even while it holds no rows. */
@@ -142,8 +150,31 @@ export function useSessionList(opts: {
   // ordinary request, so a momentary hiccup reports as an error instead of
   // spinning forever.
   let opened = false;
-  const [limit, setLimit] = createSignal(200);
-  const [data, { refetch, mutate }] = createResource(limit, (n) => {
+  /**
+   * The lens on the project section.
+   *
+   * It answers "which projects am I looking at, and how": it keeps the
+   * project structure and narrows what is inside it — by name, by backend,
+   * by status, by age, by the scope of the page, and by the way the list is
+   * cut up.
+   */
+  const [lens, setLensRaw] = createSignal<ProjectLens>(readLens());
+  const setLens = (next: ProjectLens) => {
+    setLensRaw(next);
+    writeLens(next);
+  };
+  const patchLens = (part: Partial<ProjectLens>) => setLens({ ...lens(), ...part });
+  const setQuery = (query: string) => patchLens({ query });
+  const setHideEmpty = (hideEmpty: boolean) => patchLens({ hideEmpty });
+  const setGroupBy = (groupBy: GroupBy) => patchLens({ groupBy });
+  const setScope = (scope: ScopeLens) => patchLens({ scope });
+  const setStatus = (status: StatusLens) => patchLens({ status });
+  const setPeriod = (period: PeriodLens) => patchLens({ period });
+  const setType = (type: string) => patchLens({ type });
+  const clearLens = () => setLens(NO_LENS);
+  /** The page size the current scope asks the server for. */
+  const pageLimit = () => (lens().scope === "all" ? ALL_SESSIONS_LIMIT : RECENT_SESSIONS_LIMIT);
+  const [data, { refetch, mutate }] = createResource(pageLimit, (n) => {
     // `roots=1`: the sidebar renders roots only, so the limit has to count
     // roots. Paging unfiltered and dropping children in the client meant a
     // page could arrive filled with subagent sessions and render as an empty
@@ -156,8 +187,8 @@ export function useSessionList(opts: {
     opened = true;
     return load;
   });
-  const more = () => settled(data)?.more === true && limit() < 2000;
-  const loadMore = () => setLimit((n) => Math.min(n + 200, 2000));
+  /** The wide request reached the server's ceiling and there are still more. */
+  const scopeCapped = () => lens().scope === "all" && settled(data)?.more === true;
 
   /**
    * Directories the reader opened whose sessions were off the page.
@@ -172,18 +203,18 @@ export function useSessionList(opts: {
   const [loadedDirs, setLoadedDirs] = createSignal<readonly string[]>([]);
   const [heldRows, setHeldRows] = createSignal<SessionRow[]>([]);
   let heldGen = 0;
-  const pullHeld = () => {
+  const pullHeld = (): Promise<boolean> => {
     const dirs = loadedDirs();
-    if (dirs.length === 0) return;
+    if (dirs.length === 0) return Promise.resolve(true);
     const gen = ++heldGen;
     const pulls = dirs.map((dir) =>
-      getJson<SessionsResponse>(`/sessions?limit=2000&roots=1&workspace=${encodeURIComponent(dir)}`).then((res) =>
-        res.sessions.filter((s) => !s.parent && !s.archived && !s.deleted),
-      ),
+      getJson<SessionsResponse>(
+        `/sessions?limit=${ALL_SESSIONS_LIMIT}&roots=1&workspace=${encodeURIComponent(dir)}`,
+      ).then((res) => res.sessions.filter((s) => !s.parent && !s.archived && !s.deleted)),
     );
-    void Promise.all(pulls)
+    return Promise.all(pulls)
       .then((lists) => {
-        if (gen !== heldGen) return;
+        if (gen !== heldGen) return true;
         const seen = new Set<string>();
         const extra: SessionRow[] = [];
         for (const list of lists) {
@@ -197,16 +228,23 @@ export function useSessionList(opts: {
         // Same objects when the answer did not change, so a reload does not
         // rebuild the sidebar around rows it already has.
         setHeldRows((prev) => holdRows(extra, prev, (s) => s.summary.session_id, sameValue));
+        return true;
       })
       .catch(() => {
         // A failed pull leaves the rows already shown.
+        return false;
       });
   };
-  const loadDirectory = (dir: string) => {
-    if (!dir || loadedDirs().includes(dir)) return;
+  const loadDirectory = (dir: string): Promise<void> => {
+    if (!dir || loadedDirs().includes(dir)) return Promise.resolve();
     setLoadedDirs((cur) => [...cur, dir]);
-    pullHeld();
+    return pullHeld().then((ok) => {
+      // A failed read leaves the directory asking again rather than looking
+      // like one whose remaining roots are beyond the ceiling.
+      if (!ok) setLoadedDirs((cur) => cur.filter((entry) => entry !== dir));
+    });
   };
+  const dirLoaded = (dir: string | undefined) => dir !== undefined && loadedDirs().includes(dir);
 
   const waiting = () =>
     (settled(data)?.sessions ?? []).filter((s) => s.needs_input && !s.archived && !s.deleted).length;
@@ -326,27 +364,6 @@ export function useSessionList(opts: {
     setPins(next);
     writePins(next);
   };
-
-  /**
-   * The lens on the project section.
-   *
-   * It answers "which projects am I looking at, and how": it keeps the
-   * project structure and narrows what is inside it — by name, by backend,
-   * by status, by age, and by the way the list is cut up.
-   */
-  const [lens, setLensRaw] = createSignal<ProjectLens>(readLens());
-  const setLens = (next: ProjectLens) => {
-    setLensRaw(next);
-    writeLens(next);
-  };
-  const patchLens = (part: Partial<ProjectLens>) => setLens({ ...lens(), ...part });
-  const setQuery = (query: string) => patchLens({ query });
-  const setHideEmpty = (hideEmpty: boolean) => patchLens({ hideEmpty });
-  const setGroupBy = (groupBy: GroupBy) => patchLens({ groupBy });
-  const setStatus = (status: StatusLens) => patchLens({ status });
-  const setPeriod = (period: PeriodLens) => patchLens({ period });
-  const setType = (type: string) => patchLens({ type });
-  const clearLens = () => setLens(NO_LENS);
 
   /** The backends the list holds — what the type menu offers. */
   const types = () => lensTypes(sessions().map((s) => s.summary.backend));
@@ -480,6 +497,7 @@ export function useSessionList(opts: {
         rows,
         dir: ws || undefined,
         total: list.length,
+        count: ws ? counts?.get(ws) : undefined,
         held: heldSessions(list.length, ws ? counts?.get(ws) : undefined),
       };
     });
@@ -606,10 +624,12 @@ export function useSessionList(opts: {
     setQuery,
     setHideEmpty,
     setGroupBy,
+    setScope,
     setStatus,
     setPeriod,
     setType,
     clearLens,
+    scopeCapped,
     types,
     groups,
     actionErr,
@@ -617,9 +637,8 @@ export function useSessionList(opts: {
     runAction,
     runDelete,
     isDeleting: (id: string) => deleting().has(id),
-    more,
-    loadMore,
     loadDirectory,
+    dirLoaded,
   };
 }
 

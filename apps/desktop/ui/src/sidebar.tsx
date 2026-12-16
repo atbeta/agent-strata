@@ -287,6 +287,49 @@ export function Sidebar(props: {
   const sectionKeys = () => sectionGroups().map((g) => g.key);
   const worktreeKeys = () => worktreeGroups().map((g) => g.key);
   const groupsByKey = createMemo(() => new Map(list().groups().map((g) => [g.key, g])));
+  /** The scrolling list, and the top group held in place while it grows. */
+  let scroller: HTMLDivElement | undefined;
+  const holdPlace = (action: () => Promise<void> | void, anchorKey?: string): Promise<void> => {
+    const el = scroller;
+    if (!el) return Promise.resolve(action()).then(() => {}, () => {});
+    const groupOf = (group: HTMLElement) => group.dataset.group ?? "";
+    const top = el.getBoundingClientRect().top;
+    const hit = anchorKey
+      ? [...el.querySelectorAll<HTMLElement>("[data-group]")].find((group) => groupOf(group) === anchorKey)
+      : [...el.querySelectorAll<HTMLElement>("[data-group]")].find(
+          (group) => group.getBoundingClientRect().bottom > top + 1,
+        );
+    const anchor = hit
+      ? { key: groupOf(hit), top: hit.getBoundingClientRect().top }
+      : undefined;
+    const scrollTop = el.scrollTop;
+    const restore = () => {
+      const after =
+        anchor && anchor.key !== ""
+          ? [...el.querySelectorAll<HTMLElement>("[data-group]")].find(
+              (group) => groupOf(group) === anchor.key,
+            )
+          : null;
+      if (after && anchor) el.scrollTop += after.getBoundingClientRect().top - anchor.top;
+      else el.scrollTop = scrollTop;
+    };
+    const result = action();
+    if (!result || typeof (result as Promise<void>).then !== "function") {
+      restore();
+      return Promise.resolve();
+    }
+    return (result as Promise<void>)
+      .catch(() => {})
+      .then(
+        () =>
+          new Promise<void>((resolve) => {
+            // Let the new rows land and lay out before reading where the
+            // anchor went.
+            requestAnimationFrame(() => resolve());
+          }),
+      )
+      .then(restore);
+  };
 
   /**
    * Removing a worktree is a second click only when it costs something:
@@ -417,19 +460,20 @@ export function Sidebar(props: {
           lane={group().key === "__pinned__"}
           open={open()}
           onToggle={() => {
-            if (offPageClosed(group().held, group().rows.length, revealed().has(key))) {
-              setRevealed((s) => {
-                if (s.has(key)) return s;
-                const next = new Set(s);
-                next.add(key);
-                return next;
-              });
-              setCollapsed((s) => foldGroups([key], s, false));
-              const dir = group().dir;
-              if (dir) list().loadDirectory(dir);
-              return;
-            }
-            setCollapsed((s) => flip(s, key));
+            void holdPlace(() => {
+              if (offPageClosed(group().held, group().rows.length, revealed().has(key))) {
+                setRevealed((s) => {
+                  if (s.has(key)) return s;
+                  const next = new Set(s);
+                  next.add(key);
+                  return next;
+                });
+                setCollapsed((s) => foldGroups([key], s, false));
+                const dir = group().dir;
+                return dir ? list().loadDirectory(dir) : undefined;
+              }
+              setCollapsed((s) => flip(s, key));
+            }, key);
           }}
           action={
             group().dir !== undefined ? (
@@ -567,11 +611,45 @@ export function Sidebar(props: {
           <Show when={!expanded().has(key) && group().rows.length > PAGE}>
             <RowButton
               class="h-7 items-center px-2 text-2xs text-muted-foreground"
-              onClick={() => setExpanded((s) => flip(s, key))}
+              onClick={() =>
+                void holdPlace(() => {
+                  setExpanded((s) => flip(s, key));
+                }, key)
+              }
             >
               <Icon name="chevron" class="size-2.5 rotate-90 text-muted-foreground" />
               {t("sidebar.group.more", { n: group().rows.length - PAGE })}
             </RowButton>
+          </Show>
+          <Show
+            when={
+              group().dir !== undefined &&
+              !list().dirLoaded(group().dir) &&
+              (group().count ?? 0) > group().total
+            }
+          >
+            <RowButton
+              class="h-7 items-center px-2 text-2xs text-muted-foreground"
+              onClick={() => {
+                const dir = group().dir;
+                if (!dir) return;
+                void holdPlace(() => list().loadDirectory(dir), key);
+              }}
+            >
+              <Icon name="chevron" class="size-2.5 rotate-90 text-muted-foreground" />
+              {t("sidebar.project.loadOlder", { n: (group().count ?? 0) - group().total })}
+            </RowButton>
+          </Show>
+          <Show
+            when={
+              group().dir !== undefined &&
+              list().dirLoaded(group().dir) &&
+              (group().count ?? 0) > group().total
+            }
+          >
+            <p class="px-2 py-1 text-2xs text-faint-foreground">
+              {t("sidebar.project.loadCapped")}
+            </p>
           </Show>
         </Show>
       </section>
@@ -749,7 +827,10 @@ export function Sidebar(props: {
           {t("worktree.removing")}
         </p>
       </Show>
-      <div class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-4 pt-1 [mask-image:linear-gradient(to_bottom,black_calc(100%-16px),transparent)]">
+      <div
+        ref={(el) => (scroller = el)}
+        class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-4 pt-1 [mask-image:linear-gradient(to_bottom,black_calc(100%-16px),transparent)]"
+      >
         <For each={metaKeys()}>{renderGroup}</For>
         {/* The label of the list below, and the tools that decide what the
             list shows. They stay in sight: a control that hides until it is
@@ -940,6 +1021,11 @@ export function Sidebar(props: {
           }
         >
           <For each={sectionKeys()}>{renderGroup}</For>
+          <Show when={list().scopeCapped()}>
+            <p class="px-2 pb-1 pt-2 text-2xs text-faint-foreground">
+              {t("sidebar.project.scopeCapped")}
+            </p>
+          </Show>
           <Show when={worktreeKeys().length > 0}>
             <div class="mt-2 border-t border-border pt-1">
               <RowButton
@@ -959,18 +1045,6 @@ export function Sidebar(props: {
                   <For each={worktreeKeys()}>{renderGroup}</For>
                 </div>
               </Show>
-            </div>
-          </Show>
-          <Show when={list().more()}>
-            <div class="px-2 pb-2 pt-1">
-              <Button
-                size="xs"
-                variant="quiet"
-                class="w-full justify-center"
-                onClick={() => list().loadMore()}
-              >
-                {t("sidebar.more")}
-              </Button>
             </div>
           </Show>
         </Show>

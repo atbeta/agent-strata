@@ -50,7 +50,14 @@ function session(id: string, title: string): SessionRow {
   };
 }
 
-function mountSidebar(initial: SessionRow[]) {
+function mountSidebar(
+  initial: SessionRow[],
+  over: {
+    count?: () => number | undefined;
+    loaded?: () => boolean;
+    onLoadDir?: (dir: string) => void;
+  } = {},
+) {
   const [rows, setRows] = createSignal(initial);
   const [active, setActive] = createSignal<string | undefined>(undefined);
   const opened: string[] = [];
@@ -62,6 +69,7 @@ function mountSidebar(initial: SessionRow[]) {
       dir: "/tmp/proj",
       rows: rows(),
       total: rows().length,
+      ...(over.count ? { count: over.count() } : {}),
     },
   ];
   const data = Object.assign(() => ({ sessions: rows(), more: false }), { error: undefined });
@@ -75,11 +83,15 @@ function mountSidebar(initial: SessionRow[]) {
     lensActive: () => false,
     actionErr: () => "",
     setActionErr: () => {},
-    more: () => false,
+    scopeCapped: () => false,
+    dirLoaded: () => over.loaded?.() ?? false,
     isDeleting: () => false,
     runAction: async () => {},
     runDelete: async () => {},
-    loadDirectory: () => {},
+    loadDirectory: (dir: string) => {
+      over.onLoadDir?.(dir);
+      return Promise.resolve();
+    },
     togglePinned: () => {},
     refetch: () => {},
   } as unknown as SessionListCtl;
@@ -204,6 +216,26 @@ test("a press on a row opens that session", async () => {
   await vi.waitFor(() => expect(rowEl("beta")).toBeTruthy());
   rowEl("beta")!.click();
   expect(opened).toEqual(["ses_b"]);
+});
+
+test("a project with sessions beyond the page loads them from its own footer", async () => {
+  const [loaded, setLoaded] = createSignal(false);
+  const calls: string[] = [];
+  const { host } = mountSidebar([session("ses_a", "alpha")], {
+    count: () => 3,
+    loaded,
+    onLoadDir: (dir) => {
+      calls.push(dir);
+      setLoaded(true);
+    },
+  });
+  const label = t("sidebar.project.loadOlder", { n: 2 });
+  await vi.waitFor(() => expect(host.textContent).toContain(label));
+  [...host.querySelectorAll<HTMLElement>("button")]
+    .find((el) => el.textContent?.includes(label))!
+    .click();
+  expect(calls).toEqual(["/tmp/proj"]);
+  await vi.waitFor(() => expect(host.textContent).not.toContain(label));
 });
 
 test("a row the group drops leaves the list, and the rest keep drawing", async () => {
