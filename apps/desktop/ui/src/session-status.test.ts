@@ -170,6 +170,17 @@ describe("lists draw status through one primitive", () => {
     expect(theme).not.toContain("status-busy-chase");
   });
 
+  test("the compacting mark zips while it is live", () => {
+    const theme = read("theme.css");
+    expect(theme).toContain(".compact-working");
+    expect(theme).toContain("@keyframes compact-squeeze");
+    expect(theme).toContain("@keyframes compact-zip");
+    const mark = read("components/ui/session-status.tsx");
+    expect(mark).toContain('s().kind === "compacting" && "compact-working"');
+    const line = read("run-status.tsx");
+    expect(line).toContain('phase().kind === "compacting" && "compact-working"');
+  });
+
   test("both lists use it", () => {
     // Two lists, two bespoke status drawings, one vocabulary.
     for (const file of ["sidebar-row.tsx", "fleet-view.tsx"]) {

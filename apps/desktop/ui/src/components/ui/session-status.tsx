@@ -97,7 +97,14 @@ export function SessionStatusMark(props: { status: SessionStatus; class?: string
       <Show when={icon()}>
         {(name) => (
           <Tip label={t(s().label)}>
-            <Icon name={name()} class={cn("size-3.5", s().tone.text)} />
+            <Icon
+              name={name()}
+              class={cn(
+                "size-3.5",
+                s().tone.text,
+                s().kind === "compacting" && "compact-working",
+              )}
+            />
           </Tip>
         )}
       </Show>

@@ -337,7 +337,7 @@ export default {
   "composer.actions.shell": "Run a shell command",
   "composer.actions.session": "Session",
   "composer.actions.goal": "Goal",
-  "composer.actions.goal_hint": "Set a goal to keep working toward",
+  "composer.actions.goal_hint": "Set a goal to achieve",
   "composer.actions.goal_edit": "View or edit the current goal",
   "composer.actions.schedules": "Scheduled prompts",
   "composer.actions.schedules_hint": "Create or view scheduled messages",

@@ -338,7 +338,7 @@ export default {
   "composer.actions.shell": "运行 Shell 命令",
   "composer.actions.session": "会话",
   "composer.actions.goal": "目标",
-  "composer.actions.goal_hint": "设置要持续追求的目标",
+  "composer.actions.goal_hint": "设置要达成的目标",
   "composer.actions.goal_edit": "查看或修改当前目标",
   "composer.actions.schedules": "定时任务",
   "composer.actions.schedules_hint": "创建或查看定时消息",

@@ -2,6 +2,7 @@ import { Show } from "solid-js";
 import { Icon, type Name } from "./icons";
 import { num, t } from "./i18n";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
 import { fmtElapsed } from "./transcript-format";
 import type { RunPhaseKind, RunStatus, RunTone } from "./run-phase";
 
@@ -131,7 +132,11 @@ export function RunStatusLine(props: { status: () => RunStatus }) {
       >
         <Icon
           name={RUN_ICON[phase().kind]}
-          class={`size-3.5 shrink-0 ${TONE[phase().tone]}`}
+          class={cn(
+            "size-3.5 shrink-0",
+            TONE[phase().tone],
+            phase().kind === "compacting" && "compact-working",
+          )}
         />
         <span>{label()}</span>
         <Show when={figure(phase().quietMs)}>

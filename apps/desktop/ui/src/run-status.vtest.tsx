@@ -105,6 +105,7 @@ test("compacting is a zip, and archive stays the box", () => {
   expect(line.host.textContent).toContain("正在压缩上下文");
   expect(line.host.querySelector("svg")?.innerHTML).toContain("M14 2v5a1 1 0 0 0 1 1h5");
   expect(line.host.querySelector("svg")?.innerHTML).not.toContain("m7 20 5-5 5 5");
+  expect(line.host.querySelector("svg")?.classList.contains("compact-working")).toBe(true);
   line.dispose();
 
   const host = document.createElement("div");
@@ -118,6 +119,7 @@ test("compacting is a zip, and archive stays the box", () => {
   expect(host.querySelector(".rounded-sm")).toBeNull();
   expect(host.querySelector(".sr-only")?.textContent).toBe("压缩中");
   expect(host.querySelector("svg")?.innerHTML).toContain("M14 2v5a1 1 0 0 0 1 1h5");
+  expect(host.querySelector("svg")?.classList.contains("compact-working")).toBe(true);
   dispose();
 
   const shelf = document.createElement("div");

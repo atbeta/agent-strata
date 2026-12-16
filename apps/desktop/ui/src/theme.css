@@ -3968,6 +3968,57 @@ textarea {
   }
 }
 
+/* The compacting mark. Compaction is live work, but the compact glyph is also
+   the static icon for the menu entry and the transcript divider — only the
+   active status wears this class. The zipper travels down the fold and the
+   sheet gives a small squeeze, so a reader can tell work is happening rather
+   than reading a static "compressed" document. Reduced motion keeps the glyph
+   still, the same glyph the text beside it explains. */
+.compact-working {
+  transform-origin: 50% 55%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .compact-working {
+    animation: compact-squeeze 1.6s ease-in-out infinite;
+  }
+  .compact-working > path:nth-child(3),
+  .compact-working > path:nth-child(4),
+  .compact-working > path:nth-child(5),
+  .compact-working > circle {
+    animation: compact-zip 1.2s ease-in-out infinite;
+  }
+  .compact-working > path:nth-child(5) {
+    animation-delay: 0s;
+  }
+  .compact-working > path:nth-child(3) {
+    animation-delay: 0.2s;
+  }
+  .compact-working > path:nth-child(4) {
+    animation-delay: 0.4s;
+  }
+  .compact-working > circle {
+    animation-delay: 0.6s;
+  }
+}
+@keyframes compact-squeeze {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(0.9);
+  }
+}
+@keyframes compact-zip {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  35% {
+    opacity: 1;
+  }
+}
+
 /* The mark for a running background command.
    Not the session spinner: a process alive in a shell is a different fact, and
    the same breathing cluster made the composer pill read as "the session is
