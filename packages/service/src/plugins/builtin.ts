@@ -28,6 +28,7 @@ import { manifest as devManifest, createDevPlugin } from "@agent-strata/plugin-d
 import { manifest as memoryManifest, createMemoryPlugin } from "@agent-strata/plugin-memory";
 import { manifest as scheduleManifest, createSchedulePlugin, type ScheduleHost } from "@agent-strata/plugin-schedule";
 import { manifest as sessionsManifest, createSessionsPlugin } from "@agent-strata/plugin-sessions";
+import { manifest as worktreeManifest, createWorktreePlugin, type WorktreeDelegation } from "@agent-strata/plugin-worktree";
 import { manifest as terminalManifest, createTerminalPlugin } from "@agent-strata/plugin-terminal";
 import type { SessionView } from "@agent-strata/projector";
 import type { SearchHit, SessionSummary } from "@agent-strata/store";
@@ -67,6 +68,9 @@ export interface BuiltinOptions {
     view(sessionId: string): SessionView;
   };
   /** Acting on sessions on the user's behalf — the same paths the HTTP routes take. */
+  worktree: {
+    delegate(sessionId: string, task: string, name?: string): Promise<WorktreeDelegation>;
+  };
   sessionControl: {
     connections(): { id: string; agent: string; canPrompt: boolean }[];
     connectionOf(sessionId: string): string | undefined;
@@ -104,6 +108,10 @@ export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {
       // read-only store access plus the same workspace lookup every builtin
       // gets — a plugin that reads sessions cannot create one
       create: () => createSessionsPlugin({ ...options.sessions, workspaceOf: options.workspaceOf }),
+    },
+    {
+      manifest: worktreeManifest,
+      create: () => createWorktreePlugin({ workspaceOf: options.workspaceOf, delegate: options.worktree.delegate }),
     },
     {
       manifest: scheduleManifest,

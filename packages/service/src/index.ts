@@ -68,6 +68,7 @@ import { promptRoute } from "./prompt-routes";
 import { makeSessionControl } from "./session-ops";
 import { sessionRoute } from "./session-routes";
 import { searchRoute } from "./search-routes";
+import { delegateWorktree } from "./worktree-delegate";
 import { skillRoute } from "./skill-routes";
 import { eventRoute } from "./event-routes";
 import { desktopRoute } from "./desktop-routes";
@@ -354,6 +355,15 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     },
   });
   for (const extra of opts.plugins ?? []) plugins.register(extra);
+  const sessionControl = makeSessionControl({
+    connections: conns,
+    claims,
+    createdDirs,
+    touched,
+    goalRunner,
+    directoryOf: (sessionId) => directoryOf(sessionId),
+    driverFor: (sessionId) => driverFor(sessionId),
+  });
   for (const builtin of builtinPlugins({
     dataDir: desktopDir,
     workspaceOf: (sessionId) => directoryOf(sessionId) ?? driverFor(sessionId)?.directory,
@@ -379,15 +389,28 @@ export function startService(opts: ServiceOpts = {}): RunningService {
         store.search(query, { session_id: opts.sessionId, workspace: opts.workspace, limit: opts.limit }),
       view: (sessionId) => sessionView(sessionId),
     },
-    sessionControl: makeSessionControl({
-      connections: conns,
-      claims,
-      createdDirs,
-      touched,
-      goalRunner,
-      directoryOf: (sessionId) => directoryOf(sessionId),
-      driverFor: (sessionId) => driverFor(sessionId),
-    }),
+    worktree: {
+      delegate: async (sessionId, task, name) => {
+        const directory = directoryOf(sessionId);
+        if (!directory) throw new Error("this session has no workspace");
+        const connectionId = sessionControl.connectionOf(sessionId);
+        if (!connectionId) throw new Error("this session has no connected backend");
+        const driver = conns.get(connectionId);
+        if (!driver) throw new Error("this session has no connected backend");
+        return delegateWorktree({
+          directory,
+          connectionId,
+          backend: driver.backend,
+          baseUrl: driver.baseUrl,
+          task,
+          name,
+          stateDir: desktopDir,
+          root: readWorktreeRoot(desktopDir),
+          control: sessionControl,
+        });
+      },
+    },
+    sessionControl,
   })) {
     plugins.register(builtin);
   }

@@ -56,6 +56,9 @@ function mountSidebar(
     count?: () => number | undefined;
     loaded?: () => boolean;
     onLoadDir?: (dir: string) => void;
+    onPin?: (dir: string) => void;
+    onNewSession?: (dir?: string, worktree?: boolean) => void;
+    repoOf?: string;
   } = {},
 ) {
   const [rows, setRows] = createSignal(initial);
@@ -97,7 +100,8 @@ function mountSidebar(
   } as unknown as SessionListCtl;
   const ws = {
     worktreeOf: () => undefined,
-    repoOf: () => undefined,
+    repoOf: () => over.repoOf,
+    toggleProjectPin: (dir: string) => over.onPin?.(dir),
     isBookmark: () => false,
     dirOpen: () => false,
     dirDraft: () => "",
@@ -134,7 +138,7 @@ function mountSidebar(
         activeId={active}
         clock={() => 0}
         onOpenSession={(id) => opened.push(id)}
-        onNewSession={() => {}}
+        onNewSession={over.onNewSession ?? (() => {})}
         worktreeJob={() => undefined}
         onOpenFleet={() => {}}
         focusDir={() => undefined}
@@ -253,4 +257,41 @@ test("a row the group drops leaves the list, and the rest keep drawing", async (
   expect(highlighted()).toBeNull();
   setActive("ses_a");
   await vi.waitFor(() => expect(highlighted()?.textContent).toContain("alpha"));
+});
+
+
+test("the project menu owns pinning and the advanced worktree action", async () => {
+  const onPin = vi.fn();
+  const onNewSession = vi.fn();
+  const { host } = mountSidebar([session("ses_a", "alpha")], {
+    onPin,
+    onNewSession,
+    repoOf: "/tmp/proj",
+  });
+  await vi.waitFor(() => expect(host.textContent).toContain("alpha"));
+  expect(host.querySelector('[aria-label="新建 worktree 会话"]')).toBeNull();
+
+  const trigger = host.querySelector<HTMLButtonElement>('[aria-label="项目操作"]')!;
+  const plus = host.querySelector<HTMLButtonElement>('section[data-group="/tmp/proj"] [aria-label="新建会话"]')!;
+  expect(plus.className).toContain("opacity-0");
+  const openMenu = () => {
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  };
+  openMenu();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("置顶项目"));
+  expect(plus.className).toContain("opacity-100");
+  expect(host.querySelector('section[data-group="/tmp/proj"] > h2 > div.flex.items-center')?.className).toContain("gap-1.5");
+  expect(document.body.textContent).not.toContain("独立分支和目录");
+  const pin = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === "置顶项目")!;
+  pin.focus();
+  pin.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(onPin).toHaveBeenCalledWith("/tmp/proj"));
+
+  openMenu();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("新建 worktree 会话"));
+  const worktree = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes("新建 worktree 会话"))!;
+  worktree.focus();
+  worktree.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(onNewSession).toHaveBeenCalledWith("/tmp/proj", true));
 });

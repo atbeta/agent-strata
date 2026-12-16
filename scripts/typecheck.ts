@@ -36,6 +36,7 @@ const projects = [
   "packages/plugin-memory",
   "packages/plugin-schedule",
   "packages/plugin-sessions",
+  "packages/plugin-worktree",
   "packages/plugin-terminal",
   "packages/service",
   "apps/desktop/ui",

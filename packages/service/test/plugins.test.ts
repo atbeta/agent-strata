@@ -763,9 +763,9 @@ describe("what a fresh install ships", () => {
       // Wait for every plugin to be listed, not just for the first one: the
       // registry fills in as the plugins register, and a listing taken
       // half-way through would be a race rather than a fact.
-      for (let i = 0; i < 240 && listing.plugins.length < 6; i++) {
+      for (let i = 0; i < 240 && listing.plugins.length < 7; i++) {
         listing = (await (await fetch(`http://127.0.0.1:${svc.port}/plugins`)).json()) as typeof listing;
-        if (listing.plugins.length < 6) await Bun.sleep(50);
+        if (listing.plugins.length < 7) await Bun.sleep(50);
       }
       expect(listing.plugins.map((p) => p.id).sort()).toEqual([
         "background",
@@ -774,6 +774,7 @@ describe("what a fresh install ships", () => {
         "schedule",
         "sessions",
         "terminal",
+        "worktree",
       ]);
       // The memory plugin is shipped but not running: what it collects is the
       // reader's own preferences, and nobody agreed to that by installing

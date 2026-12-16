@@ -46,6 +46,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { TextField, TextFieldInput, TextFieldLabel } from "@/components/ui/text-field";
@@ -424,6 +425,7 @@ export function Sidebar(props: {
     // leaves every binding queued behind it dead for good. Nothing draws from
     // the empty shape; the `<For>` disposes the section on the same pass.
     const group = createMemo<SidebarGroup>((prev) => groupsByKey().get(key) ?? prev ?? EMPTY_GROUP);
+    const [menuOpen, setMenuOpen] = createSignal(false);
     const byId = createMemo(() => new Map(group().rows.map((s) => [s.summary.session_id, s])));
     const rowIds = () =>
       (expanded().has(key) ? group().rows : group().rows.slice(0, PAGE)).map(
@@ -438,6 +440,7 @@ export function Sidebar(props: {
     const ghost = (extra?: string) =>
       cn(
         "size-4 shrink-0 text-faint-foreground opacity-0 transition-opacity",
+        menuOpen() && "opacity-100",
         "group-hover/section:opacity-100 focus-visible:opacity-100 hover:text-foreground",
         extra,
       );
@@ -466,11 +469,13 @@ export function Sidebar(props: {
           }
           icon={
             group().dir !== undefined
-              ? wt()
-                ? "branch"
-                : open()
-                  ? "folder-open"
-                  : "folder"
+              ? group().pinned
+                ? "pin"
+                : wt()
+                  ? "branch"
+                  : open()
+                    ? "folder-open"
+                    : "folder"
               : undefined
           }
           chevron={group().dir === undefined}
@@ -494,7 +499,7 @@ export function Sidebar(props: {
           }}
           action={
             group().dir !== undefined ? (
-              <div class="flex items-center">
+              <div class="flex items-center gap-1.5">
                 {/* Revealed on section hover, the same for every project. A
                     rail of always-on glyphs was noise, and empty projects kept
                     theirs visible anyway — two behaviours in one list. The
@@ -547,24 +552,35 @@ export function Sidebar(props: {
                     </Button>
                   </Tip>
                 </Show>
-                {/* A worktree forks a repository — the button has no business
-                    on a directory git does not claim, where it could only fail. */}
-                <Show when={!wt() && props.ws.repoOf(group().dir) !== undefined}>
-                  <Tip label={t("action.newWorktreeSession")}>
-                    <Button
+                <Show when={!wt()}>
+                  <DropdownMenu placement="bottom-end" open={menuOpen()} onOpenChange={setMenuOpen}>
+                    <DropdownMenuTrigger
                       variant="quiet"
                       size="icon-2xs"
                       class={ghost()}
-                      aria-label={t("action.newWorktreeSession")}
-                      disabled={props.worktreeJob() !== undefined}
-                      onClick={() => props.onNewSession(group().dir, true)}
+                      aria-label={t("sidebar.project.actions")}
                     >
-                      <Icon
-                        name={props.worktreeJob()?.dir === group().dir ? "loading" : "branch"}
-                        class={cn("size-3.5", props.worktreeJob()?.dir === group().dir && "animate-pulse")}
-                      />
-                    </Button>
-                  </Tip>
+                      <Icon name="more" class="size-3.5" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent class="min-w-60">
+                      <DropdownMenuItem onSelect={() => props.ws.toggleProjectPin(group().dir!)}>
+                        <Icon name={group().pinned ? "unpin" : "pin"} class="size-3.5" />
+                        {t(group().pinned ? "sidebar.project.unpin" : "sidebar.project.pin")}
+                      </DropdownMenuItem>
+                      <Show when={props.ws.repoOf(group().dir) !== undefined}>
+                        <DropdownMenuItem
+                          disabled={props.worktreeJob() !== undefined}
+                          onSelect={() => props.onNewSession(group().dir, true)}
+                        >
+                          <Icon
+                            name={props.worktreeJob()?.dir === group().dir ? "loading" : "branch"}
+                            class={cn("size-3.5", props.worktreeJob()?.dir === group().dir && "animate-pulse")}
+                          />
+                          {t("action.newWorktreeSession")}
+                        </DropdownMenuItem>
+                      </Show>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </Show>
                 <Tip label={t("action.newSession")}>
                   <Button

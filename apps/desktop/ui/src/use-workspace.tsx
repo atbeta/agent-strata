@@ -1,6 +1,7 @@
 import { createMemo, createResource, createSignal } from "solid-js";
 import { getJson, type WorkspaceInfo } from "./api";
 import { settled } from "./resource";
+import { readProjectPins, togglePin, writeProjectPins } from "./pins";
 
 const LAST_DIR_KEY = "strata.lastDir";
 const ADDED_DIRS_KEY = "strata.projectDirs";
@@ -27,6 +28,12 @@ function readDirs(): string[] {
 export function useWorkspace() {
   const [lastDir, setLastDir] = createSignal<string | null>(localStorage.getItem(LAST_DIR_KEY));
   const [addedDirs, setAddedDirs] = createSignal<string[]>(readDirs());
+  const [projectPins, setProjectPins] = createSignal(readProjectPins());
+  const toggleProjectPin = (dir: string) => {
+    const next = togglePin(projectPins(), dir);
+    setProjectPins(next);
+    writeProjectPins(next);
+  };
   // The reader's own additions ride along as `dir` params: a just-added place
   // has no sessions yet, so nothing the service already knows can say what
   // kind of directory it is — and the answer decides which actions it shows.
@@ -165,6 +172,8 @@ export function useWorkspace() {
     lastDir,
     rememberDir,
     projectDirs,
+    projectPins,
+    toggleProjectPin,
     dirSessions,
     dormantDirs,
     worktreeOf,

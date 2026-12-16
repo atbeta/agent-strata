@@ -162,6 +162,13 @@
         "@agent-strata/plugin-sdk": "workspace:*",
       },
     },
+    "packages/plugin-worktree": {
+      "name": "@agent-strata/plugin-worktree",
+      "version": "0.0.0",
+      "dependencies": {
+        "@agent-strata/plugin-sdk": "workspace:*",
+      },
+    },
     "packages/policy": {
       "name": "@agent-strata/policy",
       "version": "0.0.0",
@@ -203,6 +210,7 @@
         "@agent-strata/plugin-sdk": "workspace:*",
         "@agent-strata/plugin-sessions": "workspace:*",
         "@agent-strata/plugin-terminal": "workspace:*",
+        "@agent-strata/plugin-worktree": "workspace:*",
         "@agent-strata/policy": "workspace:*",
         "@agent-strata/projector": "workspace:*",
         "@agent-strata/schema": "workspace:*",
@@ -257,6 +265,8 @@
     "@agent-strata/plugin-sessions": ["@agent-strata/plugin-sessions@workspace:packages/plugin-sessions"],
 
     "@agent-strata/plugin-terminal": ["@agent-strata/plugin-terminal@workspace:packages/plugin-terminal"],
+
+    "@agent-strata/plugin-worktree": ["@agent-strata/plugin-worktree@workspace:packages/plugin-worktree"],
 
     "@agent-strata/policy": ["@agent-strata/policy@workspace:packages/policy"],
 

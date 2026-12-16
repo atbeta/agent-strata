@@ -71,6 +71,8 @@ export type SidebarGroup = {
       group-level "+" aims a new session at, and what marks the group as
       worth showing even while it holds no rows. */
   dir?: string;
+  /** Kept above ordinary projects by a window-side preference. */
+  pinned?: boolean;
 };
 
 /**
@@ -125,6 +127,8 @@ export function uniqueSuffixes(paths: readonly string[]): Map<string, string> {
 export function useSessionList(opts: {
   /** Project directories with no sessions yet — they still get a group. */
   extraDirs: () => string[];
+  /** Complete workspace paths kept above ordinary projects by this window. */
+  projectPins?: () => readonly string[];
   /**
    * Visible roots per directory, from the workspace list.
    *
@@ -517,6 +521,9 @@ export function useSessionList(opts: {
         held: heldSessions(list.length, ws ? counts?.get(ws) : undefined),
       };
     });
+    const projectPins = opts.projectPins?.() ?? [];
+    const pinOrder = new Map(projectPins.map((dir, index) => [dir, index]));
+    const pinRank = (group: SidebarGroup) => group.pinned ? pinOrder.get(group.dir!) ?? -1 : projectPins.length;
     return groups
       .filter((group) =>
         groupVisible(
@@ -525,7 +532,12 @@ export function useSessionList(opts: {
           opts.keepDir?.(),
           opts.isWorktree?.(group.title),
         ),
-      );
+      )
+      .map((group) => ({
+        ...group,
+        pinned: group.dir !== undefined && !opts.isWorktree?.(group.dir) && pinOrder.has(group.dir),
+      }))
+      .sort((a, b) => pinRank(a) - pinRank(b));
   };
 
   /** The same sessions, cut up by the day they last ran. */

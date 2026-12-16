@@ -22,6 +22,7 @@ import {
   worktreeRoots,
   withWorktrees,
 } from "../src/worktree";
+import { delegateWorktree } from "../src/worktree-delegate";
 
 /**
  * Real git, real temp repos — the functions are thin wrappers over git's own
@@ -503,5 +504,80 @@ describe("where checkouts go", () => {
     expect(roots).toHaveLength(2);
     expect(roots[0]).toBe(realpathSync(custom));
     expect(roots[1]).toBe(join(realpathSync(state), "worktrees"));
+  });
+});
+
+
+describe("worktree delegation", () => {
+  test("creates a real worktree and starts a session there with the complete task", async () => {
+    const repo = makeRepo();
+    const state = tempDir();
+    const root = tempDir();
+    const created: { connectionId: string; directory?: string }[] = [];
+    const prompted: { sessionId: string; text: string }[] = [];
+    const result = await delegateWorktree({
+      directory: repo,
+      connectionId: "local",
+      backend: "opencode",
+      baseUrl: "http://127.0.0.1:4096",
+      task: "Implement the isolated feature",
+      name: "feature-x",
+      stateDir: state,
+      root,
+      control: {
+        create: async (opts) => {
+          created.push(opts);
+          return { sessionId: "opencode:child" };
+        },
+        prompt: async (sessionId, text) => {
+          prompted.push({ sessionId, text });
+        },
+      },
+    });
+    expect(result.sessionId).toBe("opencode:child");
+    expect(result.branch).toBe("strata/feature-x");
+    expect(result.directory.startsWith(canonical(root))).toBe(true);
+    expect(existsSync(join(result.directory, "f"))).toBe(true);
+    expect(created).toEqual([{ connectionId: "local", directory: result.directory }]);
+    expect(prompted).toEqual([{ sessionId: "opencode:child", text: "Implement the isolated feature" }]);
+  });
+
+  test("a remote backend is refused before any worktree is created", async () => {
+    const repo = makeRepo();
+    const state = tempDir();
+    let calls = 0;
+    await expect(delegateWorktree({
+      directory: repo,
+      connectionId: "remote",
+      backend: "opencode",
+      baseUrl: "http://192.0.2.10:4096",
+      task: "task",
+      stateDir: state,
+      control: {
+        create: async () => { calls++; return { sessionId: "unused" }; },
+        prompt: async () => { calls++; },
+      },
+    })).rejects.toThrow("requires a local backend");
+    expect(calls).toBe(0);
+    expect(existsSync(join(state, "worktrees"))).toBe(false);
+  });
+
+  test("a session failure leaves the created worktree visible and names its path", async () => {
+    const repo = makeRepo();
+    const state = tempDir();
+    await expect(delegateWorktree({
+      directory: repo,
+      connectionId: "offline",
+      backend: "opencode",
+      baseUrl: "http://127.0.0.1:4096",
+      task: "task",
+      name: "kept",
+      stateDir: state,
+      control: {
+        create: async () => { throw new Error("backend is offline"); },
+        prompt: async () => { throw new Error("must not prompt"); },
+      },
+    })).rejects.toThrow(/worktree was created at .*kept.*no session could be started: backend is offline/);
+    expect(existsSync(join(state, "worktrees"))).toBe(true);
   });
 });

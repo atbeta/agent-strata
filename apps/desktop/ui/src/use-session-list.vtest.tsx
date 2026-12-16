@@ -270,3 +270,38 @@ test("a failed directory read returns its button and a retry succeeds", async ()
   expect(ctl!.dirLoaded("/repo")).toBe(true);
   expect(ctl!.groups()[0]!.rows).toHaveLength(2);
 });
+
+
+test("project pins lead in pin order without changing the ordinary activity order", async () => {
+  const recent: SessionRow = {
+    ...row,
+    summary: { ...row.summary, session_id: "opencode:recent", workspace: "/recent", last_ts: "2026-02-01T00:00:00Z" },
+  };
+  const older: SessionRow = {
+    ...row,
+    summary: { ...row.summary, session_id: "opencode:older", workspace: "/older", last_ts: "2026-01-01T00:00:00Z" },
+  };
+  vi.stubGlobal("fetch", () => Promise.resolve(Response.json({
+    sessions: [recent, older],
+    aggregate: { total: { cost_usd: 0, input: 0, output: 0 } },
+  })));
+  const [pins, setPins] = createSignal<string[]>(["/empty"]);
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  let ctl: SessionListCtl | undefined;
+  dispose = render(() => {
+    ctl = useSessionList({
+      extraDirs: () => ["/empty"],
+      projectPins: pins,
+      clock: () => 0,
+      activeId: () => undefined,
+    });
+    return <></>;
+  }, host);
+  await vi.waitFor(() => expect(ctl!.groups()).toHaveLength(3));
+  expect(ctl!.groups().map((group) => group.key)).toEqual(["/empty", "/recent", "/older"]);
+  expect(ctl!.groups()[0]).toMatchObject({ pinned: true, total: 0 });
+
+  setPins(["/older", "/empty"]);
+  await vi.waitFor(() => expect(ctl!.groups().map((group) => group.key)).toEqual(["/older", "/empty", "/recent"]));
+});
