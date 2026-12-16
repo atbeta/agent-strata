@@ -153,6 +153,7 @@ export function CommandPalette(props: {
   onArchived: (archived: boolean) => void;
   results?: GlobalSearchResponse;
   searching?: boolean;
+  loadingMore?: boolean;
   searchWaiting?: boolean;
   searchFailed: boolean;
   onRetrySearch: () => void;
@@ -166,7 +167,7 @@ export function CommandPalette(props: {
   let list: HTMLDivElement | undefined;
 
   const query = () => props.query;
-  const searching = () => props.searching || props.searchWaiting;
+  const searching = () => (props.searching && !props.loadingMore) || props.searchWaiting;
   const searchFailed = () => props.searchFailed && !searching();
   const hits = createMemo(() =>
     buildPanelHits({
@@ -318,7 +319,11 @@ export function CommandPalette(props: {
                   ? t("search.failed")
                   : searching()
                     ? t("search.searching")
-                    : t("palette.empty")}
+                    : props.results?.partial
+                      ? t("search.partial")
+                      : props.results?.syncing
+                        ? t("search.syncing")
+                        : t("palette.empty")}
               </p>
               <Show when={searchFailed()}>
                 <Button type="button" variant="outline" size="sm" onClick={props.onRetrySearch}>
@@ -394,9 +399,10 @@ export function CommandPalette(props: {
                     active={actionableIndexAt(hits(), i()) === at()}
                     class="justify-center text-muted-foreground"
                     onMouseEnter={() => setAt(actionableIndexAt(hits(), i()))}
+                    disabled={props.loadingMore}
                     onClick={props.onLoadMore}
                   >
-                    {t("search.loadMore")}
+                    {props.loadingMore ? t("search.searching") : t("search.loadMore")}
                   </RowButton>
                 </Match>
               </Switch>

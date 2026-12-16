@@ -207,7 +207,10 @@ export function App() {
   }>(remoteQuery, async (request, info) => {
     const page = await searchGlobal(request.q, request);
     if (request.offset > 0 && info.value) {
-      return { ...page, sessions: [...info.value.sessions, ...page.sessions] };
+      // Active sessions can move across an offset boundary between page reads.
+      const sessions = new Map(info.value.sessions.map((row) => [row.summary.session_id, row]));
+      for (const row of page.sessions) sessions.set(row.summary.session_id, row);
+      return { ...page, sessions: [...sessions.values()] };
     }
     return page;
   });
@@ -1103,12 +1106,13 @@ export function App() {
         onArchived={setSearchArchived}
         results={settled(results)}
         searching={results.loading}
+        loadingMore={results.loading && Boolean(remoteQuery()?.offset)}
         searchWaiting={searchWaiting()}
         searchFailed={results.error !== undefined}
         onRetrySearch={refetchSearch}
         onLoadMore={() => {
           const current = remoteQuery();
-          if (current) setRemoteQuery({ ...current, offset: current.offset + current.limit });
+          if (current && !results.loading) setRemoteQuery({ ...current, offset: current.offset + current.limit });
         }}
         onOpenSession={(id) => {
           location.hash = `/session/${encodeURIComponent(id)}`;

@@ -370,9 +370,11 @@ describe("store", () => {
     expect(titles.sessions.map((row) => row.title_match)).toEqual(["prefix", "contains"]);
     const messages = s.searchSessions("flux", { kind: "message" });
     expect(messages.sessions.map((row) => row.summary.session_id)).toEqual(["a"]);
+    expect(messages.sessions[0]).toMatchObject({ title_match: null, match_count: 2 });
     expect(messages.sessions[0]!.hits.map((hit) => hit.type)).toEqual(["turn.user", "turn.assistant"]);
     expect(messages.sessions[0]!.hits[1]).toMatchObject({ turn_id: "u", message_id: "m" });
     const tools = s.searchSessions("flux", { kind: "tool" });
+    expect(tools.sessions[0]).toMatchObject({ title_match: null, match_count: 1 });
     expect(tools.sessions[0]!.hits[0]).toMatchObject({ call_id: "c", type: "tool.result" });
     expect(s.searchSessions("flux", { kind: "title", workspace: "/b" }).sessions.map((row) => row.summary.session_id)).toEqual(["b"]);
     expect(s.searchSessions("flux", { kind: "title", includeArchived: true }).sessions.some((row) => row.summary.session_id === "archived")).toBe(true);

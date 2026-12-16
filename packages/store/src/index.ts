@@ -1148,7 +1148,7 @@ export function openStore(path: string | ":memory:"): Store {
         : "0 AS content_count, NULL AS class_rank, NULL AS fts_rank";
       const params: (string | number)[] = [];
       if (content) params.push(match);
-      params.push(query.trim(), `${titleQuery}%`, `%${titleQuery}%`);
+      if (titles) params.push(query.trim(), `${titleQuery}%`, `%${titleQuery}%`);
       const where: string[] = [
         "COALESCE(fl.deleted_seq,0)<=COALESCE(fl.updated_seq,0)",
       ];
@@ -1173,7 +1173,7 @@ export function openStore(path: string | ":memory:"): Store {
           `WITH ${scoreCte} ${flagCtes},
            candidates AS (
              SELECT s.rowid AS session_rowid, s.*, COALESCE(af.archived,0) AS archived,
-               ${titleMatch} AS title_rank, ${scoreColumns}
+               ${titles ? titleMatch : "NULL"} AS title_rank, ${scoreColumns}
              FROM sessions s
              ${scoreJoin}
              LEFT JOIN session_flags fl ON fl.session_id=s.session_id
@@ -1227,7 +1227,7 @@ export function openStore(path: string | ":memory:"): Store {
         const hitRows = db
           .query(
             `WITH fts_hits AS (
-               SELECT f.session_id AS session_id, f.rank AS fts_rank, e.body AS body,
+               SELECT f.session_id AS session_id, f.rank AS fts_rank, e.id AS event_id, e.seq,
                  snippet(events_fts,2,'\u0001','\u0002','…',24) AS snip,
                  CASE WHEN e.type='turn.user' THEN 0 WHEN e.type='turn.assistant' THEN 1 ELSE 3 END AS class_rank
                FROM events_fts f JOIN events e ON e.id=f.event_id
@@ -1235,11 +1235,12 @@ export function openStore(path: string | ":memory:"): Store {
              ),
              ranked AS (
                SELECT *, ROW_NUMBER() OVER (
-                 PARTITION BY session_id ORDER BY class_rank, fts_rank, json_extract(body,'$.seq') DESC
+                 PARTITION BY session_id ORDER BY class_rank, fts_rank, seq DESC
                ) AS hit_index
                FROM fts_hits
              )
-             SELECT body, snip FROM ranked WHERE hit_index<=100 ORDER BY session_id, hit_index`,
+             SELECT e.body, r.snip FROM ranked r JOIN events e ON e.id=r.event_id
+             WHERE r.hit_index<=100 ORDER BY r.session_id, r.hit_index`,
           )
           .all(match, ...ids) as { body: string; snip: string }[];
         for (const row of hitRows) {
