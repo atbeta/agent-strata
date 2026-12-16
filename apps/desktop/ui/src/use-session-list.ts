@@ -211,47 +211,43 @@ export function useSessionList(opts: {
    */
   const [loadedDirs, setLoadedDirs] = createSignal<readonly string[]>([]);
   const [heldRows, setHeldRows] = createSignal<SessionRow[]>([]);
-  let heldGen = 0;
-  const pullHeld = (): Promise<void> => {
-    const dirs = loadedDirs();
-    if (dirs.length === 0) return Promise.resolve();
-    const gen = ++heldGen;
-    const pulls = dirs.map((dir) =>
-      getJson<SessionsResponse>(
-        `/sessions?limit=${ALL_SESSIONS_LIMIT}&roots=1&workspace=${encodeURIComponent(dir)}`,
-      ).then(
-        (res) => ({
-          dir,
-          rows: res.sessions.filter((s) => !s.parent && !s.archived && !s.deleted),
-        }),
-        () => ({ dir, rows: undefined }),
-      ),
+  /**
+   * Read one directory's roots and replace its slice of the held rows.
+   *
+   * Per directory rather than one combined pull, so two projects opening at
+   * once settle independently: one failure cannot discard its sibling's rows,
+   * and a background refresh that fails keeps the rows already shown.
+   */
+  const fetchHeld = (dir: string): Promise<boolean> =>
+    getJson<SessionsResponse>(
+      `/sessions?limit=${ALL_SESSIONS_LIMIT}&roots=1&workspace=${encodeURIComponent(dir)}`,
+    ).then(
+      (res) => {
+        const rows = res.sessions.filter((s) => !s.parent && !s.archived && !s.deleted);
+        setHeldRows((prev) =>
+          holdRows(
+            [...prev.filter((row) => (sessionWorkspace(row) ?? "") !== dir), ...rows],
+            prev,
+            (s) => s.summary.session_id,
+            sameValue,
+          ),
+        );
+        return true;
+      },
+      () => false,
     );
-    return Promise.all(pulls).then((results) => {
-      if (gen !== heldGen) return;
-      const failed = results.filter((result) => result.rows === undefined).map((result) => result.dir);
-      if (failed.length > 0) {
-        setLoadedDirs((cur) => cur.filter((entry) => !failed.includes(entry)));
-      }
-      const seen = new Set<string>();
-      const extra: SessionRow[] = [];
-      for (const result of results) {
-        for (const row of result.rows ?? []) {
-          const id = row.summary.session_id;
-          if (seen.has(id)) continue;
-          seen.add(id);
-          extra.push(row);
-        }
-      }
-      // Same objects when the answer did not change, so a reload does not
-      // rebuild the sidebar around rows it already has.
-      setHeldRows((prev) => holdRows(extra, prev, (s) => s.summary.session_id, sameValue));
-    });
-  };
+  const pullHeld = (): Promise<void> =>
+    Promise.all(loadedDirs().map((dir) => fetchHeld(dir))).then(() => {});
   const loadDirectory = (dir: string): Promise<void> => {
     if (!dir || loadedDirs().includes(dir)) return Promise.resolve();
     setLoadedDirs((cur) => [...cur, dir]);
-    return pullHeld();
+    return fetchHeld(dir).then((ok) => {
+      if (ok) return;
+      // The directory the reader asked for failed: put its button back and
+      // drop the rows it had, so the next click reads again.
+      setLoadedDirs((cur) => cur.filter((entry) => entry !== dir));
+      setHeldRows((prev) => prev.filter((row) => (sessionWorkspace(row) ?? "") !== dir));
+    });
   };
   const dirLoaded = (dir: string | undefined) => dir !== undefined && loadedDirs().includes(dir);
 

@@ -332,10 +332,10 @@ export function Sidebar(props: {
             // Let the new rows land and lay out before reading where the
             // anchor went. A hidden window does not fire animation frames, so
             // the timer is the fallback that lets the correction still run.
-            let settled = false;
+            let finished = false;
             const done = () => {
-              if (settled) return;
-              settled = true;
+              if (finished) return;
+              finished = true;
               resolve();
             };
             requestAnimationFrame(done);
