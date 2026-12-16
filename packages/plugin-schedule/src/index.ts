@@ -11,10 +11,11 @@
 // `daily` or `weekly` clock. A missed beat runs at most once, inside the
 // catch-up window; a busy session is skipped, never queued.
 //
-// Ownership follows the dev plugin: only the session that created a
-// schedule may update or delete it, and another session's id answers
-// "no such schedule" rather than "exists but forbidden". The application
-// route is exempt — the person owns every schedule.
+// A session owns the schedules it created and the ones that prompt it: a
+// task the application made for this session must be removable from the
+// session it keeps waking. Another session's id answers "no such schedule"
+// rather than "exists but forbidden". The application route is exempt —
+// the person owns every schedule.
 
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
@@ -126,8 +127,9 @@ export const manifest: PluginManifest = {
     {
       name: "update",
       description: [
-        "Change a schedule you created: name, prompt, timing, target, or",
-        "`enabled` to pause/resume. Same fields as create. `id` or `name`.",
+        "Change a schedule you created or one that targets this session: name,",
+        "prompt, timing, target, or `enabled` to pause/resume. Same fields as",
+        "create. `id` or `name`.",
       ].join("\n"),
       input: {
         type: "object",
@@ -152,7 +154,7 @@ export const manifest: PluginManifest = {
     },
     {
       name: "delete",
-      description: "Remove a schedule you created. `id` or `name`.",
+      description: "Remove a schedule you created or one that targets this session. `id` or `name`.",
       input: {
         type: "object",
         properties: {
@@ -295,11 +297,17 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
     return undefined;
   };
 
-  /** A schedule the caller may mutate. Another session's is not a lookup failure to leak. */
+  /**
+   * A schedule the caller may mutate: the ones it created, and the ones that
+   * prompt it. Another session's is not a lookup failure to leak.
+   */
   const owned = (sessionId: string, idOrName: { id?: string; name?: string }): Schedule | string => {
     if (!idOrName.id && !idOrName.name) return "id or name is required";
     const s = find(idOrName);
-    if (!s || s.created_by !== sessionId) return `no such schedule: ${idOrName.id ?? idOrName.name}`;
+    const owns =
+      s !== undefined &&
+      (s.created_by === sessionId || (s.target.kind === "session" && s.target.session_id === sessionId));
+    if (!s || !owns) return `no such schedule: ${idOrName.id ?? idOrName.name}`;
     return s;
   };
 

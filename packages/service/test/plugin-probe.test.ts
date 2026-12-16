@@ -23,7 +23,7 @@ describe("the v2 plugin capability probe", () => {
       { sleep: async (ms) => { delays.push(ms); } },
     );
     expect(reads).toBe(3);
-    expect(applied).toEqual([false, false, true]);
+    expect(applied).toEqual([true]);
     expect(delays).toEqual([250, 250]);
   });
 
@@ -36,7 +36,7 @@ describe("the v2 plugin capability probe", () => {
       { attempts: 2, sleep: async () => {} },
     );
     expect(reads).toBe(2);
-    expect(applied).toEqual([false, false]);
+    expect(applied).toEqual([false]);
   });
 
   test("an unavailable catalog stays inconclusive and is not retried forever", async () => {

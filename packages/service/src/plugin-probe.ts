@@ -28,8 +28,14 @@ export async function probeV2Plugin(
     const body = await read();
     if (!Array.isArray(body)) return;
     const active = v2PluginActive(body);
-    apply(active);
-    if (active || attempt === attempts - 1) return;
+    // A cold catalog is "not loaded yet", not a definite "not capable". Only
+    // report true as soon as it is seen, and report false once the wait is
+    // over; a probe that ends early on an unavailable catalog stays
+    // inconclusive so the caller keeps its locality fallback.
+    if (active || attempt === attempts - 1) {
+      apply(active);
+      return;
+    }
     await sleep(delayMs);
   }
 }

@@ -855,6 +855,35 @@ describe("tools", () => {
     await p.shutdown();
   });
 
+  test("the target session can edit and delete a schedule the application created for it", async () => {
+    const { p } = await plugin();
+    const made = await p.route!(
+      new Request("http://x", {
+        method: "POST",
+        body: JSON.stringify({ name: "outside", prompt: "p", daily: "09:30", session_id: OTHER }),
+      }),
+      "/schedules",
+    );
+    expect(made!.status).toBe(200);
+    const body = (await made!.json()) as { schedule: Schedule };
+    expect(body.schedule.created_by).toBe("");
+    expect(body.schedule.target).toEqual({ kind: "session", session_id: OTHER });
+
+    // Neither the creator nor the target is this caller: it stays invisible.
+    const stranger = await p.callTool(req("delete", { id: body.schedule.id }, CALLER));
+    expect(stranger.output).toContain("no such schedule");
+
+    const edited = await p.callTool(req("update", { id: body.schedule.id, enabled: false }, OTHER));
+    expect(edited.isError).toBeFalsy();
+    expect(edited.output).toContain("(disabled)");
+
+    const deleted = await p.callTool(req("delete", { id: body.schedule.id }, OTHER));
+    expect(deleted.isError).toBeFalsy();
+    expect(deleted.output).toContain("deleted");
+    expect((await p.callTool(req("list"))).output).toBe("(no schedules)");
+    await p.shutdown();
+  });
+
   test("the application route toggles and deletes a schedule regardless of owner", async () => {
     const { p } = await plugin();
     const created = await p.callTool(req("create", { name: "theirs", prompt: "p", every_minutes: 30 }));
