@@ -151,12 +151,13 @@ export async function sessionRoute(
     const limit = Number(url.searchParams.get("limit") ?? 300);
     const found = store.search(query, { session_id: sessionId, limit: limit + 1 });
     const hits = found.slice(0, limit).map(({ event, snippet }) => {
-      const data = event.data as { turn_id?: unknown; call_id?: unknown };
+      const data = event.data as { turn_id?: unknown; msg_id?: unknown; call_id?: unknown };
       return {
         seq: event.seq,
         ts: event.ts,
         type: event.type,
         turn_id: typeof data.turn_id === "string" ? data.turn_id : null,
+        message_id: typeof data.msg_id === "string" ? data.msg_id : null,
         call_id: typeof data.call_id === "string" ? data.call_id : null,
         snippet,
       };

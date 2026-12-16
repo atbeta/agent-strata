@@ -4079,6 +4079,15 @@ textarea {
     --md-list-marker: var(--event-file);
     --md-quote-border: var(--event-tool);
   }
+  ::highlight(strata-search-hit) {
+    color: var(--primary-foreground);
+    background-color: var(--primary);
+  }
+  [data-search-focus] {
+    background-color: color-mix(in srgb, var(--primary) 16%, transparent);
+    outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent);
+    outline-offset: 2px;
+  }
   .md > :first-child { margin-top: 0; }
   .md > :last-child { margin-bottom: 0; }
   .transcript-message .md + .md { @apply mt-3; }

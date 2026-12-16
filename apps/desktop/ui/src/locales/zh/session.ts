@@ -186,6 +186,7 @@ export default {
   "session.search.placeholder": "搜索当前会话",
   "session.search.prev": "上一个匹配",
   "session.search.next": "下一个匹配",
+  "session.search.unavailable": "当前会话中已找不到这条搜索结果。",
   "session.search.empty": "当前会话没有匹配内容。",
   "session.search.partial": "搜索索引正在重建，结果可能不完整。",
   "session.search.turn": "第 {n} 轮",

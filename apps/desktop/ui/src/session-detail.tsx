@@ -54,7 +54,7 @@ import { isPluginPanelTab, pluginPanelTabs } from "./plugin-panel";
 import { PeerSessionTranscript } from "./peer-transcript";
 import { LoadingTranscript } from "./content-sashes";
 import { useSessionSearch, SearchPanel } from "./session-search";
-import { clearSearchTarget, searchTarget } from "./search-target";
+import { searchTarget } from "./search-target";
 import { useMcpTools, McpToolsPanel } from "./session-tools";
 import { skillDraft } from "./mcp-panel";
 import { useSessionComposer, SessionComposer } from "./session-composer";
@@ -294,8 +294,8 @@ export function SessionDetail(props: {
   let tools: ReturnType<typeof useMcpTools>;
   const search = useSessionSearch({
     sessionId: () => props.id,
-    view: () => settled(view),
-    scrollToIndex: (i) => list?.jumpToIndex(i),
+    view: () => displayed(),
+    jumpToHit: (hit, query) => list?.jumpToHit(hit, query),
     onOpen: () => tools.setToolsOpen(false),
   });
   tools = useMcpTools({
@@ -304,19 +304,14 @@ export function SessionDetail(props: {
     onOpen: () => search.closeSearch(),
     onError: (message) => composer.setSendErr(message),
   });
-  /**
-   * A transcript hit from the global palette. The palette knows the query and
-   * the session; the turn is resolved here, against the view being loaded.
-   */
+  // The focused transcript consumes the hit once its own full view is ready.
+  // Close any panel covering the destination, including a selected trace snapshot.
   createEffect(() => {
     const target = searchTarget();
-    if (!target) return;
-    if (target.sessionId !== props.id) {
-      clearSearchTarget();
-      return;
-    }
-    clearSearchTarget();
-    search.openSearch(target.query, true);
+    if (target?.sessionId !== props.id) return;
+    search.closeSearch();
+    tools.setToolsOpen(false);
+    deselectTrace();
   });
 
   /**

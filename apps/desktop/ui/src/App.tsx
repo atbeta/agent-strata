@@ -3,6 +3,7 @@ import {
   apiFetch,
   createWorktree,
   removeWorktree,
+  realWorkspace,
   searchGlobal,
   streamUrl,
   syncBackend,
@@ -10,6 +11,7 @@ import {
   type GlobalSearchResponse,
 } from "./api";
 import { settled } from "./resource";
+import { peekView } from "./view-cache";
 import { FleetView } from "./fleet-view";
 import { AutomationsView } from "./automations-view";
 import { useSchedules } from "./use-schedules";
@@ -43,7 +45,7 @@ import { useSessionSwitcher } from "./use-switcher";
 import { SessionActionAlert, Sidebar } from "./sidebar";
 import { Guarded } from "./error-boundary";
 import { installExternalLinkHandler } from "./external-open";
-import { requestSearchTarget } from "./search-target";
+import { clearSearchTarget, requestSearchTarget, searchTarget } from "./search-target";
 import { installNotifyActions } from "./notify";
 import { playSound, soundForEvent } from "./sound";
 import { StartupGate } from "./startup-gate";
@@ -86,6 +88,7 @@ export function App() {
   const [settingsFrom, setSettingsFrom] = createSignal<Route | undefined>();
   createEffect(
     on(route, (next, prev) => {
+      if (next.name !== "session" || next.id !== searchTarget()?.sessionId) clearSearchTarget();
       if (next.name === "settings" && prev?.name !== "settings") setSettingsFrom(prev);
       else if (next.name !== "settings") setSettingsFrom(undefined);
     }),
@@ -167,6 +170,14 @@ export function App() {
   const [focusDir, setFocusDir] = createSignal<string | undefined>(undefined);
 
   const [paletteOpen, setPaletteOpen] = createSignal(false);
+  // A historical hit can be open without being on the sidebar's page.
+  // Never label the most recently used directory as the current project.
+  const searchDirectory = () => {
+    const id = activeId();
+    if (!paletteOpen() || !id) return undefined;
+    const row = list.library().find((s) => s.summary.session_id === id);
+    return realWorkspace(peekView(id)?.view.workspace) ?? (row && list.sessionWorkspace(row));
+  };
   const [query, setQuery] = createSignal("");
   const [searchKind, setSearchKind] = createSignal<GlobalSearchKind>("all");
   const [searchWorkspace, setSearchWorkspace] = createSignal("");
@@ -1100,7 +1111,7 @@ export function App() {
         onKind={setSearchKind}
         workspace={searchWorkspace()}
         workspaces={ws.projectDirs()}
-        currentWorkspace={defaultDir()}
+        currentWorkspace={searchDirectory()}
         onWorkspace={setSearchWorkspace}
         archived={searchArchived()}
         onArchived={setSearchArchived}
@@ -1117,8 +1128,8 @@ export function App() {
         onOpenSession={(id) => {
           location.hash = `/session/${encodeURIComponent(id)}`;
         }}
-        onOpenHit={(id, text) => {
-          requestSearchTarget(id, text.trim());
+        onOpenHit={(id, text, hit) => {
+          requestSearchTarget(id, text.trim(), hit);
           location.hash = `/session/${encodeURIComponent(id)}`;
         }}
         onClose={() => {

@@ -15,7 +15,9 @@
  * heights already measured there.
  */
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack, type JSX } from "solid-js";
-import type { ContentBlock, Turn } from "./api";
+import type { ContentBlock, SearchHit, Turn } from "./api";
+import { clearSearchTarget, locateHit, searchTarget, searchTerms } from "./search-target";
+import { revealHit } from "./search-reveal";
 import { Virtual } from "./virtual";
 import { warmMarkdown } from "./md";
 import { readThinkingOpen } from "./thinking";
@@ -49,6 +51,7 @@ import { explain, fadeSignal } from "./errors";
 import { PathActions, resolveTarget, revealResolved, type PathApi } from "./path-link";
 
 export interface TranscriptApi {
+  jumpToHit: (hit: SearchHit, query: string) => void;
   jumpTo: (turnId: string, align?: "start" | "center") => void;
   jumpToIndex: (index: number, align?: "start" | "center") => void;
   toLatest: () => void;
@@ -306,7 +309,18 @@ export function TranscriptView(props: {
             return promptAt(entries(), turnIndex)?.turnId;
           });
 
+          let cancelReveal: (() => void) | undefined;
+          onCleanup(() => cancelReveal?.());
           const handle: TranscriptApi = {
+            jumpToHit: (hit, query) => {
+              cancelReveal?.();
+              const terms = searchTerms(hit, query);
+              const location = locateHit(props.turns, hit, terms);
+              const missing = () => notice(t("session.search.unavailable"));
+              if (!location || !scroller) return missing();
+              wheel?.cancel();
+              cancelReveal = revealHit(scroller, owner, location, terms, missing);
+            },
             jumpTo: (turnId, align) => {
               wheel?.cancel();
               owner.jumpTo(turnId, align);
@@ -328,6 +342,15 @@ export function TranscriptView(props: {
             // list may have been born while another pane was the route.
             const register = props.api;
             if (register) register(handle);
+          });
+
+          // A cold open can show a tail preview first. Only the focused pane
+          // with the complete live transcript can consume a global request.
+          createEffect(() => {
+            const target = searchTarget();
+            if (!target || target.sessionId !== props.sessionId || !props.api || replay || !props.ready || !props.nav) return;
+            clearSearchTarget();
+            untrack(() => handle.jumpToHit(target.hit, target.query));
           });
 
           return (

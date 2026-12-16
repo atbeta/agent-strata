@@ -126,6 +126,7 @@ export interface SearchHit {
   seq: number;
   ts: string;
   type: string;
+  message_id?: string | null;
   /** Which turn the hit belongs to. Tool results name their call instead. */
   turn_id: string | null;
   call_id: string | null;

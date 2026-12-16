@@ -41,7 +41,7 @@ describe("session read and action routes", () => {
     svc.store.append([
       ev(sid, "session.started", { title: "findme", workspace: "/tmp/x" }, "2026-01-01T00:00:00Z"),
       ev(sid, "turn.assistant", {
-        turn_id: "t1", content: [{ type: "text", text: "the anchor is a scrollTop reader" }], stop_reason: "end_turn",
+        turn_id: "t1", msg_id: "msg1", content: [{ type: "text", text: "the anchor is a scrollTop reader" }], stop_reason: "end_turn",
       }, "2026-01-01T00:00:01Z"),
       ev(sid, "tool.call", { turn_id: "t2", call_id: "c1", tool: "bash", input: { command: "echo scrollTop" } }, "2026-01-01T00:00:02Z"),
       ev(sid, "tool.result", { call_id: "c1", status: "ok", output: "printed scrollTop to stdout" }, "2026-01-01T00:00:03Z"),
@@ -52,7 +52,7 @@ describe("session read and action routes", () => {
     expect(res.more).toBe(false);
     expect(res.hits.length).toBe(3);
     const byType = Object.fromEntries(res.hits.map((h: { type: string }) => [h.type, h]));
-    expect(byType["turn.assistant"].turn_id).toBe("t1");
+    expect(byType["turn.assistant"]).toMatchObject({ turn_id: "t1", message_id: "msg1" });
     expect(byType["tool.call"].turn_id).toBe("t2");
     expect(byType["tool.result"].turn_id).toBeNull();
     expect(byType["tool.result"].call_id).toBe("c1");

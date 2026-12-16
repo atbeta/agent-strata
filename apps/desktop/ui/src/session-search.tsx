@@ -43,7 +43,7 @@ function Snippet(props: { text: string }) {
 export function useSessionSearch(args: {
   sessionId: () => string;
   view: () => SessionView | undefined;
-  scrollToIndex: (i: number) => void;
+  jumpToHit: (hit: SearchHit, query: string) => void;
   /** called when the search opens, so a sibling popover can step aside */
   onOpen?: () => void;
 }) {
@@ -51,14 +51,14 @@ export function useSessionSearch(args: {
   const [query, setQuery] = createSignal("");
   const [hitAt, setHitAt] = createSignal(0);
   const [probe, setProbe] = createSignal("");
-  /** A search opened from a global hit lands on its first match, not on the tail. */
-  const [jumpFirst, setJumpFirst] = createSignal(false);
+  let jumped = false;
   let searchEl: HTMLInputElement | undefined;
   let resultsEl: HTMLUListElement | undefined;
   let probeTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(probeTimer));
 
   const onQuery = (v: string) => {
+    jumped = false;
     setQuery(v);
     setHitAt(0);
     clearTimeout(probeTimer);
@@ -74,11 +74,11 @@ export function useSessionSearch(args: {
 
   const closeSearch = () => {
     clearTimeout(probeTimer);
+    jumped = false;
     setSearchOpen(false);
     setQuery("");
     setProbe("");
     setHitAt(0);
-    setJumpFirst(false);
   };
 
   const [result, { refetch }] = createResource(
@@ -91,56 +91,30 @@ export function useSessionSearch(args: {
   const failed = () => !!probe() && !loading() && !!result.error;
   const data = () => probe() && !loading() && !failed() ? result() : undefined;
 
-  /**
-   * Where a hit lives: a tool result carries no turn of its own — the projector
-   * binds it to one through the call that produced it — so a match on tool output
-   * is traced back through that call. The transcript in hand already holds that
-   * mapping, so resolving costs nothing and needs no second request.
-   */
-  const turnIndexOf = (h: SearchHit): number => {
-    const turns = args.view()?.turns;
-    if (!turns) return -1;
-    if (h.turn_id) return turns.findIndex((t) => t.turn_id === h.turn_id);
-    if (h.call_id) return turns.findIndex((t) => t.tool_calls.some((c) => c.call_id === h.call_id));
-    return -1;
-  };
-
-  /**
-   * One jump target per turn, and only turns a hit can actually be walked to.
-   * The index answers in relevance order, which is no order at all to a reader:
-   * the first few turns for one term came back 97, 125, 949, 83, 1087. Stepping
-   * through matches is a walk down a conversation, so they are sorted into it.
-   */
-  const targets = createMemo(() => {
-    const seen = new Set<string>();
-    const out: { hit: SearchHit; at: number }[] = [];
-    for (const h of data()?.hits ?? []) {
-      const at = turnIndexOf(h);
-      if (at < 0) continue;
-      const k = args.view()?.turns[at]?.turn_id ?? `#${h.seq}`;
-      if (seen.has(k)) continue;
-      seen.add(k);
-      out.push({ hit: h, at });
+  // Index once per result set. Different messages and tools in one turn
+  // must remain independently reachable, even if FTS ranks them differently.
+  const positions = createMemo(() => {
+    const turns = new Map<string, number>();
+    const calls = new Map<string, number>();
+    if (data()?.hits.length) {
+      args.view()?.turns.forEach((turn, i) => {
+        turns.set(turn.turn_id, i);
+        for (const call of turn.tool_calls) calls.set(call.call_id, i);
+      });
     }
-    return out.sort((a, b) => a.at - b.at).map((x) => x.hit);
+    return { turns, calls };
   });
-
-  const goTo = (h: SearchHit | undefined) => {
-    const i = h ? turnIndexOf(h) : -1;
-    if (i >= 0) args.scrollToIndex(i);
+  const turnIndexOf = (hit: SearchHit) =>
+    (hit.turn_id ? positions().turns.get(hit.turn_id) : undefined) ??
+    (hit.call_id ? positions().calls.get(hit.call_id) : undefined) ?? -1;
+  const targets = createMemo(() => (data()?.hits ?? [])
+    .filter((hit) => turnIndexOf(hit) >= 0)
+    .sort((a, b) => turnIndexOf(a) - turnIndexOf(b) || a.seq - b.seq));
+  const goTo = (hit: SearchHit | undefined) => {
+    if (!hit) return;
+    jumped = true;
+    args.jumpToHit(hit, probe());
   };
-
-  // The view may still be loading when the search opens. The first match is
-  // taken as soon as it exists, not only on the render that opened the panel.
-  createEffect(() => {
-    if (!jumpFirst()) return;
-    const first = targets()[0];
-    if (!first) return;
-    setJumpFirst(false);
-    goTo(first);
-  });
-
-  /** Turns are addressed by an opaque id, so a result has to say which one it is. */
   const turnNumber = (h: SearchHit) => turnIndexOf(h) + 1;
 
   const step = (delta: number) => {
@@ -151,10 +125,9 @@ export function useSessionSearch(args: {
     goTo(all[next]);
   };
 
-  const openSearch = (keep?: string, jumpToFirst = false) => {
+  const openSearch = (keep?: string) => {
     args.onOpen?.();
     setSearchOpen(true);
-    setJumpFirst(jumpToFirst);
     if (keep) onQuery(keep);
     queueMicrotask(() => searchEl?.focus());
   };
@@ -183,6 +156,7 @@ export function useSessionSearch(args: {
     goTo,
     turnNumber,
     step,
+    enter: (backwards: boolean) => step(!jumped ? 0 : backwards ? -1 : 1),
     openSearch,
     closeSearch,
     onQuery,
@@ -225,7 +199,7 @@ export function SearchPanel(props: {
           onKeyDown={(e) => {
             if (!e.isComposing && e.key === "Enter") {
               e.preventDefault();
-              s().step(e.shiftKey ? -1 : 1);
+              s().enter(e.shiftKey);
             }
           }}
         />

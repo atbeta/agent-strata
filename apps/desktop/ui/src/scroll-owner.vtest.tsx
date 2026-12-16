@@ -45,3 +45,40 @@ test.each([false, true])("return to latest with a delayed scrollHeight and user 
     vi.unstubAllGlobals();
   }
 });
+
+test("explicit search jumps re-anchor inside one long row and survive a measurement above it", () => {
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    disconnect() {}
+  });
+  const el = document.body.appendChild(document.createElement("div"));
+  Object.defineProperties(el, {
+    clientHeight: { value: 400 },
+    scrollHeight: { value: 3000 },
+  });
+  const layout = createRowLayout({ ids: () => ["a", "b"], gap: 0, estimate: 1000 });
+  let owner!: ScrollOwner;
+  const dispose = createRoot((cleanup) => {
+    owner = createScrollOwner({
+      scroller: () => el,
+      host: () => undefined,
+      layout,
+      initial: { pinned: true },
+      remember: () => {},
+    });
+    return cleanup;
+  });
+  try {
+    owner.jumpToOffset("b", 520);
+    expect(el.scrollTop).toBe(1520);
+    owner.jumpToOffset("b", 210);
+    expect(el.scrollTop).toBe(1210);
+    layout.commit(new Map([["a", 1100]]));
+    expect(el.scrollTop).toBe(1310);
+    expect(owner.following()).toBe(false);
+  } finally {
+    dispose();
+    el.remove();
+    vi.unstubAllGlobals();
+  }
+});

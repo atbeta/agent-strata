@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils";
 import { readThinkingOpen } from "./thinking";
 import { stableKeys } from "./keyed";
 import { useDisclosure } from "./disclosure";
+import { bindSearchReveal } from "./search-reveal";
 import { createDebouncer } from "./debounce";
 import { attributionOf } from "./turn-attribution";
 import {
@@ -296,7 +297,10 @@ function ThinkingBlock(props: {
     // icon column. A thought and a tool call are both collapsed activity with
     // a chevron and they alternate down the stream, so they share the row's
     // exact geometry or the icon column drifts with every other line.
-    <div class="-ml-2" ref={blockEl}>
+    <div class="-ml-2" data-thought={props.scope} ref={(el) => {
+      blockEl = el;
+      bindSearchReveal(el, () => setOpen(true));
+    }}>
       {/* An open thought can run for a screenful of lines, so its header pins
           to the top of the transcript while the reader scrolls through it and
           releases with the block's own end — the collapse is always at hand
@@ -659,7 +663,7 @@ function ShellWell(props: {
           </p>
         </Show>
         <Show when={props.output}>
-          <div class={props.command ? "border-t border-border" : undefined}>
+          <div data-shell-output="" class={props.command ? "border-t border-border" : undefined}>
             <Code source={props.output!} shell elevated={false} maxHeight="max-h-72" class="rounded-none border-0 bg-transparent px-3 py-2 text-xs" />
           </div>
         </Show>
@@ -849,7 +853,7 @@ function ToolCallCard(props: {
      a stack of chrome. The hanging indent under the icon carries the expanded
      output the way a file tree carries its children. */
   return (
-    <div class="-ml-2">
+    <div class="-ml-2" data-call-id={props.call.call_id} ref={(el) => bindSearchReveal(el, () => setOpen(true))}>
       {/* The row is a disclosure and says so: a chevron, and `aria-expanded`.
           It used to carry a `显示输出` / `隐藏输出` tooltip as well, and a
           transcript holds dozens of these rows — every hover told the reader
@@ -1024,6 +1028,7 @@ function ToolCallCard(props: {
             gap — a box carries the boundary now, so no rail is needed. */}
         <div
           class={`${open() ? "expand-in" : "expand-out"} ml-[22px] space-y-2 pb-2`}
+          data-tool-output=""
           inert={!open()}
           onAnimationEnd={finishExit}
           on:animationcancel={finishExit}
@@ -1274,7 +1279,7 @@ function AssistantMessage(props: {
       {/* `py-0.5` carries the beat between this paragraph and the tool row that
           follows it: `space-y-1` margins cannot reach through MessageMenu's
           `display:contents` wrapper, so the gap lives on the row itself. */}
-      <div class="transcript-message py-0.5" data-message-role="assistant">
+      <div class="transcript-message py-0.5" data-message-role="assistant" data-message-index={props.index}>
         <div class="relative">
           {/* The compaction summary arrives as an ordinary assistant message —
              the label is what keeps "everything before this was summarised"
@@ -1423,7 +1428,11 @@ function ToolRun(props: {
     return quiet() ? toolRunSummary(props.calls) : tn("transcript.toolRun", props.calls.length);
   });
   return (
-    <div class={`space-y-1 ${showLive() ? "tool-live-in" : ""}`}>
+    <div
+      class={`space-y-1 ${showLive() ? "tool-live-in" : ""}`}
+      data-run-first={props.calls[0]?.call_id}
+      ref={(el) => bindSearchReveal(el, () => setChosen(true))}
+    >
       <Show when={many()}>
         <RowButton
           class={cn("-ml-2 text-xs focus-visible:ring-inset", quiet() && "tool-settled")}

@@ -7,7 +7,7 @@ import {
   type PanelHit,
 } from "./command-panel-hits";
 import { commandGroup, commandList, formatChord } from "./commands";
-import { realWorkspace, type GlobalSearchKind, type GlobalSearchResponse, type GlobalSearchSession } from "./api";
+import { realWorkspace, type GlobalSearchHit, type GlobalSearchKind, type GlobalSearchResponse, type GlobalSearchSession } from "./api";
 import { Icon } from "./icons";
 import { shortStamp, t, tn } from "./i18n";
 import { RowButton } from "@/components/ui/row-button";
@@ -55,7 +55,7 @@ function SearchResultCard(props: {
   expanded: boolean;
   onSelect: () => void;
   onOpenSession: () => void;
-  onOpenHit: () => void;
+  onOpenHit: (hit: GlobalSearchHit) => void;
   onToggle: () => void;
 }) {
   const result = () => props.result;
@@ -105,7 +105,7 @@ function SearchResultCard(props: {
                 variant="quiet"
                 size="xs"
                 class="block h-auto w-full justify-start whitespace-normal rounded-sm px-1.5 py-1 text-left text-xs font-normal leading-relaxed text-foreground/80 hover:bg-background/60 hover:text-foreground"
-                onClick={props.onOpenHit}
+                onClick={() => props.onOpenHit(hit)}
               >
                 <span class="line-clamp-2 [overflow-wrap:anywhere]">
                   <For each={snippetParts(hit.snippet)}>
@@ -159,7 +159,7 @@ export function CommandPalette(props: {
   onRetrySearch: () => void;
   onLoadMore: () => void;
   onOpenSession: (id: string) => void;
-  onOpenHit?: (sessionId: string, query: string) => void;
+  onOpenHit?: (sessionId: string, query: string, hit: GlobalSearchHit) => void;
 }) {
   const [at, setAt] = createSignal(0);
   const [expanded, setExpanded] = createSignal<Set<string>>(new Set());
@@ -184,10 +184,10 @@ export function CommandPalette(props: {
     props.onClose();
     props.onOpenSession(id);
   };
-  const openHit = (id: string) => {
+  const openHit = (id: string, hit: GlobalSearchHit) => {
     const q = query();
     props.onClose();
-    props.onOpenHit?.(id, q);
+    props.onOpenHit?.(id, q, hit);
   };
   const choose = (row: PanelHit | undefined) => {
     if (!row || row.kind === "heading") return;
@@ -381,7 +381,7 @@ export function CommandPalette(props: {
                       expanded={expanded().has(r().result.summary.session_id)}
                       onSelect={() => setAt(actionableIndexAt(hits(), i()))}
                       onOpenSession={() => openSession(r().result.summary.session_id)}
-                      onOpenHit={() => openHit(r().result.summary.session_id)}
+                      onOpenHit={(hit) => openHit(r().result.summary.session_id, hit)}
                       onToggle={() => {
                         const id = r().result.summary.session_id;
                         setExpanded((current) => {

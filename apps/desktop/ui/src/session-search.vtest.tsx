@@ -25,7 +25,7 @@ function mountSearch() {
   vi.stubGlobal("fetch", fetch);
   let search!: ReturnType<typeof useSessionSearch>;
   dispose = render(() => {
-    search = useSessionSearch({ sessionId: () => "opencode:test", view: () => view, scrollToIndex: jump });
+    search = useSessionSearch({ sessionId: () => "opencode:test", view: () => view, jumpToHit: jump });
     return <SearchPanel search={search} bindPanel={() => {}} />;
   }, host);
   return { search, jump, host, fetch };
@@ -38,7 +38,7 @@ test("a changed query resets the selection and cannot step through the previous 
   host.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
   expect(jump).not.toHaveBeenCalled();
   search.step(1);
-  expect(jump).toHaveBeenCalledWith(1);
+  expect(jump).toHaveBeenCalledWith(expect.objectContaining({ turn_id: "second" }), "text");
   search.onQuery("another");
   expect(search.hitAt()).toBe(0);
   search.step(1);
@@ -59,4 +59,19 @@ test("a failed session lookup can be retried without closing the panel", async (
   expect(document.activeElement).toBe(host.querySelector("input"));
   await vi.waitFor(() => expect(host.querySelectorAll("[data-hit]")).toHaveLength(2));
   expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("two hits in the same turn keep their individual message identities in reading order", async () => {
+  const { search, jump, fetch, host } = mountSearch();
+  const hits = [9, 3].map((seq) => ({
+    turn_id: "first", seq, message_id: "reply-" + seq, type: "turn.assistant", snippet: "[needle]",
+  }));
+  fetch.mockImplementationOnce(async () => Response.json({ hits, more: false, partial: false }));
+  search.openSearch("needle");
+  await vi.waitFor(() => expect(search.targets()).toHaveLength(2));
+  const input = host.querySelector("input")!;
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(jump).toHaveBeenLastCalledWith(expect.objectContaining({ message_id: "reply-3" }), "needle");
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(jump).toHaveBeenLastCalledWith(expect.objectContaining({ message_id: "reply-9" }), "needle");
 });

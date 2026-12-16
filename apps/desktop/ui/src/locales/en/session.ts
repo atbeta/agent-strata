@@ -186,6 +186,7 @@ export default {
   "session.search.placeholder": "Search this session",
   "session.search.prev": "Previous match",
   "session.search.next": "Next match",
+  "session.search.unavailable": "This search result is no longer available in the conversation.",
   "session.search.empty": "Nothing in this session matches.",
   "session.search.partial": "The search index is being rebuilt — results may be incomplete.",
   "session.search.turn": "turn #{n}",

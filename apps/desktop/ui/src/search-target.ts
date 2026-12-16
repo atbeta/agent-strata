@@ -1,30 +1,72 @@
 import { createSignal } from "solid-js";
+import type { GlobalSearchHit, SearchHit, Turn } from "./api";
+import { attributionOf } from "./turn-attribution";
+import { SEGMENT_MESSAGES, segmentId } from "./turn-segments";
 
-/**
- * A transcript hit picked in the global palette, waiting for the session page
- * to open and take it.
- *
- * The palette searches the whole store, so it knows the query and the session
- * but not the turn: that belongs to the view the session page loads. Handing
- * the query over rather than a turn index lets the page resolve the hit against
- * the transcript it actually has, including tool results that only name a call.
- */
 export interface SearchTarget {
   sessionId: string;
   query: string;
+  hit: GlobalSearchHit;
 }
 
 const [target, setTarget] = createSignal<SearchTarget>();
 
-/** The live target. Reading it in a render pass subscribes to a new hit. */
 export function searchTarget(): SearchTarget | undefined {
   return target();
 }
 
-export function requestSearchTarget(sessionId: string, query: string): void {
-  setTarget({ sessionId, query });
+export function requestSearchTarget(sessionId: string, query: string, hit: GlobalSearchHit): void {
+  setTarget({ sessionId, query, hit });
 }
 
 export function clearSearchTarget(): void {
   setTarget(undefined);
+}
+
+export type SearchLocation = { rowId: string } & (
+  | { kind: "user" }
+  | { kind: "assistant"; index: number; thought?: string }
+  | { kind: "tool"; run: string; call: string; output: boolean }
+);
+
+// FTS may match separate terms, rather than the literal query. Prefer the
+// highlighted spelling from the snippet (including the original case/accents).
+export function searchTerms(hit: SearchHit, query: string): string[] {
+  const marks = hit.snippet.includes("\u0001") ? /\u0001([^\u0002]+)\u0002/g : /\[([^\]]+)\]/g;
+  const terms = [query.trim(), ...Array.from(hit.snippet.matchAll(marks), (m) => m[1]!)];
+  return [...new Set(terms.map((s) => s.toLowerCase()).filter(Boolean))];
+}
+
+/** Match the row ids and tool attribution used by TurnBlock, including loose calls. */
+export function locateHit(turns: readonly Turn[], hit: SearchHit, terms: string[]): SearchLocation | undefined {
+  const turn = hit.turn_id
+    ? turns.find((t) => t.turn_id === hit.turn_id)
+    : hit.call_id && turns.find((t) => t.tool_calls.some((c) => c.call_id === hit.call_id));
+  if (!turn) return;
+  const row = (index: number) => segmentId(turn.turn_id, Math.floor(index / SEGMENT_MESSAGES));
+  if (hit.call_id) {
+    const { byMessage, loose } = attributionOf(turn);
+    const call = hit.call_id;
+    const output = hit.type === "tool.result";
+    for (const [index, calls] of byMessage) {
+      if (calls.some((c) => c.call_id === call)) {
+        return { rowId: row(index), kind: "tool", run: calls[0]!.call_id, call, output };
+      }
+    }
+    if (!loose.some((c) => c.call_id === call)) return;
+    const rowId = row(Math.max(0, turn.assistant.length - 1));
+    return { rowId, kind: "tool", run: loose[0]!.call_id, call, output };
+  }
+  if (hit.type === "turn.user") return { rowId: turn.turn_id, kind: "user" };
+  if (hit.type !== "turn.assistant") return;
+  const index = turn.assistant.findIndex((m) => hit.message_id ? m.msg_id === hit.message_id : m.seq === hit.seq);
+  const message = turn.assistant[index];
+  if (!message) return;
+  const block = message.content.findIndex((b) =>
+    (b.type === "text" || b.type === "thinking") && terms.some((term) => b.text.toLowerCase().includes(term)),
+  );
+  const thought = message.content[block]?.type === "thinking"
+    ? `${message.msg_id ?? `${turn.turn_id}:m${index}`}:${block}`
+    : undefined;
+  return { rowId: row(index), kind: "assistant", index, thought };
 }

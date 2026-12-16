@@ -79,7 +79,7 @@ test("session cards expand server snippets and open the hit with its query", asy
     const third = [...document.querySelectorAll("button")].find((button) => button.textContent?.includes("第三条定时任务片段"))!;
     third.click();
     expect(onClose).toHaveBeenCalled();
-    expect(onOpenHit).toHaveBeenCalledWith("opencode:s1", "定时任务");
+    expect(onOpenHit).toHaveBeenCalledWith("opencode:s1", "定时任务", response.sessions[0]!.hits[2]);
   } finally {
     dispose();
     host.remove();

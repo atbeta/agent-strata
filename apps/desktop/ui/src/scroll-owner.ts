@@ -173,6 +173,8 @@ export interface ScrollOwner {
    */
   absorb: () => void;
   jumpTo: (turnId: string, align?: "start" | "center") => void;
+  /** An explicit destination within a mounted row, measured from its top. */
+  jumpToOffset: (rowId: string, offset: number) => void;
   toLatest: () => void;
   onScroll: (el: HTMLElement) => void; // wired through scrollCoalescer (scroll-frame.ts)
 }
@@ -272,14 +274,14 @@ export function createScrollOwner(opts: {
     (a.pinned || (b.pinned === false && a.turnId === b.turnId && a.offset === b.offset));
 
   /** Record a reading change and hand it to whoever remembers it for this transcript. */
-  const place = (r: Reading) => {
+  const place = (r: Reading, explicit = false) => {
     live = r;
     const prev = reading();
-    if (!readingNotifies(prev, r)) {
+    if (!explicit && !readingNotifies(prev, r)) {
       if (!same(prev, r)) opts.remember(r);
       return;
     }
-    if (same(prev, r)) return;
+    if (!explicit && same(prev, r)) return;
     setReading(r);
     opts.remember(r);
   };
@@ -422,6 +424,9 @@ export function createScrollOwner(opts: {
       if (r.pinned) return Math.max(0, opts.layout.ids().length - 1);
       return opts.layout.indexOf(r.turnId);
     },
+    // A second search hit in the same row needs a write even when the
+    // ordinary scroll signal deliberately ignores pixel-only changes.
+    jumpToOffset: (rowId, offset) => place({ pinned: false, turnId: rowId, offset }, true),
     jumpTo: (turnId, align = "center") => {
       // A jump is the reader leaving the tail — the reading drops the pin, and
       // the apply effect lands it and re-lands it as measurements arrive, so
