@@ -8,7 +8,7 @@ import {
 } from "./api";
 import { settled } from "./resource";
 import { fleetStatus, relTime } from "./fleet";
-import { t } from "./i18n";
+import { t, tn } from "./i18n";
 import { displayTitle } from "./session-title";
 import { Icon, type Name as IconName } from "./icons";
 import { Tip } from "./tip";
@@ -313,7 +313,13 @@ export function Sidebar(props: {
       if (after && anchor) el.scrollTop += after.getBoundingClientRect().top - anchor.top;
       else el.scrollTop = scrollTop;
     };
-    const result = action();
+    let result: Promise<void> | void;
+    try {
+      result = action();
+    } catch (error) {
+      restore();
+      throw error;
+    }
     if (!result || typeof (result as Promise<void>).then !== "function") {
       restore();
       return Promise.resolve();
@@ -324,8 +330,16 @@ export function Sidebar(props: {
         () =>
           new Promise<void>((resolve) => {
             // Let the new rows land and lay out before reading where the
-            // anchor went.
-            requestAnimationFrame(() => resolve());
+            // anchor went. A hidden window does not fire animation frames, so
+            // the timer is the fallback that lets the correction still run.
+            let settled = false;
+            const done = () => {
+              if (settled) return;
+              settled = true;
+              resolve();
+            };
+            requestAnimationFrame(done);
+            setTimeout(done, 120);
           }),
       )
       .then(restore);
@@ -427,6 +441,9 @@ export function Sidebar(props: {
         "group-hover/section:opacity-100 focus-visible:opacity-100 hover:text-foreground",
         extra,
       );
+    /** Directory roots the tally still knows that the list has not loaded. */
+    const olderCount = () =>
+      (group().count ?? 0) - (group().loaded ?? group().total);
     return (
       <section
         data-group={key}
@@ -625,7 +642,7 @@ export function Sidebar(props: {
             when={
               group().dir !== undefined &&
               !list().dirLoaded(group().dir) &&
-              (group().count ?? 0) > group().total
+              olderCount() > 0
             }
           >
             <RowButton
@@ -637,14 +654,14 @@ export function Sidebar(props: {
               }}
             >
               <Icon name="chevron" class="size-2.5 rotate-90 text-muted-foreground" />
-              {t("sidebar.project.loadOlder", { n: (group().count ?? 0) - group().total })}
+              {tn("sidebar.project.loadOlder", olderCount())}
             </RowButton>
           </Show>
           <Show
             when={
               group().dir !== undefined &&
               list().dirLoaded(group().dir) &&
-              (group().count ?? 0) > group().total
+              olderCount() > 0
             }
           >
             <p class="px-2 py-1 text-2xs text-faint-foreground">

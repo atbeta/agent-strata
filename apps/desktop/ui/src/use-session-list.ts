@@ -65,6 +65,8 @@ export type SidebarGroup = {
   held?: number;
   /** Visible roots the workspace tally reports for this directory. */
   count?: number;
+  /** Visible roots of this directory the list currently holds, pinned lane included. */
+  loaded?: number;
   /** A real project directory — only project groups carry one. It is what a
       group-level "+" aims a new session at, and what marks the group as
       worth showing even while it holds no rows. */
@@ -174,6 +176,7 @@ export function useSessionList(opts: {
   const clearLens = () => setLens(NO_LENS);
   /** The page size the current scope asks the server for. */
   const pageLimit = () => (lens().scope === "all" ? ALL_SESSIONS_LIMIT : RECENT_SESSIONS_LIMIT);
+  const [pageRead, setPageRead] = createSignal<number>();
   const [data, { refetch, mutate }] = createResource(pageLimit, (n) => {
     // `roots=1`: the sidebar renders roots only, so the limit has to count
     // roots. Paging unfiltered and dropping children in the client meant a
@@ -185,10 +188,16 @@ export function useSessionList(opts: {
       ? getJson<SessionsResponse>(path)
       : getJsonWhenUp<SessionsResponse>(path);
     opened = true;
-    return load;
+    return load.then((res) => {
+      setPageRead(n);
+      return res;
+    });
   });
   /** The wide request reached the server's ceiling and there are still more. */
-  const scopeCapped = () => lens().scope === "all" && settled(data)?.more === true;
+  const scopeCapped = () =>
+    lens().scope === "all" &&
+    pageRead() === pageLimit() &&
+    settled(data)?.more === true;
 
   /**
    * Directories the reader opened whose sessions were off the page.
@@ -203,46 +212,46 @@ export function useSessionList(opts: {
   const [loadedDirs, setLoadedDirs] = createSignal<readonly string[]>([]);
   const [heldRows, setHeldRows] = createSignal<SessionRow[]>([]);
   let heldGen = 0;
-  const pullHeld = (): Promise<boolean> => {
+  const pullHeld = (): Promise<void> => {
     const dirs = loadedDirs();
-    if (dirs.length === 0) return Promise.resolve(true);
+    if (dirs.length === 0) return Promise.resolve();
     const gen = ++heldGen;
     const pulls = dirs.map((dir) =>
       getJson<SessionsResponse>(
         `/sessions?limit=${ALL_SESSIONS_LIMIT}&roots=1&workspace=${encodeURIComponent(dir)}`,
-      ).then((res) => res.sessions.filter((s) => !s.parent && !s.archived && !s.deleted)),
+      ).then(
+        (res) => ({
+          dir,
+          rows: res.sessions.filter((s) => !s.parent && !s.archived && !s.deleted),
+        }),
+        () => ({ dir, rows: undefined }),
+      ),
     );
-    return Promise.all(pulls)
-      .then((lists) => {
-        if (gen !== heldGen) return true;
-        const seen = new Set<string>();
-        const extra: SessionRow[] = [];
-        for (const list of lists) {
-          for (const row of list) {
-            const id = row.summary.session_id;
-            if (seen.has(id)) continue;
-            seen.add(id);
-            extra.push(row);
-          }
+    return Promise.all(pulls).then((results) => {
+      if (gen !== heldGen) return;
+      const failed = results.filter((result) => result.rows === undefined).map((result) => result.dir);
+      if (failed.length > 0) {
+        setLoadedDirs((cur) => cur.filter((entry) => !failed.includes(entry)));
+      }
+      const seen = new Set<string>();
+      const extra: SessionRow[] = [];
+      for (const result of results) {
+        for (const row of result.rows ?? []) {
+          const id = row.summary.session_id;
+          if (seen.has(id)) continue;
+          seen.add(id);
+          extra.push(row);
         }
-        // Same objects when the answer did not change, so a reload does not
-        // rebuild the sidebar around rows it already has.
-        setHeldRows((prev) => holdRows(extra, prev, (s) => s.summary.session_id, sameValue));
-        return true;
-      })
-      .catch(() => {
-        // A failed pull leaves the rows already shown.
-        return false;
-      });
+      }
+      // Same objects when the answer did not change, so a reload does not
+      // rebuild the sidebar around rows it already has.
+      setHeldRows((prev) => holdRows(extra, prev, (s) => s.summary.session_id, sameValue));
+    });
   };
   const loadDirectory = (dir: string): Promise<void> => {
     if (!dir || loadedDirs().includes(dir)) return Promise.resolve();
     setLoadedDirs((cur) => [...cur, dir]);
-    return pullHeld().then((ok) => {
-      // A failed read leaves the directory asking again rather than looking
-      // like one whose remaining roots are beyond the ceiling.
-      if (!ok) setLoadedDirs((cur) => cur.filter((entry) => entry !== dir));
-    });
+    return pullHeld();
   };
   const dirLoaded = (dir: string | undefined) => dir !== undefined && loadedDirs().includes(dir);
 
@@ -394,6 +403,15 @@ export function useSessionList(opts: {
         : page.concat(extras.filter((row) => !page.some((have) => have.summary.session_id === row.summary.session_id)));
     rememberBusySince(busySince, rows);
     if (rows.length === 0 && opts.extraDirs().length === 0) return [];
+    // What the list actually holds per directory across every lane, pinned
+    // included: the workspace tally counts pinned roots too, so comparing it
+    // with a project group's rows alone would claim there is always more to
+    // load in a project that has a pinned session.
+    const loadedByWs = new Map<string, number>();
+    for (const row of rows) {
+      const ws = sessionWorkspace(row) ?? "";
+      loadedByWs.set(ws, (loadedByWs.get(ws) ?? 0) + 1);
+    }
 
     // Three lanes, each row in exactly one: pinned first, then what is waiting
     // on a person, then everything else in its usual buckets. Only waiting is
@@ -434,7 +452,7 @@ export function useSessionList(opts: {
     out.push(
       ...(lensNow.groupBy === "day"
         ? dayGroups(loose, lensNow, now)
-        : projectGroups(loose, lensNow, now)),
+        : projectGroups(loose, lensNow, now, loadedByWs)),
     );
     return out;
   };
@@ -444,6 +462,7 @@ export function useSessionList(opts: {
     rest: SessionRow[],
     lensNow: ProjectLens,
     now: number,
+    loadedByWs: ReadonlyMap<string, number>,
   ): SidebarGroup[] => {
     const byWs = new Map<string, SessionRow[]>();
     for (const s of rest) {
@@ -498,6 +517,7 @@ export function useSessionList(opts: {
         dir: ws || undefined,
         total: list.length,
         count: ws ? counts?.get(ws) : undefined,
+        loaded: ws ? (loadedByWs.get(ws) ?? 0) : undefined,
         held: heldSessions(list.length, ws ? counts?.get(ws) : undefined),
       };
     });
@@ -561,6 +581,8 @@ export function useSessionList(opts: {
         a.hint === b.hint &&
         a.title === b.title &&
         a.held === b.held &&
+        a.count === b.count &&
+        a.loaded === b.loaded &&
         a.rows.length === b.rows.length &&
         a.rows.every((row, i) => row === b.rows[i]),
     ),

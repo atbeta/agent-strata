@@ -2,7 +2,7 @@ import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { Sidebar } from "./sidebar";
-import { t } from "./i18n";
+import { t, tn } from "./i18n";
 import { NO_LENS } from "./project-view";
 import type { SessionRow } from "./api";
 import type { SessionListCtl, SidebarGroup } from "./use-session-list";
@@ -229,7 +229,7 @@ test("a project with sessions beyond the page loads them from its own footer", a
       setLoaded(true);
     },
   });
-  const label = t("sidebar.project.loadOlder", { n: 2 });
+  const label = tn("sidebar.project.loadOlder", 2);
   await vi.waitFor(() => expect(host.textContent).toContain(label));
   [...host.querySelectorAll<HTMLElement>("button")]
     .find((el) => el.textContent?.includes(label))!

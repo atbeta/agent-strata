@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import type { SessionRow } from "./api";
 import { useSessionList, type SessionListCtl } from "./use-session-list";
@@ -116,7 +117,7 @@ test("the lens range asks for the recent or the wide page, and reset returns to 
   ctl!.setScope("all");
   await vi.waitFor(() => expect(urls).toHaveLength(2));
   expect(urls[1]).toContain("limit=2000&roots=1");
-  expect(ctl!.scopeCapped()).toBe(true);
+  await vi.waitFor(() => expect(ctl!.scopeCapped()).toBe(true));
 
   ctl!.clearLens();
   await vi.waitFor(() => expect(urls).toHaveLength(3));
@@ -160,6 +161,112 @@ test("a project's older sessions load on demand and fill its group", async () =>
 
   await ctl!.loadDirectory("/repo");
   expect(urls.at(-1)).toContain("limit=2000&roots=1&workspace=%2Frepo");
+  expect(ctl!.dirLoaded("/repo")).toBe(true);
+  expect(ctl!.groups()[0]!.rows).toHaveLength(2);
+  expect(ctl!.groups()[0]).toMatchObject({ loaded: 2, total: 2 });
+});
+
+test("a pinned root counts as loaded for its directory's tally", async () => {
+  const second: SessionRow = {
+    ...row,
+    summary: { ...row.summary, session_id: "opencode:b", title: "B" },
+  };
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(
+      Response.json({
+        sessions: [row, second],
+        aggregate: { total: { cost_usd: 0, input: 0, output: 0 } },
+        more: false,
+      }),
+    ),
+  );
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  let ctl: SessionListCtl | undefined;
+  dispose = render(() => {
+    ctl = useSessionList({
+      extraDirs: () => [],
+      dirSessions: () => new Map([["/repo", 2]]),
+      clock: () => 0,
+      activeId: () => undefined,
+    });
+    return <></>;
+  }, host);
+  await vi.waitFor(() => expect(ctl!.groups()).toHaveLength(1));
+  expect(ctl!.groups()[0]).toMatchObject({ count: 2, loaded: 2, total: 2 });
+
+  ctl!.togglePinned("opencode:b");
+  await vi.waitFor(() => expect(ctl!.groups().some((group) => group.key === "__pinned__")).toBe(true));
+  const project = ctl!.groups().find((group) => group.key === "/repo")!;
+  expect(project).toMatchObject({ count: 2, loaded: 2, total: 1 });
+});
+
+test("a group's tally count follows a later workspace count", async () => {
+  const [tally, setTally] = createSignal(2);
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(
+      Response.json({
+        sessions: [row],
+        aggregate: { total: { cost_usd: 0, input: 0, output: 0 } },
+        more: false,
+      }),
+    ),
+  );
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  let ctl: SessionListCtl | undefined;
+  dispose = render(() => {
+    ctl = useSessionList({
+      extraDirs: () => [],
+      dirSessions: () => new Map([["/repo", tally()]]),
+      clock: () => 0,
+      activeId: () => undefined,
+    });
+    return <></>;
+  }, host);
+  await vi.waitFor(() => expect(ctl!.groups()[0]?.count).toBe(2));
+  setTally(5);
+  await vi.waitFor(() => expect(ctl!.groups()[0]?.count).toBe(5));
+});
+
+test("a failed directory read returns its button and a retry succeeds", async () => {
+  const older: SessionRow = {
+    ...row,
+    summary: { ...row.summary, session_id: "opencode:b", title: "B" },
+  };
+  let offline = true;
+  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+    if (String(input).includes("workspace=")) {
+      return offline
+        ? Promise.reject(new TypeError("offline"))
+        : Promise.resolve(Response.json({ sessions: [row, older], more: false }));
+    }
+    return Promise.resolve(
+      Response.json({
+        sessions: [row],
+        aggregate: { total: { cost_usd: 0, input: 0, output: 0 } },
+        more: false,
+      }),
+    );
+  });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  let ctl: SessionListCtl | undefined;
+  dispose = render(() => {
+    ctl = useSessionList({
+      extraDirs: () => [],
+      dirSessions: () => new Map([["/repo", 2]]),
+      clock: () => 0,
+      activeId: () => undefined,
+    });
+    return <></>;
+  }, host);
+  await vi.waitFor(() => expect(ctl!.groups()).toHaveLength(1));
+
+  await ctl!.loadDirectory("/repo");
+  expect(ctl!.dirLoaded("/repo")).toBe(false);
+  offline = false;
+  await ctl!.loadDirectory("/repo");
   expect(ctl!.dirLoaded("/repo")).toBe(true);
   expect(ctl!.groups()[0]!.rows).toHaveLength(2);
 });

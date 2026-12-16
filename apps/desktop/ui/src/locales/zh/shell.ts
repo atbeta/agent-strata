@@ -51,7 +51,8 @@ export default {
   "sidebar.project.filter.all": "全部",
   "sidebar.project.filter.reset": "重置",
   "sidebar.project.filter.noMatch": "没有匹配的项目。",
-  "sidebar.project.loadOlder": "加载更早的 {n} 个会话",
+  "sidebar.project.loadOlder.one": "加载更早的 {n} 个会话",
+  "sidebar.project.loadOlder.other": "加载更早的 {n} 个会话",
   "sidebar.project.loadCapped": "按项目最多只能加载最近 2000 个会话。",
   "sidebar.project.scopeCapped": "仅显示最近 2000 个会话；更早的可在对应项目中加载。",
 
@@ -93,7 +94,6 @@ export default {
   "sidebar.archived.confirm": "确认删除",
   "sidebar.archived.localConfirm": "仅删本地",
   "sidebar.archived.restored": "已恢复。",
-  "sidebar.more": "显示更多会话",
   "sidebar.group.more": "还有 {n} 条",
 
   // Sidebar empty state
