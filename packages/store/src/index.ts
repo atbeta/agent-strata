@@ -75,6 +75,22 @@ export interface SessionSearchPage {
   more: boolean;
 }
 
+interface SessionScore {
+  session_id: string;
+  match_count: number;
+  class_rank: number;
+  fts_rank: number;
+}
+
+export interface SessionSearchOptions {
+  workspace?: string;
+  kind?: SessionSearchKind;
+  includeArchived?: boolean;
+  exceptOrigins?: readonly string[];
+  limit?: number;
+  offset?: number;
+}
+
 export interface AppendOptions {
   /** backend connection or embedded generation that produced these events */
   origin?: string;
@@ -233,15 +249,12 @@ export interface Store {
   ): SearchHit[];
   searchSessions(
     query: string,
-    opts?: {
-      workspace?: string;
-      kind?: SessionSearchKind;
-      includeArchived?: boolean;
-      exceptOrigins?: readonly string[];
-      limit?: number;
-      offset?: number;
-    },
+    opts?: SessionSearchOptions,
   ): SessionSearchPage;
+  searchSessionsAsync(
+    query: string,
+    opts?: SessionSearchOptions,
+  ): Promise<SessionSearchPage>;
   subscribe(fn: (e: Event) => void): () => void;
   close(): void;
 
@@ -491,6 +504,8 @@ export function openStore(path: string | ":memory:"): Store {
 
   /** The rebuild in flight, so a second caller waits instead of starting one. */
   let running: Promise<void> | undefined;
+  let preparedScoreTable: string | undefined;
+  let nextScoreTable = 0;
 
   const metaGet = (k: string): string | undefined =>
     (db.query("SELECT v FROM store_meta WHERE k=?").get(k) as { v: string } | null)?.v;
@@ -768,6 +783,29 @@ export function openStore(path: string | ":memory:"): Store {
       return null;
     }
     return null;
+  };
+
+  const SEARCH_ASYNC_CHUNK = 2000;
+  const withSearchScores = (scores: readonly SessionScore[], run: () => SessionSearchPage): SessionSearchPage => {
+    const table = `search_scores_${nextScoreTable++}`;
+    db.exec(`CREATE TEMP TABLE ${table}(
+      session_id TEXT PRIMARY KEY, match_count INTEGER NOT NULL, class_rank INTEGER NOT NULL, fts_rank REAL NOT NULL
+    )`);
+    try {
+      writeTransaction(() => {
+        const insert = db.query(`INSERT INTO ${table}(session_id,match_count,class_rank,fts_rank) VALUES(?,?,?,?)`);
+        for (const score of scores) insert.run(score.session_id, score.match_count, score.class_rank, score.fts_rank);
+      })();
+      const previous = preparedScoreTable;
+      preparedScoreTable = table;
+      try {
+        return run();
+      } finally {
+        preparedScoreTable = previous;
+      }
+    } finally {
+      db.exec(`DROP TABLE ${table}`);
+    }
   };
 
   const store: Store = {
@@ -1113,7 +1151,7 @@ export function openStore(path: string | ":memory:"): Store {
           : kind === "tool"
             ? " AND e.type IN ('tool.call','tool.result')"
             : "";
-      const scoreCte = content
+      const scoreCte = content && !preparedScoreTable
         ? `fts_hits AS (
              SELECT f.session_id AS session_id, f.rank AS fts_rank,
                CASE WHEN e.type='turn.user' THEN 0 WHEN e.type='turn.assistant' THEN 1 ELSE 3 END AS class_rank
@@ -1142,12 +1180,14 @@ export function openStore(path: string | ":memory:"): Store {
           ) latest ON latest.session_id=f.session_id AND latest.seq=f.seq
           WHERE f.archived IS NOT NULL
         )`;
-      const scoreJoin = content ? "LEFT JOIN session_scores sc ON sc.session_id=s.session_id" : "";
+      const scoreJoin = content
+        ? `LEFT JOIN ${preparedScoreTable ?? "session_scores"} sc ON sc.session_id=s.session_id`
+        : "";
       const scoreColumns = content
         ? "COALESCE(sc.match_count,0) AS content_count, sc.class_rank AS class_rank, sc.fts_rank AS fts_rank"
         : "0 AS content_count, NULL AS class_rank, NULL AS fts_rank";
       const params: (string | number)[] = [];
-      if (content) params.push(match);
+      if (content && !preparedScoreTable) params.push(match);
       if (titles) params.push(query.trim(), `${titleQuery}%`, `%${titleQuery}%`);
       const where: string[] = [
         "COALESCE(fl.deleted_seq,0)<=COALESCE(fl.updated_seq,0)",
@@ -1275,6 +1315,56 @@ export function openStore(path: string | ":memory:"): Store {
         }),
         more,
       };
+    },
+
+    async searchSessionsAsync(query, opts = {}) {
+      const kind = opts.kind ?? "all";
+      const match = ftsMatchQuery(query);
+      if (!match) return { sessions: [], more: false };
+      if (kind === "title" || running) return store.searchSessions(query, opts);
+      const typeFilter =
+        kind === "message"
+          ? " AND e.type IN ('turn.user','turn.assistant')"
+          : kind === "tool"
+            ? " AND e.type IN ('tool.call','tool.result')"
+            : "";
+      const scores = new Map<string, SessionScore>();
+      let cursor = 0;
+      for (;;) {
+        const rows = db
+          .query(
+            `SELECT f.rowid AS rid, f.session_id AS session_id, f.rank AS fts_rank,
+               CASE WHEN e.type='turn.user' THEN 0 WHEN e.type='turn.assistant' THEN 1 ELSE 3 END AS class_rank
+             FROM events_fts f JOIN events e ON e.id=f.event_id
+             WHERE events_fts MATCH ? AND f.rowid>?${typeFilter}
+             ORDER BY f.rowid LIMIT ?`,
+          )
+          .all(match, cursor, SEARCH_ASYNC_CHUNK) as {
+          rid: number;
+          session_id: string;
+          fts_rank: number;
+          class_rank: number;
+        }[];
+        for (const row of rows) {
+          const score = scores.get(row.session_id) ?? {
+            session_id: row.session_id,
+            match_count: 0,
+            class_rank: row.class_rank,
+            fts_rank: row.fts_rank,
+          };
+          score.match_count++;
+          score.class_rank = Math.min(score.class_rank, row.class_rank);
+          score.fts_rank = Math.min(score.fts_rank, row.fts_rank);
+          scores.set(row.session_id, score);
+        }
+        if (rows.length < SEARCH_ASYNC_CHUNK) break;
+        cursor = rows[rows.length - 1]!.rid;
+        await Bun.sleep(0);
+        // A rebuild replaces the FTS table. Finish from its current contents
+        // synchronously instead of continuing against a vanished rowid map.
+        if (running) return store.searchSessions(query, opts);
+      }
+      return withSearchScores([...scores.values()], () => store.searchSessions(query, opts));
     },
 
     stats() {

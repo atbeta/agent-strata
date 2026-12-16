@@ -2,7 +2,7 @@ import type { SessionSearchKind, Store } from "@agent-strata/store";
 
 const KINDS = new Set<SessionSearchKind>(["all", "title", "message", "tool"]);
 
-export function searchRoute(
+export async function searchRoute(
   req: Request,
   path: string,
   deps: {
@@ -10,7 +10,7 @@ export function searchRoute(
     hiddenOrigins(): string[];
     syncing(): boolean;
   },
-): Response | undefined {
+): Promise<Response | undefined> {
   if (path !== "/search" || req.method !== "GET") return undefined;
   const url = new URL(req.url);
   const number = (name: string, fallback: number): number | null => {
@@ -30,7 +30,7 @@ export function searchRoute(
   if (!KINDS.has(rawKind as SessionSearchKind)) {
     return Response.json({ error: "invalid kind" }, { status: 400 });
   }
-  const result = deps.store.searchSessions(url.searchParams.get("q") ?? "", {
+  const result = await deps.store.searchSessionsAsync(url.searchParams.get("q") ?? "", {
     workspace: url.searchParams.get("workspace") || undefined,
     kind: rawKind as SessionSearchKind,
     includeArchived: url.searchParams.get("archived") === "1",

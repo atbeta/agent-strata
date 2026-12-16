@@ -238,3 +238,74 @@ test("an empty query offers recent searches and clearing them", async () => {
     host.remove();
   }
 });
+
+
+test("a failed next page keeps the loaded cards and only removes load more", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(
+    () => (
+      <CommandPalette
+        open
+        onClose={() => {}}
+        query="定时任务"
+        onQuery={() => {}}
+        kind="title"
+        onKind={() => {}}
+        workspace=""
+        workspaces={[]}
+        onWorkspace={() => {}}
+        archived={false}
+        onArchived={() => {}}
+        results={{ ...response, more: true }}
+        searchFailed
+        onRetrySearch={() => {}}
+        onLoadMore={() => {}}
+        onOpenSession={() => {}}
+      />
+    ),
+    host,
+  );
+  try {
+    await vi.waitFor(() => expect(document.body.textContent).toContain("定时任务功能设计"));
+    expect(document.body.textContent).toContain("搜索失败");
+    expect(document.body.textContent).toContain("重试");
+    expect(document.body.textContent).not.toContain("加载更多结果");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+test("a failed first search keeps the empty error state", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(
+    () => (
+      <CommandPalette
+        open
+        onClose={() => {}}
+        query="定时任务"
+        onQuery={() => {}}
+        kind="title"
+        onKind={() => {}}
+        workspace=""
+        workspaces={[]}
+        onWorkspace={() => {}}
+        archived={false}
+        onArchived={() => {}}
+        searchFailed
+        onRetrySearch={() => {}}
+        onLoadMore={() => {}}
+        onOpenSession={() => {}}
+      />
+    ),
+    host,
+  );
+  try {
+    await vi.waitFor(() => expect(document.body.textContent).toContain("搜索失败"));
+    expect(document.body.textContent).not.toContain("定时任务功能设计");
+    expect(document.body.textContent).toContain("重试");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});

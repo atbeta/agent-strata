@@ -204,7 +204,7 @@ export function CommandPalette(props: {
     buildPanelHits({
       query: query(),
       commands: !query().trim() || (props.kind === "all" && !props.workspace && !props.archived) ? commandList() : [],
-      results: searching() || searchFailed() ? undefined : props.results?.sessions,
+      results: searching() ? undefined : props.results?.sessions,
       history: recent(),
       more: !searching() && !searchFailed() && props.results?.more,
       label: (g) => GROUP_LABEL[g]?.() ?? g,

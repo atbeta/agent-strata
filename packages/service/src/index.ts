@@ -1108,7 +1108,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     const desktop = await desktopRoute(req, path, { desktopDir, knownDirs });
     if (desktop) return desktop;
 
-    const search = searchRoute(req, path, {
+    const search = await searchRoute(req, path, {
       store,
       hiddenOrigins,
       syncing: () => activeSyncs.size > 0 || pendingSyncs.size > 0,

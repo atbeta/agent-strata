@@ -309,7 +309,7 @@ describe("store", () => {
     s.close();
   });
 
-  test("session search aggregates every matching session before paging", () => {
+  test("session search aggregates every matching session before paging", async () => {
     const s = openStore(":memory:");
     s.append([
       mk("busy", "session.started", { workspace: "/a", title: "定时任务" }),
@@ -337,6 +337,7 @@ describe("store", () => {
     expect(all.sessions[1]!.match_count).toBe(1);
     expect(all.sessions[2]!.match_count).toBe(1);
     expect(all.sessions[1]!.hits[0]!.snippet).toContain("定时任务");
+    expect(await s.searchSessionsAsync("定时任务")).toEqual(all);
 
     const first = s.searchSessions("定时任务", { limit: 1 });
     expect(first.sessions).toHaveLength(1);
@@ -346,6 +347,37 @@ describe("store", () => {
     expect(rest.more).toBe(false);
     expect(s.searchSessions("...").sessions).toEqual([]);
     s.close();
+  });
+
+  test("async session search yields between chunks and stays isolated across concurrent kinds", async () => {
+    const s = openStore(":memory:");
+    const inputs: EventInput[] = [];
+    for (const [session, type] of [["user", "turn.user"], ["assistant", "turn.assistant"], ["tool", "tool.result"]] as const) {
+      inputs.push(mk(session, "session.started", { workspace: `/${session}`, title: session }));
+      for (let i = 0; i < 1001; i++) {
+        const data = type === "tool.result"
+          ? { call_id: `c${i}`, status: "ok", output: `yieldneedle ${i}` }
+          : { turn_id: `t${i}`, content: [{ type: "text", text: `yieldneedle ${i}` }] };
+        inputs.push(mk(session, type, data));
+      }
+    }
+    s.append(inputs);
+    const expected = s.searchSessions("yieldneedle");
+    const expectedTools = s.searchSessions("yieldneedle", { kind: "tool" });
+    let ticks = 0;
+    const timer = setInterval(() => { ticks++; }, 1);
+    try {
+      const [actual, tools] = await Promise.all([
+        s.searchSessionsAsync("yieldneedle"),
+        s.searchSessionsAsync("yieldneedle", { kind: "tool" }),
+      ]);
+      expect(actual).toEqual(expected);
+      expect(tools).toEqual(expectedTools);
+      expect(ticks).toBeGreaterThan(0);
+    } finally {
+      clearInterval(timer);
+      s.close();
+    }
   });
 
   test("session search applies kind, workspace and visibility before ranking", () => {
