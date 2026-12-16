@@ -309,6 +309,78 @@ describe("store", () => {
     s.close();
   });
 
+  test("session search aggregates every matching session before paging", () => {
+    const s = openStore(":memory:");
+    s.append([
+      mk("busy", "session.started", { workspace: "/a", title: "定时任务" }),
+      ...Array.from({ length: 52 }, (_, i) =>
+        mk("busy", "turn.assistant", {
+          turn_id: `t${i}`,
+          content: [{ type: "text", text: `定时任务的第 ${i} 条回复` }],
+        }),
+      ),
+      mk("other", "session.started", { workspace: "/b", title: "自动化管理" }),
+      mk("other", "turn.user", {
+        turn_id: "t",
+        content: [{ type: "text", text: "定时任务的工作区选择" }],
+      }),
+      mk("third", "session.started", { workspace: "/c", title: "项目结构" }),
+      mk("third", "turn.assistant", {
+        turn_id: "t",
+        content: [{ type: "text", text: "现有的定时任务模块" }],
+      }),
+    ]);
+    const all = s.searchSessions("定时任务");
+    expect(all.sessions.map((row) => row.summary.session_id)).toEqual(["busy", "other", "third"]);
+    expect(all.sessions[0]).toMatchObject({ title_match: "exact", match_count: 53 });
+    expect(all.sessions[0]!.hits).toHaveLength(52);
+    expect(all.sessions[1]!.match_count).toBe(1);
+    expect(all.sessions[2]!.match_count).toBe(1);
+    expect(all.sessions[1]!.hits[0]!.snippet).toContain("定时任务");
+
+    const first = s.searchSessions("定时任务", { limit: 1 });
+    expect(first.sessions).toHaveLength(1);
+    expect(first.more).toBe(true);
+    const rest = s.searchSessions("定时任务", { limit: 2, offset: 1 });
+    expect(rest.sessions.map((row) => row.summary.session_id)).toEqual(["other", "third"]);
+    expect(rest.more).toBe(false);
+    expect(s.searchSessions("...").sessions).toEqual([]);
+    s.close();
+  });
+
+  test("session search applies kind, workspace and visibility before ranking", () => {
+    const s = openStore(":memory:");
+    s.append([
+      mk("a", "session.started", { workspace: "/a", title: "My flux session" }),
+      mk("a", "turn.user", { turn_id: "u", content: [{ type: "text", text: "Flux question" }] }),
+      mk("a", "turn.assistant", { turn_id: "u", msg_id: "m", content: [{ type: "text", text: "flux answer" }] }),
+      mk("a", "tool.result", { call_id: "c", status: "ok", output: "flux tool output" }),
+      mk("b", "session.started", { workspace: "/b", title: "Flux prefix" }),
+      mk("archived", "session.started", { workspace: "/a", title: "flux archived" }),
+      mk("archived", "session.updated", { archived: true }),
+      mk("deleted", "session.started", { workspace: "/a", title: "flux deleted" }),
+      mk("deleted", "session.deleted", {}),
+    ]);
+    s.append([mk("removed", "session.started", { workspace: "/a", title: "flux removed" })], {
+      origin: "forgotten",
+    });
+
+    const titles = s.searchSessions("flux", { kind: "title", exceptOrigins: ["forgotten"] });
+    expect(titles.sessions.map((row) => row.summary.session_id)).toEqual(["b", "a"]);
+    expect(titles.sessions.map((row) => row.title_match)).toEqual(["prefix", "contains"]);
+    const messages = s.searchSessions("flux", { kind: "message" });
+    expect(messages.sessions.map((row) => row.summary.session_id)).toEqual(["a"]);
+    expect(messages.sessions[0]!.hits.map((hit) => hit.type)).toEqual(["turn.user", "turn.assistant"]);
+    expect(messages.sessions[0]!.hits[1]).toMatchObject({ turn_id: "u", message_id: "m" });
+    const tools = s.searchSessions("flux", { kind: "tool" });
+    expect(tools.sessions[0]!.hits[0]).toMatchObject({ call_id: "c", type: "tool.result" });
+    expect(s.searchSessions("flux", { kind: "title", workspace: "/b" }).sessions.map((row) => row.summary.session_id)).toEqual(["b"]);
+    expect(s.searchSessions("flux", { kind: "title", includeArchived: true }).sessions.some((row) => row.summary.session_id === "archived")).toBe(true);
+    expect(s.searchSessions("flux", { kind: "title", includeArchived: true, exceptOrigins: ["forgotten"] }).sessions.some((row) => row.summary.session_id === "removed")).toBe(false);
+    expect(titles.sessions.some((row) => ["archived", "deleted", "removed"].includes(row.summary.session_id))).toBe(false);
+    s.close();
+  });
+
   test("subscribe fires post-commit in order, not for rollback", () => {
     const s = openStore(":memory:");
     const seen: string[] = [];

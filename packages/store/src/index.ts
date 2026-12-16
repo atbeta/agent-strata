@@ -48,6 +48,33 @@ export interface SearchHit {
   snippet: string;
 }
 
+export type SessionSearchKind = "all" | "title" | "message" | "tool";
+
+export interface SessionSearchHit {
+  event_id: string;
+  seq: number;
+  ts: string;
+  type: string;
+  turn_id: string | null;
+  message_id: string | null;
+  call_id: string | null;
+  snippet: string;
+}
+
+export interface SessionSearchResult {
+  summary: SessionSummary;
+  archived: boolean;
+  title_match: "exact" | "prefix" | "contains" | null;
+  match_count: number;
+  hits: SessionSearchHit[];
+  hits_truncated: boolean;
+}
+
+export interface SessionSearchPage {
+  sessions: SessionSearchResult[];
+  more: boolean;
+}
+
 export interface AppendOptions {
   /** backend connection or embedded generation that produced these events */
   origin?: string;
@@ -204,6 +231,17 @@ export interface Store {
     query: string,
     opts?: { session_id?: string; workspace?: string; limit?: number },
   ): SearchHit[];
+  searchSessions(
+    query: string,
+    opts?: {
+      workspace?: string;
+      kind?: SessionSearchKind;
+      includeArchived?: boolean;
+      exceptOrigins?: readonly string[];
+      limit?: number;
+      offset?: number;
+    },
+  ): SessionSearchPage;
   subscribe(fn: (e: Event) => void): () => void;
   close(): void;
 
@@ -322,7 +360,7 @@ function ftsMatchQuery(q: string): string {
  */
 function ftsTidySnippet(s: string): string {
   return s.replace(
-    new RegExp(`(?<=[${CJK}\\]])\\s+(?=[${CJK}\\[\\]])`, "gu"),
+    new RegExp(`(?<=[${CJK}\\]\\u0002])\\s+(?=[${CJK}\\[\\]\\u0001\\u0002])`, "gu"),
     "",
   );
 }
@@ -1056,6 +1094,186 @@ export function openStore(path: string | ":memory:"): Store {
         event: parseEvent(JSON.parse(r.body)),
         snippet: ftsTidySnippet(r.snip),
       }));
+    },
+
+    searchSessions(query, { workspace, kind = "all", includeArchived, exceptOrigins, limit = 20, offset = 0 } = {}) {
+      const match = ftsMatchQuery(query);
+      if (!match) return { sessions: [], more: false };
+      const titleQuery = query.trim().replace(/[\\%_]/g, "\\$&");
+      const titleMatch = `CASE
+        WHEN lower(s.title)=lower(?) THEN 0
+        WHEN lower(s.title) LIKE lower(?) ESCAPE '\\' THEN 1
+        WHEN lower(s.title) LIKE lower(?) ESCAPE '\\' THEN 2
+        ELSE NULL END`;
+      const content = kind !== "title";
+      const titles = kind === "all" || kind === "title";
+      const typeFilter =
+        kind === "message"
+          ? " AND e.type IN ('turn.user','turn.assistant')"
+          : kind === "tool"
+            ? " AND e.type IN ('tool.call','tool.result')"
+            : "";
+      const scoreCte = content
+        ? `fts_hits AS (
+             SELECT f.session_id AS session_id, f.rank AS fts_rank,
+               CASE WHEN e.type='turn.user' THEN 0 WHEN e.type='turn.assistant' THEN 1 ELSE 3 END AS class_rank
+             FROM events_fts f JOIN events e ON e.id=f.event_id
+             WHERE events_fts MATCH ?${typeFilter}
+           ),
+           session_scores AS (
+             SELECT session_id, COUNT(*) AS match_count, MIN(class_rank) AS class_rank, MIN(fts_rank) AS fts_rank
+             FROM fts_hits GROUP BY session_id
+           ),`
+        : "";
+      const flagCtes = `flag_events AS (
+          SELECT session_id, seq, type, json_extract(body,'$.data.archived') AS archived
+          FROM events WHERE type IN ('session.updated','session.deleted')
+        ),
+        session_flags AS (
+          SELECT session_id,
+            MAX(CASE WHEN type='session.deleted' THEN seq ELSE 0 END) AS deleted_seq,
+            MAX(CASE WHEN type='session.updated' THEN seq ELSE 0 END) AS updated_seq
+          FROM flag_events GROUP BY session_id
+        ),
+        archive_flags AS (
+          SELECT f.session_id, f.archived FROM flag_events f
+          JOIN (
+            SELECT session_id, MAX(seq) AS seq FROM flag_events WHERE archived IS NOT NULL GROUP BY session_id
+          ) latest ON latest.session_id=f.session_id AND latest.seq=f.seq
+          WHERE f.archived IS NOT NULL
+        )`;
+      const scoreJoin = content ? "LEFT JOIN session_scores sc ON sc.session_id=s.session_id" : "";
+      const scoreColumns = content
+        ? "COALESCE(sc.match_count,0) AS content_count, sc.class_rank AS class_rank, sc.fts_rank AS fts_rank"
+        : "0 AS content_count, NULL AS class_rank, NULL AS fts_rank";
+      const params: (string | number)[] = [];
+      if (content) params.push(match);
+      params.push(query.trim(), `${titleQuery}%`, `%${titleQuery}%`);
+      const where: string[] = [
+        "COALESCE(fl.deleted_seq,0)<=COALESCE(fl.updated_seq,0)",
+      ];
+      if (!includeArchived) where.push("COALESCE(af.archived,0)!=1");
+      if (workspace !== undefined) {
+        where.push("s.workspace=?");
+        params.push(workspace);
+      }
+      if (exceptOrigins !== undefined && exceptOrigins.length > 0) {
+        where.push(`(s.origin IS NULL OR s.origin NOT IN (${exceptOrigins.map(() => "?").join(",")}))`);
+        params.push(...exceptOrigins);
+      }
+      const matched = titles
+        ? content
+          ? "(c.title_rank IS NOT NULL OR c.content_count>0)"
+          : "c.title_rank IS NOT NULL"
+        : "c.content_count>0";
+      const take = Math.max(1, Math.floor(limit));
+      const skip = Math.max(0, Math.floor(offset));
+      const rows = db
+        .query(
+          `WITH ${scoreCte} ${flagCtes},
+           candidates AS (
+             SELECT s.rowid AS session_rowid, s.*, COALESCE(af.archived,0) AS archived,
+               ${titleMatch} AS title_rank, ${scoreColumns}
+             FROM sessions s
+             ${scoreJoin}
+             LEFT JOIN session_flags fl ON fl.session_id=s.session_id
+             LEFT JOIN archive_flags af ON af.session_id=s.session_id
+             WHERE ${where.join(" AND ")}
+           )
+           SELECT c.* FROM candidates c
+           WHERE ${matched}
+           ORDER BY COALESCE(c.title_rank,3), COALESCE(c.class_rank,9), c.fts_rank,
+             c.last_ts DESC, c.session_rowid DESC
+           LIMIT ? OFFSET ?`,
+        )
+        .all(...params, take + 1, skip) as ({
+        session_rowid: number;
+        session_id: string;
+        backend: string | null;
+        workspace: string | null;
+        title: string | null;
+        started_at: string | null;
+        last_seq: number;
+        last_ts: string | null;
+        mapper: string | null;
+        parent_session_id: string | null;
+        origin: string | null;
+        archived: number;
+        title_rank: number | null;
+        content_count: number;
+      } & Record<string, unknown>)[];
+      const more = rows.length > take;
+      const page = rows.slice(0, take);
+      const summaries = new Map(
+        page.map((row) => [
+          row.session_id,
+          {
+            session_id: row.session_id,
+            backend: row.backend ?? "",
+            workspace: row.workspace,
+            title: row.title,
+            started_at: row.started_at ?? "",
+            last_seq: row.last_seq,
+            last_ts: row.last_ts ?? "",
+            mapper: row.mapper,
+            parent_session_id: row.parent_session_id,
+            origin: row.origin,
+          } satisfies SessionSummary,
+        ]),
+      );
+      const hits = new Map<string, SessionSearchHit[]>();
+      if (content && page.some((row) => row.content_count > 0)) {
+        const ids = page.map((row) => row.session_id);
+        const hitRows = db
+          .query(
+            `WITH fts_hits AS (
+               SELECT f.session_id AS session_id, f.rank AS fts_rank, e.body AS body,
+                 snippet(events_fts,2,'\u0001','\u0002','…',24) AS snip,
+                 CASE WHEN e.type='turn.user' THEN 0 WHEN e.type='turn.assistant' THEN 1 ELSE 3 END AS class_rank
+               FROM events_fts f JOIN events e ON e.id=f.event_id
+               WHERE events_fts MATCH ? AND f.session_id IN (${ids.map(() => "?").join(",")})${typeFilter}
+             ),
+             ranked AS (
+               SELECT *, ROW_NUMBER() OVER (
+                 PARTITION BY session_id ORDER BY class_rank, fts_rank, json_extract(body,'$.seq') DESC
+               ) AS hit_index
+               FROM fts_hits
+             )
+             SELECT body, snip FROM ranked WHERE hit_index<=100 ORDER BY session_id, hit_index`,
+          )
+          .all(match, ...ids) as { body: string; snip: string }[];
+        for (const row of hitRows) {
+          const event = parseEvent(JSON.parse(row.body));
+          const data = event.data as { turn_id?: unknown; msg_id?: unknown; call_id?: unknown };
+          const list = hits.get(event.session_id) ?? [];
+          list.push({
+            event_id: event.id,
+            seq: event.seq,
+            ts: event.ts,
+            type: event.type,
+            turn_id: typeof data.turn_id === "string" ? data.turn_id : null,
+            message_id: typeof data.msg_id === "string" ? data.msg_id : null,
+            call_id: typeof data.call_id === "string" ? data.call_id : null,
+            snippet: ftsTidySnippet(row.snip),
+          });
+          hits.set(event.session_id, list);
+        }
+      }
+      const titleKinds = ["exact", "prefix", "contains"] as const;
+      return {
+        sessions: page.map((row) => {
+          const sessionHits = hits.get(row.session_id) ?? [];
+          return {
+            summary: summaries.get(row.session_id)!,
+            archived: row.archived === 1,
+            title_match: row.title_rank === null ? null : titleKinds[row.title_rank] ?? null,
+            match_count: row.content_count + (row.title_rank === null ? 0 : 1),
+            hits: sessionHits,
+            hits_truncated: row.content_count > sessionHits.length,
+          };
+        }),
+        more,
+      };
     },
 
     stats() {

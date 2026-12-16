@@ -3,11 +3,11 @@ import {
   actionable,
   actionableIndexAt,
   buildPanelHits,
+  snippetParts,
   type PanelHit,
-  type PanelSession,
 } from "./command-panel-hits";
 import type { AppCommand } from "./commands";
-import type { StrataEvent } from "./api";
+import type { GlobalSearchSession } from "./api";
 
 const cmd = (id: string, title: string): AppCommand => ({
   id,
@@ -22,64 +22,66 @@ const commands = [
   cmd("pane.splitRight", "向右拆分窗格"),
 ];
 
-// The shape the palette is actually handed: the id lives on the row, and the
-// summary under it carries the title and the workspace but not the id.
-const sessions: PanelSession[] = [
+const results: GlobalSearchSession[] = [
   {
-    id: "opencode:s1",
-    summary: { title: "查询开机时间", workspace: "D:\\Code\\lector" },
-    title: "查询开机时间",
-    workspace: "D:\\Code\\lector",
+    summary: {
+      session_id: "opencode:s1",
+      backend: "opencode",
+      title: "定时任务功能设计",
+      workspace: "/work/agent-strata",
+      started_at: "2026-10-18T09:00:00.000Z",
+      last_ts: "2026-10-18T10:00:00.000Z",
+      last_seq: 52,
+    },
+    archived: false,
+    title_match: "exact",
+    match_count: 13,
+    hits: [
+      {
+        event_id: "e1",
+        seq: 1,
+        ts: "2026-10-18T10:00:00.000Z",
+        type: "turn.user",
+        turn_id: "t1",
+        message_id: null,
+        call_id: null,
+        snippet: "我们需要增加一个\u0001定时任务\u0002的入口",
+      },
+    ],
+    hits_truncated: false,
   },
   {
-    id: "opencode:s2",
-    summary: { title: "缓存失效排查", workspace: "C:\\Users\\Beta" },
-    title: "缓存失效排查",
-    workspace: "C:\\Users\\Beta",
+    summary: {
+      session_id: "opencode:s2",
+      backend: "opencode",
+      title: "自动化管理界面优化",
+      workspace: "/work/lector",
+      started_at: "2026-10-17T09:00:00.000Z",
+      last_ts: "2026-10-17T10:00:00.000Z",
+      last_seq: 5,
+    },
+    archived: false,
+    title_match: null,
+    match_count: 5,
+    hits: [],
+    hits_truncated: false,
   },
 ];
 
-const events = [
-  {
-    id: "e1",
-    session_id: "opencode:s1",
-    backend: "opencode",
-    seq: 1,
-    type: "tool.call",
-    ts: "2026-10-18T10:00:00.000Z",
-    data: { content: [{ type: "text", text: "缓存没命中，重试" }] },
-  },
-] as unknown as StrataEvent[];
-
-const build = (query: string, evs: StrataEvent[] | undefined = events) =>
+const build = (query: string, rows: GlobalSearchSession[] | undefined = results, more = false) =>
   buildPanelHits({
     query,
     commands,
-    sessions,
-    events: evs,
+    results: rows,
+    more,
     label: (g) => g,
     commandGroupLabel: (id) => id.split(".")[0] ?? "command",
   });
 
 const kinds = (hits: PanelHit[]) => hits.map((h) => (h.kind === "heading" ? `#${h.key}` : h.kind));
-const titles = (hits: PanelHit[]) =>
-  hits.filter((h) => h.kind !== "heading").map((h) =>
-    h.kind === "command" ? h.cmd.title() : h.kind === "session" ? h.title : h.type,
-  );
 
-/**
- * One panel for commands, sessions and transcript.
- *
- * They were two: `Ctrl K` searched sessions and transcript, `Ctrl Shift P`
- * listed commands. Both were a centred dialog with an input and a list, and
- * both could find a session — so one of the two was always the panel you did
- * not mean to open. They are one now, and the reader types a word without
- * having to know which kind it will land on.
- */
-describe("the panel searches three things at once", () => {
+describe("the panel combines commands and server-side session results", () => {
   test("an empty query shows the commands and nothing else", () => {
-    // A page of transcript hits for a search nobody typed is noise. Commands
-    // are what the panel is for when it is opened rather than aimed.
     const hits = build("");
     expect(kinds(hits)).toEqual([
       "#app",
@@ -90,46 +92,31 @@ describe("the panel searches three things at once", () => {
       "#pane",
       "command",
     ]);
-    expect(titles(hits)).toEqual(["新建会话", "打开设置", "改动与文件", "向右拆分窗格"]);
   });
 
-  test("a query finds commands, sessions and transcript together", () => {
-    // At that point the reader is looking for one of them, and the other two
-    // cost nothing but two headings.
-    const hits = build("缓存");
-    expect(kinds(hits)).toEqual(["#sessions", "session", "#transcript", "event"]);
-    expect(titles(hits)).toContain("缓存失效排查");
+  test("a query keeps matching commands and one card per returned session", () => {
+    const hits = build("定时任务");
+    expect(kinds(hits)).toEqual(["#sessions", "result", "result"]);
+    const cards = hits.filter((h) => h.kind === "result");
+    expect(cards.map((h) => h.result.summary.session_id)).toEqual(["opencode:s1", "opencode:s2"]);
   });
 
-  test("a session hit opens the session it names", () => {
-    // The id has to be the one the row carries. Reading it out of the summary
-    // instead — which does not have one — opened a session called "undefined"
-    // and the page reported the local service as unreachable.
-    const hit = build("缓存").find((h) => h.kind === "session") as Extract<PanelHit, { kind: "session" }>;
-    expect(hit.id).toBe("opencode:s2");
+  test("results are already ranked and filtered by the service", () => {
+    const hits = build("a different local string");
+    expect(hits.filter((h) => h.kind === "result")).toHaveLength(2);
   });
 
-  test("a session matches on its project as well as its title", () => {
-    // The project is half of what identifies a session in a fleet, and it is
-    // the half a title never carries.
-    expect(titles(build("lector"))).toContain("查询开机时间");
-  });
-
-  test("a transcript hit carries the line it matched, not where to look for it", () => {
-    const hit = build("缓存").find((h) => h.kind === "event") as Extract<PanelHit, { kind: "event" }>;
-    expect(hit.sessionTitle).toBe("查询开机时间");
-    expect(hit.when).toBe("2026-10-18 10:00");
-    expect(hit.preview.match).toBe("缓存");
+  test("load more is actionable only when the service has another page", () => {
+    expect(kinds(build("定时任务", results, true))).toContain("more");
+    expect(kinds(build("定时任务", results, false))).not.toContain("more");
+    expect(kinds(build("", results, true))).not.toContain("more");
   });
 
   test("a group with nothing in it contributes no heading", () => {
-    // Three headings over empty runs is worse than the flat list it replaced.
-    // Transcript hits are passed already filtered, so this query gets none.
     const hits = buildPanelHits({
       query: "向右拆分",
       commands,
-      sessions,
-      events: [],
+      results: [],
       label: (g) => g,
       commandGroupLabel: (id) => id.split(".")[0] ?? "command",
     });
@@ -137,20 +124,39 @@ describe("the panel searches three things at once", () => {
   });
 });
 
+describe("server snippets retain their match ranges", () => {
+  test("marked ranges become highlighted parts", () => {
+    expect(snippetParts("前文\u0001定时任务\u0002后文")).toEqual([
+      { text: "前文", match: false },
+      { text: "定时任务", match: true },
+      { text: "后文", match: false },
+    ]);
+  });
+
+  test("ordinary brackets in tool output are not treated as highlights", () => {
+    expect(snippetParts("[json]\u0001needle\u0002")).toEqual([
+      { text: "[json]", match: false },
+      { text: "needle", match: true },
+    ]);
+  });
+
+  test("a snippet without a marked range stays intact", () => {
+    expect(snippetParts("plain text")).toEqual([{ text: "plain text", match: false }]);
+  });
+});
+
 describe("the cursor never lands on a heading", () => {
-  test("a heading you can select is a row that does nothing when you press Enter", () => {
+  test("headings are not actionable", () => {
     const hits = build("");
     expect(actionable(hits)).toHaveLength(hits.length - 3);
     expect(actionable(hits).every((h) => h.kind !== "heading")).toBe(true);
   });
 
   test("the highlight counts the rows the cursor counts", () => {
-    // Two different indices would light a line one off the line Enter runs.
     const hits = build("");
     const rows = actionable(hits);
     const firstRowIndex = hits.findIndex((h) => h.kind !== "heading");
     expect(actionableIndexAt(hits, firstRowIndex)).toBe(0);
-    // The second command sits after a heading, so its index is 1 and not 2.
     const second = hits.findIndex((h, i) => i > firstRowIndex && h.kind !== "heading");
     expect(actionableIndexAt(hits, second)).toBe(1);
     expect(rows).toHaveLength(4);

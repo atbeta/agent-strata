@@ -2,11 +2,12 @@ import { createEffect, createResource, createSignal, on, onCleanup, onMount, Sho
 import {
   apiFetch,
   createWorktree,
-  getJson,
   removeWorktree,
+  searchGlobal,
   streamUrl,
   syncBackend,
-  type StrataEvent,
+  type GlobalSearchKind,
+  type GlobalSearchResponse,
 } from "./api";
 import { settled } from "./resource";
 import { FleetView } from "./fleet-view";
@@ -24,7 +25,6 @@ import { PageShell, TopLeftControls, WindowCaptionBar } from "./chrome";
 import { canCollapseSidebar, usesCustomCaption } from "./shell";
 import { readSidebarOpen, writeSidebarOpen } from "./sidebar-visibility";
 import { t } from "./i18n";
-import { displayTitle } from "./session-title";
 import { isStreamingSnapshot } from "./live";
 import { noteFrame, setStreamAlive } from "./activity-clock";
 import { parseHash, sameRoute, sessionBackHref, type Route } from "./routes";
@@ -168,11 +168,24 @@ export function App() {
 
   const [paletteOpen, setPaletteOpen] = createSignal(false);
   const [query, setQuery] = createSignal("");
-  const [remoteQuery, setRemoteQuery] = createSignal<string>();
+  const [searchKind, setSearchKind] = createSignal<GlobalSearchKind>("all");
+  const [searchWorkspace, setSearchWorkspace] = createSignal("");
+  const [searchArchived, setSearchArchived] = createSignal(false);
+  const [remoteQuery, setRemoteQuery] = createSignal<{
+    q: string;
+    kind: GlobalSearchKind;
+    workspace?: string;
+    archived: boolean;
+    limit: number;
+    offset: number;
+  }>();
   const [searchWaiting, setSearchWaiting] = createSignal(false);
   const searchDebounce = createDebouncer(180);
   createEffect(() => {
     const q = paletteOpen() ? query().trim() : "";
+    const kind = searchKind();
+    const workspace = searchWorkspace();
+    const archived = searchArchived();
     searchDebounce.cancel();
     setSearchWaiting(Boolean(q));
     if (!q) {
@@ -180,17 +193,24 @@ export function App() {
       return;
     }
     searchDebounce.schedule(() => {
-      setRemoteQuery(q);
+      setRemoteQuery({ q, kind, workspace: workspace || undefined, archived, limit: 20, offset: 0 });
       setSearchWaiting(false);
     });
   });
-  const [results, { refetch: refetchSearch }] = createResource(remoteQuery, async (q) =>
-    (
-      await getJson<{ events: StrataEvent[] }>(
-        `/events?text=${encodeURIComponent(q)}&order=desc&limit=40`,
-      )
-    ).events,
-  );
+  const [results, { refetch: refetchSearch }] = createResource<GlobalSearchResponse, {
+    q: string;
+    kind: GlobalSearchKind;
+    workspace?: string;
+    archived: boolean;
+    limit: number;
+    offset: number;
+  }>(remoteQuery, async (request, info) => {
+    const page = await searchGlobal(request.q, request);
+    if (request.offset > 0 && info.value) {
+      return { ...page, sessions: [...info.value.sessions, ...page.sessions] };
+    }
+    return page;
+  });
   /**
    * The session a usage comparison starts from. Choosing the other one opens
    * the compare page directly. There is no list mode: that one took over every
@@ -1073,17 +1093,23 @@ export function App() {
         open={paletteOpen()}
         query={query()}
         onQuery={setQuery}
-        sessions={list.sessions().map((s) => ({
-          id: s.summary.session_id,
-          title: displayTitle(s.title || s.summary.title) ?? t("common.untitled"),
-          workspace: s.workspace ?? s.summary.workspace,
-          summary: { title: s.summary.title, workspace: s.summary.workspace },
-        }))}
-        events={settled(results)}
+        kind={searchKind()}
+        onKind={setSearchKind}
+        workspace={searchWorkspace()}
+        workspaces={ws.projectDirs()}
+        currentWorkspace={defaultDir()}
+        onWorkspace={setSearchWorkspace}
+        archived={searchArchived()}
+        onArchived={setSearchArchived}
+        results={settled(results)}
         searching={results.loading}
         searchWaiting={searchWaiting()}
         searchFailed={results.error !== undefined}
         onRetrySearch={refetchSearch}
+        onLoadMore={() => {
+          const current = remoteQuery();
+          if (current) setRemoteQuery({ ...current, offset: current.offset + current.limit });
+        }}
         onOpenSession={(id) => {
           location.hash = `/session/${encodeURIComponent(id)}`;
         }}

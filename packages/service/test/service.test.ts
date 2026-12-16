@@ -128,6 +128,37 @@ describe("agent-strata service", () => {
     svc.stop();
   });
 
+  test("global search reads all titles and returns aggregated snippets", async () => {
+    const svc = startService({ db: ":memory:", port: 0 });
+    const base = `http://127.0.0.1:${svc.port}`;
+    svc.store.append(
+      Array.from({ length: 2003 }, (_, i) =>
+        ev(
+          `opencode:s${i}`,
+          "session.started",
+          { title: i === 0 ? "oldest needle" : `session ${i}`, workspace: i === 0 ? "/old" : "/new" },
+          `2026-01-01T00:00:${String(i % 60).padStart(2, "0")}Z`,
+        ),
+      ),
+    );
+    svc.store.append([
+      ev("opencode:s0", "turn.user", { turn_id: "t", content: [{ type: "text", text: "needle in the oldest project" }] }, "2026-01-01T00:01:00Z"),
+      ev("opencode:s1", "turn.assistant", { turn_id: "t", content: [{ type: "text", text: "needle elsewhere" }] }, "2026-01-01T00:01:01Z"),
+    ]);
+    const title = await fetch(`${base}/search?q=oldest&kind=title`).then((r) => r.json());
+    expect(title.sessions.map((row: { summary: { session_id: string } }) => row.summary.session_id)).toEqual(["opencode:s0"]);
+    expect(title).toMatchObject({ more: false, partial: false, syncing: false });
+
+    const all = await fetch(`${base}/search?q=needle&workspace=${encodeURIComponent("/old")}`).then((r) => r.json());
+    expect(all.sessions).toHaveLength(1);
+    expect(all.sessions[0].match_count).toBe(2);
+    expect(all.sessions[0].hits[0].snippet).toContain("needle");
+    expect(all.sessions[0].hits[0].event_id).toBeTruthy();
+    expect((await fetch(`${base}/search?q=needle&kind=bogus`)).status).toBe(400);
+    await expect((await fetch(`${base}/search?q=...`)).json()).resolves.toMatchObject({ sessions: [], more: false });
+    svc.stop();
+  });
+
   test("live stream broadcasts new events", async () => {
     const svc = startService({ db: ":memory:", port: 0 });
     const base = `http://127.0.0.1:${svc.port}`;

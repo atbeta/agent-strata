@@ -51,23 +51,17 @@ describe("one panel, and every way in leads to it", () => {
     expect(app).not.toContain("search={{");
   });
 
-  test("the panel is given the events it searches", () => {
-    // Transcript search is the one thing only this panel had, and losing it
-    // would have made the merge a downgrade rather than a merge.
-    expect(app).toContain("events={settled(results)}");
+  test("the panel is given the aggregated sessions returned by search", () => {
+    expect(app).toContain("results={settled(results)}");
     expect(app).toContain("searching={results.loading}");
   });
 
   test("what you type reaches the full-text search", () => {
-    // Transcript search is not a filter over what the panel already holds: it
-    // is `/events?text=…` against the whole store. The query lived inside the
-    // panel while the resource that ran that request lived in App, so nothing
-    // ever set it — the request was never made and the panel went on searching
-    // titles, which is a downgrade wearing a merge's clothes.
+    // The query and its filters have one owner. The resource calls the store's
+    // read-only search route rather than filtering the sidebar's loaded page.
     expect(app).toContain('query={query()}');
     expect(app).toContain("onQuery={setQuery}");
-    // One owner. A second copy of the query is how they drift apart again.
-    expect(app).toContain("/events?text=");
+    expect(app).toContain("searchGlobal(request.q, request)");
     const palette = read("palette.tsx");
     expect(palette).not.toContain('createSignal("")');
     expect(palette).toContain("props.onQuery(e.currentTarget.value)");

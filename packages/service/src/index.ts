@@ -67,6 +67,7 @@ import { SessionClaims } from "./identity";
 import { promptRoute } from "./prompt-routes";
 import { makeSessionControl } from "./session-ops";
 import { sessionRoute } from "./session-routes";
+import { searchRoute } from "./search-routes";
 import { skillRoute } from "./skill-routes";
 import { eventRoute } from "./event-routes";
 import { desktopRoute } from "./desktop-routes";
@@ -1106,6 +1107,13 @@ export function startService(opts: ServiceOpts = {}): RunningService {
 
     const desktop = await desktopRoute(req, path, { desktopDir, knownDirs });
     if (desktop) return desktop;
+
+    const search = searchRoute(req, path, {
+      store,
+      hiddenOrigins,
+      syncing: () => activeSyncs.size > 0 || pendingSyncs.size > 0,
+    });
+    if (search) return search;
 
     const session = await sessionRoute(req, path, {
       store,

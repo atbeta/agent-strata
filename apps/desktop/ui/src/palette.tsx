@@ -3,51 +3,42 @@ import {
   actionable,
   actionableIndexAt,
   buildPanelHits,
+  snippetParts,
   type PanelHit,
-  type PanelSession,
 } from "./command-panel-hits";
 import { commandGroup, commandList, formatChord } from "./commands";
-import type { StrataEvent } from "./api";
+import { realWorkspace, type GlobalSearchKind, type GlobalSearchResponse, type GlobalSearchSession } from "./api";
 import { Icon } from "./icons";
-import { t } from "./i18n";
+import { shortStamp, t, tn } from "./i18n";
 import { RowButton } from "@/components/ui/row-button";
 import { CommandDialog } from "@/components/ui/command-dialog";
 import { TextFieldInput } from "@/components/ui/text-field";
 import { Button } from "@/components/ui/button";
+import { SearchWorkspacePicker } from "./search-workspace-picker";
+import { projectName } from "./fleet";
+import { displayTitle } from "./session-title";
+import { cn } from "@/lib/utils";
 
 const GROUP_LABEL: Record<string, () => string> = {
   app: () => t("palette.group.app"),
   session: () => t("palette.group.session"),
   pane: () => t("palette.group.pane"),
   sessions: () => t("palette.group.sessions"),
-  transcript: () => t("palette.group.transcript"),
   command: () => t("palette.group.command"),
 };
 
-type SessionHit = Extract<PanelHit, { kind: "session" }>;
-type TranscriptHit = Extract<PanelHit, { kind: "event" }>;
+const SEARCH_KINDS: { id: GlobalSearchKind; label: () => string }[] = [
+  { id: "all", label: () => t("search.filter.all") },
+  { id: "title", label: () => t("search.filter.title") },
+  { id: "message", label: () => t("search.filter.message") },
+  { id: "tool", label: () => t("search.filter.tool") },
+];
 
-/**
- * A session or a command: one line, a title, and whatever else it wears.
- *
- * Two components rather than one with a `kind` test inside, because the row is
- * a union of three and Solid's `<Show>` narrows only to "not this one". The
- * discriminant has to reach the member access somewhere, and here is where.
- */
-function TitledRow(props: {
-  row: Extract<PanelHit, { kind: "command" }> | SessionHit;
-}) {
+function CommandRow(props: { row: Extract<PanelHit, { kind: "command" }> }) {
   return (
     <>
-      <span class="min-w-0 flex-1 truncate">
-        {props.row.kind === "command" ? props.row.cmd.title() : props.row.title}
-      </span>
-      <Show when={props.row.kind === "session" && props.row.hint}>
-        {(hint) => (
-          <span class="max-w-[40%] truncate font-mono text-2xs text-muted-foreground" title={hint()}>{hint()}</span>
-        )}
-      </Show>
-      <Show when={props.row.kind === "command" ? props.row.cmd.chord : undefined}>
+      <span class="min-w-0 flex-1 truncate">{props.row.cmd.title()}</span>
+      <Show when={props.row.cmd.chord}>
         {(chord) => (
           <kbd class="shrink-0 rounded-sm border border-border bg-background/40 px-1.5 font-sans text-2xs leading-[18px] text-muted-foreground">
             {formatChord(chord())}
@@ -58,124 +49,152 @@ function TitledRow(props: {
   );
 }
 
-/**
- * A line inside a conversation.
- *
- * Two lines, because this is the reason the panel is wide: what the line said,
- * not where to look for it. The mark is a neutral wash rather than accent,
- * which DESIGN.md keeps for primary actions.
- */
-function TranscriptRow(props: { hit: TranscriptHit }) {
-  return (
-    <span class="block min-w-0 flex-1 text-left">
-      <span class="flex items-center gap-2 text-2xs">
-        <span class="truncate font-medium text-muted-foreground" title={props.hit.type}>
-          {props.hit.sessionTitle || props.hit.type}
-        </span>
-        <span class="ml-auto shrink-0 font-mono text-muted-foreground tabular-nums">
-          {props.hit.when}
-        </span>
-      </span>
-      <span class="mt-0.5 line-clamp-2 text-sm leading-snug [overflow-wrap:anywhere]">
-        {props.hit.preview.lead}
-        <Show when={props.hit.preview.match}>
-          {(m) => (
-            <mark class="rounded-sm bg-foreground/15 px-0.5 text-foreground">{m()}</mark>
-          )}
-        </Show>
-        {props.hit.preview.rest}
-      </span>
-    </span>
-  );
-}
-
-function PaletteItem(props: {
-  row: Exclude<PanelHit, { kind: "heading" }>;
+function SearchResultCard(props: {
+  result: GlobalSearchSession;
   selected: boolean;
+  expanded: boolean;
   onSelect: () => void;
-  onChoose: () => void;
+  onOpenSession: () => void;
+  onOpenHit: () => void;
+  onToggle: () => void;
 }) {
+  const result = () => props.result;
+  const workspace = () => realWorkspace(result().summary.workspace);
+  const shown = () => props.expanded ? result().hits : result().hits.slice(0, 2);
+  const remaining = () => Math.max(0, result().hits.length - 2);
   return (
-    <RowButton
-      class={`gap-3 ${props.selected ? "bg-accent text-foreground" : "text-foreground/90"}`}
-      active={props.selected}
+    <article
+      data-at={props.selected ? "true" : "false"}
+      class={cn(
+        "rounded-lg border border-transparent px-3 py-2.5 transition-colors",
+        props.selected ? "border-border/70 bg-accent/70" : "hover:bg-secondary/45",
+      )}
       onMouseMove={props.onSelect}
-      onClick={props.onChoose}
     >
-      <Show
-        when={props.row.kind === "event" ? props.row : undefined}
-        fallback={<TitledRow row={props.row as Extract<PanelHit, { kind: "command" }> | SessionHit} />}
-      >
-        {(hit) => <TranscriptRow hit={hit()} />}
+      <div class="flex items-center gap-2">
+        <Icon name="message" class="size-4 shrink-0 text-muted-foreground" />
+        <Button
+          type="button"
+          variant="quiet"
+          size="xs"
+          class="h-auto min-w-0 flex-1 justify-start px-0 py-0 text-sm font-medium hover:text-primary"
+          onClick={props.onOpenSession}
+        >
+          <span class="min-w-0 truncate">{displayTitle(result().summary.title) ?? t("common.untitled")}</span>
+        </Button>
+        <span class="shrink-0 text-2xs text-muted-foreground tabular-nums">
+          {tn("search.matches", result().match_count)}
+        </span>
+      </div>
+      <div class="mt-0.5 flex items-center gap-1.5 pl-6 text-2xs text-muted-foreground">
+        <Show when={workspace()}>
+          {(path) => <span class="max-w-48 truncate" title={path()}>{projectName(path())}</span>}
+        </Show>
+        <Show when={workspace() && result().summary.last_ts}><span>·</span></Show>
+        <Show when={result().summary.last_ts}>
+          {(ts) => <span class="shrink-0" title={ts()}>{shortStamp(ts())}</span>}
+        </Show>
+        <Show when={result().archived}><span>· {t("search.archived")}</span></Show>
+      </div>
+      <Show when={shown().length}>
+        <div class="mt-1.5 space-y-0.5 pl-6">
+          <For each={shown()}>
+            {(hit) => (
+              <Button
+                type="button"
+                variant="quiet"
+                size="xs"
+                class="block h-auto w-full justify-start whitespace-normal rounded-sm px-1.5 py-1 text-left text-xs font-normal leading-relaxed text-foreground/80 hover:bg-background/60 hover:text-foreground"
+                onClick={props.onOpenHit}
+              >
+                <span class="line-clamp-2 [overflow-wrap:anywhere]">
+                  <For each={snippetParts(hit.snippet)}>
+                    {(part) => part.match
+                      ? <mark class="rounded-sm bg-foreground/15 px-0.5 text-foreground">{part.text}</mark>
+                      : part.text}
+                  </For>
+                </span>
+              </Button>
+            )}
+          </For>
+        </div>
       </Show>
-    </RowButton>
+      <Show when={result().hits.length > 2 || result().hits_truncated}>
+        <div class="pl-6">
+          <Show when={result().hits.length > 2}>
+            <Button type="button" variant="quiet" size="xs" class="mt-0.5 px-1.5" onClick={props.onToggle}>
+              <Icon name="chevron-right" class={cn("size-3", props.expanded && "rotate-90")} />
+              {props.expanded ? t("search.showFewer") : tn("search.moreMatches", remaining())}
+            </Button>
+          </Show>
+          <Show when={props.expanded && result().hits_truncated}>
+            <p class="px-1.5 pb-1 text-2xs text-muted-foreground">
+              {t("search.truncated", { n: result().hits.length })}
+            </p>
+          </Show>
+        </div>
+      </Show>
+    </article>
   );
 }
 
-/**
- * The one place you look things up.
- *
- * It was two. `Ctrl K` searched sessions and transcript; `Ctrl Shift P` listed
- * commands. Both were a centred dialog with an input and a list, and both could
- * find a session — so half the time you opened the one you did not mean, and
- * the other half you did not know the other existed.
- *
- * Now a word goes in and all three answer: the commands, the sessions, and the
- * lines inside them. Which kind you land on is the panel's problem, not
- * something to guess before typing.
- */
 export function CommandPalette(props: {
   open: boolean;
   onClose: () => void;
-  /**
-   * Lifted to whoever owns the service call.
-   *
-   * Transcript search is not a filter over what the panel already holds: it is
-   * `/events?text=…` against the whole store, and only the owner of that
-   * resource knows when the answer is in. Held here instead, it became a query
-   * nobody ever set — the panel went on searching titles while the full-text
-   * request it should have been making never fired.
-   */
   query: string;
   onQuery: (query: string) => void;
-  sessions: PanelSession[];
-  events?: readonly StrataEvent[];
+  kind: GlobalSearchKind;
+  onKind: (kind: GlobalSearchKind) => void;
+  workspace: string;
+  workspaces: readonly string[];
+  currentWorkspace?: string;
+  onWorkspace: (workspace: string) => void;
+  archived: boolean;
+  onArchived: (archived: boolean) => void;
+  results?: GlobalSearchResponse;
   searching?: boolean;
   searchWaiting?: boolean;
   searchFailed: boolean;
   onRetrySearch: () => void;
+  onLoadMore: () => void;
   onOpenSession: (id: string) => void;
-  /** transcript hits carry the query that found them; the session opens its search */
   onOpenHit?: (sessionId: string, query: string) => void;
 }) {
   const [at, setAt] = createSignal(0);
+  const [expanded, setExpanded] = createSignal<Set<string>>(new Set());
   let input: HTMLInputElement | undefined;
   let list: HTMLDivElement | undefined;
 
   const query = () => props.query;
   const searching = () => props.searching || props.searchWaiting;
   const searchFailed = () => props.searchFailed && !searching();
-
   const hits = createMemo(() =>
     buildPanelHits({
       query: query(),
-      commands: commandList(),
-      sessions: props.sessions,
-      // Do not offer a previous query’s result while the index catches up.
-      events: searching() || searchFailed() ? undefined : props.events,
+      commands: !query().trim() || (props.kind === "all" && !props.workspace && !props.archived) ? commandList() : [],
+      results: searching() || searchFailed() ? undefined : props.results?.sessions,
+      more: !searching() && !searchFailed() && props.results?.more,
       label: (g) => GROUP_LABEL[g]?.() ?? g,
       commandGroupLabel: (id) => commandGroupLabel(id),
     }),
   );
 
-  const choose = (row: PanelHit | undefined) => {
-    if (!row || row.kind === "heading") return;
-    // `onClose` resets the owner's query, so the hit's query is read first.
+  const openSession = (id: string) => {
+    props.onClose();
+    props.onOpenSession(id);
+  };
+  const openHit = (id: string) => {
     const q = query();
     props.onClose();
-    if (row.kind === "command") row.cmd.run();
-    else if (row.kind === "session") props.onOpenSession(row.id);
-    else props.onOpenHit?.(row.sessionId, q);
+    props.onOpenHit?.(id, q);
+  };
+  const choose = (row: PanelHit | undefined) => {
+    if (!row || row.kind === "heading") return;
+    if (row.kind === "command") {
+      props.onClose();
+      row.cmd.run();
+    } else if (row.kind === "result") openSession(row.result.summary.session_id);
+    else props.onLoadMore();
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -203,16 +222,18 @@ export function CommandPalette(props: {
     if (!props.open) return;
     props.onQuery("");
     setAt(0);
+    setExpanded(new Set<string>());
     queueMicrotask(() => input?.focus());
   });
 
   return (
-    <CommandDialog open={props.open} label={t("palette.title")} onClose={props.onClose}>
-      <div class="flex items-center border-b border-border px-3.5">
+    <CommandDialog open={props.open} label={t("palette.title")} onClose={props.onClose} class="w-[46rem]">
+      <div class="flex items-center gap-2 border-b border-border px-3.5">
         <Icon name="search" class="size-4 shrink-0 text-muted-foreground" />
         <TextFieldInput
           ref={input}
           bare
+          type="search"
           class="h-11 px-3"
           placeholder={t("palette.placeholder")}
           aria-label={t("palette.title")}
@@ -220,20 +241,78 @@ export function CommandPalette(props: {
           onInput={(e) => {
             props.onQuery(e.currentTarget.value);
             setAt(0);
+            setExpanded(new Set<string>());
             if (list) list.scrollTop = 0;
           }}
           onKeyDown={onKeyDown}
+        />
+        <SearchWorkspacePicker
+          value={props.workspace}
+          workspaces={props.workspaces}
+          currentWorkspace={props.currentWorkspace}
+          onChange={(workspace) => {
+            props.onWorkspace(workspace);
+            setAt(0);
+            setExpanded(new Set<string>());
+          }}
         />
         <Button type="button" variant="quiet" size="xs" class="h-5 shrink-0 border border-border px-1.5"
           aria-label={t("action.dismiss")} onClick={props.onClose}>
           Esc
         </Button>
       </div>
-      <div ref={list} class="max-h-[min(22rem,60vh)] overflow-y-auto overscroll-contain p-1.5">
+      <div class="flex items-center gap-1 border-b border-border/70 px-3.5 py-1.5">
+        <div role="tablist" aria-label={t("palette.title")} class="flex min-w-0 items-center gap-1">
+          <For each={SEARCH_KINDS}>
+            {(kind) => (
+              <Button
+                type="button"
+                variant="quiet"
+                size="xs"
+                role="tab"
+                aria-selected={props.kind === kind.id}
+                class={cn(
+                  "h-auto px-2.5 py-1",
+                  props.kind === kind.id ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground",
+                )}
+                onClick={() => {
+                  props.onKind(kind.id);
+                  setAt(0);
+                  setExpanded(new Set<string>());
+                }}
+              >
+                {kind.label()}
+              </Button>
+            )}
+          </For>
+        </div>
+        <Button
+          type="button"
+          variant="quiet"
+          size="xs"
+          role="checkbox"
+          aria-checked={props.archived}
+          class="ml-auto h-auto shrink-0 gap-1.5 px-1 py-1 text-2xs font-normal"
+          onClick={() => {
+            props.onArchived(!props.archived);
+            setAt(0);
+            setExpanded(new Set<string>());
+          }}
+        >
+          <span class={cn(
+            "flex size-3.5 items-center justify-center rounded-xs border",
+            props.archived ? "border-primary bg-primary text-primary-foreground" : "border-input",
+          )}>
+            <Show when={props.archived}><Icon name="check" class="size-3" /></Show>
+          </span>
+          {t("search.includeArchived")}
+        </Button>
+      </div>
+      <div ref={list} class="max-h-[min(30rem,60vh)] min-h-24 overflow-y-auto overscroll-contain p-1.5">
         <Show
           when={hits().length > 0}
           fallback={
-            <div role="status" class="flex flex-col items-center gap-2 px-2 py-6 text-center text-sm text-muted-foreground">
+            <div role="status" class="flex flex-col items-center gap-2 px-2 py-8 text-center text-sm text-muted-foreground">
               <p>
                 {searchFailed()
                   ? t("search.failed")
@@ -249,9 +328,17 @@ export function CommandPalette(props: {
             </div>
           }
         >
-          <Show when={searching() || searchFailed()}>
+          <Show when={searching() || searchFailed() || props.results?.partial || props.results?.syncing}>
             <div role="status" class="flex min-h-7 items-center gap-2 border-b border-border/60 px-2 py-0.5 text-2xs text-muted-foreground">
-              <span class="flex-1">{searchFailed() ? t("search.failed") : t("search.searching")}</span>
+              <span class="flex-1">
+                {searchFailed()
+                  ? t("search.failed")
+                  : searching()
+                    ? t("search.searching")
+                    : props.results?.partial
+                      ? t("search.partial")
+                      : t("search.syncing")}
+              </span>
               <Show when={searchFailed()}>
                 <Button type="button" variant="quiet" size="xs" onClick={props.onRetrySearch}>
                   {t("search.retry")}
@@ -264,24 +351,53 @@ export function CommandPalette(props: {
               <Switch>
                 <Match when={row.kind === "heading" && row}>
                   {(h) => (
-                    <p
-                      class={`px-2 pb-1 text-2xs font-medium text-muted-foreground ${
-                        i() === 0 ? "pt-1.5" : "pt-3"
-                      }`}
-                    >
+                    <p class={cn("px-2 pb-1 text-2xs font-medium text-muted-foreground", i() === 0 ? "pt-1.5" : "pt-3")}>
                       {h().label}
                     </p>
                   )}
                 </Match>
-                <Match when={row.kind !== "heading" && row}>
+                <Match when={row.kind === "command" && row}>
                   {(r) => (
-                    <PaletteItem
-                      row={r()}
+                    <RowButton
+                      active={actionableIndexAt(hits(), i()) === at()}
+                      class={actionableIndexAt(hits(), i()) === at() ? "bg-accent text-foreground" : "text-foreground/90"}
+                      onMouseEnter={() => setAt(actionableIndexAt(hits(), i()))}
+                      onClick={() => choose(r())}
+                    >
+                      <CommandRow row={r()} />
+                    </RowButton>
+                  )}
+                </Match>
+                <Match when={row.kind === "result" && row}>
+                  {(r) => (
+                    <SearchResultCard
+                      result={r().result}
                       selected={actionableIndexAt(hits(), i()) === at()}
+                      expanded={expanded().has(r().result.summary.session_id)}
                       onSelect={() => setAt(actionableIndexAt(hits(), i()))}
-                      onChoose={() => choose(r())}
+                      onOpenSession={() => openSession(r().result.summary.session_id)}
+                      onOpenHit={() => openHit(r().result.summary.session_id)}
+                      onToggle={() => {
+                        const id = r().result.summary.session_id;
+                        setExpanded((current) => {
+                          const next = new Set(current);
+                          if (next.has(id)) next.delete(id);
+                          else next.add(id);
+                          return next;
+                        });
+                      }}
                     />
                   )}
+                </Match>
+                <Match when={row.kind === "more"}>
+                  <RowButton
+                    active={actionableIndexAt(hits(), i()) === at()}
+                    class="justify-center text-muted-foreground"
+                    onMouseEnter={() => setAt(actionableIndexAt(hits(), i()))}
+                    onClick={props.onLoadMore}
+                  >
+                    {t("search.loadMore")}
+                  </RowButton>
                 </Match>
               </Switch>
             )}
@@ -298,7 +414,6 @@ export function CommandPalette(props: {
   );
 }
 
-/** The subgroup a command's id names: `app.`, `session.`, `pane.`, or neither. */
 function commandGroupLabel(id: string): string {
   return (commandGroup({ id, title: () => "", run: () => {} }) as string | undefined) ?? "command";
 }

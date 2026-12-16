@@ -132,6 +132,29 @@ export interface SearchHit {
   snippet: string;
 }
 
+export type GlobalSearchKind = "all" | "title" | "message" | "tool";
+
+export interface GlobalSearchHit extends SearchHit {
+  event_id: string;
+  message_id: string | null;
+}
+
+export interface GlobalSearchSession {
+  summary: SessionRow["summary"];
+  archived: boolean;
+  title_match: "exact" | "prefix" | "contains" | null;
+  match_count: number;
+  hits: GlobalSearchHit[];
+  hits_truncated: boolean;
+}
+
+export interface GlobalSearchResponse {
+  sessions: GlobalSearchSession[];
+  more: boolean;
+  partial: boolean;
+  syncing: boolean;
+}
+
 /** The last turns of a session's view, and where they sit in the whole. */
 export interface ViewTail extends Omit<SessionView, "files_changed"> {
   turn_offset: number;
@@ -1066,6 +1089,26 @@ export async function readViewTail(id: string, turns: number, filesKey?: string)
   const q = new URLSearchParams({ tail: String(turns) });
   if (filesKey) q.set("files_key", filesKey);
   return getJson<ViewTail>(`/sessions/${encodeURIComponent(id)}/view?${q}`);
+}
+
+export function searchGlobal(
+  q: string,
+  opts: {
+    workspace?: string;
+    kind?: GlobalSearchKind;
+    archived?: boolean;
+    limit?: number;
+    offset?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<GlobalSearchResponse> {
+  const query = new URLSearchParams({ q });
+  if (opts.workspace) query.set("workspace", opts.workspace);
+  if (opts.kind) query.set("kind", opts.kind);
+  if (opts.archived) query.set("archived", "1");
+  if (opts.limit !== undefined) query.set("limit", String(opts.limit));
+  if (opts.offset !== undefined) query.set("offset", String(opts.offset));
+  return getJson<GlobalSearchResponse>(`/search?${query}`, { signal });
 }
 
 /** Full-text search inside one session. Backed by the store's FTS index. */
