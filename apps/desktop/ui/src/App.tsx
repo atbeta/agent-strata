@@ -193,7 +193,7 @@ export function App() {
   const [searchWaiting, setSearchWaiting] = createSignal(false);
   const searchDebounce = createDebouncer(180);
   createEffect(() => {
-    const q = paletteOpen() ? query().trim() : "";
+    const q = query().trim();
     const kind = searchKind();
     const workspace = searchWorkspace();
     const archived = searchArchived();
@@ -1134,7 +1134,6 @@ export function App() {
         }}
         onClose={() => {
           setPaletteOpen(false);
-          setQuery("");
         }}
       />
       <SessionSwitcher

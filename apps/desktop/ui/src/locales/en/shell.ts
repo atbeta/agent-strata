@@ -364,6 +364,8 @@ export default {
   "search.showFewer": "Show less",
   "search.truncated": "Showing the first {n} snippets",
   "search.loadMore": "Load more results",
+  "search.history.recent": "Recent searches",
+  "search.history.clear": "Clear",
   "palette.title": "Search and commands",
   "palette.placeholder": "Search session titles, messages or tool calls",
   "palette.navigate": "Navigate",

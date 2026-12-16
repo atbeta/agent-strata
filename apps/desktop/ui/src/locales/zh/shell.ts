@@ -355,6 +355,8 @@ export default {
   "search.showFewer": "收起",
   "search.truncated": "仅展示前 {n} 条片段",
   "search.loadMore": "加载更多结果",
+  "search.history.recent": "最近搜索",
+  "search.history.clear": "清除",
   "palette.title": "搜索与命令",
   "palette.placeholder": "搜索会话标题、消息或工具调用",
   "palette.navigate": "选择",

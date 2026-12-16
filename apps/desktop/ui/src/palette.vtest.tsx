@@ -1,7 +1,11 @@
-import { expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { CommandPalette } from "./palette";
 import type { GlobalSearchResponse } from "./api";
+import { readSearchHistory, rememberSearch } from "./search-history";
+
+beforeEach(() => localStorage.clear());
 
 Element.prototype.scrollIntoView ??= () => {};
 
@@ -80,6 +84,12 @@ test("session cards expand server snippets and open the hit with its query", asy
     third.click();
     expect(onClose).toHaveBeenCalled();
     expect(onOpenHit).toHaveBeenCalledWith("opencode:s1", "定时任务", response.sessions[0]!.hits[2]);
+    expect(readSearchHistory()[0]).toMatchObject({
+      query: "定时任务",
+      kind: "title",
+      workspace: "",
+      archived: false,
+    });
   } finally {
     dispose();
     host.remove();
@@ -123,6 +133,106 @@ test("the project scope picker offers the current project by its full path", asy
     const current = [...document.querySelectorAll("[role=option]")].find((option) => option.textContent?.includes("当前项目"))!;
     (current as HTMLElement).click();
     expect(onWorkspace).toHaveBeenCalledWith("/work/agent-strata");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+
+test("reopening restores the query, expanded card and result scroll position", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const [open, setOpen] = createSignal(true);
+  const [query, setQuery] = createSignal("定时任务");
+  const dispose = render(
+    () => (
+      <CommandPalette
+        open={open()}
+        onClose={() => setOpen(false)}
+        query={query()}
+        onQuery={setQuery}
+        kind="title"
+        onKind={() => {}}
+        workspace=""
+        workspaces={["/work/agent-strata"]}
+        onWorkspace={() => {}}
+        archived={false}
+        onArchived={() => {}}
+        results={response}
+        searchFailed={false}
+        onRetrySearch={() => {}}
+        onLoadMore={() => {}}
+        onOpenSession={() => {}}
+      />
+    ),
+    host,
+  );
+  try {
+    await vi.waitFor(() => expect(document.body.textContent).toContain("定时任务功能设计"));
+    const expand = [...document.querySelectorAll("button")].find((button) => button.textContent?.includes("查看另外 1 处匹配"))!;
+    expand.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("第三条定时任务片段"));
+    const list = document.querySelector<HTMLElement>("[data-search-results]")!;
+    list.scrollTop = 120;
+    list.dispatchEvent(new Event("scroll"));
+
+    setOpen(false);
+    await Promise.resolve();
+    setOpen(true);
+    await vi.waitFor(() => {
+      expect(document.querySelector("[data-search-results]")).not.toBeNull();
+      expect(document.body.textContent).toContain("第三条定时任务片段");
+      expect(document.querySelector("input[type=search]")).toHaveProperty("value", "定时任务");
+      expect(document.querySelector<HTMLElement>("[data-search-results]")!.scrollTop).toBe(120);
+    });
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+test("an empty query offers recent searches and clearing them", async () => {
+  rememberSearch({ query: "定时任务", kind: "message", workspace: "/work/lector", archived: true });
+  const host = document.body.appendChild(document.createElement("div"));
+  const onQuery = vi.fn();
+  const onKind = vi.fn();
+  const onWorkspace = vi.fn();
+  const onArchived = vi.fn();
+  const dispose = render(
+    () => (
+      <CommandPalette
+        open
+        onClose={() => {}}
+        query=""
+        onQuery={onQuery}
+        kind="all"
+        onKind={onKind}
+        workspace=""
+        workspaces={["/work/lector"]}
+        onWorkspace={onWorkspace}
+        archived={false}
+        onArchived={onArchived}
+        searchFailed={false}
+        onRetrySearch={() => {}}
+        onLoadMore={() => {}}
+        onOpenSession={() => {}}
+      />
+    ),
+    host,
+  );
+  try {
+    await vi.waitFor(() => expect(document.body.textContent).toContain("最近搜索"));
+    const recent = [...document.querySelectorAll("button")].find((button) => button.textContent?.includes("定时任务"))!;
+    recent.click();
+    expect(onQuery).toHaveBeenCalledWith("定时任务");
+    expect(onKind).toHaveBeenCalledWith("message");
+    expect(onWorkspace).toHaveBeenCalledWith("/work/lector");
+    expect(onArchived).toHaveBeenCalledWith(true);
+
+    const clear = [...document.querySelectorAll("button")].find((button) => button.textContent === "清除")!;
+    clear.click();
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain("最近搜索"));
+    expect(readSearchHistory()).toEqual([]);
   } finally {
     dispose();
     host.remove();

@@ -1,9 +1,11 @@
 import type { AppCommand } from "./commands";
 import type { GlobalSearchSession } from "./api";
+import type { SearchHistoryEntry } from "./search-history";
 
 export type PanelHit =
   | { kind: "heading"; key: string; label: string }
   | { kind: "command"; key: string; cmd: AppCommand }
+  | { kind: "history"; key: string; entry: SearchHistoryEntry }
   | { kind: "result"; key: string; result: GlobalSearchSession }
   | { kind: "more"; key: string };
 
@@ -11,6 +13,7 @@ export function buildPanelHits(input: {
   query: string;
   commands: readonly AppCommand[];
   results: readonly GlobalSearchSession[] | undefined;
+  history?: readonly SearchHistoryEntry[];
   more?: boolean;
   label: (group: string) => string;
   commandGroupLabel: (id: string) => string;
@@ -29,6 +32,14 @@ export function buildPanelHits(input: {
     out.push({ kind: "heading", key: heading, label: input.label(heading) });
     out.push(...hits);
   };
+  push(
+    "recent",
+    q ? [] : (input.history ?? []).map((entry) => ({
+      kind: "history" as const,
+      key: `history:${entry.query}:${entry.kind}:${entry.workspace}:${entry.archived}`,
+      entry,
+    })),
+  );
   for (const [subgroup, cmds] of bySubgroup) {
     push(
       subgroup,

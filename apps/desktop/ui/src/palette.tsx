@@ -18,12 +18,19 @@ import { SearchWorkspacePicker } from "./search-workspace-picker";
 import { projectName } from "./fleet";
 import { displayTitle } from "./session-title";
 import { cn } from "@/lib/utils";
+import {
+  clearSearchHistory,
+  readSearchHistory,
+  rememberSearch,
+  type SearchHistoryEntry,
+} from "./search-history";
 
 const GROUP_LABEL: Record<string, () => string> = {
   app: () => t("palette.group.app"),
   session: () => t("palette.group.session"),
   pane: () => t("palette.group.pane"),
   sessions: () => t("palette.group.sessions"),
+  recent: () => t("search.history.recent"),
   command: () => t("palette.group.command"),
 };
 
@@ -45,6 +52,21 @@ function CommandRow(props: { row: Extract<PanelHit, { kind: "command" }> }) {
           </kbd>
         )}
       </Show>
+    </>
+  );
+}
+
+function HistoryRow(props: { entry: SearchHistoryEntry }) {
+  const scope = () => props.entry.workspace
+    ? projectName(props.entry.workspace)
+    : SEARCH_KINDS.find((kind) => kind.id === props.entry.kind)?.label() ?? "";
+  return (
+    <>
+      <Icon name="clock" class="size-3.5 shrink-0 text-muted-foreground" />
+      <span class="min-w-0 flex-1 truncate">{props.entry.query}</span>
+      <span class="max-w-[40%] shrink-0 truncate text-2xs text-muted-foreground" title={props.entry.workspace || scope()}>
+        {scope()}{props.entry.archived ? ` · ${t("search.archived")}` : ""}
+      </span>
     </>
   );
 }
@@ -163,8 +185,17 @@ export function CommandPalette(props: {
 }) {
   const [at, setAt] = createSignal(0);
   const [expanded, setExpanded] = createSignal<Set<string>>(new Set());
+  const [recent, setRecent] = createSignal<SearchHistoryEntry[]>(readSearchHistory());
   let input: HTMLInputElement | undefined;
   let list: HTMLDivElement | undefined;
+  let savedScroll = 0;
+
+  const resetView = () => {
+    setAt(0);
+    setExpanded(new Set<string>());
+    savedScroll = 0;
+    if (list) list.scrollTop = 0;
+  };
 
   const query = () => props.query;
   const searching = () => (props.searching && !props.loadingMore) || props.searchWaiting;
@@ -174,18 +205,31 @@ export function CommandPalette(props: {
       query: query(),
       commands: !query().trim() || (props.kind === "all" && !props.workspace && !props.archived) ? commandList() : [],
       results: searching() || searchFailed() ? undefined : props.results?.sessions,
+      history: recent(),
       more: !searching() && !searchFailed() && props.results?.more,
       label: (g) => GROUP_LABEL[g]?.() ?? g,
       commandGroupLabel: (id) => commandGroupLabel(id),
     }),
   );
 
+  const remember = () => {
+    const q = query().trim();
+    if (!q) return;
+    setRecent(rememberSearch({
+      query: q,
+      kind: props.kind,
+      workspace: props.workspace,
+      archived: props.archived,
+    }));
+  };
   const openSession = (id: string) => {
+    remember();
     props.onClose();
     props.onOpenSession(id);
   };
   const openHit = (id: string, hit: GlobalSearchHit) => {
     const q = query();
+    remember();
     props.onClose();
     props.onOpenHit?.(id, q, hit);
   };
@@ -194,6 +238,12 @@ export function CommandPalette(props: {
     if (row.kind === "command") {
       props.onClose();
       row.cmd.run();
+    } else if (row.kind === "history") {
+      props.onQuery(row.entry.query);
+      props.onKind(row.entry.kind);
+      props.onWorkspace(row.entry.workspace);
+      props.onArchived(row.entry.archived);
+      resetView();
     } else if (row.kind === "result") openSession(row.result.summary.session_id);
     else props.onLoadMore();
   };
@@ -221,10 +271,12 @@ export function CommandPalette(props: {
 
   createEffect(() => {
     if (!props.open) return;
-    props.onQuery("");
-    setAt(0);
-    setExpanded(new Set<string>());
-    queueMicrotask(() => input?.focus());
+    queueMicrotask(() => {
+      input?.focus();
+      requestAnimationFrame(() => {
+        if (list) list.scrollTop = savedScroll;
+      });
+    });
   });
 
   return (
@@ -241,9 +293,7 @@ export function CommandPalette(props: {
           value={query()}
           onInput={(e) => {
             props.onQuery(e.currentTarget.value);
-            setAt(0);
-            setExpanded(new Set<string>());
-            if (list) list.scrollTop = 0;
+            resetView();
           }}
           onKeyDown={onKeyDown}
         />
@@ -253,8 +303,7 @@ export function CommandPalette(props: {
           currentWorkspace={props.currentWorkspace}
           onChange={(workspace) => {
             props.onWorkspace(workspace);
-            setAt(0);
-            setExpanded(new Set<string>());
+            resetView();
           }}
         />
         <Button type="button" variant="quiet" size="xs" class="h-5 shrink-0 border border-border px-1.5"
@@ -278,8 +327,7 @@ export function CommandPalette(props: {
                 )}
                 onClick={() => {
                   props.onKind(kind.id);
-                  setAt(0);
-                  setExpanded(new Set<string>());
+                  resetView();
                 }}
               >
                 {kind.label()}
@@ -296,8 +344,7 @@ export function CommandPalette(props: {
           class="ml-auto h-auto shrink-0 gap-1.5 px-1 py-1 text-2xs font-normal"
           onClick={() => {
             props.onArchived(!props.archived);
-            setAt(0);
-            setExpanded(new Set<string>());
+            resetView();
           }}
         >
           <span class={cn(
@@ -309,7 +356,12 @@ export function CommandPalette(props: {
           {t("search.includeArchived")}
         </Button>
       </div>
-      <div ref={list} class="max-h-[min(30rem,60vh)] min-h-24 overflow-y-auto overscroll-contain p-1.5">
+      <div
+        ref={list}
+        data-search-results
+        class="max-h-[min(30rem,60vh)] min-h-24 overflow-y-auto overscroll-contain p-1.5"
+        onScroll={(event) => { savedScroll = event.currentTarget.scrollTop; }}
+      >
         <Show
           when={hits().length > 0}
           fallback={
@@ -356,9 +408,35 @@ export function CommandPalette(props: {
               <Switch>
                 <Match when={row.kind === "heading" && row}>
                   {(h) => (
-                    <p class={cn("px-2 pb-1 text-2xs font-medium text-muted-foreground", i() === 0 ? "pt-1.5" : "pt-3")}>
-                      {h().label}
-                    </p>
+                    <div class={cn("flex items-center px-2 pb-1 text-2xs font-medium text-muted-foreground", i() === 0 ? "pt-1.5" : "pt-3")}>
+                      <span class="min-w-0 flex-1 truncate">{h().label}</span>
+                      <Show when={h().key === "recent"}>
+                        <Button
+                          type="button"
+                          variant="quiet"
+                          size="xs"
+                          class="h-auto px-1 py-0 text-2xs font-normal"
+                          onClick={() => {
+                            clearSearchHistory();
+                            setRecent([]);
+                          }}
+                        >
+                          {t("search.history.clear")}
+                        </Button>
+                      </Show>
+                    </div>
+                  )}
+                </Match>
+                <Match when={row.kind === "history" && row}>
+                  {(r) => (
+                    <RowButton
+                      active={actionableIndexAt(hits(), i()) === at()}
+                      class={actionableIndexAt(hits(), i()) === at() ? "bg-accent text-foreground" : "text-foreground/90"}
+                      onMouseEnter={() => setAt(actionableIndexAt(hits(), i()))}
+                      onClick={() => choose(r())}
+                    >
+                      <HistoryRow entry={r().entry} />
+                    </RowButton>
                   )}
                 </Match>
                 <Match when={row.kind === "command" && row}>
