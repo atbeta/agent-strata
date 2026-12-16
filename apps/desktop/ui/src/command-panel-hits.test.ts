@@ -3,6 +3,7 @@ import {
   actionable,
   actionableIndexAt,
   buildPanelHits,
+  displaySnippetParts,
   snippetParts,
   type PanelHit,
 } from "./command-panel-hits";
@@ -142,6 +143,23 @@ describe("server snippets retain their match ranges", () => {
 
   test("a snippet without a marked range stays intact", () => {
     expect(snippetParts("plain text")).toEqual([{ text: "plain text", match: false }]);
+  });
+});
+
+describe("snippet display cleanup", () => {
+  test("collapses whitespace and normalises ellipses without changing marked text", () => {
+    expect(displaySnippetParts("...  前文\n\u0001定 时\u0002   后文...")).toEqual([
+      { text: "…前文 ", match: false },
+      { text: "定 时", match: true },
+      { text: " 后文…", match: false },
+    ]);
+  });
+
+  test("drops only leading markdown noise and preserves meaningful punctuation", () => {
+    expect(displaySnippetParts(" `|  \"quoted\" \u0001needle\u0002 ")).toEqual([
+      { text: "\"quoted\" ", match: false },
+      { text: "needle", match: true },
+    ]);
   });
 });
 

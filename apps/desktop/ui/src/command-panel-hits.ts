@@ -85,3 +85,17 @@ export function snippetParts(snippet: string): SnippetPart[] {
   if (at < snippet.length) parts.push({ text: snippet.slice(at), match: false });
   return parts.length ? parts : [{ text: snippet, match: false }];
 }
+
+export function displaySnippetParts(snippet: string): SnippetPart[] {
+  const parts = snippetParts(snippet).map((part) => ({
+    ...part,
+    text: part.text.replace(/\s+/g, " ").replace(/\.{3,}/g, "…"),
+  }));
+  const first = parts.findIndex((part) => part.text.length > 0);
+  const last = parts.length - 1;
+  if (first >= 0 && !parts[first]!.match) {
+    parts[first]!.text = parts[first]!.text.replace(/^[\s`|]+/, "").replace(/^…\s+/, "…");
+  }
+  if (last >= 0 && !parts[last]!.match) parts[last]!.text = parts[last]!.text.trimEnd();
+  return parts.filter((part) => part.text.length > 0);
+}

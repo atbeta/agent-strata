@@ -3,7 +3,7 @@ import {
   actionable,
   actionableIndexAt,
   buildPanelHits,
-  snippetParts,
+  displaySnippetParts,
   type PanelHit,
 } from "./command-panel-hits";
 import { commandGroup, commandList, formatChord } from "./commands";
@@ -88,29 +88,29 @@ function SearchResultCard(props: {
     <article
       data-at={props.selected ? "true" : "false"}
       class={cn(
-        "rounded-lg border border-transparent px-3 py-2.5 transition-colors",
-        props.selected ? "border-border/70 bg-accent/70" : "hover:bg-secondary/45",
+        "mb-1 rounded-lg border px-3 py-2 transition-colors last:mb-0",
+        props.selected ? "border-border/50 bg-accent/35" : "border-transparent hover:bg-secondary/30",
       )}
       onMouseMove={props.onSelect}
     >
       <div class="flex items-center gap-2">
-        <Icon name="message" class="size-4 shrink-0 text-muted-foreground" />
+        <Icon name="message" class="size-3.5 shrink-0 text-muted-foreground" />
         <Button
           type="button"
           variant="quiet"
           size="xs"
-          class="h-auto min-w-0 flex-1 justify-start px-0 py-0 text-sm font-medium hover:text-primary"
+          class="h-auto min-w-0 flex-1 justify-start px-0 py-0 text-xs font-medium hover:text-primary"
           onClick={props.onOpenSession}
         >
           <span class="min-w-0 truncate">{displayTitle(result().summary.title) ?? t("common.untitled")}</span>
         </Button>
-        <span class="shrink-0 text-2xs text-muted-foreground tabular-nums">
+        <span class="shrink-0 rounded-md bg-secondary/60 px-1.5 py-0.5 text-2xs leading-4 text-muted-foreground tabular-nums">
           {tn("search.matches", result().match_count)}
         </span>
       </div>
-      <div class="mt-0.5 flex items-center gap-1.5 pl-6 text-2xs text-muted-foreground">
+      <div class="mt-0.5 flex items-center gap-1.5 pl-6 text-2xs text-muted-foreground/80">
         <Show when={workspace()}>
-          {(path) => <span class="max-w-48 truncate" title={path()}>{projectName(path())}</span>}
+          {(path) => <span class="max-w-48 truncate font-mono" title={path()} translate="no">{projectName(path())}</span>}
         </Show>
         <Show when={workspace() && result().summary.last_ts}><span>·</span></Show>
         <Show when={result().summary.last_ts}>
@@ -119,20 +119,20 @@ function SearchResultCard(props: {
         <Show when={result().archived}><span>· {t("search.archived")}</span></Show>
       </div>
       <Show when={shown().length}>
-        <div class="mt-1.5 space-y-0.5 pl-6">
+        <div class="mt-1 space-y-0 pl-6">
           <For each={shown()}>
             {(hit) => (
               <Button
                 type="button"
                 variant="quiet"
                 size="xs"
-                class="block h-auto w-full justify-start whitespace-normal rounded-sm px-1.5 py-1 text-left text-xs font-normal leading-relaxed text-foreground/80 hover:bg-background/60 hover:text-foreground"
+                class="block h-auto w-full justify-start whitespace-normal rounded-md px-1.5 py-1 text-left text-xs font-normal leading-5 text-foreground/75 hover:bg-background/45 hover:text-foreground"
                 onClick={() => props.onOpenHit(hit)}
               >
                 <span class="line-clamp-2 [overflow-wrap:anywhere]">
-                  <For each={snippetParts(hit.snippet)}>
+                  <For each={displaySnippetParts(hit.snippet)}>
                     {(part) => part.match
-                      ? <mark class="rounded-sm bg-foreground/15 px-0.5 text-foreground">{part.text}</mark>
+                      ? <mark class="rounded-sm bg-primary/10 px-0.5 font-medium text-foreground">{part.text}</mark>
                       : part.text}
                   </For>
                 </span>
@@ -144,7 +144,7 @@ function SearchResultCard(props: {
       <Show when={result().hits.length > 2 || result().hits_truncated}>
         <div class="pl-6">
           <Show when={result().hits.length > 2}>
-            <Button type="button" variant="quiet" size="xs" class="mt-0.5 px-1.5" onClick={props.onToggle}>
+            <Button type="button" variant="quiet" size="xs" class="mt-0 h-auto px-1.5 py-0.5 text-2xs font-normal" onClick={props.onToggle}>
               <Icon name="chevron-right" class={cn("size-3", props.expanded && "rotate-90")} />
               {props.expanded ? t("search.showFewer") : tn("search.moreMatches", remaining())}
             </Button>
@@ -312,7 +312,7 @@ export function CommandPalette(props: {
         </Button>
       </div>
       <div class="flex items-center gap-1 border-b border-border/70 px-3.5 py-1.5">
-        <div role="tablist" aria-label={t("palette.title")} class="flex min-w-0 items-center gap-1">
+        <div role="tablist" aria-label={t("palette.title")} class="flex min-w-0 items-center gap-0.5 rounded-lg bg-secondary/45 p-0.5">
           <For each={SEARCH_KINDS}>
             {(kind) => (
               <Button
@@ -322,8 +322,10 @@ export function CommandPalette(props: {
                 role="tab"
                 aria-selected={props.kind === kind.id}
                 class={cn(
-                  "h-auto px-2.5 py-1",
-                  props.kind === kind.id ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground",
+                  "h-auto rounded-md px-2.5 py-1",
+                  props.kind === kind.id
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:bg-background/45 hover:text-foreground",
                 )}
                 onClick={() => {
                   props.onKind(kind.id);
