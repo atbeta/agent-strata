@@ -391,7 +391,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     },
     worktree: {
       delegate: async (sessionId, task, name) => {
-        const directory = directoryOf(sessionId);
+        const directory = directoryOf(sessionId) ?? driverFor(sessionId)?.directory;
         if (!directory) throw new Error("this session has no workspace");
         const connectionId = sessionControl.connectionOf(sessionId);
         if (!connectionId) throw new Error("this session has no connected backend");

@@ -335,6 +335,18 @@ function underRoots(dir: string, roots: readonly string[]): boolean {
  * repo they would be files the agent's own tools can see. A taken name steps
  * to `-2`, `-3`, the way the upstream flow does.
  */
+function validWorktreeName(name: string): boolean {
+  if (!name || name === "." || name === ".." || isAbsolute(name) || name !== basename(name)) return false;
+  if (name.startsWith(".") || name.endsWith(".") || name.endsWith(".lock")) return false;
+  if (name.includes("..") || name.includes("@{")) return false;
+  if (/[~^:?*[\\/]/.test(name)) return false;
+  for (let i = 0; i < name.length; i += 1) {
+    const code = name.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return false;
+  }
+  return true;
+}
+
 export async function worktreeAdd(opts: {
   dir: string;
   name?: string;
@@ -350,7 +362,7 @@ export async function worktreeAdd(opts: {
     .digest("hex")
     .slice(0, 6)}`;
   const base = opts.name?.trim() || slug();
-  if (base === "." || base === ".." || isAbsolute(base) || base !== basename(base)) {
+  if (!validWorktreeName(base)) {
     throw new WorktreeError("invalid worktree name", 400);
   }
   // New checkouts go under the first root only. The legacy one stays known

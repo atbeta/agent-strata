@@ -92,6 +92,11 @@ describe("worktreeAdd", () => {
     await expect(worktreeAdd({ dir: repo, stateDir: state, name: "nested/name" })).rejects.toThrow(
       "invalid worktree name",
     );
+    for (const bad of ["bad..name", "has space", "feat~1", "a:b", "foo.lock", ".hidden", "a\\b"]) {
+      await expect(worktreeAdd({ dir: repo, stateDir: state, name: bad })).rejects.toThrow(
+        "invalid worktree name",
+      );
+    }
   });
 
   test("two adds in a row do not collide on the same name", async () => {
