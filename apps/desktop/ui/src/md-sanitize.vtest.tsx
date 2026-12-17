@@ -1,5 +1,4 @@
-import "./dom-env"; // first import: registers window/document before ./md loads
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test } from "vitest";
 import { parsed } from "./md";
 import { isOpenableUrl } from "./external-link";
 

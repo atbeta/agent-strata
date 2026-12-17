@@ -71,9 +71,11 @@ function tsxFiles(dir: string): string[] {
   return out;
 }
 
-/** Every .tsx under src, minus the primitive set itself. */
+/** Every production .tsx under src, minus the primitive set itself. */
 function screenFiles(): string[] {
-  return tsxFiles(SRC).filter((f) => !f.startsWith(PRIMITIVES));
+  return tsxFiles(SRC).filter(
+    (f) => !f.startsWith(PRIMITIVES) && !f.endsWith(".test.tsx") && !f.endsWith(".vtest.tsx"),
+  );
 }
 
 function countIn(files: string[], tag: string): number {
