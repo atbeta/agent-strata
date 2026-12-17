@@ -438,7 +438,10 @@ export function createSessionImport(args: {
         for (const info of kids.data ?? []) {
           if (!info?.id || seen.has(info.id)) continue;
           seen.add(info.id);
-          next.push({ info, directory });
+          // The route already names the parent. Some servers leave parentID
+          // off the child docs themselves, and without it the child can
+          // neither sit under its parent's board nor inherit its policy.
+          next.push({ info: info.parentID ? info : { ...info, parentID: sessionID }, directory });
         }
       });
       await mapLimit(next, SYNC_CONCURRENCY, async ({ info, directory }) => {

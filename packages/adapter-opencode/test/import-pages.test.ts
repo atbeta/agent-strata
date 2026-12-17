@@ -175,6 +175,46 @@ describe("refreshSessions", () => {
     expect(children).toContain("old-1");
   });
 
+  test("a child listed without parentID still learns its parent from the route", async () => {
+    const handled: { type: string; sessionID?: string; parentID?: string }[] = [];
+    const client = {
+      project: { list: async () => ({ data: [] }) },
+      permission: { list: async () => ({ data: [] }) },
+      question: { list: async () => ({ data: [] }) },
+      session: {
+        children: async (query: { sessionID: string }) => ({
+          data: query.sessionID === "root-1" ? [root("kid", 20)] : [],
+        }),
+        get: async () => ({ data: undefined }),
+        messages: async () => ({ data: [] }),
+        todo: async () => ({ data: [] }),
+      },
+      experimental: { session: { list: async () => ({ data: [root("root-1", 10)] }) } },
+    } as unknown as OpencodeClient;
+    const importer = createSessionImport({
+      client,
+      directory: "/repo",
+      sink: {
+        append: () => [],
+        sessionRevision: (id) => (id === "opencode:root-1" ? 10 : id === "opencode:kid" ? 20 : null),
+        markRevision: () => {},
+      },
+      ingestor: {
+        handle: (evt) => {
+          const p = (evt as { properties?: { sessionID?: string; info?: { parentID?: string } } }).properties;
+          handled.push({ type: evt.type, sessionID: p?.sessionID, parentID: p?.info?.parentID });
+        },
+        handleBatch: () => {},
+      },
+    });
+    await importer.refreshSessions();
+    expect(handled).toContainEqual({
+      type: "session.updated",
+      sessionID: "kid",
+      parentID: "root-1",
+    });
+  });
+
   test("a catch-up rereads a session the live stream is following", async () => {
     const reads: string[] = [];
     const client = {

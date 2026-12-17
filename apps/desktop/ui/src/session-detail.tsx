@@ -122,6 +122,30 @@ export function SessionDetail(props: {
     resetView,
   } = useSessionView(props, { replayPos, generating: () => composer.generating() });
 
+  /**
+   * The sessions this one opened. The sidebar page holds roots only, so its
+   * list cannot tell this session what its children are or what they are
+   * waiting on: the board under the title, the tool cards' child links and
+   * the prompt forwarder all read the merged rows.
+   */
+  const [children, { refetch: refetchChildren }] = createResource(
+    () => props.id,
+    (id) =>
+      getJson<{ sessions: SessionRowSummary[] }>(`/sessions/${encodeURIComponent(id)}/descendants`)
+        .then((r) => r.sessions)
+        .catch(() => [] as SessionRowSummary[]),
+  );
+  const childRows = createMemo<SessionRowSummary[]>(() => settled(children) ?? []);
+  const childIds = createMemo(() => new Set(childRows().map((row) => row.summary.session_id)));
+  const relatedSessions = createMemo<SessionRowSummary[]>(() => {
+    const rows = props.sessions;
+    const extra = childRows();
+    if (extra.length === 0) return rows;
+    const seen = new Set(rows.map((row) => row.summary.session_id));
+    const missing = extra.filter((row) => !seen.has(row.summary.session_id));
+    return missing.length ? rows.concat(missing) : rows;
+  });
+
   // The focused pane vouches for its own session too, for the same reason the
   // peers do: the header reads the freshest evidence available, and this view
   // is the freshest. Guarded on the view's own id because a resource keyed on
@@ -145,7 +169,18 @@ export function SessionDetail(props: {
     respond,
     resetAsks,
     autoAcceptToggle,
-  } = useSessionAsks(props, view, (message) => composer.setSendErr(message));
+  } = useSessionAsks(
+    {
+      get id() {
+        return props.id;
+      },
+      get sessions() {
+        return relatedSessions();
+      },
+    },
+    view,
+    (message) => composer.setSendErr(message),
+  );
   const [options, { refetch: refetchOptions }] = createResource(
     () => props.id,
     (id) => getJson<OptionsResponse>(`/options?session=${encodeURIComponent(id)}`),
@@ -188,7 +223,7 @@ export function SessionDetail(props: {
   // answers nothing — the transcript is history then either way, so the
   // badge simply stays off.
   const sessionRemote = () => {
-    const row = props.sessions.find((s) => s.summary.session_id === props.id);
+    const row = relatedSessions().find((s) => s.summary.session_id === props.id);
     if (!row?.connection_id) return false;
     return (props.connections ?? []).some(
       (conn) => conn.id === row.connection_id && conn.tier === "remote" && conn.plugins === false,
@@ -280,7 +315,7 @@ export function SessionDetail(props: {
     refreshView: (full) => refreshView(full),
     branch: () => settled(vcs)?.branch ?? undefined,
     sessionActivity: () =>
-      props.sessions.map((row) => ({ id: row.summary.session_id, busy: row.busy === true })),
+      relatedSessions().map((row) => ({ id: row.summary.session_id, busy: row.busy === true })),
     // A child session is driven by its parent — nothing can be sent into it.
     // An archived one is shelved: input waits until it is restored.
     readOnly: () =>
@@ -596,6 +631,7 @@ export function SessionDetail(props: {
     let es: EventSource | undefined;
     let esClosed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let descTimer: ReturnType<typeof setTimeout> | undefined;
     let rebuilt = false;
     const onStreamMessage = (m: MessageEvent) => {
       try {
@@ -609,6 +645,22 @@ export function SessionDetail(props: {
           // Partials for the route used to stop here, because the route's
           // transcript was a different tree. That tree is gone.
           window.dispatchEvent(new CustomEvent("strata-stream-event", { detail: evt }));
+        }
+        const fromRoute = evt.session_id === props.id;
+        if (
+          evt.session_id &&
+          !fromRoute &&
+          (childIds().has(evt.session_id) ||
+            evt.type === "session.started" ||
+            evt.type === "session.updated" ||
+            evt.type === "permission.requested" ||
+            evt.type === "question.asked")
+        ) {
+          clearTimeout(descTimer);
+          descTimer = setTimeout(() => {
+            descTimer = undefined;
+            void refetchChildren();
+          }, 120);
         }
         // A dev server's output is not a turn. It is forwarded above, because the
         // background panel reads it from that window event, and then it stops
@@ -717,6 +769,7 @@ export function SessionDetail(props: {
     onCleanup(() => {
       clearInterval(poll);
       clearTimeout(timer);
+      clearTimeout(descTimer);
       esClosed = true;
       es?.close();
       window.removeEventListener("strata-connections", onConns);
@@ -726,7 +779,7 @@ export function SessionDetail(props: {
   });
 
   const childOf = (id: string) => {
-    const row = props.sessions.find((s) => s.summary.session_id === id);
+    const row = relatedSessions().find((s) => s.summary.session_id === id);
     if (!row) return undefined;
     return { title: row.title ?? "", status: row.status, busy: row.busy };
   };
@@ -810,7 +863,7 @@ export function SessionDetail(props: {
   }
 
   const listedTitle = () => {
-    const row = props.sessions.find((s) => s.summary.session_id === props.id);
+    const row = relatedSessions().find((s) => s.summary.session_id === props.id);
     return displayTitle(row?.title ?? row?.summary.title) ?? t("session.untitled");
   };
 
@@ -864,7 +917,7 @@ export function SessionDetail(props: {
               <SessionHeader
                 view={v()}
                 remote={sessionRemote()}
-                sessions={props.sessions}
+                sessions={relatedSessions()}
                 branch={settled(vcs)?.branch ?? undefined}
                 opencode={opencode()}
                 search={search}
@@ -887,7 +940,7 @@ export function SessionDetail(props: {
                 bindPanelTrigger={(el) => (panelTriggerEl = el)}
               />
 
-              <ChildBoard parentId={props.id} sessions={props.sessions} />
+              <ChildBoard parentId={props.id} sessions={relatedSessions()} />
 
               <Show when={search.searchOpen()}>
                 <SearchPanel search={search} bindPanel={(el) => (searchPanelEl = el)} />
@@ -926,7 +979,7 @@ export function SessionDetail(props: {
                   expand into room that was already there. */}
               <PaneStage
                 workspace={paneWorkspace()}
-                sessions={props.sessions}
+                sessions={relatedSessions()}
                 onFocusPane={panes.focus}
                 onSelectPaneSession={panes.selectSession}
                 onSplitPane={panes.split}
@@ -937,7 +990,7 @@ export function SessionDetail(props: {
                   <PeerSessionTranscript
                     sessionId={sessionId}
                     paneId={paneId}
-                    sessions={props.sessions}
+                    sessions={relatedSessions()}
                     active={paneWorkspace().focusedPaneId === paneId && sessionId === props.id}
                     replayTurns={replayTurns}
                     decorateTurns={composer.decorateTurns}

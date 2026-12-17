@@ -2,7 +2,7 @@ import { UnknownCommandError } from "@agent-strata/adapter-opencode";
 import { sessionBriefing } from "@agent-strata/core";
 import { projectSession, type SessionView } from "@agent-strata/projector";
 import { makeEvent, type EventInput } from "@agent-strata/schema";
-import type { Store } from "@agent-strata/store";
+import type { SessionSummary, Store } from "@agent-strata/store";
 import type { ConnectionRegistry } from "./connection-registry";
 import type { BackendDriver, PromptPart } from "./driver";
 import { forkBefore, forkTitle } from "./fork";
@@ -45,41 +45,34 @@ export async function sessionRoute(
   const url = new URL(req.url);
   const { store, connections } = deps;
 
-  if (path === "/sessions" && req.method === "GET") {
-    const requested = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 200) || 200, 1), 2000);
-    // `roots=1` asks for the page the sidebar actually renders: sessions with
-    // no parent. Paging first and dropping children afterwards made the limit
-    // meaningless — a full import once produced a first page of 200 subagent
-    // sessions and no roots, which the UI turns into "no sessions yet" over a
-    // store holding hundreds. Default stays off so the endpoint remains a
-    // plain list for other callers.
-    const rootsOnly = url.searchParams.get("roots") === "1";
-    // `workspace` is one directory's roots, for a sidebar group the page did
-    // not reach. The limit still applies, and it counts that directory only.
-    const workspace = url.searchParams.get("workspace") || undefined;
-    const fetched = store.listSessions({
-      backend: url.searchParams.get("backend") ?? undefined,
-      rootsOnly,
-      workspace,
-      exceptOrigins: deps.hiddenOrigins(),
-      limit: requested + 1,
-    });
-    const more = fetched.length > requested;
-    const summaries = more ? fetched.slice(0, requested) : fetched;
-    const askSessions = new Set([...deps.permissions.pendingAsks.values()].map((pending) => pending.session_id));
+  const sessionRows = (summaries: SessionSummary[]) => {
     const rows = summaries.map((summary) => ({ summary, view: listRowOf(summary.session_id, deps) }));
-    const waiting = new Set(askSessions);
+    const waiting = new Set<string>([
+      ...[...deps.permissions.pendingAsks.values()].map((pending) => pending.session_id),
+      ...[...deps.permissions.pendingQuestions.values()].map((pending) => pending.session_id),
+    ]);
     for (const { summary, view } of rows) {
       if (view.questions.length > 0) waiting.add(summary.session_id);
     }
     const parentRow = new Map(rows.map(({ summary, view }) => [summary.session_id, view.parent]));
+    // The page used to carry every child row, so a parent's waiting state
+    // could be painted by walking the rows. A roots-only page has no child
+    // row to walk from; the stored view still knows the chain.
+    const parentOf = (sessionId: string): string | undefined => {
+      if (parentRow.has(sessionId)) return parentRow.get(sessionId) ?? undefined;
+      try {
+        return deps.sessionView(sessionId).parent_session_id;
+      } catch {
+        return undefined;
+      }
+    };
     const needsInput = new Set(waiting);
     for (const sessionId of waiting) {
-      let parent = parentRow.get(sessionId);
+      let parent = parentOf(sessionId);
       for (let hops = 0; parent && hops < 8; hops++) {
         if (needsInput.has(parent)) break;
         needsInput.add(parent);
-        parent = parentRow.get(parent);
+        parent = parentOf(parent);
       }
     }
     const sourceOf = deps.sources();
@@ -101,7 +94,41 @@ export async function sessionRoute(
       ...(view.shell ? { shell: view.shell } : {}),
       connection_id: deps.driverFor(summary.session_id)?.id,
     }));
-    return Response.json({ sessions, aggregate: mergeUsage(rows.map((row) => row.view.usage)), more });
+    return { sessions, aggregate: mergeUsage(rows.map((row) => row.view.usage)) };
+  };
+
+  if (path === "/sessions" && req.method === "GET") {
+    const requested = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 200) || 200, 1), 2000);
+    // `roots=1` asks for the page the sidebar actually renders: sessions with
+    // no parent. Paging first and dropping children afterwards made the limit
+    // meaningless — a full import once produced a first page of 200 subagent
+    // sessions and no roots, which the UI turns into "no sessions yet" over a
+    // store holding hundreds. Default stays off so the endpoint remains a
+    // plain list for other callers.
+    const rootsOnly = url.searchParams.get("roots") === "1";
+    // `workspace` is one directory's roots, for a sidebar group the page did
+    // not reach. The limit still applies, and it counts that directory only.
+    const workspace = url.searchParams.get("workspace") || undefined;
+    const fetched = store.listSessions({
+      backend: url.searchParams.get("backend") ?? undefined,
+      rootsOnly,
+      workspace,
+      exceptOrigins: deps.hiddenOrigins(),
+      limit: requested + 1,
+    });
+    const more = fetched.length > requested;
+    const summaries = more ? fetched.slice(0, requested) : fetched;
+    return Response.json({ ...sessionRows(summaries), more });
+  }
+
+  const descendantsMatch = path.match(/^\/sessions\/([^/]+)\/descendants$/);
+  if (descendantsMatch && req.method === "GET") {
+    const sessionId = decodeURIComponent(descendantsMatch[1]!);
+    const summaries = store.listSessions({
+      descendantsOf: sessionId,
+      exceptOrigins: deps.hiddenOrigins(),
+    });
+    return Response.json({ ...sessionRows(summaries), more: false });
   }
 
   const sessionViewMatch = path.match(/^\/sessions\/([^/]+)\/view$/);

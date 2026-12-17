@@ -1048,6 +1048,23 @@ describe("store.query", () => {
     s.close();
   });
 
+  test("listSessions can return every descendant of one session", () => {
+    const s = openStore(":memory:");
+    s.append([
+      mk("root", "session.started", { workspace: "/repo" }),
+      mk("child", "session.started", { workspace: "/repo", parent_session_id: "root" }),
+      mk("grandchild", "session.started", { workspace: "/repo", parent_session_id: "child" }),
+      mk("other", "session.started", { workspace: "/repo" }),
+    ]);
+    expect(s.listSessions({ descendantsOf: "root" }).map((x) => x.session_id).sort()).toEqual([
+      "child",
+      "grandchild",
+    ]);
+    expect(s.listSessions({ descendantsOf: "child" }).map((x) => x.session_id)).toEqual(["grandchild"]);
+    expect(s.listSessions({ descendantsOf: "other" })).toEqual([]);
+    s.close();
+  });
+
   test("left-out origins are dropped before the limit; sessions with no origin stay", () => {
     const s = openStore(":memory:");
     s.append([mk("gone_1", "session.started", { workspace: "/repo" })], { origin: "opencode:http://gone" });

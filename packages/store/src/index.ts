@@ -158,6 +158,8 @@ export interface Store {
     backend?: string;
     rootsOnly?: boolean;
     workspace?: string;
+    /** every descendant of this session (all depths), for a session's child board/prompts */
+    descendantsOf?: string;
     /** left out before the limit applies, like `rootsOnly`; no-origin sessions stay */
     exceptOrigins?: readonly string[];
   }): SessionSummary[];
@@ -924,11 +926,21 @@ export function openStore(path: string | ":memory:"): Store {
       return rows.map((r) => parseEvent(JSON.parse(r.body)));
     },
 
-    listSessions({ sessionId, limit, backend, rootsOnly, workspace, exceptOrigins } = {}) {
+    listSessions({ sessionId, limit, backend, rootsOnly, workspace, descendantsOf, exceptOrigins } = {}) {
       let sql =
         "SELECT session_id,backend,workspace,title,started_at,last_seq,last_ts,mapper,parent_session_id,origin FROM sessions";
       const where: string[] = [];
       const params: (string | number)[] = [];
+      let withClause = "";
+      if (descendantsOf !== undefined) {
+        withClause = `WITH RECURSIVE descendants(session_id) AS (
+          SELECT session_id FROM sessions WHERE parent_session_id=?
+          UNION
+          SELECT s.session_id FROM sessions s JOIN descendants d ON s.parent_session_id=d.session_id
+        ) `;
+        params.push(descendantsOf);
+        where.push("session_id IN (SELECT session_id FROM descendants)");
+      }
       if (sessionId !== undefined) {
         where.push("session_id=?");
         params.push(sessionId);
@@ -956,7 +968,7 @@ export function openStore(path: string | ":memory:"): Store {
         sql += " LIMIT ?";
         params.push(limit);
       }
-      return db.query(sql).all(...params) as SessionSummary[];
+      return db.query(`${withClause}${sql}`).all(...params) as SessionSummary[];
     },
 
     sessionMapper(session_id) {
