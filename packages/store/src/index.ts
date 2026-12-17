@@ -89,6 +89,7 @@ export interface SessionSearchOptions {
   exceptOrigins?: readonly string[];
   limit?: number;
   offset?: number;
+  signal?: AbortSignal;
 }
 
 export interface AppendOptions {
@@ -792,7 +793,9 @@ export function openStore(path: string | ":memory:"): Store {
       session_id TEXT PRIMARY KEY, match_count INTEGER NOT NULL, class_rank INTEGER NOT NULL, fts_rank REAL NOT NULL
     )`);
     try {
-      writeTransaction(() => {
+      // Deferred transaction writes only to the TEMP database and does not take
+      // a write lock on the main WAL file.
+      db.transaction(() => {
         const insert = db.query(`INSERT INTO ${table}(session_id,match_count,class_rank,fts_rank) VALUES(?,?,?,?)`);
         for (const score of scores) insert.run(score.session_id, score.match_count, score.class_rank, score.fts_rank);
       })();
@@ -1279,25 +1282,38 @@ export function openStore(path: string | ":memory:"): Store {
                ) AS hit_index
                FROM fts_hits
              )
-             SELECT e.body, r.snip FROM ranked r JOIN events e ON e.id=r.event_id
+             SELECT e.id AS event_id, e.session_id AS session_id, e.seq AS seq, e.ts AS ts, e.type AS type,
+               json_extract(e.body,'$.data.turn_id') AS turn_id,
+               json_extract(e.body,'$.data.msg_id') AS message_id,
+               json_extract(e.body,'$.data.call_id') AS call_id,
+               r.snip AS snip
+             FROM ranked r JOIN events e ON e.id=r.event_id
              WHERE r.hit_index<=100 ORDER BY r.session_id, r.hit_index`,
           )
-          .all(match, ...ids) as { body: string; snip: string }[];
+          .all(match, ...ids) as {
+          event_id: string;
+          session_id: string;
+          seq: number;
+          ts: string;
+          type: string;
+          turn_id: unknown;
+          message_id: unknown;
+          call_id: unknown;
+          snip: string;
+        }[];
         for (const row of hitRows) {
-          const event = parseEvent(JSON.parse(row.body));
-          const data = event.data as { turn_id?: unknown; msg_id?: unknown; call_id?: unknown };
-          const list = hits.get(event.session_id) ?? [];
+          const list = hits.get(row.session_id) ?? [];
           list.push({
-            event_id: event.id,
-            seq: event.seq,
-            ts: event.ts,
-            type: event.type,
-            turn_id: typeof data.turn_id === "string" ? data.turn_id : null,
-            message_id: typeof data.msg_id === "string" ? data.msg_id : null,
-            call_id: typeof data.call_id === "string" ? data.call_id : null,
+            event_id: row.event_id,
+            seq: row.seq,
+            ts: row.ts,
+            type: row.type,
+            turn_id: typeof row.turn_id === "string" ? row.turn_id : null,
+            message_id: typeof row.message_id === "string" ? row.message_id : null,
+            call_id: typeof row.call_id === "string" ? row.call_id : null,
             snippet: ftsTidySnippet(row.snip),
           });
-          hits.set(event.session_id, list);
+          hits.set(row.session_id, list);
         }
       }
       const titleKinds = ["exact", "prefix", "contains"] as const;
@@ -1318,6 +1334,7 @@ export function openStore(path: string | ":memory:"): Store {
     },
 
     async searchSessionsAsync(query, opts = {}) {
+      if (opts.signal?.aborted) return { sessions: [], more: false };
       const kind = opts.kind ?? "all";
       const match = ftsMatchQuery(query);
       if (!match) return { sessions: [], more: false };
@@ -1328,6 +1345,20 @@ export function openStore(path: string | ":memory:"): Store {
           : kind === "tool"
             ? " AND e.type IN ('tool.call','tool.result')"
             : "";
+      const hasWorkspace = opts.workspace !== undefined;
+      const hasExcept = opts.exceptOrigins !== undefined && opts.exceptOrigins.length > 0;
+      const sessionJoin = hasWorkspace || hasExcept ? " JOIN sessions s ON s.session_id=f.session_id" : "";
+      const scopeFilters: string[] = [];
+      const scopeParams: string[] = [];
+      if (hasWorkspace) {
+        scopeFilters.push("s.workspace=?");
+        scopeParams.push(opts.workspace!);
+      }
+      if (hasExcept) {
+        scopeFilters.push(`(s.origin IS NULL OR s.origin NOT IN (${opts.exceptOrigins!.map(() => "?").join(",")}))`);
+        scopeParams.push(...opts.exceptOrigins!);
+      }
+      const scopeSql = scopeFilters.length ? ` AND ${scopeFilters.join(" AND ")}` : "";
       const scores = new Map<string, SessionScore>();
       let cursor = 0;
       for (;;) {
@@ -1335,11 +1366,11 @@ export function openStore(path: string | ":memory:"): Store {
           .query(
             `SELECT f.rowid AS rid, f.session_id AS session_id, f.rank AS fts_rank,
                CASE WHEN e.type='turn.user' THEN 0 WHEN e.type='turn.assistant' THEN 1 ELSE 3 END AS class_rank
-             FROM events_fts f JOIN events e ON e.id=f.event_id
-             WHERE events_fts MATCH ? AND f.rowid>?${typeFilter}
+             FROM events_fts f JOIN events e ON e.id=f.event_id${sessionJoin}
+             WHERE events_fts MATCH ? AND f.rowid>?${typeFilter}${scopeSql}
              ORDER BY f.rowid LIMIT ?`,
           )
-          .all(match, cursor, SEARCH_ASYNC_CHUNK) as {
+          .all(match, cursor, ...scopeParams, SEARCH_ASYNC_CHUNK) as {
           rid: number;
           session_id: string;
           fts_rank: number;
@@ -1360,10 +1391,12 @@ export function openStore(path: string | ":memory:"): Store {
         if (rows.length < SEARCH_ASYNC_CHUNK) break;
         cursor = rows[rows.length - 1]!.rid;
         await Bun.sleep(0);
+        if (opts.signal?.aborted || closed) return { sessions: [], more: false };
         // A rebuild replaces the FTS table. Finish from its current contents
         // synchronously instead of continuing against a vanished rowid map.
         if (running) return store.searchSessions(query, opts);
       }
+      if (opts.signal?.aborted || closed) return { sessions: [], more: false };
       return withSearchScores([...scores.values()], () => store.searchSessions(query, opts));
     },
 

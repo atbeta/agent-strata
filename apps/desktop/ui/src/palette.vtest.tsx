@@ -309,3 +309,60 @@ test("a failed first search keeps the empty error state", async () => {
     host.remove();
   }
 });
+
+test("pressing Enter on a content-only match opens its first hit, while a title match opens the session", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const onOpenSession = vi.fn();
+  const onOpenHit = vi.fn();
+  const mixed: GlobalSearchResponse = {
+    sessions: [
+      { ...response.sessions[0]!, title_match: null },
+      {
+        ...response.sessions[0]!,
+        summary: { ...response.sessions[0]!.summary, session_id: "opencode:s2", title: "定时任务" },
+        title_match: "exact",
+      },
+    ],
+    more: false,
+    partial: false,
+    syncing: false,
+  };
+  const dispose = render(
+    () => (
+      <CommandPalette
+        open
+        onClose={() => {}}
+        query="定时任务"
+        onQuery={() => {}}
+        kind="message"
+        onKind={() => {}}
+        workspace=""
+        workspaces={[]}
+        onWorkspace={() => {}}
+        archived={false}
+        onArchived={() => {}}
+        results={mixed}
+        searchFailed={false}
+        onRetrySearch={() => {}}
+        onLoadMore={() => {}}
+        onOpenSession={onOpenSession}
+        onOpenHit={onOpenHit}
+      />
+    ),
+    host,
+  );
+  try {
+    await vi.waitFor(() => expect(document.querySelector("input[type=search]")).not.toBeNull());
+    const input = document.querySelector<HTMLInputElement>("input[type=search]")!;
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(onOpenHit).toHaveBeenCalledWith("opencode:s1", "定时任务", mixed.sessions[0]!.hits[0]);
+    expect(onOpenSession).not.toHaveBeenCalled();
+
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(onOpenSession).toHaveBeenCalledWith("opencode:s2");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});

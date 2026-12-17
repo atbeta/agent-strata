@@ -367,16 +367,73 @@ describe("store", () => {
     let ticks = 0;
     const timer = setInterval(() => { ticks++; }, 1);
     try {
-      const [actual, tools] = await Promise.all([
+      const [actual, tools, scoped] = await Promise.all([
         s.searchSessionsAsync("yieldneedle"),
         s.searchSessionsAsync("yieldneedle", { kind: "tool" }),
+        s.searchSessionsAsync("yieldneedle", { workspace: "/assistant" }),
       ]);
       expect(actual).toEqual(expected);
       expect(tools).toEqual(expectedTools);
+      expect(scoped).toEqual(s.searchSessions("yieldneedle", { workspace: "/assistant" }));
       expect(ticks).toBeGreaterThan(0);
+
+      // Aborting before or during a multi-chunk scan returns empty instead of running to completion.
+      const preAborted = new AbortController();
+      preAborted.abort();
+      expect(await s.searchSessionsAsync("yieldneedle", { signal: preAborted.signal })).toEqual({
+        sessions: [],
+        more: false,
+      });
+
+      const midAbort = new AbortController();
+      const pendingAbort = s.searchSessionsAsync("yieldneedle", { signal: midAbort.signal });
+      midAbort.abort();
+      expect(await pendingAbort).toEqual({ sessions: [], more: false });
+
+      // Closing the store while a scan is yielded mid-flight exits cleanly without throwing.
+      const pendingClose = s.searchSessionsAsync("yieldneedle");
+      s.close();
+      expect(await pendingClose).toEqual({ sessions: [], more: false });
     } finally {
       clearInterval(timer);
       s.close();
+    }
+  });
+
+  test("async session search does not contend for the main database write lock", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "strata-search-lock-"));
+    const path = join(dir, "events.db");
+    const store = openStore(path);
+    store.append([
+      mk("s1", "session.started", { workspace: "/a", title: "locktest" }),
+      mk("s1", "turn.user", { turn_id: "t1", content: [{ type: "text", text: "lockneedle" }] }),
+    ]);
+    const source = `
+      import { Database } from "bun:sqlite";
+      const db = new Database(process.argv.at(-1));
+      db.exec("BEGIN IMMEDIATE");
+      console.log("locked");
+      await Bun.sleep(250);
+      db.exec("COMMIT");
+      db.close();
+    `;
+    const proc = Bun.spawn(["bun", "-e", source, path], { stdout: "pipe", stderr: "pipe" });
+    try {
+      const reader = proc.stdout.getReader();
+      const first = await reader.read();
+      expect(new TextDecoder().decode(first.value)).toContain("locked");
+      reader.releaseLock();
+
+      const started = performance.now();
+      const result = await store.searchSessionsAsync("lockneedle", { workspace: "/a" });
+      const elapsed = performance.now() - started;
+      expect(result.sessions.map((row) => row.summary.session_id)).toEqual(["s1"]);
+      expect(elapsed).toBeLessThan(150);
+      expect(await proc.exited).toBe(0);
+    } finally {
+      proc.kill();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

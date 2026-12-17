@@ -200,17 +200,45 @@ export function App() {
   }>();
   const [searchWaiting, setSearchWaiting] = createSignal(false);
   const searchDebounce = createDebouncer(180);
+  let searchAbort: AbortController | undefined;
+  onCleanup(() => searchAbort?.abort());
+  const sameSearch = (
+    current: { q: string; kind: GlobalSearchKind; workspace?: string; archived: boolean } | undefined,
+    q: string,
+    kind: GlobalSearchKind,
+    workspace: string,
+    archived: boolean,
+  ) =>
+    current !== undefined &&
+    current.q === q &&
+    current.kind === kind &&
+    (current.workspace ?? "") === workspace &&
+    current.archived === archived;
   createEffect(() => {
+    const open = paletteOpen();
     const q = query().trim();
     const kind = searchKind();
     const workspace = searchWorkspace();
     const archived = searchArchived();
     searchDebounce.cancel();
-    setSearchWaiting(Boolean(q));
     if (!q) {
+      searchAbort?.abort();
+      searchAbort = undefined;
+      setSearchWaiting(false);
       setRemoteQuery(undefined);
       return;
     }
+    // Keep previously fetched results intact while closed, without scheduling
+    // new requests (e.g. when a project shortcut restores the prior scope on close).
+    if (!open) {
+      setSearchWaiting(false);
+      return;
+    }
+    if (sameSearch(untrack(remoteQuery), q, kind, workspace, archived)) {
+      setSearchWaiting(false);
+      return;
+    }
+    setSearchWaiting(true);
     searchDebounce.schedule(() => {
       setRemoteQuery({ q, kind, workspace: workspace || undefined, archived, limit: 20, offset: 0 });
       setSearchWaiting(false);
@@ -224,7 +252,10 @@ export function App() {
     limit: number;
     offset: number;
   }>(remoteQuery, async (request, info) => {
-    const page = await searchGlobal(request.q, request);
+    searchAbort?.abort();
+    const controller = new AbortController();
+    searchAbort = controller;
+    const page = await searchGlobal(request.q, request, controller.signal);
     if (request.offset > 0 && info.value) {
       // Active sessions can move across an offset boundary between page reads.
       const sessions = new Map(info.value.sessions.map((row) => [row.summary.session_id, row]));
@@ -266,6 +297,12 @@ export function App() {
     previousScope = searchWorkspace();
     setSearchWorkspace(dir);
     openPalette();
+  };
+  const chooseSearchWorkspace = (dir: string) => {
+    // An explicit scope pick (picker or history entry) supersedes any temporary
+    // project shortcut scope so closing the palette does not overwrite it.
+    previousScope = undefined;
+    setSearchWorkspace(dir);
   };
   createEffect(on(paletteOpen, (open) => {
     if (!open && previousScope !== undefined) {
@@ -1135,7 +1172,7 @@ export function App() {
         workspace={searchWorkspace()}
         workspaces={ws.projectDirs()}
         currentWorkspace={searchDirectory()}
-        onWorkspace={setSearchWorkspace}
+        onWorkspace={chooseSearchWorkspace}
         archived={searchArchived()}
         onArchived={setSearchArchived}
         results={settled(results)}

@@ -62,11 +62,20 @@ export function locateHit(turns: readonly Turn[], hit: SearchHit, terms: string[
   const index = turn.assistant.findIndex((m) => hit.message_id ? m.msg_id === hit.message_id : m.seq === hit.seq);
   const message = turn.assistant[index];
   if (!message) return;
-  const block = message.content.findIndex((b) =>
-    (b.type === "text" || b.type === "thinking") && terms.some((term) => b.text.toLowerCase().includes(term)),
-  );
+  const block = findMatchedBlock(message.content, terms);
   const thought = message.content[block]?.type === "thinking"
     ? `${message.msg_id ?? `${turn.turn_id}:m${index}`}:${block}`
     : undefined;
   return { rowId: row(index), kind: "assistant", index, thought };
+}
+
+function findMatchedBlock(content: Turn["assistant"][number]["content"], terms: string[]): number {
+  for (const term of terms) {
+    // Prefer visible reply text over collapsed thinking when both match the same term.
+    const textIndex = content.findIndex((b) => b.type === "text" && b.text.toLowerCase().includes(term));
+    if (textIndex >= 0) return textIndex;
+    const thoughtIndex = content.findIndex((b) => b.type === "thinking" && b.text.toLowerCase().includes(term));
+    if (thoughtIndex >= 0) return thoughtIndex;
+  }
+  return -1;
 }

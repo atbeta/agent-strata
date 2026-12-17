@@ -37,6 +37,7 @@ export async function searchRoute(
     exceptOrigins: deps.hiddenOrigins(),
     limit,
     offset,
+    signal: req.signal,
   });
   return Response.json({
     ...result,

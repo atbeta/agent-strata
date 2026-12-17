@@ -244,8 +244,11 @@ export function CommandPalette(props: {
       props.onWorkspace(row.entry.workspace);
       props.onArchived(row.entry.archived);
       resetView();
-    } else if (row.kind === "result") openSession(row.result.summary.session_id);
-    else props.onLoadMore();
+    } else if (row.kind === "result") {
+      const firstHit = !row.result.title_match ? row.result.hits[0] : undefined;
+      if (firstHit && props.onOpenHit) openHit(row.result.summary.session_id, firstHit);
+      else openSession(row.result.summary.session_id);
+    } else props.onLoadMore();
   };
 
   const onKeyDown = (e: KeyboardEvent) => {

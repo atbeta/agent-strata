@@ -61,7 +61,7 @@ describe("one panel, and every way in leads to it", () => {
     // read-only search route rather than filtering the sidebar's loaded page.
     expect(app).toContain('query={query()}');
     expect(app).toContain("onQuery={setQuery}");
-    expect(app).toContain("searchGlobal(request.q, request)");
+    expect(app).toContain("searchGlobal(request.q, request, controller.signal)");
     const palette = read("palette.tsx");
     expect(palette).not.toContain('createSignal("")');
     expect(palette).toContain("props.onQuery(e.currentTarget.value)");

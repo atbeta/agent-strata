@@ -44,4 +44,33 @@ describe("a transcript hit handed to a session", () => {
     });
     expect(locateHit([turn], { ...output, call_id: "loose" }, [])?.rowId).toBe("turn#2");
   });
+
+  test("prefers visible text and full-query matches over partial thinking matches", () => {
+    const mixed: Turn = {
+      turn_id: "t-mixed",
+      assistant: [
+        {
+          msg_id: "m0",
+          seq: 2,
+          content: [
+            { type: "thinking", text: "checking foo first" },
+            { type: "text", text: "here is foo bar in the answer" },
+          ],
+        },
+      ],
+      tool_calls: [],
+    };
+    const msgHit: GlobalSearchHit = {
+      event_id: "e1",
+      seq: 2,
+      message_id: "m0",
+      ts: "",
+      type: "turn.assistant",
+      turn_id: "t-mixed",
+      call_id: null,
+      snippet: "here is \u0001foo\u0002 \u0001bar\u0002",
+    };
+    const located = locateHit([mixed], msgHit, searchTerms(msgHit, "foo bar"));
+    expect(located).toEqual({ rowId: "t-mixed", kind: "assistant", index: 0, thought: undefined });
+  });
 });
