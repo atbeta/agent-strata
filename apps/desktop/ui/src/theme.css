@@ -3482,15 +3482,19 @@ html[data-density="relaxed"] {
   /* Top strips are the window chrome. Do not set app-region on html/body:
      WebKit then ignores drag on every descendant, so the window cannot move.
      Controls opt out where a drag region could swallow their clicks: inside a
-     strip, and in the portaled layers (menus, popovers, dialogs) that can float
-     over one. macOS keeps overlay traffic lights. Windows is frameless and
-     draws its own caption buttons.
+     strip. macOS keeps overlay traffic lights. Windows is frameless and draws
+     its own caption buttons.
 
-     The opt-out stays scoped. WebView2 tracks every element that names an
-     app-region, no-drag included, and rebuilds a native window per region on
-     the shell's UI thread whenever one moves. A control in scrolling content
-     moves on every frame of a scroll, and that rebuild queue is what held the
-     pointer's cursor for seconds after a long wheel over the transcript.
+     The opt-out stays scoped to the strip. WebView2 tracks every element that
+     names an app-region, no-drag included, and rebuilds a native window per
+     region on the shell's UI thread whenever one moves. A control in scrolling
+     content moves on every frame of a scroll, and that rebuild queue is what
+     held the pointer's cursor for seconds after a long wheel over the
+     transcript. Portaled layers are body children, so they need the opt-out
+     when they float over a strip, but their scrolling lists do not: the
+     command palette's result list moves dozens of controls every wheel frame,
+     and marking them all brings the same freeze back. Keep that list out of
+     the opt-out; nothing in it can sit over the window chrome.
 
      The cursor rule is scoped away from controls on purpose. An attribute
      selector outranks a type selector, so an unscoped `cursor: default` here
@@ -3506,7 +3510,7 @@ html[data-density="relaxed"] {
     -webkit-user-select: none;
   }
   [data-tauri-drag-region] :is(button, a, input, textarea, select, label, [role="button"]),
-  body > :not(#root) :is(button, a, input, textarea, select, label, [role="button"]) {
+  body > :not(#root) :is(button, a, input, textarea, select, label, [role="button"]):not([data-search-results] *) {
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }
