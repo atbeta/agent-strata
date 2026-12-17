@@ -1,3 +1,4 @@
+import { explain } from "./errors";
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -84,7 +85,7 @@ export function AutomationsView(props: {
       await work();
       props.controller.reload();
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : String(cause));
+      setActionError(explain(cause, "error.scheduleAction"));
     } finally {
       setBusy(false);
     }
@@ -151,7 +152,7 @@ export function AutomationsView(props: {
             <div class="flex flex-wrap items-center gap-3">
               <div class="min-w-0 flex-1">
                 <p class="text-xs text-muted-foreground">
-                  {t("automation.summary", {
+                  {props.controller.loadState() === "ready" && t("automation.summary", {
                     total: props.controller.rows().length,
                     active: props.controller.rows().filter((row) => row.enabled).length,
                     attention: props.controller.attention().length,
@@ -167,6 +168,11 @@ export function AutomationsView(props: {
             <Show when={actionError() ?? props.controller.error()}>
               <div role="alert" class="mt-4 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">
                 {actionError() ?? props.controller.error()}
+                <Show when={props.controller.error()}>
+                  <Button class="ml-2" size="xs" variant="outline" onClick={() => props.controller.reload()}>
+                    {t("session.retry")}
+                  </Button>
+                </Show>
               </div>
             </Show>
 
@@ -204,7 +210,7 @@ export function AutomationsView(props: {
             >
               <Show
                 when={props.controller.rows().length > 0}
-                fallback={
+                fallback={props.controller.error() ? null : (
                   <EmptyState
                     icon="clock"
                     class="py-20"
@@ -217,7 +223,7 @@ export function AutomationsView(props: {
                       </Button>
                     }
                   />
-                }
+                )}
               >
                 <div class="mt-4 grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
                   <Card class="min-w-0 divide-y divide-border/70 overflow-hidden">

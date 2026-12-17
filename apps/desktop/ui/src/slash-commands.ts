@@ -1,3 +1,4 @@
+import { DisplayError } from "./errors";
 import { createMemo, type Resource } from "solid-js";
 import {
   abortSession,
@@ -130,7 +131,7 @@ export function useSlashCommands(
         const last = [...turns]
           .reverse()
           .find((turn) => !turn.reverted && turn.user && userMessageText(turn.user).trim() !== "");
-        if (!last) throw new Error(t("cmd.undo.none"));
+        if (!last) throw new DisplayError(t("cmd.undo.none"));
         const queued =
           caps()?.inbox === true &&
           !current?.parent_session_id &&
@@ -158,7 +159,7 @@ export function useSlashCommands(
         const list = targets();
         const target = resolveHandoff(list, arg);
         if (!target) {
-          throw new Error(
+          throw new DisplayError(
             list.length === 0
               ? t("cmd.handoff.none")
               : t("cmd.handoff.missing", { names: list.map((item) => item.label).join(", ") }),
@@ -169,14 +170,14 @@ export function useSlashCommands(
         return;
       }
       case "fork": {
-        if (!settled(view)?.turns.length) throw new Error(t("cmd.fork.none"));
+        if (!settled(view)?.turns.length) throw new DisplayError(t("cmd.fork.none"));
         const id = await forkSession(props.id, "all");
         location.hash = `/session/${encodeURIComponent(id)}`;
         return;
       }
       case "rename": {
         const title = arg.trim();
-        if (!title) throw new Error(t("cmd.rename.missing"));
+        if (!title) throw new DisplayError(t("cmd.rename.missing"));
         await renameSession(props.id, title);
         return;
       }

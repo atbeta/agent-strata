@@ -1,3 +1,4 @@
+import { explain } from "./errors";
 import { createEffect, createSignal, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { TextFieldInput } from "@/components/ui/text-field";
@@ -23,7 +24,7 @@ export function BackgroundImageSettings(props: { onChanged: () => void | Promise
         setHasImage(Boolean(spec?.image));
         setError("");
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(explain(reason, "error.background")));
   });
 
   const upload = async (file: File) => {
@@ -38,7 +39,7 @@ export function BackgroundImageSettings(props: { onChanged: () => void | Promise
       setHasImage(true);
       await props.onChanged();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(explain(reason, "error.background"));
     } finally {
       setBusy("");
       if (input) input.value = "";
@@ -53,7 +54,7 @@ export function BackgroundImageSettings(props: { onChanged: () => void | Promise
       setHasImage(false);
       await props.onChanged();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(explain(reason, "error.background"));
     } finally {
       setBusy("");
     }

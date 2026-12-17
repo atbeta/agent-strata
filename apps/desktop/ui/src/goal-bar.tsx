@@ -2,7 +2,7 @@ import { createEffect, createSignal, on, Show } from "solid-js";
 import { clearGoal, setGoal, setGoalPaused } from "./api";
 import { Icon } from "./icons";
 import { t } from "./i18n";
-import { fadeSignal } from "./errors";
+import { explain, fadeSignal } from "./errors";
 import { Tip } from "./tip";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -79,7 +79,7 @@ export function useGoal(
       setHeldPause(false);
       setOpen(false);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : t("goal.err"));
+      setErr(explain(e, "goal.err"));
     } finally {
       setBusy(false);
     }
@@ -95,7 +95,7 @@ export function useGoal(
       setHeldPause(null);
       setOpen(false);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : t("goal.err"));
+      setErr(explain(e, "goal.err"));
     } finally {
       setBusy(false);
     }
@@ -109,7 +109,7 @@ export function useGoal(
       await setGoalPaused(sessionId(), next);
       setHeldPause(next);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : t("goal.err"));
+      setErr(explain(e, "goal.err"));
     } finally {
       setBusy(false);
     }

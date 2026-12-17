@@ -204,13 +204,13 @@ describe("stopping a dev command", () => {
     // reader a stop that did not happen.
     globalThis.fetch = (async () =>
       Response.json({ stopped: true, clean: false, residual: [4321], port: 5173, port_free: false, ok: false })) as unknown as typeof fetch;
-    await expect(stopDevProcess("dev_1")).rejects.toThrow("still running: 4321");
-    await expect(stopDevProcess("dev_1")).rejects.toThrow("port 5173 is still held");
+    await expect(stopDevProcess("dev_1")).rejects.toThrow(t("error.devResidual", { pids: "4321" }));
+    await expect(stopDevProcess("dev_1")).rejects.toThrow(t("error.devPort", { port: 5173 }));
   });
 
   test("says a stop left something behind even when it cannot name it", async () => {
     globalThis.fetch = (async () => Response.json({ stopped: true, clean: false, residual: [], ok: false })) as unknown as typeof fetch;
-    await expect(stopDevProcess("dev_1")).rejects.toThrow("the command is still running");
+    await expect(stopDevProcess("dev_1")).rejects.toThrow(t("error.devStop"));
   });
 
   test("surfaces a service error", async () => {

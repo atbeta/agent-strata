@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { MiniTabs } from "@/components/ui/mini-tabs";
 import { RowButton } from "@/components/ui/row-button";
 import { Switch } from "@/components/ui/switch";
+import { TechnicalDetails } from "@/components/ui/technical-details";
 import { copyText } from "./clipboard";
 import { fadeSignal } from "./errors";
 import { t } from "./i18n";
@@ -19,9 +20,9 @@ export function SkillDetail(props: {
   onDelete: () => void;
 }) {
   const [tab, setTab] = createSignal<"content" | "files">("content");
-  const [copied, setCopied] = fadeSignal("");
+  const [copied, setCopied] = fadeSignal<"" | "skills.copied" | "error.copy">("");
   const copyPath = async () => {
-    if (await copyText(props.skill.location)) setCopied("skills.copied");
+    setCopied((await copyText(props.skill.location)) ? "skills.copied" : "error.copy");
   };
   return (
     <section data-skill-detail={props.skill.key} class="min-w-0">
@@ -76,7 +77,12 @@ export function SkillDetail(props: {
         <p class="mt-2 text-2xs text-muted-foreground">{skillReadonlyLabel(props.skill)}</p>
       </Show>
       <Show when={props.skill.error}>
-        <p class="mt-2 text-2xs text-destructive">{props.skill.error}</p>
+        {(text) => (
+          <div role="alert" class="mt-2 text-2xs text-destructive">
+            <p>{t("skills.fileError")}</p>
+            <TechnicalDetails text={text()} />
+          </div>
+        )}
       </Show>
 
       <div class="mt-5">
@@ -93,7 +99,7 @@ export function SkillDetail(props: {
         <div class="mt-2 surface-card rounded-lg border border-border bg-card p-3">
           <Show when={tab() === "content"}>
             <pre class="max-h-96 overflow-auto whitespace-pre-wrap break-words font-mono text-2xs leading-5 text-foreground">
-              {props.skill.content || t("skills.emptyBody")}
+              {props.skill.content || (props.skill.error ? "" : t("skills.emptyBody"))}
             </pre>
           </Show>
           <Show when={tab() === "files"}>
@@ -129,7 +135,7 @@ export function SkillDetail(props: {
         </Button>
         <Button type="button" size="sm" variant="quiet" onClick={() => void copyPath()}>
           <Icon name="copy" class="size-3.5" />
-          {copied() ? t("skills.copied") : t("skills.copyPath")}
+          {t(copied() || "skills.copyPath")}
         </Button>
         <code class="ml-auto max-w-32 truncate font-mono text-2xs text-muted-foreground" title={props.skill.location}>
           SKILL.md

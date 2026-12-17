@@ -4,7 +4,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { devLogLineClass, dotClass, devRunning, stableDevRows, stateClass, stateLabel } from "./dev-state";
 import { t } from "./i18n";
 import { Icon } from "./icons";
-import { fadeSignal } from "./errors";
+import { explain, fadeSignal } from "./errors";
 import { fmtLatency } from "./transcript-format";
 import { Button } from "@/components/ui/button";
 import { RowButton } from "@/components/ui/row-button";
@@ -163,7 +163,7 @@ export function BackgroundPanel(props: {
     try {
       await props.onStop(id);
     } catch (e) {
-      setErr(t("dev.stop.failed", { reason: e instanceof Error ? e.message : String(e) }));
+      setErr(explain(e, "error.devStop"));
     } finally {
       setBusy(null);
     }
@@ -175,7 +175,7 @@ export function BackgroundPanel(props: {
     try {
       await props.onDelete(id);
     } catch (e) {
-      setErr(t("dev.forget.failed", { reason: e instanceof Error ? e.message : String(e) }));
+      setErr(explain(e, "error.devForget"));
     } finally {
       setBusy(null);
     }

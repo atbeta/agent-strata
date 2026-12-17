@@ -621,7 +621,7 @@ export function useSessionList(opts: {
       refetch();
       pullHeld();
     } catch (e) {
-      setActionErr(explain(e));
+      setActionErr(explain(e, "error.sessionUpdate"));
     }
   };
 
@@ -644,7 +644,7 @@ export function useSessionList(opts: {
     } catch (e) {
       // The row was never removed optimistically, so clearing `deleting` is
       // enough to put it back into service after a refused or uncertain delete.
-      setActionErr(explain(e));
+      setActionErr(explain(e, "error.sessionDelete"));
     } finally {
       setDeleting((current) => {
         const next = new Set(current);

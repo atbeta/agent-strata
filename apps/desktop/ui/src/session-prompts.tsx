@@ -7,12 +7,13 @@ import { JsonView } from "./json-view";
 import { CodeTokens } from "./payload";
 import { permissionView, type PermissionView } from "./permission-card";
 import { t } from "./i18n";
-import { fadeSignal } from "./errors";
+import { explain, ServiceError, fadeSignal } from "./errors";
 import { toolIcon } from "./transcript-format";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ChoiceCard } from "@/components/ui/choice-card";
 import { TextFieldInput } from "@/components/ui/text-field";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
 /**
  * The top level of an object when every value is a single fact.
@@ -56,6 +57,8 @@ export function AskCard(props: {
   onRespond: (id: string, decision: "allow" | "deny", scope?: "once" | "always") => void;
 }) {
   const detail = () => permissionView(props.ask);
+  const [confirming, setConfirming] = createSignal<string>();
+  const alwaysLabel = () => t(props.ask.local ? "permission.alwaysTool" : "permission.always");
   const scopeHint = () => {
     if (props.ask.local === undefined) return t("permission.scope.unknown");
     return t(props.ask.local ? "permission.scope.shared" : "permission.scope.backend");
@@ -179,15 +182,28 @@ export function AskCard(props: {
             variant="outline"
             size="sm"
             class="bg-card/40"
-            onClick={() => props.onRespond(props.ask.request_id, "allow", "always")}
+            onClick={() => setConfirming(props.ask.request_id)}
           >
-            {t(props.ask.local ? "permission.alwaysTool" : "permission.always")}
+            {alwaysLabel()}
           </Button>
           <Button size="sm" onClick={() => props.onRespond(props.ask.request_id, "allow", "once")}>
             {t("permission.once")}
           </Button>
         </div>
       </div>
+      <ConfirmDialog
+        open={confirming() !== undefined && confirming() === props.ask.request_id}
+        title={t("permission.confirmAlways", { tool: props.ask.tool })}
+        description={scopeHint()}
+        confirmLabel={alwaysLabel()}
+        cancelLabel={t("confirm.cancel")}
+        onCancel={() => setConfirming(undefined)}
+        onConfirm={() => {
+          const id = confirming();
+          setConfirming(undefined);
+          if (id !== undefined && id === props.ask.request_id) props.onRespond(id, "allow", "always");
+        }}
+      />
     </Card>
   );
 }
@@ -204,7 +220,9 @@ export function QuestionCard(props: { q: PendingQuestion; from?: string; onDone:
   const [custom, setCustom] = createSignal<string[]>(groups.map(() => ""));
   const [err, setErr] = fadeSignal("");
 
+  const [sending, setSending] = createSignal(false);
   const toggle = (qi: number, label: string, multiple?: boolean) => {
+    if (sending()) return;
     setPicks((all) =>
       all.map((cur, i) => {
         if (i !== qi) return cur;
@@ -223,14 +241,24 @@ export function QuestionCard(props: { q: PendingQuestion; from?: string; onDone:
       return extra ? [extra] : [];
     });
 
-  const submit = async () => {
-    if (answers().some((a) => a.length === 0)) {
+  const submit = async (decision: "reply" | "reject") => {
+    if (sending()) return;
+    const payload = decision === "reply" ? answers() : undefined;
+    if (payload?.some((a) => a.length === 0)) {
       setErr(t("question.err.answer_each"));
       return;
     }
+    setSending(true);
     setErr("");
-    await respondQuestion(props.q.request_id, "reply", answers());
-    props.onDone();
+    try {
+      await respondQuestion(props.q.request_id, decision, payload);
+      props.onDone();
+    } catch (error) {
+      if (error instanceof ServiceError && error.status === 404) props.onDone();
+      else setErr(explain(error, decision === "reply" ? "error.question" : "error.dismissQuestion"));
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -283,6 +311,7 @@ export function QuestionCard(props: { q: PendingQuestion; from?: string; onDone:
                 <TextFieldInput
                   size="sm"
                   class="mt-1.5"
+                  disabled={sending()}
                   aria-label={t("question.placeholder.custom")}
                   autocomplete="off"
                   placeholder={t("question.placeholder.custom")}
@@ -298,18 +327,19 @@ export function QuestionCard(props: { q: PendingQuestion; from?: string; onDone:
       </Show>
       <div class="flex items-center gap-2 border-t border-border/80 bg-secondary/20 px-3 py-1.5">
         <Show when={err()}>
-          <span role="alert" class="min-w-0 flex-1 text-xs text-destructive">{err()}</span>
+          <span role="alert" class="min-w-0 flex-1 break-words text-xs text-destructive">{err()}</span>
         </Show>
         <Button
           variant="ghost"
           size="sm"
           class="ml-auto text-muted-foreground"
-          onClick={() => void respondQuestion(props.q.request_id, "reject").then(props.onDone)}
+          disabled={sending()}
+          onClick={() => void submit("reject")}
         >
           {t("question.dismiss")}
         </Button>
         <Show when={groups.length > 0}>
-          <Button size="sm" onClick={() => void submit()}>
+          <Button size="sm" disabled={sending()} onClick={() => void submit("reply")}>
             {t("question.reply")}
           </Button>
         </Show>

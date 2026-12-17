@@ -11,7 +11,7 @@ import {
   type ProviderPrompt,
 } from "./api";
 import { t } from "./i18n";
-import { fadeKeyed } from "./errors";
+import { explain, fadeKeyed } from "./errors";
 import { Icon } from "./icons";
 import { Card, Group, Segmented } from "./settings-blocks";
 import { settled } from "./resource";
@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { RowButton } from "@/components/ui/row-button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { TextFieldInput } from "@/components/ui/text-field";
 import { hiddenProviders, setProviderHidden, showAllProviders } from "./provider-visibility";
 
@@ -82,7 +83,6 @@ function ProviderDetail(props: {
   draft: string;
   inputs: Record<string, string>;
   busy: boolean;
-  error: string;
   flow?: { start: OAuthStart };
   code: string;
   onPick: (index: number) => void;
@@ -127,10 +127,6 @@ function ProviderDetail(props: {
 
   return (
     <div class="mt-1 ml-4 rounded-lg border border-border p-2">
-      <Show when={props.error}>
-        <p class="mb-2 text-2xs text-destructive">{props.error}</p>
-      </Show>
-
       {/* The sign-in flow takes the whole panel: it is a sequence of steps, not
           a form you keep editing beside a list of alternatives. */}
       <Show
@@ -177,7 +173,7 @@ function ProviderDetail(props: {
                   size="sm"
                   disabled={props.busy || !props.code.trim()}
                 >
-                  {t("settings.provider.confirm")}
+                  {t("settings.provider.submitCode")}
                 </Button>
               </form>
             </Show>
@@ -298,7 +294,7 @@ function ProviderDetail(props: {
                     </For>
                     <div>
                       <Button type="submit" variant="outline" size="sm" disabled={props.busy}>
-                        {t("settings.provider.confirm")}
+                        {t("settings.provider.login")}
                       </Button>
                     </div>
                   </form>
@@ -414,7 +410,8 @@ function ProviderRow(props: {
               variant="icon"
               size="icon-xs"
               class="shrink-0 hover:bg-secondary/60"
-              aria-label={t("settings.provider.actions")}
+              aria-label={t("settings.provider.actions", { name: props.row.name })}
+              disabled={props.busy}
             >
               <Icon name="more" class="size-3.5" />
             </DropdownMenuTrigger>
@@ -423,7 +420,7 @@ function ProviderRow(props: {
                 class="text-destructive data-[highlighted]:text-destructive"
                 onSelect={props.onRemove}
               >
-                {t("settings.provider.disconnect")}
+                {t("settings.provider.remove")}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -434,7 +431,10 @@ function ProviderRow(props: {
           method has no panel to open, and those are exactly the ones whose
           removal lands without moving the list. */}
       <Show when={props.notice}>
-        {(text) => <p class="px-4 pt-1 text-2xs leading-4 text-muted-foreground">{text()}</p>}
+        {(text) => <p role="status" class="px-4 pt-1 text-2xs leading-4 text-muted-foreground">{text()}</p>}
+      </Show>
+      <Show when={props.error}>
+        {(text) => <p role="alert" class="px-4 pt-1 text-2xs leading-4 text-destructive">{text()}</p>}
       </Show>
 
       <Show when={props.open}>
@@ -445,7 +445,6 @@ function ProviderRow(props: {
             draft={props.draft}
             inputs={props.inputs}
             busy={props.busy}
-            error={props.error}
             flow={props.flow}
             code={props.code}
             onPick={props.onPick}
@@ -463,7 +462,7 @@ function ProviderRow(props: {
   );
 }
 
-function ProviderList(props: { connectionId: string }) {
+function ProviderList(props: { connectionId: string; serverName: string }) {
   const [rows, { refetch }] = createResource(() => listProviders(props.connectionId));
   const [query, setQuery] = createSignal("");
   const [open, setOpen] = createSignal("");
@@ -483,6 +482,7 @@ function ProviderList(props: { connectionId: string }) {
    */
   const [notices, setNotices] = createSignal<Record<string, string>>({});
   const [busy, setBusy] = createSignal("");
+  const [removing, setRemoving] = createSignal<ApiProvider>();
   const [flow, setFlow] = createSignal<{ id: string; index: number; start: OAuthStart }>();
   const [code, setCode] = createSignal("");
   let wait: AbortController | undefined;
@@ -505,17 +505,10 @@ function ProviderList(props: { connectionId: string }) {
     return row.methods.find((method) => method.index === index) ?? row.methods[0];
   };
 
-  const fail = (id: string, e: unknown, secret = "") => {
+  const fail = (id: string, e: unknown, fallback: "settings.provider.failed" | "error.providerAuth" | "error.providerRemove", reveal = true) => {
     if (e instanceof DOMException && e.name === "AbortError") return;
-    const message = e instanceof Error ? e.message : "";
-    const text =
-      message && !secret
-        ? message
-        : message && !message.includes(secret)
-          ? message
-          : t("settings.provider.failed");
-    setKeyedError(id, text);
-    setOpen(id);
+    setKeyedError(id, explain(e, fallback));
+    if (reveal) setOpen(id);
   };
 
   const clearError = (id: string) => setKeyedError(id, "");
@@ -543,7 +536,7 @@ function ProviderList(props: { connectionId: string }) {
       setDrafts((prev) => ({ ...prev, [row.id]: "" }));
       refetch();
     } catch (e) {
-      fail(row.id, e, key);
+      fail(row.id, e, "settings.provider.failed");
     } finally {
       setBusy("");
     }
@@ -559,11 +552,11 @@ function ProviderList(props: { connectionId: string }) {
       setOpen("");
       setNotices((prev) => ({ ...prev, [row.id]: t("settings.provider.removed") }));
       refetch();
-      refetch();
     } catch (e) {
-      fail(row.id, e);
+      fail(row.id, e, "error.providerRemove", false);
     } finally {
       setBusy("");
+      setRemoving(undefined);
     }
   };
 
@@ -591,7 +584,7 @@ function ProviderList(props: { connectionId: string }) {
       refetch();
     } catch (e) {
       setFlow(undefined);
-      fail(row.id, e);
+      fail(row.id, e, "error.providerAuth");
     } finally {
       setBusy("");
     }
@@ -609,7 +602,7 @@ function ProviderList(props: { connectionId: string }) {
       setFlow(undefined);
       refetch();
     } catch (e) {
-      fail(current.id, e, value);
+      fail(current.id, e, "error.providerAuth");
     } finally {
       setBusy("");
     }
@@ -638,7 +631,7 @@ function ProviderList(props: { connectionId: string }) {
                 flow={flow()?.id === row.id ? { start: flow()!.start } : undefined}
                 code={code()}
                 onToggle={() => setOpen(open() === row.id ? "" : row.id)}
-                onRemove={() => void remove(row)}
+                onRemove={() => { if (!busy()) setRemoving(row); }}
                 onPick={(index) => setPicks((prev) => ({ ...prev, [row.id]: index }))}
                 onDraft={(value) => setDrafts((prev) => ({ ...prev, [row.id]: value }))}
                 onSave={() => void save(row)}
@@ -668,19 +661,29 @@ function ProviderList(props: { connectionId: string }) {
           search's "searching" because nothing here searches: the query below
           filters in memory over rows already loaded. */}
       <Show when={rows.loading && all().length === 0}>
-        <p class="text-sm text-muted-foreground">{t("settings.provider.loading")}</p>
+        <p role="status" class="text-sm text-muted-foreground">{t("settings.provider.loading")}</p>
       </Show>
       <Show when={rows.error}>
-        <p class="text-sm text-destructive">{t("settings.provider.loadFailed")}</p>
+        <div role="alert" class="flex flex-wrap items-center gap-2 text-sm text-destructive">
+          <span>{explain(rows.error, "settings.provider.loadFailed")}</span>
+          <Button type="button" size="xs" variant="outline" disabled={rows.loading} onClick={() => void refetch()}>
+            {t("common.retry")}
+          </Button>
+        </div>
       </Show>
       <Show when={!rows.loading && !rows.error && all().length === 0}>
-        <p class="text-sm text-muted-foreground">{t("settings.provider.empty")}</p>
+        <div class="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <span>{t("settings.provider.empty")}</span>
+          <Button type="button" size="xs" variant="outline" disabled={rows.loading} onClick={() => void refetch()}>
+            {t("common.retry")}
+          </Button>
+        </div>
       </Show>
 
       {/* Filtering earns its line only once the list is long enough to need it;
           the two or three providers of a fresh install should not carry a
           search box for a list you can already read. */}
-      <Show when={all().length > 6}>
+      <Show when={all().length > 6 || query()}>
         <TextFieldInput
           size="sm"
           type="search"
@@ -713,6 +716,20 @@ function ProviderList(props: { connectionId: string }) {
           </Button>
         </div>
       </Show>
+
+      <ConfirmDialog
+        open={!!removing()}
+        title={t("settings.provider.removeTitle", { name: removing()?.name ?? "" })}
+        description={t("settings.provider.removeBody", { server: props.serverName })}
+        confirmLabel={t("settings.provider.remove")}
+        cancelLabel={t("confirm.cancel")}
+        pending={!!busy()}
+        onCancel={() => setRemoving(undefined)}
+        onConfirm={() => {
+          const row = removing();
+          if (row && !busy()) void remove(row);
+        }}
+      />
     </div>
   );
 }
@@ -753,7 +770,7 @@ export function ProviderSettings(props: { conns: ConnectionsCtl }) {
         </div>
       </Show>
       <Show when={current()?.id} keyed>
-        {(id) => <ProviderList connectionId={id} />}
+        {(id) => <ProviderList connectionId={id} serverName={connectionName(current()!)} />}
       </Show>
     </Group>
   );

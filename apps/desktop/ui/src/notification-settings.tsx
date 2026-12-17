@@ -53,7 +53,6 @@ export function NotificationSettings() {
   const notifyRow = (kind: NotifyKind, on: () => boolean) => (
     <Row
       label={t(`settings.notify.${kind}.title`)}
-      hint={t(`settings.notify.${kind}.hint`)}
       note={
         <Show when={notifyErr()?.kind === kind}>
           <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-destructive">
@@ -123,8 +122,6 @@ export function NotificationSettings() {
               />
             </Row>
           </Show>
-          {notifyRow("done", notifyDone)}
-          {notifyRow("question", notifyQuestion)}
           {/* Quitting is a shell affair — a browser tab has no close request
               to intercept, so the row itself is desktop-only. */}
           <Show when={inDesktopShell()}>
@@ -139,6 +136,12 @@ export function NotificationSettings() {
               />
             </Row>
           </Show>
+        </Card>
+      </Group>
+      <Group label={t("settings.notify.group")} hint={t("settings.notify.hint")}>
+        <Card>
+          {notifyRow("done", notifyDone)}
+          {notifyRow("question", notifyQuestion)}
         </Card>
       </Group>
       <SoundSettings />

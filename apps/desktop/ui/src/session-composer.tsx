@@ -77,7 +77,6 @@ import {
   MAX_ATTACHMENTS,
   stepAgent,
   promptParts,
-  explainSend,
   restoreFailed,
   toAttachment,
   triggerAt,
@@ -789,7 +788,7 @@ export function useSessionComposer(args: {
           return;
         }
         if (revertFailed && editTurnId() === undefined) setEditTurnId(out.revertTurnId);
-        setSendErr(explainSend(err instanceof Error ? err.message : "", t("err.send")));
+        setSendErr(explain(err, "err.send"));
         const back = restoreFailed(out, { text: draft(), picked: picked(), attachments: attachments() });
         setDraft(back.draft.text);
         setPicked(back.draft.picked);
@@ -858,7 +857,7 @@ export function useSessionComposer(args: {
       if (out.text) writeHistory(rememberPrompt(readHistory(), out.text));
       setHistIndex(-1);
       void Promise.resolve(args.onBuiltin(named.name, named.args)).catch((err) => {
-        setSendErr(explainSend(err instanceof Error ? err.message : "", t("err.send")));
+        setSendErr(explain(err, "error.command"));
         // the command never left, so the draft gets it back like a failed send
         if (!draft().trim()) setDraft(out.text);
       });
@@ -1108,7 +1107,7 @@ export function useSessionComposer(args: {
     setQueuePaused,
     setError: setSendErr,
     unconfirmedError: () => t("stop.unconfirmed"),
-    requestError: (err) => explainSend(err instanceof Error ? err.message : "", t("err.abort")),
+    requestError: (err) => explain(err, "err.abort"),
   });
   createEffect(sessionStop.checkConfirmation);
   const { stop, stopping, stopped } = sessionStop;
@@ -1479,7 +1478,7 @@ export function useSessionComposer(args: {
 
   const runQuickCommand = (name: string) => {
     void Promise.resolve(args.onBuiltin(name, "")).catch((err) => {
-      setSendErr(explainSend(err instanceof Error ? err.message : "", t("err.send")));
+      setSendErr(explain(err, "error.command"));
     });
   };
 

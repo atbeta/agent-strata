@@ -1,5 +1,5 @@
 import { apiFetch } from "./api";
-import { t } from "./i18n";
+import { ServiceError } from "./errors";
 
 export interface BackgroundSpec {
   fit: "cover" | "contain";
@@ -42,7 +42,7 @@ export function parseBackgroundSpec(value: unknown): BackgroundSpec | null {
 
 async function responseError(res: Response): Promise<Error> {
   const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
-  return new Error(typeof body?.error === "string" ? body.error : t("err.service", { status: res.status }));
+  return ServiceError.http(res.status, typeof body?.error === "string" ? body.error : undefined);
 }
 
 export async function readBackgroundSpec(

@@ -306,9 +306,17 @@ test("forgetting everything asks first, and names what it will do", async () => 
   expect(forgetAll).toBeTruthy();
   forgetAll!.click();
 
-  await vi.waitFor(() => expect(document.body.textContent).toContain("删除所选范围内的全部记忆？"));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("删除「全局」中的全部记忆？"));
   // Nothing is cleared until the reader answers.
   expect(seen.some((line) => line.startsWith("DELETE"))).toBe(false);
+  const dialog = document.body.querySelector(`[aria-label='删除「全局」中的全部记忆？']`)!;
+  const confirm = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "全部删除");
+  confirm!.click();
+  await vi.waitFor(() => expect(seen.some((line) => line.startsWith("DELETE"))).toBe(true));
+  const deletes = seen.filter((line) => line.startsWith("DELETE"));
+  expect(deletes).toHaveLength(1);
+  expect(deletes[0]).toContain("scope=global");
+  expect(deletes[0]).not.toContain("scope=all");
 });
 
 test("a few workspaces stay on the row, and the path is on the tab", async () => {
@@ -365,4 +373,159 @@ test("many workspaces collapse to a menu that names each path", async () => {
   await vi.waitFor(() => expect(seen.some((line) => line.includes("workspace=w3"))).toBe(true));
   expect(host.textContent).toContain("web");
   expect(host.textContent).not.toContain("alpha");
+});
+
+test("switching scopes waits for the workspace read, retries a failure, and only confirmed deletion writes", async () => {
+  setLocale("zh");
+  const seen: string[] = [];
+  const workspaceMemory = {
+    id: "m_workspace",
+    text: "Workspace-only preference.",
+    enabled: true,
+    source: "agent" as const,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+  };
+  let workspaceReads = 0;
+  let releaseFirst: ((value: Response) => void) | undefined;
+  const firstWorkspaceRead = new Promise<Response>((resolve) => {
+    releaseFirst = resolve;
+  });
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    seen.push(`${method} ${url}`);
+    if (url.includes("/plugins/memory/workspaces")) {
+      return Promise.resolve(Response.json({
+        version: 1,
+        workspaces: [{ key: "w1", path: "/work/one", last_used: "2026-01-01T00:00:00.000Z" }],
+      }));
+    }
+    if (url.includes("/plugins/memory/memories") && method === "GET") {
+      if (url.includes("scope=workspace")) {
+        workspaceReads += 1;
+        if (workspaceReads === 1) return firstWorkspaceRead;
+        return Promise.resolve(Response.json({ scope: "workspace", memories: [workspaceMemory] }));
+      }
+      return Promise.resolve(Response.json({ scope: "global", memories }));
+    }
+    if (method === "DELETE") return Promise.resolve(Response.json({ ok: true }));
+    return Promise.reject(new Error(`unexpected ${method} ${url}`));
+  });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(() => <MemorySettings />, host);
+  await vi.waitFor(() => expect(host.textContent).toContain("Traditional Chinese"));
+
+  const workspaceTab = [...host.querySelectorAll("button")].find((button) => button.textContent === "one");
+  workspaceTab!.click();
+  await vi.waitFor(() => expect(host.textContent).toContain("正在读取记忆"));
+  expect(host.textContent).not.toContain("Traditional Chinese");
+  expect(host.textContent).not.toContain("此范围内暂无记忆");
+  expect([...host.querySelectorAll("button")].some((button) => button.textContent === "删除")).toBe(false);
+  expect([...host.querySelectorAll("button")].some((button) => button.textContent === "全部删除")).toBe(false);
+
+  releaseFirst!(Response.json({ error: "private memory failure" }, { status: 500 }));
+  await vi.waitFor(() => expect(host.querySelector("[role='alert']")?.textContent).toContain("无法读取记忆"));
+  expect(host.textContent).not.toContain("private memory failure");
+  const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "重试");
+  retry!.click();
+  await vi.waitFor(() => expect(host.textContent).toContain("Workspace-only preference."));
+
+  const beforeDelete = seen.filter((line) => line.startsWith("DELETE"));
+  expect(beforeDelete).toHaveLength(0);
+  const forget = [...host.querySelectorAll("button")].find((button) => button.textContent === "删除");
+  forget!.click();
+  const dialog = await vi.waitFor(() => {
+    const value = document.body.querySelector(`[aria-label='删除此条记忆？']`);
+    expect(value).toBeTruthy();
+    return value!;
+  });
+  expect(dialog.textContent).toContain("/work/one");
+  expect(dialog.textContent).toContain("Workspace-only preference.");
+  expect(seen.filter((line) => line.startsWith("DELETE"))).toHaveLength(0);
+  const confirm = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "删除");
+  confirm!.click();
+  await vi.waitFor(() =>
+    expect(seen.some((line) =>
+      line.startsWith("DELETE") && line.includes("scope=workspace") && line.includes("workspace=w1"),
+    )).toBe(true),
+  );
+  expect(seen.filter((line) => line.startsWith("DELETE")).every((line) => line.includes("scope=workspace"))).toBe(true);
+});
+
+test("a stale workspace write cannot land after disabling resets the scope", async () => {
+  setLocale("zh");
+  const seen: string[] = [];
+  const workspaceRow = { key: "w1", path: "/work/one", last_used: "2026-01-01T00:00:00.000Z" };
+  const workspaceMemory = {
+    id: "m_workspace_write",
+    text: "Workspace-only deferred fact.",
+    enabled: true,
+    source: "user" as const,
+    created_at: "2026-01-01T00:00:00.000Z",
+    updated_at: "2026-01-01T00:00:00.000Z",
+  };
+  let workspaceReads = 0;
+  let releasePost: ((response: Response) => void) | undefined;
+  const postResponse = new Promise<Response>((resolve) => {
+    releasePost = resolve;
+  });
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    seen.push(`${method} ${url}`);
+    if (url.includes("/plugins/memory/workspaces")) {
+      workspaceReads += 1;
+      if (workspaceReads === 1) {
+        return Promise.resolve(Response.json({ version: 1, workspaces: [workspaceRow] }));
+      }
+      return Promise.resolve(Response.json({ error: "workspace discovery unavailable" }, { status: 500 }));
+    }
+    if (url.includes("/plugins/memory/memories") && method === "GET") {
+      if (url.includes("scope=workspace")) {
+        return Promise.resolve(Response.json({ scope: "workspace", memories: [] }));
+      }
+      return Promise.resolve(Response.json({ scope: "global", memories }));
+    }
+    if (url.includes("/plugins/memory/memories") && method === "POST") {
+      return postResponse;
+    }
+    return Promise.reject(new Error(`unexpected ${method} ${url}`));
+  });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const [disabled, setDisabled] = createSignal(false);
+  dispose = render(() => <MemorySettings disabled={disabled()} />, host);
+  await vi.waitFor(() => expect(host.textContent).toContain("Traditional Chinese"));
+
+  const workspaceTab = [...host.querySelectorAll("button")].find((button) => button.textContent === "one");
+  workspaceTab!.click();
+  await vi.waitFor(() => expect(host.textContent).toContain("此范围内暂无记忆"));
+  const add = [...host.querySelectorAll("button")].find((button) => button.textContent === "添加记忆");
+  add!.click();
+  const input = host.querySelector<HTMLInputElement>("input[placeholder]")!;
+  input.value = workspaceMemory.text;
+  input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  const save = [...host.querySelectorAll("button")].find((button) => button.textContent === "保存");
+  save!.click();
+  await vi.waitFor(() => expect(seen.some((line) => line.startsWith("POST") && line.includes("workspace=w1"))).toBe(true));
+
+  setDisabled(true);
+  await vi.waitFor(() => expect(host.textContent).toContain("插件已停用"));
+  setDisabled(false);
+  await vi.waitFor(() => {
+    expect(host.textContent).toContain("Traditional Chinese");
+    expect(host.textContent).toContain("无法读取记忆的工作区列表");
+  });
+  const memoryReads = seen.filter((line) => line.startsWith("GET") && line.includes("/plugins/memory/memories?"));
+  expect(memoryReads.at(-1)).toContain("scope=global");
+  expect(memoryReads.at(-1)).not.toContain("workspace=w1");
+  const globalTab = [...host.querySelectorAll("button")].find((button) => button.textContent === "全局");
+  expect(globalTab?.getAttribute("aria-checked")).toBe("true");
+  expect(host.querySelector("[role='alert']")?.textContent).toContain("无法读取记忆的工作区列表");
+
+  releasePost!(Response.json({ memory: workspaceMemory }));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(host.textContent).not.toContain(workspaceMemory.text);
 });

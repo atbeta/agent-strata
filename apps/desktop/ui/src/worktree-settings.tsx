@@ -39,7 +39,7 @@ export function WorktreeSettings() {
           : t("worktree.settings.cleared"),
       });
     } catch (error) {
-      setFeedback({ ok: false, text: explain(error) });
+      setFeedback({ ok: false, text: explain(error, "error.worktreeSettings") });
     } finally {
       setBusy(false);
     }
@@ -54,7 +54,7 @@ export function WorktreeSettings() {
       if (!directory) return;
       await save(directory);
     } catch (error) {
-      setFeedback({ ok: false, text: explain(error) });
+      setFeedback({ ok: false, text: explain(error, "error.worktreeSettings") });
     } finally {
       setBusy(false);
     }

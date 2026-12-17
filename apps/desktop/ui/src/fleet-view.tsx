@@ -1,4 +1,4 @@
-import { createMemo, createResource, createSignal, For, Show, type JSX } from "solid-js";
+import { createMemo, createResource, createSignal, For, Match, Show, Switch, type JSX } from "solid-js";
 import {
   fetchDailyUsage,
   fmtUsd,
@@ -104,6 +104,10 @@ const RANK_SHOWN = 8;
  * can say.
  */
 export function FleetView(props: {
+  onNewSession?: () => void;
+  loadingSessions?: boolean;
+  sessionsFailed?: boolean;
+  retrySessions?: () => void;
   sessions: SessionRow[];
   schedules: ScheduleRow[];
   runs?: ScheduleRun[];
@@ -183,6 +187,39 @@ export function FleetView(props: {
       <div class="min-h-0 flex-1 overflow-y-auto">
         <div class="mx-auto flex w-full max-w-6xl flex-col gap-7 px-6 py-6">
           {props.notice}
+          <Show when={props.sessions.length === 0}>
+            <Card>
+              <Switch>
+                <Match when={props.loadingSessions}>
+                  <EmptyState icon="loading" title={t("startup.sessions")} class="py-8" />
+                </Match>
+                <Match when={props.sessionsFailed}>
+                  <EmptyState
+                    icon="alert"
+                    tone="danger"
+                    title={t("error.sessionList")}
+                    class="py-8"
+                    action={
+                      <Button size="sm" variant="outline" onClick={() => props.retrySessions?.()}>
+                        {t("session.retry")}
+                      </Button>
+                    }
+                  />
+                </Match>
+                <Match when={!props.sessionsFailed && !props.loadingSessions}>
+                  <EmptyState
+                    icon="list"
+                    title={t("fleet.overview.empty")}
+                    description={props.onNewSession && t("fleet.overview.startHint")}
+                    class="py-8"
+                    action={props.onNewSession && (
+                      <Button size="sm" onClick={() => props.onNewSession?.()}>{t("action.newSession")}</Button>
+                    )}
+                  />
+                </Match>
+              </Switch>
+            </Card>
+          </Show>
           <Show
             when={
               (props.live !== false && status().waiting.length + status().running.length > 0) ||
@@ -265,14 +302,7 @@ export function FleetView(props: {
             </div>
           </section>
 
-          <Show
-            when={props.sessions.length > 0}
-            fallback={
-              <div class="flex flex-1 items-center justify-center py-10">
-                <EmptyState icon="list" title={t("fleet.overview.empty")} />
-              </div>
-            }
-          >
+          <Show when={props.sessions.length > 0}>
             <div class="grid grid-cols-1 items-start gap-4 pb-2 @min-[768px]/main:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)]">
               <section class="min-w-0">
                 <PageSectionHeader label={t("fleet.overview.recent")} count={recent().length} />

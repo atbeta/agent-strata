@@ -2,6 +2,7 @@ import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { Sidebar } from "./sidebar";
+import * as api from "./api";
 import * as clipboard from "./clipboard";
 import { t, tn } from "./i18n";
 import { NO_LENS } from "./project-view";
@@ -65,6 +66,7 @@ function mountSidebar(
     groups?: () => SidebarGroup[];
     onNewSession?: (dir?: string, worktree?: boolean) => void;
     repoOf?: string;
+    worktree?: boolean;
   } = {},
 ) {
   const [rows, setRows] = createSignal(initial);
@@ -107,7 +109,8 @@ function mountSidebar(
     refetch: () => {},
   } as unknown as SessionListCtl;
   const ws = {
-    worktreeOf: () => undefined,
+    worktreeOf: () => over.worktree ? { repo: "/tmp/repo", branch: "test" } : undefined,
+    refetchWs: vi.fn(),
     repoOf: () => over.repoOf,
     toggleProjectPin: (dir: string) => over.onPin?.(dir),
     hiddenDirs: over.hiddenDirs ?? (() => new Set<string>()),
@@ -448,4 +451,28 @@ test("pinning preserves the row and announces its state without adding an icon",
   expect(header.getAttribute("aria-expanded")).toBe("false");
   expect(header.textContent).not.toContain("已置顶");
   expect(host.textContent).not.toContain("其他项目");
+});
+
+test.each(["locked", "dirty"] as const)("only explicit confirmation forces a %s worktree removal", async (reason) => {
+  const remove = vi.spyOn(api, "removeWorktree").mockResolvedValueOnce(reason).mockResolvedValueOnce(reason)
+    .mockResolvedValue("ok");
+  const { host } = mountSidebar([session("a", "Alpha")], { worktree: true });
+  // jsdom has no animationend for the dialog exit.
+  host.appendChild(document.createElement("style")).textContent = "[role=dialog] { animation-name: none }";
+  const button = (root: ParentNode, text: string) =>
+    [...root.querySelectorAll("button")].find((b) => b.textContent?.includes(text))!;
+  button(host, t("worktree.section")).click();
+  const request = () => host.querySelector<HTMLButtonElement>(`[aria-label="${t("action.removeWorktree")}"]`)!.click();
+  const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+  request();
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain(t(`worktree.${reason}`, { dir: "/tmp/proj" })));
+  await vi.waitFor(() => expect(document.activeElement).toBe(button(dialog()!, t("confirm.cancel"))));
+  button(dialog()!, t("confirm.cancel")).click();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(remove.mock.calls).toEqual([["/tmp/proj", false]]);
+  request();
+  await vi.waitFor(() => expect(dialog()).toBeTruthy());
+  button(dialog()!, t(reason === "locked" ? "worktree.force" : "worktree.discard")).click();
+  await vi.waitFor(() => expect(dialog()).toBeNull());
+  expect(remove.mock.calls).toEqual([["/tmp/proj", false], ["/tmp/proj", false], ["/tmp/proj", true]]);
 });

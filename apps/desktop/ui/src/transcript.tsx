@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Index, Match, on, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
 import { attachmentUrl, type ContentBlock, type ToolCallView, type Turn } from "./api";
 import { Button } from "@/components/ui/button";
+import { TechnicalDetails } from "@/components/ui/technical-details";
 import { ListRow } from "@/components/ui/list-row";
 import { RowButton } from "@/components/ui/row-button";
 import {
@@ -1340,15 +1341,18 @@ function AssistantMessage(props: {
           </Show>
           <Show when={notice()?.kind === "error" ? notice() : undefined}>
             {(n) => (
-              <p
+              <div
                 role="alert"
-                class="surface-card mt-1 flex items-start gap-1.5 whitespace-pre-wrap break-words rounded-lg border border-destructive/25 bg-destructive/6 px-3.5 py-2.5 text-xs text-destructive"
+                class="surface-card mt-1 flex items-start gap-1.5 rounded-lg border border-destructive/25 bg-destructive/6 px-3.5 py-2.5 text-xs text-destructive"
               >
                 <span class="flex h-[1lh] shrink-0 items-center">
                   <Icon name="alert" class="size-3" />
                 </span>
-                <span class="min-w-0 flex-1 whitespace-pre-wrap break-words">{n().text}</span>
-              </p>
+                <div class="min-w-0 flex-1">
+                  {t("message.replyFailed")}
+                  <TechnicalDetails text={n().text} />
+                </div>
+              </div>
             )}
           </Show>
         </div>

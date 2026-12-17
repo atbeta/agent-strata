@@ -9,7 +9,7 @@ import {
   type SessionView,
 } from "./api";
 import { t } from "./i18n";
-import { fadeSignal } from "./errors";
+import { explain, ServiceError, fadeSignal } from "./errors";
 import { settled } from "./resource";
 import { descendantSessions } from "./session-tree";
 import { Tip } from "./tip";
@@ -121,7 +121,7 @@ export function useSessionAsks(
           // 404 is already gone. 409 is already being submitted — a second
           // click, or this switch racing the card. Neither is a failure to
           // put back on screen. Anything else is, and the card comes back.
-          const settled = err instanceof Error && /\b(404|409)\b/.test(err.message);
+          const settled = err instanceof ServiceError && (err.status === 404 || err.status === 409);
           if (!settled) unhideAsk(request_id);
         });
       }
@@ -129,7 +129,7 @@ export function useSessionAsks(
       refetchAsks();
     } catch (err) {
       for (const request_id of held) unhideAsk(request_id);
-      setAutoAcceptErr(err instanceof Error ? err.message : t("header.autoAccept.err"));
+      setAutoAcceptErr(explain(err, "header.autoAccept.err"));
       refetchAutoAccept();
     }
   };
@@ -139,14 +139,14 @@ export function useSessionAsks(
     try {
       await respondPermission(requestId, decision, scope);
     } catch (err) {
-      const missing = err instanceof Error && /\b(404|409)\b/.test(err.message);
+      const missing = err instanceof ServiceError && (err.status === 404 || err.status === 409);
       if (!missing) {
         setHiddenAsks((cur) => {
           const next = new Set(cur);
           next.delete(requestId);
           return next;
         });
-        onError(err instanceof Error ? err.message : t("err.network"));
+        onError(explain(err, "error.permission"));
       }
     }
     refetchAsks();

@@ -31,7 +31,8 @@ import {
   updateManagedSkill,
   type ManagedSkill,
 } from "./api";
-import { explain as errorText, fadeSignal } from "./errors";
+import { explain, fadeSignal } from "./errors";
+import { settled } from "./resource";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { Tip } from "./tip";
@@ -49,7 +50,7 @@ export const SKILL_REFRESH_MS = 5_000;
 
 export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }) {
   const connections = () =>
-    (props.conns.conns.latest?.connections ?? []).filter(
+    (settled(props.conns.conns)?.connections ?? []).filter(
       (connection) => connection.backend === "opencode" && connection.capabilities?.extension === "opencode",
     );
   const [connectionChoice, setConnectionChoice] = createSignal("");
@@ -66,7 +67,10 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
   const [targets, { refetch: refetchTargets }] = createResource(connectionId, (id) =>
     id ? listSkillWorkspaces(id) : Promise.resolve(undefined),
   );
-  const currentTargets = () => (targets.latest?.connection.id === connectionId() ? targets.latest : undefined);
+  const currentTargets = () => {
+    const value = settled(targets);
+    return value?.connection.id === connectionId() ? value : undefined;
+  };
   const workspaces = createMemo(() =>
     [...(currentTargets()?.workspaces ?? [])].sort((a, b) =>
       (a.name || folderLabel(a.directory) || a.directory).localeCompare(
@@ -92,10 +96,10 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
     },
     ({ id, dir }) => listManagedSkills(id, dir),
   );
-  const currentListing = () =>
-    listing.latest?.connection.id === connectionId() && listing.latest.workspace === workspace()
-      ? listing.latest
-      : undefined;
+  const currentListing = () => {
+    const value = settled(listing);
+    return value?.connection.id === connectionId() && value.workspace === workspace() ? value : undefined;
+  };
   const skills = () => currentListing()?.skills ?? [];
   const local = () => currentListing()?.connection.local ?? currentTargets()?.connection.local ?? false;
   const globalAvailable = () => currentListing()?.globalAvailable ?? currentTargets()?.globalAvailable ?? false;
@@ -151,6 +155,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
 
   createEffect(
     on(connectionId, (id, prev) => {
+      if (prev !== undefined && id !== prev && !busy().startsWith("delete:")) setPendingDelete(undefined);
       if (prev === undefined || id === prev || !id || !prev) return;
       setWorkspaceChoice("");
       setEditor(undefined);
@@ -162,6 +167,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
   );
   createEffect(
     on(workspace, (dir, prev) => {
+      if (prev !== undefined && dir !== prev && !busy().startsWith("delete:")) setPendingDelete(undefined);
       if (prev === undefined || dir === prev || !dir || !prev) return;
       setEditor(undefined);
       setEditorOriginal("");
@@ -180,6 +186,12 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
   const nameOf = (id: string) => {
     const item = connections().find((candidate) => candidate.id === id);
     return item ? connectionName(item) : id;
+  };
+  const deleteDescription = () => {
+    const skill = pendingDelete();
+    if (!skill) return "";
+    const path = skill.directoryForm ? skill.location.replace(/[\\/]SKILL\.md$/, "") : skill.location;
+    return t(skill.directoryForm ? "skills.deleteWarning" : "skills.deleteBody", { path });
   };
 
   const refresh = async () => {
@@ -260,7 +272,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
       setEditorOriginal("");
       await refetchSkills();
     } catch (cause) {
-      setError(errorText(cause));
+      setError(explain(cause, "error.skillWrite"));
     } finally {
       setSaving(false);
     }
@@ -280,7 +292,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
       changed(result.reloaded, t("skills.saved"));
       await refetchSkills();
     } catch (cause) {
-      setError(errorText(cause));
+      setError(explain(cause, "error.skillWrite"));
     } finally {
       setBusy("");
     }
@@ -288,7 +300,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
 
   const confirmDelete = async () => {
     const skill = pendingDelete();
-    if (!skill || busy()) return;
+    if (!skill || busy() || !connectionId() || !workspace()) return;
     setBusy(`delete:${skill.key}`);
     setError("");
     try {
@@ -300,7 +312,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
       setEditorOriginal("");
       await refetchSkills();
     } catch (cause) {
-      setError(errorText(cause));
+      setError(explain(cause, "error.skillDelete"));
       setPendingDelete(undefined);
     } finally {
       setBusy("");
@@ -313,7 +325,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
       if (inEditor) await openInEditor("vscode", path);
       else await revealPath(path);
     } catch (cause) {
-      setError(errorText(cause));
+      setError(explain(cause, "error.path"));
     }
   };
 
@@ -393,7 +405,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
               <DropdownMenu>
                 <DropdownMenuTrigger class={pickerTrigger} aria-label={t("skills.workspace")} disabled={!workspace()}>
                   <span class="truncate">
-                    {workspaceInfo()?.name || folderLabel(workspace()) || t("skills.noWorkspace")}
+                    {workspaceInfo()?.name || folderLabel(workspace()) || (targets.loading ? t("skills.loading") : t("skills.noWorkspace"))}
                   </span>
                   <Icon name="chevron" class="size-3 shrink-0 text-muted-foreground" />
                 </DropdownMenuTrigger>
@@ -418,6 +430,14 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
               </DropdownMenu>
             </Row>
           </Card>
+          <Show when={targets.error}>
+            <div role="alert" class="mt-2 flex flex-wrap items-center gap-2 text-2xs leading-4 text-destructive">
+              <span>{explain(targets.error, "error.skillRead")}</span>
+              <Button type="button" size="xs" variant="outline" onClick={() => void refresh()}>
+                {t("skills.retry")}
+              </Button>
+            </div>
+          </Show>
           <Show when={currentTargets() && !local()}>
             <p class="mt-2 text-2xs leading-4 text-muted-foreground">{t("skills.remoteHint")}</p>
           </Show>
@@ -446,7 +466,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
                 tone="danger"
                 layout="inline"
                 title={t("skills.loadFailed")}
-                description={errorText(listing.error)}
+                description={explain(listing.error, "error.skillRead")}
                 action={
                   <Button type="button" size="sm" variant="outline" onClick={() => void refresh()}>
                     {t("skills.retry")}
@@ -526,8 +546,14 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
                     <Show when={filtered().length === 0}>
                       <EmptyState
                         icon="spark"
-                        title={t(query() || scopeFilter() !== "all" ? "skills.noMatches" : "skills.empty")}
-                        description={t(query() || scopeFilter() !== "all" ? "skills.noMatchesHint" : "skills.emptyHint")}
+                        title={t(query().trim() || scopeFilter() !== "all" ? "skills.noMatches" : "skills.empty")}
+                        description={t(
+                          query().trim() || scopeFilter() !== "all"
+                            ? "skills.noMatchesHint"
+                            : local()
+                              ? "skills.emptyHint"
+                              : "skills.emptyRemoteHint",
+                        )}
                       />
                     </Show>
                   </nav>
@@ -605,11 +631,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
       <ConfirmDialog
         open={pendingDelete() !== undefined}
         title={t("skills.deleteTitle", { name: pendingDelete()?.name ?? "" })}
-        description={
-          pendingDelete()?.directoryForm
-            ? t("skills.deleteWarning", { count: pendingDelete()?.files.length ?? 0 })
-            : t("skills.deleteBody")
-        }
+        description={deleteDescription()}
         confirmLabel={t("skills.delete")}
         cancelLabel={t("confirm.cancel")}
         pending={busy().startsWith("delete:")}

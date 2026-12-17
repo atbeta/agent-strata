@@ -137,11 +137,12 @@ describe("the panel copy stays on the row", () => {
     expect(src.includes("tools.attention()")).toBe(true);
   });
 
-  test("a server error keeps the full sentence in a tip", () => {
+  test("a server error keeps the full sentence in expandable technical details", () => {
     const src = readFileSync(join(import.meta.dir, "session-tools.tsx"), "utf8");
     const row = src.slice(src.indexOf("const note = () =>"), src.indexOf("mcpAuth()?.name"));
-    expect(row).toContain("<Tip");
-    expect(row).toContain("label={err()}");
+    expect(row).toContain("<details");
+    expect(row).toContain('t("error.details")');
+    expect(row).toContain("{err()}</p>");
   });
 
   test("the header mark stays a small dot", () => {

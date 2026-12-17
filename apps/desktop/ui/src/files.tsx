@@ -238,7 +238,7 @@ export function FileBrowser(props: {
     try {
       await openInEditor("vscode", node.absolute);
     } catch (e) {
-      setOpenErr(explain(e));
+      setOpenErr(explain(e, "error.path"));
     }
   };
 
@@ -258,14 +258,14 @@ export function FileBrowser(props: {
         return;
       }
       if (target.abs !== undefined) {
-        void revealResolved(raw, props.workspace?.()).catch((e) => setOpenErr(explain(e)));
+        void revealResolved(raw, props.workspace?.()).catch((e) => setOpenErr(explain(e, "error.path")));
         return;
       }
       setOpenErr(t("path.missing"));
     },
     revealable: (raw) => resolveTarget(raw, props.workspace?.()).abs !== undefined,
     reveal: (raw) => {
-      void revealResolved(raw, props.workspace?.()).catch((e) => setOpenErr(explain(e)));
+      void revealResolved(raw, props.workspace?.()).catch((e) => setOpenErr(explain(e, "error.path")));
     },
     workspace: () => props.workspace?.(),
   };

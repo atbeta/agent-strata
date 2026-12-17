@@ -87,7 +87,8 @@ test("a failed background delete restores the row without another list request",
 
   expect(ctl.isDeleting("opencode:a")).toBe(false);
   expect(ctl.sessions()).toHaveLength(1);
-  expect(ctl.actionErr()).toBe("backend refused");
+  expect(ctl.actionErr()).toContain("无法删除会话");
+  expect(ctl.actionErr()).not.toContain("backend refused");
   expect(requests()).toBe(1);
 });
 

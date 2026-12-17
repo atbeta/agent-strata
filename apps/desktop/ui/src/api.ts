@@ -24,7 +24,7 @@ import { inDesktopShell } from "./shell";
 import { noteWebLock } from "./web-auth";
 import { t } from "./i18n";
 import { displayTitle } from "./session-title";
-import { ServiceError } from "./errors";
+import { DisplayError, ServiceError } from "./errors";
 import type { MessageKey } from "./locales/zh";
 import type {
   FileChangeView,
@@ -564,7 +564,7 @@ export async function streamUrlFor(p: string): Promise<string> {
 
 export async function getJson<T>(p: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(p, init);
-  if (!res.ok) throw new Error(`${t("api.err.service", { status: res.status })} · ${p}`);
+  if (!res.ok) throw ServiceError.http(res.status);
   return (await res.json()) as T;
 }
 
@@ -574,7 +574,7 @@ async function getPluginJson<T>(p: string, fallback: T, init?: RequestInit): Pro
   // plugin itself is absent. Keeping that answer out of a Solid resource's
   // error channel stops an optional pane from unmounting the session page.
   if (res.status === 404) return fallback;
-  if (!res.ok) throw new Error(t("api.err.service", { status: res.status }));
+  if (!res.ok) throw ServiceError.http(res.status);
   return (await res.json()) as T;
 }
 
@@ -1135,10 +1135,7 @@ export async function importSession(id: string): Promise<void> {
     method: "POST",
     signal: AbortSignal.timeout(10_000),
   });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? t("api.err.service", { status: res.status }));
-  }
+  await throwOnError(res);
 }
 
 export async function renameSession(id: string, title: string): Promise<void> {
@@ -1156,10 +1153,7 @@ export async function archiveSession(id: string): Promise<void> {
 
 export async function abortSession(id: string): Promise<void> {
   const res = await apiFetch(`/sessions/${encodeURIComponent(id)}/abort`, { method: "POST" });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? t("api.err.service", { status: res.status }));
-  }
+  await throwOnError(res);
 }
 
 export async function revertSession(id: string, messageId: string): Promise<void> {
@@ -1258,7 +1252,7 @@ export async function respondQuestion(
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ decision, answers }),
   });
-  if (!res.ok) throw new Error(t("api.err.service", { status: res.status }));
+  if (!res.ok) throw ServiceError.http(res.status);
 }
 
 export async function respondPermission(
@@ -1271,7 +1265,7 @@ export async function respondPermission(
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ decision, scope }),
   });
-  if (!res.ok) throw new Error(t("api.err.service", { status: res.status }));
+  if (!res.ok) throw ServiceError.http(res.status);
 }
 
 /** Whether this session stops asking, or follows the shared policy. */
@@ -1284,7 +1278,7 @@ export async function readSessionPolicy(
   id: string,
 ): Promise<{ mode: SessionPolicyMode; posture: PolicyPosture }> {
   const res = await apiFetch(`/sessions/${encodeURIComponent(id)}/policy`);
-  if (!res.ok) throw new Error(t("api.err.service", { status: res.status }));
+  if (!res.ok) throw ServiceError.http(res.status);
   const body = (await res.json()) as { mode?: string; posture?: string };
   const posture: PolicyPosture = body.posture === "allow" || body.posture === "deny" ? body.posture : "ask";
   return { mode: body.mode === "auto" ? "auto" : "inherit", posture };
@@ -1296,7 +1290,7 @@ export async function setSessionPolicy(id: string, mode: SessionPolicyMode): Pro
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ mode }),
   });
-  if (!res.ok) throw new Error(t("api.err.service", { status: res.status }));
+  if (!res.ok) throw ServiceError.http(res.status);
 }
 
 export async function setGoal(sessionId: string, text: string): Promise<void> {
@@ -1328,11 +1322,7 @@ export async function clearGoal(sessionId: string): Promise<void> {
 async function throwOnError(res: Response): Promise<void> {
   if (res.ok) return;
   const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
-  // The code travels with the sentence: the reader gets a translated line
-  // chosen by the code, and the sentence stays for the log.
-  const fallback =
-    res.status === 499 || res.status === 503 ? t("api.err.busy") : t("api.err.service", { status: res.status });
-  throw new ServiceError(body.error ?? fallback, body.code);
+  throw ServiceError.http(res.status, body?.error, body?.code);
 }
 
 export function listProviders(connectionId: string): Promise<{ providers: ApiProvider[] }> {
@@ -1427,7 +1417,7 @@ export async function syncBackend(): Promise<{ connected: boolean; imported: num
     imported?: number;
     error?: string;
   };
-  if (!res.ok) throw new Error(data.error ?? t("api.err.service", { status: res.status }));
+  if (!res.ok) throw ServiceError.http(res.status, data?.error);
   return { connected: data.connected === true, imported: data.imported ?? 0 };
 }
 
@@ -1448,7 +1438,7 @@ export async function connectBackend(body: {
     body: JSON.stringify(body),
   });
   const data = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
-  if (!res.ok) throw new Error(data.error ?? t("api.err.service", { status: res.status }));
+  if (!res.ok) throw ServiceError.http(res.status, data?.error);
   return data.id!;
 }
 
@@ -1478,7 +1468,7 @@ export async function testPolicy(body: {
     body: JSON.stringify(body),
   });
   const data = (await res.json().catch(() => ({}))) as PolicyDecision & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? t("api.err.service", { status: res.status }));
+  if (!res.ok) throw ServiceError.http(res.status, data?.error);
   return data;
 }
 
@@ -1536,7 +1526,7 @@ export async function openTerminal(
     signal: AbortSignal.timeout(10_000),
   });
   const data = (await res.json().catch(() => ({}))) as PtySession & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? t("api.err.service", { status: res.status }));
+  if (!res.ok) throw ServiceError.http(res.status, data?.error);
   return data;
 }
 
@@ -1562,7 +1552,7 @@ export async function setTerminalMode(
     signal: AbortSignal.timeout(10_000),
   });
   const data = (await res.json().catch(() => ({}))) as PtySession & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? t("api.err.service", { status: res.status }));
+  if (!res.ok) throw ServiceError.http(res.status, data?.error);
   return data;
 }
 
@@ -1872,11 +1862,11 @@ export async function stopDevProcess(processId: string): Promise<DevStopResult> 
   // The service says what survived, so the reader is told what survived
   // rather than being shown a stop that did not happen.
   const leftovers: string[] = [];
-  if (result.residual.length > 0) leftovers.push(`still running: ${result.residual.join(", ")}`);
+  if (result.residual.length > 0) leftovers.push(t("error.devResidual", { pids: result.residual.join(", ") }));
   if (result.port !== undefined && result.port_free === false) {
-    leftovers.push(`port ${result.port} is still held`);
+    leftovers.push(t("error.devPort", { port: result.port }));
   }
-  throw new Error(leftovers.length > 0 ? leftovers.join("; ") : "the command is still running");
+  throw new DisplayError(leftovers.length > 0 ? leftovers.join(" ") : t("error.devStop"));
 }
 
 /**

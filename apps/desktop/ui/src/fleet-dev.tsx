@@ -1,7 +1,7 @@
 import { createEffect, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { listAllDevProcesses, readDevLogs, stopDevProcess, type DevLogLine, type DevProcess, type SessionRow } from "./api";
 import { t } from "./i18n";
-import { fadeSignal } from "./errors";
+import { explain, fadeSignal } from "./errors";
 import { displayTitle } from "./session-title";
 import { DevRow, DevRowDetail } from "./background-panel";
 import { devLogLineClass, devRunning, stableDevRows } from "./dev-state";
@@ -82,7 +82,7 @@ export function FleetDevSection(props: {
       await stopDevProcess(id);
       void refetch();
     } catch (e) {
-      setErr(t("dev.stop.failed", { reason: e instanceof Error ? e.message : String(e) }));
+      setErr(explain(e, "error.devStop"));
     } finally {
       setBusy(null);
     }

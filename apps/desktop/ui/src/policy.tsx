@@ -11,7 +11,8 @@ import {
   type PolicyRule,
 } from "./api";
 import { t, tn } from "./i18n";
-import { fadeSignal } from "./errors";
+import { settled } from "./resource";
+import { explain, fadeSignal } from "./errors";
 import { copyText } from "./clipboard";
 import type { MessageKey } from "./locales/zh";
 import { Icon } from "./icons";
@@ -268,7 +269,7 @@ export function PolicyEditor() {
   const [testErr, setTestErr] = fadeSignal("");
 
   const dirty = createMemo(() => {
-    const response = saved();
+    const response = settled(saved);
     if (!response) return false;
     const baseline = response.policy ? fromPolicy(response.policy) : { default: "ask", rules: [] };
     return JSON.stringify(draft) !== JSON.stringify(baseline);
@@ -276,7 +277,8 @@ export function PolicyEditor() {
   const postureHint = (): MessageKey => `policy.posture.${draft.default}.hint`;
 
   createEffect(() => {
-    const policy = saved()?.policy;
+    if (saved.error) return;
+    const policy = settled(saved)?.policy;
     if (policy) setDraftRaw(fromPolicy(policy));
   });
 
@@ -287,7 +289,7 @@ export function PolicyEditor() {
   };
 
   const reset = () => {
-    const policy = saved()?.policy;
+    const policy = settled(saved)?.policy;
     setDraftRaw(policy ? fromPolicy(policy) : { default: "ask", rules: [] });
     setErr("");
     setNotice("");
@@ -300,9 +302,9 @@ export function PolicyEditor() {
     try {
       await savePolicy(toPolicy(draft));
       await refetch();
-      setNotice("policy.notice.saved");
+      if (!saved.error) setNotice("policy.notice.saved");
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(explain(e, "error.policySave"));
     } finally {
       setSaving(false);
     }
@@ -316,9 +318,9 @@ export function PolicyEditor() {
       await clearPolicy();
       await refetch();
       setDraftRaw({ default: "ask", rules: [] });
-      setNotice("policy.notice.cleared");
+      if (!saved.error) setNotice("policy.notice.cleared");
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(explain(e, "error.policyReset"));
     } finally {
       setClearing(false);
       setConfirmClear(false);
@@ -326,8 +328,8 @@ export function PolicyEditor() {
   };
 
   const copyFile = async () => {
-    const file = saved()?.file;
-    if (file && (await copyText(file))) setFileNotice("policy.file.copied");
+    const file = settled(saved)?.file;
+    if (file) setFileNotice((await copyText(file)) ? "policy.file.copied" : "error.copy");
   };
 
   const runTest = async () => {
@@ -337,27 +339,37 @@ export function PolicyEditor() {
     try {
       input = JSON.parse(testInput()) as Record<string, unknown>;
     } catch {
-      setTestErr("policy.err.invalidJson");
+      setTestErr(t("policy.err.invalidJson"));
       return;
     }
     try {
       setTestResult(await testPolicy({ tool: testTool(), input, policy: toPolicy(draft) }));
     } catch (e) {
-      setTestErr(e instanceof Error ? e.message : String(e));
+      setTestErr(explain(e, "error.policyTest"));
     }
   };
 
   return (
     <Show
-      when={saved()}
+      when={settled(saved)}
       fallback={
         <Group label={t("settings.permission.title")} hint={t("policy.hint")}>
-          <Card><p class="py-3 text-sm text-muted-foreground">{t("policy.loading")}</p></Card>
+          <Card>
+            <Show when={saved.error} fallback={<p role="status" class="py-3 text-sm text-muted-foreground">{t("policy.loading")}</p>}>
+              <div role="alert" class="flex items-center justify-between gap-3 py-3 text-sm text-destructive">
+                {explain(saved.error, "error.policyLoad")}
+                <Button size="sm" variant="outline" onClick={() => void refetch()}>{t("session.retry")}</Button>
+              </div>
+            </Show>
+          </Card>
         </Group>
       }
     >
       <Group label={t("settings.permission.title")} hint={t("policy.hint")}>
         <Card>
+          <Show when={saved.error}>
+            <p role="alert" class="py-2 text-xs text-destructive">{t("error.policyRefresh")}</p>
+          </Show>
           <Row label={t("policy.default.label")} hint={t(postureHint())}>
             <Segmented
               label={t("policy.default.label")}
@@ -492,7 +504,7 @@ export function PolicyEditor() {
               <Show when={testErr()}>
                 <p class="flex items-center gap-1.5 text-2xs text-destructive">
                   <Icon name="alert" class="size-3 shrink-0" />
-                  {t(testErr() as MessageKey)}
+                  {testErr()}
                 </p>
               </Show>
             </div>
@@ -506,8 +518,8 @@ export function PolicyEditor() {
               <p class="mt-0.5 text-2xs leading-4 text-muted-foreground">{t("policy.file.hint")}</p>
             </div>
             <div class="flex shrink-0 items-center gap-2">
-              <Show when={saved()?.file}>
-                <code class="max-w-40 truncate font-mono text-2xs text-muted-foreground" title={saved()!.file!}>
+              <Show when={settled(saved)?.file}>
+                <code class="max-w-40 truncate font-mono text-2xs text-muted-foreground" title={settled(saved)!.file!}>
                   policy.json
                 </code>
                 <Button type="button" size="sm" variant="outline" onClick={() => void copyFile()}>

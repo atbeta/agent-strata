@@ -1,3 +1,4 @@
+import { explain } from "./errors";
 import { createMemo, createResource, createSignal, For, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -139,7 +140,9 @@ export function ScheduleForm(props: {
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause);
       const taken = /^the name (.*) is already taken$/.exec(message);
-      setError(taken ? duplicateName(taken[1] ?? "") ?? message : message);
+      setError(taken
+        ? duplicateName(name().trim()) ?? t("schedule.panel.err.nameTaken", { name: name().trim() })
+        : explain(cause, "error.scheduleSave"));
     } finally {
       setBusy(false);
     }

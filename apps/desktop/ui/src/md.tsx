@@ -131,6 +131,12 @@ export function Md(props: { text: string; class?: string; live?: boolean }) {
         for (const chip of root?.querySelectorAll<HTMLElement>("[data-code-copy]") ?? []) {
           paintCopyChip(chip, chip.hasAttribute("data-copied"));
         }
+        for (const note of root?.querySelectorAll<HTMLElement>(".diagram-note") ?? []) {
+          const label = note.querySelector<HTMLElement>("[data-diagram-failed]");
+          const summary = note.querySelector<HTMLElement>("[data-diagram-details]");
+          if (label) label.textContent = t("diagram.failed");
+          if (summary) summary.textContent = t("error.details");
+        }
       },
       { defer: true },
     ),
@@ -359,12 +365,24 @@ function noteDiagramFailure(block: Element, reason: string) {
   if (!parent) return;
   let note = parent.querySelector<HTMLElement>(":scope > .diagram-note");
   if (!note) {
-    note = document.createElement("p");
+    note = document.createElement("div");
     note.className = "diagram-note";
     note.setAttribute("role", "note");
+    const label = document.createElement("span");
+    label.dataset.diagramFailed = "";
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.className = "cursor-pointer";
+    summary.dataset.diagramDetails = "";
+    const body = document.createElement("div");
+    body.className = "mt-1 select-text whitespace-pre-wrap break-words";
+    details.append(summary, body);
+    note.append(label, details);
     block.insertAdjacentElement("afterend", note);
   }
-  note.textContent = `${t("diagram.failed")} ${reason}`;
+  note.querySelector<HTMLElement>("[data-diagram-failed]")!.textContent = t("diagram.failed");
+  note.querySelector<HTMLElement>("[data-diagram-details]")!.textContent = t("error.details");
+  note.querySelector<HTMLElement>("details > div")!.textContent = reason;
 }
 
 /**

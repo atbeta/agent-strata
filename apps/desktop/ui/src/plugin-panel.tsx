@@ -1,3 +1,4 @@
+import { explain } from "./errors";
 import { createSignal, onCleanup, onMount, Show, type Component } from "solid-js";
 import { apiFetch } from "./api";
 import { panelContributions, type PanelContribution } from "./plugin-registry";
@@ -117,7 +118,7 @@ function DataPanel(props: { panel: PanelContribution; sessionId: () => string })
         setText(body);
         setError(undefined);
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => setError(explain(e, "error.plugin")))
       .finally(() => setLoaded(true));
   };
   onMount(() => {

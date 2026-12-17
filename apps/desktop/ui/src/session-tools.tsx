@@ -12,7 +12,7 @@ import {
   type SkillInfo,
 } from "./api";
 import { t } from "./i18n";
-import { fadeSignal } from "./errors";
+import { explain, fadeSignal } from "./errors";
 import { Icon } from "./icons";
 import type { MessageKey } from "./locales/zh";
 import {
@@ -103,7 +103,7 @@ export function useMcpTools(args: {
       setSkills(skillList);
       return true;
     } catch (err) {
-      if (report && loads.isCurrent(token)) args.onError(err instanceof Error ? err.message : t("err.network"));
+      if (report && loads.isCurrent(token)) args.onError(explain(err, "error.mcpLoad"));
       return false;
     } finally {
       if (loads.isCurrent(token)) setToolsReady(true);
@@ -158,7 +158,7 @@ export function useMcpTools(args: {
       if (!actions.isCurrent(token) || !loaded) return;
       follow = mcpFollowUp(action, mcpServers().find(([n]) => n === name)?.[1].status);
     } catch (err) {
-      if (actions.isCurrent(token)) setMcpNote({ name, text: err instanceof Error ? err.message : t("err.network") });
+      if (actions.isCurrent(token)) setMcpNote({ name, text: explain(err, "error.mcpUpdate") });
     } finally {
       if (actions.isCurrent(token)) setMcpBusy(undefined);
     }
@@ -201,8 +201,7 @@ export function useMcpTools(args: {
       await loadTools(false);
     } catch (err) {
       if (!actions.isCurrent(token)) return;
-      const text = err instanceof Error ? err.message : t("err.network");
-      setMcpAddErr(value.length >= 8 && text.includes(value) ? t("mcp.add.failed") : text);
+      setMcpAddErr(explain(err, "mcp.add.failed"));
     } finally {
       if (actions.isCurrent(token)) setMcpAdding(false);
     }
@@ -247,8 +246,7 @@ export function useMcpTools(args: {
       }
     } catch (err) {
       if (!authRequests.isCurrent(token) || (err instanceof DOMException && err.name === "AbortError")) return;
-      const text = err instanceof Error ? err.message : t("mcp.auth.failed");
-      setMcpNote({ name, text: text || t("mcp.auth.failed") });
+      setMcpNote({ name, text: explain(err, "mcp.auth.failed") });
     } finally {
       if (authRequests.isCurrent(token)) setMcpBusy(undefined);
     }
@@ -272,8 +270,7 @@ export function useMcpTools(args: {
       await loadTools(false);
     } catch (err) {
       if (!authRequests.isCurrent(token) || (err instanceof DOMException && err.name === "AbortError")) return;
-      const text = err instanceof Error ? err.message : t("mcp.auth.failed");
-      setMcpNote({ name, text: code.length >= 8 && text.includes(code) ? t("mcp.auth.failed") : text || t("mcp.auth.failed") });
+      setMcpNote({ name, text: explain(err, "mcp.auth.failed") });
     } finally {
       if (authRequests.isCurrent(token)) setMcpBusy(undefined);
     }
@@ -388,16 +385,15 @@ export function McpToolsPanel(props: {
                         }`}
                       >
                         <span class="shrink-0">{busy() ? t(busyKey()) : t(MCP_STATUS[server.status])}</span>
-                        <Show when={err()}>
-                          {(text) => (
-                            <Tip label={err()} class="min-w-0 flex-1">
-                              <span class="block truncate">· {text()}</span>
-                            </Tip>
-                          )}
-                        </Show>
                       </div>
+                      <Show when={err()}>
+                        <details class="mt-1 text-2xs text-muted-foreground">
+                          <summary class="cursor-pointer">{t("error.details")}</summary>
+                          <p class="select-text break-words">{err()}</p>
+                        </details>
+                      </Show>
                       <Show when={note()}>
-                        <div class="truncate text-2xs text-muted-foreground">{note()}</div>
+                        <div role="alert" class="break-words text-2xs text-destructive">{note()}</div>
                       </Show>
                     </div>
                     <Show when={showAction()}>

@@ -7,7 +7,7 @@ import { settled } from "./resource";
 import { inDesktopShell } from "./shell";
 import { logoutWeb, webSession } from "./web-auth";
 import { LOCALES, LOCALE_LABEL, locale, setLocale, t, type Locale } from "./i18n";
-import { fadeSignal } from "./errors";
+import { explain, fadeSignal } from "./errors";
 import { readLoggedErrors } from "./error-log";
 import { Icon } from "./icons";
 import {
@@ -323,7 +323,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
       await sendTestNotification();
       setDiagNote(t("settings.about.testSent"));
     } catch (e) {
-      setDiagErr(e instanceof Error ? e.message : t("err.network"));
+      setDiagErr(explain(e, "error.notification"));
     }
   };
   const openNotifySettings = async () => {
@@ -333,7 +333,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
     try {
       await openNotificationSettings();
     } catch (e) {
-      setDiagErr(e instanceof Error ? e.message : t("err.network"));
+      setDiagErr(explain(e, "error.notifySettings"));
     }
   };
 
@@ -346,7 +346,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
       setDiagNote(t("settings.about.logOpened", { path }));
     } catch (e) {
       const message = e instanceof Error ? e.message : "";
-      setDiagErr(message.includes("log file") ? t("settings.about.noLog") : message || t("err.network"));
+      setDiagErr(message.includes("log file") ? t("settings.about.noLog") : explain(e, "error.openLog"));
     }
   };
 
@@ -355,6 +355,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
   const diagLine = (key: string) => (
     <Show when={diagKey() === key && (diagNote() || diagErr())}>
       <p
+        role={diagErr() ? "alert" : "status"}
         class={`mt-1.5 flex items-center gap-1.5 text-2xs ${
           diagErr() ? "text-destructive" : "text-muted-foreground"
         }`}
@@ -392,6 +393,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
       }
     }
     if (await copyText(lines.join("\n"))) setDiagNote(t("settings.about.diagnosticsCopied"));
+    else setDiagErr(t("error.copy"));
   };
 
   const pickScheme = (next: ColorScheme) => {

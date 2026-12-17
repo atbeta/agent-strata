@@ -126,3 +126,18 @@ test("clearing asks first and only then deletes the server policy", async () => 
   expect(seen.some((entry) => entry.method === "DELETE")).toBe(true);
   expect(host.textContent).toContain("暂无自定义规则");
 });
+
+test("a failed initial read stays in settings with a working retry", async () => {
+  setLocale("zh");
+  const fetchPolicy = vi.fn().mockResolvedValueOnce(Response.json({ error: "raw failure" }, { status: 500 }))
+    .mockResolvedValueOnce(Response.json({ policy: null, file: FILE }));
+  vi.stubGlobal("fetch", fetchPolicy);
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(() => <PolicyEditor />, host);
+  await vi.waitFor(() => expect(host.textContent).toContain("无法读取权限策略"));
+  expect(host.textContent).not.toContain("raw failure");
+  button(host, "重试").click();
+  await vi.waitFor(() => expect(host.textContent).toContain("暂无自定义规则"));
+  expect(fetchPolicy).toHaveBeenCalledTimes(2);
+});

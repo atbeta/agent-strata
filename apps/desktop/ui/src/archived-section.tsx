@@ -51,7 +51,7 @@ export function ArchivedSection(props: {
       const data = await readSessionData(id);
       setConfirm({ row, data });
     } catch (e) {
-      setError(explain(e));
+      setError(explain(e, "error.sessionDelete"));
     } finally {
       setBusy("");
     }
@@ -66,7 +66,7 @@ export function ArchivedSection(props: {
       setNote({ id, text: t("sidebar.archived.restored") });
       void props.list.refetch();
     } catch (e) {
-      setError(explain(e));
+      setError(explain(e, "error.sessionUpdate"));
     } finally {
       setBusy("");
     }

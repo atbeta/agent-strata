@@ -775,13 +775,13 @@ export function App() {
         location.hash = `/session/${encodeURIComponent(body.id)}`;
         return body.id;
       }
-      conns.setConnErr(body.error ?? t("error.createSession"));
+      conns.setConnErr(t("error.createSession"));
       location.hash = "/settings/backends";
     } catch (e) {
       // Reached from `void newSession()`, so a rejection here had nowhere to
       // go: the click did nothing, said nothing, and looked broken. A service
       // that is not answering is the usual reason, and it deserves to be seen.
-      list.setActionErr(explain(e));
+      list.setActionErr(explain(e, "error.createSession"));
     }
     return undefined;
   };
@@ -824,7 +824,7 @@ export function App() {
       if (!id) await removeWorktree(wt.directory, true).catch(() => {});
       else void ws.refetchWs();
     } catch (e) {
-      list.setActionErr(explain(e));
+      list.setActionErr(explain(e, "error.worktreeCreate"));
     } finally {
       setWorktreeJob(undefined);
     }
@@ -1080,6 +1080,10 @@ export function App() {
               }
             >
               <FleetView
+                onNewSession={() => requestNewSession()}
+                loadingSessions={list.data.loading}
+                sessionsFailed={Boolean(list.data.error)}
+                retrySessions={() => void list.refetch()}
                 sessions={list.sessions()}
                 schedules={schedules.rows()}
                 runs={schedules.runs()}

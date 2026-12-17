@@ -394,7 +394,7 @@ export function BackendSettings(props: { conns: ConnectionsCtl }) {
 
           <div class="py-3">
             <Show when={c().connErr()}>
-              <p class="mb-2 flex items-center gap-1.5 text-2xs text-destructive">
+              <p role="alert" class="mb-2 flex items-center gap-1.5 text-2xs text-destructive">
                 <Icon name="alert" class="size-3 shrink-0" />
                 {c().connErr()}
               </p>

@@ -16,7 +16,7 @@ import {
 import { settled } from "./resource";
 import { inDesktopShell } from "./shell";
 import { stamp, t } from "./i18n";
-import { fadeSignal } from "./errors";
+import { explain, fadeSignal } from "./errors";
 import { Icon } from "./icons";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -126,7 +126,7 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
       if (report) setRuntime(report);
       else setRuntimeErr(t("settings.opencode.desktopOnly"));
     } catch (e) {
-      setRuntimeErr(e instanceof Error ? e.message : t("err.network"));
+      setRuntimeErr(explain(e, "error.engineCheck"));
     } finally {
       setRuntimeBusy(false);
     }
@@ -144,7 +144,7 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
         setRuntimeNote(t("settings.opencode.binSaved"));
       }
     } catch (e) {
-      setRuntimeErr(e instanceof Error ? e.message : t("err.network"));
+      setRuntimeErr(explain(e, "error.engineSave"));
     } finally {
       setRuntimeBusy(false);
     }
@@ -160,7 +160,7 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
         setRuntimeNote(t("settings.opencode.binCleared"));
       }
     } catch (e) {
-      setRuntimeErr(e instanceof Error ? e.message : t("err.network"));
+      setRuntimeErr(explain(e, "error.engineSave"));
     } finally {
       setRuntimeBusy(false);
     }
@@ -199,12 +199,7 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
       }
       setRuntimeNote(t("settings.opencode.restartSlow"));
     } catch (e) {
-      const message = e instanceof Error ? e.message : "";
-      setRuntimeErr(
-        message.includes("not being supervised")
-          ? t("settings.opencode.restartFailed")
-          : message || t("err.network"),
-      );
+      setRuntimeErr(explain(e, "settings.opencode.restartFailed"));
     } finally {
       setRuntimeBusy(false);
     }
@@ -248,7 +243,7 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
       }
       await refetchLaunch();
     } catch (e) {
-      setRuntimeErr(e instanceof Error ? e.message : t("err.network"));
+      setRuntimeErr(explain(e, "error.engineLogin"));
     } finally {
       setLoginBusy(false);
     }
@@ -280,7 +275,7 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
       await refetchLaunch();
     } catch (e) {
       setMode(previous);
-      setSaveErr(e instanceof Error ? e.message : String(e));
+      setSaveErr(explain(e, "error.engineSave"));
     }
   };
 
@@ -296,7 +291,7 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
       else setRuntime(launchData()?.runtime);
     } catch (e) {
       setApiVersion(previous);
-      setSaveErr(e instanceof Error ? e.message : String(e));
+      setSaveErr(explain(e, "error.engineSave"));
     }
   };
 
@@ -416,7 +411,7 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
               <Show when={!parked()}>
                 <Tip
                   label={
-                    launchData()?.state === "running" && !restartArmed() ? t("settings.opencode.restartHint") : ""
+                    launchData()?.state === "running" ? t("settings.opencode.restartHint") : ""
                   }
                 >
                   <Button

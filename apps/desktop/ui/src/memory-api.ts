@@ -5,7 +5,7 @@
 // own routes, so the page and the agent work on the same files.
 
 import { apiFetch } from "./api";
-import { t } from "./i18n";
+import { ServiceError } from "./errors";
 
 export type MemoryScope = "global" | "workspace";
 
@@ -55,9 +55,7 @@ export function parseMemoryWorkspace(value: unknown): MemoryWorkspace | null {
 
 async function responseError(res: Response): Promise<Error> {
   const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
-  return new Error(
-    typeof body?.error === "string" ? body.error : t("api.err.service", { status: res.status }),
-  );
+  return ServiceError.http(res.status, typeof body?.error === "string" ? body.error : undefined);
 }
 
 const PLUGIN = "memory";

@@ -205,16 +205,16 @@ test("SessionRail keeps panel tabs visible and still offers the full launcher", 
   expect(tab()).toBe("background");
   expect(tabButton("后台")?.getAttribute("aria-selected")).toBe("true");
   expect(host.textContent).toContain("当前会话暂无后台进程");
-  expect(host.textContent).not.toContain("从这里开始");
+  expect(host.textContent).not.toContain("选择面板");
 
   setOpen(false);
   await new Promise((resolve) => setTimeout(resolve, 160));
   setOpen(true);
   expect(host.textContent).toContain("当前会话暂无后台进程");
-  expect(host.textContent).not.toContain("从这里开始");
+  expect(host.textContent).not.toContain("选择面板");
 
   switcher()?.click();
-  expect(host.textContent).toContain("从这里开始");
+  expect(host.textContent).toContain("选择面板");
   expect(panelButton("改动")?.textContent).toContain("1");
   panelButton("改动")?.click();
   expect(tab()).toBe("changes");
@@ -302,7 +302,7 @@ test("a queued turn without an inbox keeps edit, revert, and fork", () => {
   expect(labels).toContain("Edit");
   expect(labels).toContain("Revert");
   expect(labels).toContain("Fork");
-  expect(labels).not.toContain("Withdraw");
+  expect(labels).not.toContain("Withdraw queued message");
   dispose();
 });
 
@@ -331,7 +331,7 @@ test("a queued turn that can be withdrawn offers that, and withholds revert and 
   );
   const labels = actionLabels(host);
   expect(labels).toContain("Edit");
-  expect(labels).toContain("Withdraw");
+  expect(labels).toContain("Withdraw queued message");
   expect(labels).not.toContain("Revert");
   expect(labels).not.toContain("Fork");
   dispose();
@@ -783,4 +783,37 @@ test("SessionDetail mounts — the view that crashed on a forward-referenced res
   // is under test — a setup-time throw would escape render() and fail this.
   render(() => <SessionDetail id={row.summary.session_id} sessions={[row]} onNewSession={() => {}} />, host);
   expect(host.innerHTML.length).toBeGreaterThan(0);
+});
+
+test("an assistant failure summarizes locally and keeps raw details inside closed disclosure", () => {
+  const raw = "untrusted raw details";
+  const turn: Turn = {
+    turn_id: "assistant-error",
+    user: [],
+    assistant: [{ msg_id: "a", content: [], error: raw }],
+    tool_calls: [],
+  };
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <TurnBlock turn={turn} />, host);
+  const alert = host.querySelector("[role='alert']");
+  expect(alert?.textContent).toContain(t("message.replyFailed"));
+  const details = alert?.querySelector("details");
+  expect(details).toBeTruthy();
+  expect(details?.open).toBe(false);
+  expect(details?.querySelector("pre")?.textContent).toBe(raw);
+  dispose();
+  host.remove();
+
+  const stopped: Turn = {
+    ...turn,
+    turn_id: "assistant-stopped",
+    assistant: [{ msg_id: "a", content: [], error: "Aborted" }],
+  };
+  const stoppedHost = document.body.appendChild(document.createElement("div"));
+  const disposeStopped = render(() => <TurnBlock turn={stopped} />, stoppedHost);
+  expect(stoppedHost.querySelector("[role='alert']")).toBeNull();
+  expect(stoppedHost.querySelector("details")).toBeNull();
+  expect(stoppedHost.textContent).toContain(t("transcript.stopped"));
+  disposeStopped();
+  stoppedHost.remove();
 });

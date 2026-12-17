@@ -1,3 +1,4 @@
+import { explain } from "./errors";
 import { createEffect, createMemo, createResource, onCleanup } from "solid-js";
 import { listSchedules, type ScheduleRow, type ScheduleRun } from "./api";
 import { settled } from "./resource";
@@ -41,7 +42,7 @@ export function useSchedules(
   });
   const error = () => {
     const value = data.error;
-    return value ? (value instanceof Error ? value.message : String(value)) : undefined;
+    return value ? explain(value, "error.scheduleLoad") : undefined;
   };
   const reload = () => {
     void refetch();

@@ -65,21 +65,31 @@ export function SessionSchedules(props: {
                     }}>
                       <Icon name="plus" class="size-4" />{t("schedule.panel.new")}
                     </Button>
-                    <Button variant="icon" size="icon-xs" aria-label={t("schedule.panel.cancel")} onClick={close}>
+                    <Button variant="icon" size="icon-xs" aria-label={t("action.dismiss")} onClick={close}>
                       <Icon name="x" class="size-3.5" />
                     </Button>
                   </div>
                   <div class="min-h-0 overflow-y-auto p-3">
+                    <Show when={props.controller.error()}>
+                      <div role="alert" class="mb-2 flex items-center justify-between gap-2 text-xs text-destructive">
+                        {props.controller.error()}
+                        <Button size="xs" variant="outline" onClick={() => props.controller.reload()}>
+                          {t("session.retry")}
+                        </Button>
+                      </div>
+                    </Show>
                     <Show
                       when={rows().length > 0}
-                      fallback={
+                      fallback={props.controller.error() ? null : props.controller.loadState() === "loading" ? (
+                        <EmptyState icon="loading" title={t("schedule.panel.loading")} />
+                      ) : (
                         <EmptyState
                           icon="clock"
                           title={t("schedule.panel.empty")}
                           description={t("automation.sessionEmpty")}
                           class="py-12"
                         />
-                      }
+                      )}
                     >
                       <div class="divide-y divide-border/70">
                         <For each={rows()}>

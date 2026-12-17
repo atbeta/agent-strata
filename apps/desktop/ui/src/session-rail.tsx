@@ -1,3 +1,4 @@
+import { explain } from "./errors";
 import { createEffect, createMemo, createResource, createSignal, ErrorBoundary, on, onCleanup, Show } from "solid-js";
 import {
   readVcsDiff,
@@ -302,7 +303,7 @@ export function SessionRail(props: {
                     tone="danger"
                     class="flex-1"
                     title={t("panel.plugin.crashed")}
-                    description={err instanceof Error ? err.message : String(err)}
+                    description={explain(err, "error.plugin")}
                     action={<Button variant="outline" size="sm" onClick={reset}>{t("panel.plugin.retry")}</Button>}
                   />
                 )}
@@ -367,8 +368,7 @@ export function SessionRail(props: {
                               icon="alert"
                               tone="danger"
                               class="flex-1"
-                              title={t("review.failed")}
-                              description={reviewDiff.error instanceof Error ? reviewDiff.error.message : String(reviewDiff.error)}
+                              title={explain(reviewDiff.error, "review.failed")}
                               action={<Button variant="outline" size="sm" onClick={() => void refetchReview()}>{t("panel.plugin.retry")}</Button>}
                             />
                           </Show>

@@ -166,14 +166,14 @@ export function TranscriptView(props: {
             return;
           }
           if (target.abs !== undefined) {
-            void revealResolved(raw, props.workspace?.()).catch((e) => notice(explain(e), anchor));
+            void revealResolved(raw, props.workspace?.()).catch((e) => notice(explain(e, "error.path"), anchor));
             return;
           }
           notice(t("path.missing"), anchor);
         },
         revealable: (raw) => resolveTarget(raw, props.workspace?.()).abs !== undefined,
         reveal: (raw) => {
-          void revealResolved(raw, props.workspace?.()).catch((e) => notice(explain(e)));
+          void revealResolved(raw, props.workspace?.()).catch((e) => notice(explain(e, "error.path")));
         },
         workspace: () => props.workspace?.(),
         // A path is only asked about when the reader is not moving the

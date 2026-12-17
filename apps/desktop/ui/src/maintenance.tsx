@@ -14,10 +14,12 @@ import {
 import { displayTitle } from "./session-title";
 import { revealPath } from "./api";
 import { explain } from "./errors";
+import { settled } from "./resource";
 import { date, num, stamp, t } from "./i18n";
 import { Card, Group, Row } from "./settings-blocks";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { TechnicalDetails } from "@/components/ui/technical-details";
 import { Switch } from "@/components/ui/switch";
 import { TextFieldInput } from "@/components/ui/text-field";
 import { Icon } from "./icons";
@@ -62,7 +64,7 @@ export function MaintenanceSettings() {
     action();
   };
 
-  const stats = () => snapshot()?.db.stats;
+  const stats = () => settled(snapshot)?.db.stats;
   /**
    * What a vacuum says when it finishes.
    *
@@ -75,7 +77,7 @@ export function MaintenanceSettings() {
       ? t("maintenance.vacuum.done.backup", { name: backup })
       : t("maintenance.vacuum.done");
   const totalBytes = () => {
-    const row = snapshot()?.db;
+    const row = settled(snapshot)?.db;
     return row ? row.bytes + row.wal_bytes + row.shm_bytes : 0;
   };
   const run = async <T,>(label: string, task: () => Promise<T>, done?: (value: T) => void) => {
@@ -85,7 +87,7 @@ export function MaintenanceSettings() {
       done?.(value);
       return value;
     } catch (e) {
-      setFeedback({ key: label, ok: false, text: explain(e) });
+      setFeedback({ key: label, ok: false, text: explain(e, "error.maintenance") });
       return undefined;
     } finally {
       setBusy("");
@@ -94,10 +96,13 @@ export function MaintenanceSettings() {
   const showSnapshot = (next: MaintenanceSnapshot) => {
     mutate(next);
   };
-  const runCheck = () =>
+  const runCheck = () => {
+    setCheck(undefined);
+    setFeedback((current) => (current?.key === "check" ? undefined : current));
     void run("check", checkMaintenance, (result) => {
       setCheck(result.results);
     });
+  };
   const runReconcile = () =>
     void run("reconcile", syncBackends, (result) => {
       setFeedback({
@@ -213,12 +218,15 @@ export function MaintenanceSettings() {
   return (
     <div>
       <Show when={snapshot.error}>
-        <p class="mt-3 text-sm text-destructive">{explain(snapshot.error)}</p>
+        <div role="alert" class="mt-3 flex items-center justify-between gap-3 text-sm text-destructive">
+          {explain(snapshot.error, "error.storage")}
+          <Button size="sm" variant="outline" onClick={() => void refetch()}>{t("session.retry")}</Button>
+        </div>
       </Show>
-      <Show when={snapshot.loading && !snapshot()}>
+      <Show when={snapshot.loading && !settled(snapshot)}>
         <p class="mt-3 text-sm text-muted-foreground">{t("maintenance.loading")}</p>
       </Show>
-      <Show when={snapshot()}>
+      <Show when={settled(snapshot)}>
         {(snap) => (
           <>
             <Group label={t("maintenance.storage")}>
@@ -294,25 +302,27 @@ export function MaintenanceSettings() {
                   note={
                     <>
                       <Show when={check()}>
-                        {(rows) => (
-                          <p
-                            class={`mt-1.5 flex items-center gap-1.5 text-2xs ${
-                              rows().includes("ok")
-                                ? "text-muted-foreground"
-                                : "text-destructive"
-                            }`}
-                          >
-                            <Icon
-                              name={rows().includes("ok") ? "check" : "alert"}
-                              class="size-3 shrink-0"
-                            />
-                            {rows().includes("ok")
-                              ? t("maintenance.check.ok")
-                              : t("maintenance.check.failed", {
-                                  detail: rows().slice(0, 3).join("; "),
-                                })}
-                          </p>
-                        )}
+                        {(rows) => {
+                          const ok = () => rows().length === 1 && rows()[0] === "ok";
+                          return (
+                            <>
+                              <p
+                                class={`mt-1.5 flex items-center gap-1.5 text-2xs ${
+                                  ok() ? "text-muted-foreground" : "text-destructive"
+                                }`}
+                              >
+                                <Icon
+                                  name={ok() ? "check" : "alert"}
+                                  class="size-3 shrink-0"
+                                />
+                                {ok() ? t("maintenance.check.ok") : t("maintenance.check.failed")}
+                              </p>
+                              <Show when={!ok() && rows().length > 0}>
+                                <TechnicalDetails text={rows().join("\n")} />
+                              </Show>
+                            </>
+                          );
+                        }}
                       </Show>
                       {note("check")}
                     </>
@@ -383,7 +393,7 @@ export function MaintenanceSettings() {
                   >
                     <span class={busy() === "vacuum" ? "opacity-50" : undefined}>
                       {confirming() === "vacuum"
-                        ? t("maintenance.confirm")
+                        ? t("maintenance.vacuum.confirm")
                         : t("maintenance.vacuum.run")}
                     </span>
                   </Button>
@@ -620,7 +630,7 @@ export function MaintenanceSettings() {
                             >
                               <span class={busy() === "clean" ? "opacity-50" : undefined}>
                                 {confirming() === "clean"
-                                  ? t("maintenance.confirm")
+                                  ? t("maintenance.clean.confirm")
                                   : t("maintenance.clean.applyN", {
                                       n: target().totals.sessions,
                                     })}

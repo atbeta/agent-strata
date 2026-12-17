@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { fadeKeyed, fadeSignal } from "./errors";
+import { setLocale, t } from "./i18n";
+import { DisplayError, explain, fadeKeyed, fadeSignal, ServiceError } from "./errors";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -39,4 +40,30 @@ describe("fadeKeyed", () => {
     await sleep(45);
     expect(errs()).toEqual({});
   });
+});
+
+describe("localized action failures", () => {
+  for (const lang of ["zh", "en"] as const) {
+    test(`${lang} never echoes untrusted messages, even on credential and prompt failures`, () => {
+      setLocale(lang);
+      try {
+        const raw = "server echoed a private draft or API key";
+        expect(explain(new Error(raw), "err.send")).toBe(t("err.send"));
+        expect(explain("Error: prompt was not accepted", "err.send")).toBe(t("err.send"));
+        const error = new ServiceError(raw, "constructor", 502);
+        expect(explain(error, "settings.provider.failed")).toBe(
+          t("error.status", { status: 502, message: t("settings.provider.failed") }),
+        );
+        expect(error.message).toBe(raw);
+        expect(explain(new ServiceError(raw, "skill_exists", 409))).toBe(t("error.skillExists"));
+        expect(explain(new ServiceError(raw, "inbox-gone", 404))).toBe(t("message.queued.gone"));
+        expect(explain(new ServiceError(raw, undefined, 503))).toBe(t("error.busy"));
+        expect(explain(new TypeError("Load failed"))).toBe(t("error.serviceUnreachable"));
+        expect(explain(new DOMException("time", "TimeoutError"))).toBe(t("error.timeout"));
+        expect(explain(new DisplayError(t("cmd.rename.missing")))).toBe(t("cmd.rename.missing"));
+      } finally {
+        setLocale("zh");
+      }
+    });
+  }
 });

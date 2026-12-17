@@ -111,10 +111,11 @@ export function useConnections(opts: {
   const connect = async () => {
     setConnErr("");
     setConnecting(true);
+    const kind = connKind();
     try {
       const words = connCmd().trim().split(/\s+/).filter(Boolean);
       const id = await connectBackend(
-        connKind() === "acp"
+        kind === "acp"
           ? {
               backend: "acp",
               command: words[0]!,
@@ -134,24 +135,26 @@ export function useConnections(opts: {
       opts.onChanged();
       window.dispatchEvent(new Event("strata-connections"));
     } catch (e) {
-      setConnErr(explain(e));
+      setConnErr(explain(e, kind === "acp" ? "error.acp" : "error.connect"));
     } finally {
       setConnecting(false);
     }
   };
 
   const disconnect = (id: string) => {
+    setConnErr("");
     void disconnectBackend(id).then(() => {
       refetchConns();
       window.dispatchEvent(new Event("strata-connections"));
-    });
+    }).catch((error) => setConnErr(explain(error, "error.disconnect")));
   };
 
   const forget = (endpoint: string) => {
+    setConnErr("");
     void forgetBackend(endpoint).then(() => {
       refetchConns();
       window.dispatchEvent(new Event("strata-connections"));
-    });
+    }).catch((error) => setConnErr(explain(error, "error.forget")));
   };
 
   /**
@@ -526,7 +529,7 @@ export function ConnectionEmpty(props: { conns: ConnectionsCtl }) {
           ? t("sidebar.backend.missing")
           : unreachable()
             ? t("error.serviceUnreachable")
-            : t("action.connectBackend");
+            : t("sidebar.backend.none");
   const description = () => {
     if (connecting()) return t("fleet.hint.connecting");
     if (failed()) {
@@ -534,7 +537,7 @@ export function ConnectionEmpty(props: { conns: ConnectionsCtl }) {
       return targets ? `${targets} ${t("fleet.hint.failed")}` : t("fleet.hint.failed");
     }
     if (missing()) return t("settings.opencode.missing");
-    if (phase() === "idle") return t("fleet.hint.disconnected");
+    if (phase() === "idle") return t("fleet.hint.disconnected", { section: t("settings.section.backends") });
     return undefined;
   };
   return (
@@ -550,7 +553,7 @@ export function ConnectionEmpty(props: { conns: ConnectionsCtl }) {
               location.hash = "/settings/backends";
             }}
           >
-            {t("action.connect")}
+            {t("startup.settings")}
           </Button>
         ) : missing() ? (
           <a
@@ -610,7 +613,7 @@ export function ConnectionNotice(props: { conns: ConnectionsCtl }) {
             location.hash = "/settings/backends";
           }}
         >
-          {t("action.connect")}
+          {t("startup.settings")}
         </Button>
       </Show>
     </Card>

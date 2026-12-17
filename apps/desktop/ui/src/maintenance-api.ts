@@ -1,5 +1,5 @@
+import { ServiceError } from "./errors";
 import { apiFetch } from "./api";
-import { t } from "./i18n";
 
 export interface ClassStats {
   events: number;
@@ -81,7 +81,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(path, init);
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? t("api.err.service", { status: res.status }));
+    throw ServiceError.http(res.status, body?.error);
   }
   return (await res.json()) as T;
 }

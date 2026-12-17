@@ -1,3 +1,4 @@
+import { explain } from "./errors";
 // The reader's side of the memory store.
 //
 // The agent writes these; the reader decides which of them are still true.
@@ -43,28 +44,39 @@ const GLOBAL = "global";
  */
 const SCOPES_ON_A_ROW = 4;
 
-export function MemorySettings(props: { disabled?: boolean; onEnable?: () => void }) {  const [workspaces, setWorkspaces] = createSignal<MemoryWorkspace[]>([]);
+export function MemorySettings(props: { disabled?: boolean; onEnable?: () => void }) {
+  const [workspaces, setWorkspaces] = createSignal<MemoryWorkspace[]>([]);
   const [scope, setScope] = createSignal<string>(GLOBAL);
   const [entries, setEntries] = createSignal<MemoryEntry[]>([]);
   const [error, setError] = createSignal("");
+  const [loading, setLoading] = createSignal(true);
+  const [loadError, setLoadError] = createSignal("");
+  const [workspaceError, setWorkspaceError] = createSignal("");
   const [busy, setBusy] = createSignal("");
   const [editing, setEditing] = createSignal("");
   const [draft, setDraft] = createSignal("");
   const [adding, setAdding] = createSignal(false);
   const [newText, setNewText] = createSignal("");
   const [forgetting, setForgetting] = createSignal<MemoryEntry | undefined>();
-  /** Whether the reader asked to forget every entry, and in which scope. */
-  const [clearing, setClearing] = createSignal<"" | MemoryScope | "all">("");
+  /** Whether the reader asked to forget every entry in the scope on screen. */
+  const [clearing, setClearing] = createSignal<"" | MemoryScope>("");
   /** Counts the reads, so a slow one cannot land on a scope nobody is on. */
   let loadToken = 0;
   /** Counts the workspace reads, so a slow one cannot land on a plugin that was turned off. */
   let workspaceToken = 0;
+  /** Counts scope resets, so a slow write cannot land on a scope nobody is on. */
+  let generation = 0;
 
   /** Where the page is looking: everywhere, or one workspace. */
   const target = (): { scope: MemoryScope; workspace?: string } => {
     const id = scope();
     return id === GLOBAL ? { scope: "global" } : { scope: "workspace", workspace: id };
   };
+  const ready = () => !props.disabled && !loading() && !loadError();
+  const scopeName = () =>
+    scope() === GLOBAL
+      ? t("plugin.memory.scope.global")
+      : workspaces().find((workspace) => workspace.key === scope())?.path || scope();
 
   const label = (path: string): string => {
     const parts = path.split(/[\\/]/).filter(Boolean);
@@ -82,25 +94,45 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
     })),
   ];
 
-  const selectScope = (id: string) => {
-    setScope(id);
+  const resetForScope = () => {
+    generation += 1;
+    setEntries([]);
+    setError("");
+    setLoadError("");
     setEditing("");
+    setDraft("");
     setAdding(false);
+    setNewText("");
+    setForgetting(undefined);
+    setClearing("");
+  };
+
+  const selectScope = (id: string) => {
+    if (id === scope()) return;
+    if (busy() || forgetting() || clearing()) return;
+    resetForScope();
+    setScope(id);
   };
 
   const load = async () => {
     const where = target();
     const token = ++loadToken;
+    setLoading(true);
+    setLoadError("");
+    setForgetting(undefined);
+    setClearing("");
     try {
       const list = await listMemories(where.scope, where.workspace);
       // A slow read for the scope the reader just left must not land on the
       // scope they are looking at now.
       if (token !== loadToken) return;
       setEntries(list);
-      setError("");
     } catch (reason) {
       if (token !== loadToken) return;
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setEntries([]);
+      setLoadError(explain(reason, "error.memoryRead"));
+    } finally {
+      if (token === loadToken) setLoading(false);
     }
   };
 
@@ -109,21 +141,33 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
   // once on mount would leave a page that was opened while the plugin was off
   // showing nothing but the Global tab, with the workspace memories unreachable
   // until it was reopened.
+  const loadWorkspaces = async () => {
+    const token = ++workspaceToken;
+    if (props.disabled) return;
+    setWorkspaceError("");
+    try {
+      const rows = await listMemoryWorkspaces();
+      if (token !== workspaceToken) return;
+      setWorkspaces(rows);
+    } catch (reason) {
+      if (token !== workspaceToken) return;
+      setWorkspaces([]);
+      setWorkspaceError(explain(reason, "error.memoryWorkspaces"));
+    }
+  };
+
   createEffect(() => {
     // Every run of this effect invalidates the request before it, so a reply
     // that arrives after the plugin was turned off cannot paint an error on a
     // page that says the plugin is not running.
-    const token = ++workspaceToken;
-    if (props.disabled) return;
-    void listMemoryWorkspaces()
-      .then((rows) => {
-        if (token !== workspaceToken) return;
-        setWorkspaces(rows);
-      })
-      .catch((reason: unknown) => {
-        if (token !== workspaceToken) return;
-        setError(reason instanceof Error ? reason.message : String(reason));
-      });
+    if (props.disabled) {
+      workspaceToken += 1;
+      setWorkspaces([]);
+      setWorkspaceError("");
+      setScope(GLOBAL);
+      return;
+    }
+    void loadWorkspaces();
   });
 
   // The scope decides which file is read, and a plugin restart changes what is
@@ -136,6 +180,8 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
       // It must not fail into a page that is telling the reader the plugin is
       // not running.
       loadToken += 1;
+      setLoading(false);
+      resetForScope();
       return;
     }
     void load();
@@ -145,13 +191,18 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
     setEntries((rows) => rows.map((row) => (row.id === entry.id ? entry : row)));
 
   const toggle = async (entry: MemoryEntry, enabled: boolean) => {
+    if (busy() || !ready()) return;
+    const started = generation;
     const where = target();
     setBusy(entry.id);
     setError("");
     try {
-      replace(await updateMemory(where.scope, where.workspace, entry.id, { enabled }));
+      const updated = await updateMemory(where.scope, where.workspace, entry.id, { enabled });
+      if (started !== generation) return;
+      replace(updated);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (started !== generation) return;
+      setError(explain(reason, "error.memorySave"));
     } finally {
       setBusy("");
     }
@@ -163,23 +214,30 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
   };
 
   const save = async (entry: MemoryEntry) => {
+    if (busy() || !ready()) return;
+    const started = generation;
     const where = target();
     const text = draft().trim();
     if (!text) return;
     setBusy(entry.id);
     setError("");
     try {
-      replace(await updateMemory(where.scope, where.workspace, entry.id, { text }));
+      const updated = await updateMemory(where.scope, where.workspace, entry.id, { text });
+      if (started !== generation) return;
+      replace(updated);
       setEditing("");
       setDraft("");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (started !== generation) return;
+      setError(explain(reason, "error.memorySave"));
     } finally {
       setBusy("");
     }
   };
 
   const add = async () => {
+    if (busy() || !ready()) return;
+    const started = generation;
     const where = target();
     const text = newText().trim();
     if (!text) return;
@@ -187,48 +245,59 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
     setError("");
     try {
       const entry = await createMemory(where.scope, where.workspace, text);
+      if (started !== generation) return;
       setEntries((rows) => [...rows, entry]);
       setNewText("");
       setAdding(false);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (started !== generation) return;
+      setError(explain(reason, "error.memorySave"));
     } finally {
       setBusy("");
     }
   };
 
   const forget = async (entry: MemoryEntry) => {
+    if (busy() || !ready()) return;
+    const started = generation;
     const where = target();
     setBusy(entry.id);
     setError("");
     try {
       await deleteMemory(where.scope, where.workspace, entry.id);
+      if (started !== generation) return;
       setEntries((rows) => rows.filter((row) => row.id !== entry.id));
       setForgetting(undefined);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (started !== generation) return;
+      setError(explain(reason, "error.memoryDelete"));
+      setForgetting(undefined);
     } finally {
       setBusy("");
     }
   };
 
   /**
-   * Forget every entry, in this scope or in all of them.
+   * Forget every entry in the scope on screen.
    *
    * The file is emptied, not deleted, so the reader's own data directory
    * keeps its shape; what is gone is what the agent remembered.
    */
-  const clear = async (which: "" | MemoryScope | "all") => {
-    if (!which) return;
+  const clear = async (which: "" | MemoryScope) => {
+    if (!which || busy() || !ready()) return;
+    const started = generation;
     const where = target();
     setBusy("clear");
     setError("");
     try {
       await forgetMemories(which, which === "workspace" ? where.workspace : undefined);
+      if (started !== generation) return;
       setEntries([]);
       setClearing("");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      if (started !== generation) return;
+      setError(explain(reason, "error.memoryDelete"));
+      setClearing("");
     } finally {
       setBusy("");
     }
@@ -238,7 +307,7 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
     <div class="rounded-lg border border-border bg-muted/20 p-4">
       <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
         <p class="text-muted-foreground">{t("plugin.memory.title")}</p>
-        <div class="min-w-0 max-w-full">
+        <div class="min-w-0 max-w-full" inert={!!busy()}>
           <Show
             when={options().length > SCOPES_ON_A_ROW}
             fallback={
@@ -273,8 +342,31 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
           </Button>
         </Show>
       </Show>
-      <Show when={!props.disabled && entries().length > 0} fallback={
-        <Show when={!props.disabled}>
+      <Show when={!props.disabled && loading()}>
+        <p role="status" class="mt-2 text-2xs leading-4 text-muted-foreground">{t("plugin.memory.loading")}</p>
+      </Show>
+      <Show when={!props.disabled && loadError()}>
+        {(message) => (
+          <div role="alert" class="mt-2 flex flex-wrap items-center gap-2 text-2xs leading-4 text-destructive">
+            <span>{message()}</span>
+            <Button type="button" size="xs" variant="outline" onClick={() => void load()}>
+              {t("common.retry")}
+            </Button>
+          </div>
+        )}
+      </Show>
+      <Show when={!props.disabled && workspaceError()}>
+        {(message) => (
+          <div role="alert" class="mt-2 flex flex-wrap items-center gap-2 text-2xs leading-4 text-destructive">
+            <span>{message()}</span>
+            <Button type="button" size="xs" variant="outline" onClick={() => void loadWorkspaces()}>
+              {t("common.retry")}
+            </Button>
+          </div>
+        )}
+      </Show>
+      <Show when={ready() && entries().length > 0} fallback={
+        <Show when={ready()}>
           <p class="mt-2 text-2xs leading-4 text-muted-foreground">{t("plugin.memory.empty")}</p>
         </Show>
       }>
@@ -284,7 +376,7 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
               <li class="flex items-start gap-2 rounded-md bg-background/60 px-2 py-1.5">
                 <Switch
                   checked={entry.enabled}
-                  disabled={busy() === entry.id}
+                  disabled={!!busy()}
                   aria-label={t("plugin.memory.enabled")}
                   onChange={(next) => void toggle(entry, next)}
                 />
@@ -317,6 +409,7 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
                         type="button"
                         size="xs"
                         variant="quiet"
+                        disabled={!!busy()}
                         onClick={() => startEdit(entry)}
                       >
                         {t("plugin.memory.edit")}
@@ -327,7 +420,7 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
                       type="button"
                       size="xs"
                       variant="outline"
-                      disabled={busy() === entry.id || !draft().trim()}
+                      disabled={!!busy() || !draft().trim()}
                       onClick={() => void save(entry)}
                     >
                       {t("plugin.memory.save")}
@@ -349,6 +442,7 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
                     size="xs"
                     variant="quiet"
                     aria-label={t("plugin.memory.forget")}
+                    disabled={!!busy()}
                     onClick={() => setForgetting(entry)}
                   >
                     {t("plugin.memory.forget")}
@@ -360,7 +454,7 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
         </ul>
       </Show>
 
-      <Show when={!props.disabled}>
+      <Show when={ready()}>
         <Show when={adding()}>
           <div class="mt-2 flex items-center gap-2">
             <TextFieldInput
@@ -373,7 +467,7 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
               type="button"
               size="xs"
               variant="outline"
-              disabled={busy() === "add" || !newText().trim()}
+              disabled={!!busy() || !newText().trim()}
               onClick={() => void add()}
             >
               {t("plugin.memory.save")}
@@ -398,6 +492,7 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
             size="xs"
             variant="quiet"
             class="mt-2"
+            disabled={!!busy()}
             onClick={() => setAdding(true)}
           >
             {t("plugin.memory.add")}
@@ -408,13 +503,13 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
       {/* Forgetting everything is not the same as disabling the plugin, and it
           is not the same as forgetting one entry. It gets its own button, and
           its own confirmation, because it cannot be undone. */}
-      <Show when={!props.disabled && entries().length > 0}>
+      <Show when={ready() && entries().length > 0}>
         <Button
           type="button"
           size="xs"
           variant="quiet"
           class="mt-2"
-          disabled={busy() === "clear"}
+          disabled={!!busy()}
           onClick={() => setClearing(scope() === GLOBAL ? GLOBAL : "workspace")}
         >
           {t("plugin.memory.forgetAll")}
@@ -428,10 +523,10 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
       <ConfirmDialog
         open={forgetting() !== undefined}
         title={t("plugin.memory.forgetTitle")}
-        description={forgetting()?.text ?? ""}
+        description={t("plugin.memory.forgetBody", { scope: scopeName(), text: forgetting()?.text ?? "" })}
         confirmLabel={t("plugin.memory.forget")}
         cancelLabel={t("plugin.memory.cancel")}
-        pending={busy() === forgetting()?.id}
+        pending={!!busy()}
         onConfirm={() => {
           const entry = forgetting();
           if (entry) void forget(entry);
@@ -441,13 +536,11 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
 
       <ConfirmDialog
         open={clearing() !== ""}
-        title={t("plugin.memory.forgetAllTitle")}
-        description={t(
-          clearing() === "all" ? "plugin.memory.forgetAllAll" : "plugin.memory.forgetAllScope",
-        )}
+        title={t("plugin.memory.forgetAllTitle", { scope: scopeName() })}
+        description={t("plugin.memory.forgetAllScope")}
         confirmLabel={t("plugin.memory.forgetAll")}
         cancelLabel={t("plugin.memory.cancel")}
-        pending={busy() === "clear"}
+        pending={!!busy()}
         onConfirm={() => void clear(clearing())}
         onCancel={() => setClearing("")}
       />

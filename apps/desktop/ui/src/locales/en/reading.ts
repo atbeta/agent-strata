@@ -99,7 +99,7 @@ export default {
   // Shown when a diagram could not be drawn. The sentence already says "this is
   // mermaid source", so what follows is the engine's reason rather than a second
   // statement that rendering failed — a reader needs the why, not the what.
-  "diagram.failed": "Could not render the Mermaid diagram. Showing source. Error:",
+  "diagram.failed": "Could not render the Mermaid diagram. Showing the source.",
 
   // The run status line: what the agent is doing while the transcript stops
   // moving. Every word is a fact that was received, and even not-knowing has a

@@ -1,3 +1,4 @@
+import { DisplayError } from "./errors";
 import { t } from "./i18n";
 import { inDesktopShell } from "./shell";
 
@@ -144,7 +145,7 @@ async function sendDesktop(
   sessionId: string | undefined,
   automationId?: string,
 ): Promise<void> {
-  if (!(await desktopPermission())) throw new Error(t("settings.notify.blocked"));
+  if (!(await desktopPermission())) throw new DisplayError(t("settings.notify.blocked"));
   await desktopInvoke("plugin:notification|notify", {
     options: {
       title,
@@ -352,11 +353,11 @@ export function announceAutomationDenied(name: string, automationId: string) {
 
 /** Send a banner even while focused, so Settings can prove the path works. */
 export async function sendTestNotification(): Promise<void> {
-  if (!inDesktopShell()) throw new Error(t("notify.desktopOnly"));
+  if (!inDesktopShell()) throw new DisplayError(t("notify.desktopOnly"));
   await sendDesktop(t("notify.test.title"), t("notify.test.body"), undefined);
 }
 
 export async function openNotificationSettings(): Promise<void> {
-  if (!inDesktopShell()) throw new Error(t("notify.desktopOnly"));
+  if (!inDesktopShell()) throw new DisplayError(t("notify.desktopOnly"));
   await desktopInvoke("open_notification_settings");
 }

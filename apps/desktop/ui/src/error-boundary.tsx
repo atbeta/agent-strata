@@ -12,25 +12,20 @@ const BODY_KEY = {
   main: "crash.body.main",
 } as const;
 
-/**
- * The panel a caught failure draws.
- *
- * It shows the message and the stack rather than a plain sentence, because the
- * reader cannot open this window's console — the webview's own menu is
- * suppressed — so this is the one place the failure can be read. `select-text`
- * is deliberate for the same reason: the shell turns selection off everywhere
- * else.
- */
+/** Keep selectable diagnostics available without putting a stack trace above the recovery action. */
 function CrashPanel(props: { scope: GuardScope; error: unknown; onRetry: () => void }) {
   const detail = () => describeError(props.error);
   return (
     <div role="alert" class="flex h-full min-h-0 flex-col gap-2 overflow-y-auto p-4">
       <p class="text-sm font-medium text-foreground">{t("crash.title")}</p>
       <p class="text-xs text-muted-foreground">{t(BODY_KEY[props.scope])}</p>
-      <pre class="max-h-48 shrink-0 overflow-auto whitespace-pre-wrap break-all rounded-md bg-secondary/60 p-2 font-mono text-2xs leading-relaxed text-muted-foreground select-text">
-        {detail().message}
-        {detail().stack ? `\n\n${detail().stack}` : ""}
-      </pre>
+      <details class="text-xs text-muted-foreground">
+        <summary class="cursor-pointer">{t("error.details")}</summary>
+        <pre class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-secondary/60 p-2 font-mono text-2xs leading-relaxed select-text">
+          {detail().message}
+          {detail().stack ? `\n\n${detail().stack}` : ""}
+        </pre>
+      </details>
       <div class="shrink-0">
         <Button size="sm" variant="outline" onClick={() => props.onRetry()}>
           {t("crash.retry")}

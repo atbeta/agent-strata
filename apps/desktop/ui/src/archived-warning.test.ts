@@ -24,21 +24,21 @@ const data = (over: Partial<SessionData> = {}): SessionData => ({
 describe("the delete line says what the delete takes", () => {
   test("a session with nothing only this machine knows names the one session", () => {
     const text = archivedDeleteWarning(data({ local: 0, rebuildable: 85 }));
-    expect(text).toBe("将删除此会话的后端记录和本地记录。");
+    expect(text).toBe("将同时删除后端会话和本地记录。此操作无法撤销。");
     expect(text).not.toContain("85");
     expect(text).not.toContain("条");
   });
 
   test("a session with dozens of local-only rows still names the one session", () => {
     const text = archivedDeleteWarning(data({ local: 85, rebuildable: 1254 }));
-    expect(text).toBe("将删除此会话的后端记录和本地记录。");
+    expect(text).toBe("将同时删除后端会话和本地记录。此操作无法撤销。");
     expect(text).not.toContain("85");
     expect(text).not.toContain("条");
   });
 
   test("a session the backend cannot delete says the backend keeps its copy", () => {
     const text = archivedDeleteWarning(data({ local: 2, can_delete: false }));
-    expect(text).toBe("后端未连接或不支持删除。仅删除本地记录，保留后端会话。");
+    expect(text).toBe("后端未连接或不支持删除。仅删除本地记录，后端会话将保留。仅存于本机的数据无法恢复。");
     expect(text).not.toContain("2 条");
   });
 });

@@ -171,7 +171,7 @@ export function Sidebar(props: {
   const askDeleteSession = (id: string, title: string) => {
     void readSessionData(id).then(
       (data) => setSessionDelete({ id, title, data }),
-      (error) => list().setActionErr(explain(error)),
+      (error) => list().setActionErr(explain(error, "error.sessionDelete")),
     );
   };
   const commitDeleteSession = () => {
@@ -352,52 +352,25 @@ export function Sidebar(props: {
       .then(restore);
   };
 
-  /**
-   * Removing a worktree is a second click only when it costs something:
-   * a clean checkout goes in one, uncommitted changes arm the button red and
-   * the next click forces. The branch itself is left behind — removing the
-   * checkout must not lose commits.
-   */
-  const [removeArmed, setRemoveArmed] = createSignal<string | undefined>();
-  /** The folder a removal is working on, so the press is answered at once. */
-  const [removing, setRemoving] = createSignal<string | undefined>();
-  const dropWorktree = async (dir: string) => {
+  // Keep the exact path and Git refusal together. Only the dialog can request force.
+  const [removePrompt, setRemovePrompt] = createSignal<{ dir: string; reason: "dirty" | "locked" }>();
+  const [removing, setRemoving] = createSignal<string>();
+  const dropWorktree = async (dir: string, force = false) => {
     if (removing()) return;
     setRemoving(dir);
+    list().setActionErr("");
     try {
-      if (removeArmed() === dir) {
-        setRemoveArmed(undefined);
-        const forced = await removeWorktree(dir, true);
-        if (forced === "busy") {
-          list().setActionErr(t("worktree.inUse"));
-          return;
-        }
+      const result = await removeWorktree(dir, force);
+      if (result === "dirty" || result === "locked") {
+        setRemovePrompt({ dir, reason: result });
+      } else if (result === "busy") {
+        list().setActionErr(t("worktree.inUse"));
+      } else {
         props.ws.refetchWs();
         props.list.refetch();
-        return;
       }
-      const res = await removeWorktree(dir);
-      if (res === "dirty") {
-        setRemoveArmed(dir);
-        list().setActionErr(t("worktree.dirty"));
-        setTimeout(() => setRemoveArmed((cur) => (cur === dir ? undefined : cur)), 4000);
-        return;
-      }
-      if (res === "locked") {
-        // Git was told to keep this checkout. The second click insists.
-        setRemoveArmed(dir);
-        list().setActionErr(t("worktree.locked"));
-        setTimeout(() => setRemoveArmed((cur) => (cur === dir ? undefined : cur)), 4000);
-        return;
-      }
-      if (res === "busy") {
-        list().setActionErr(t("worktree.inUse"));
-        return;
-      }
-      props.ws.refetchWs();
-      props.list.refetch();
     } catch (e) {
-      list().setActionErr(explain(e));
+      list().setActionErr(explain(e, "error.worktreeRemove"));
     } finally {
       setRemoving(undefined);
     }
@@ -529,21 +502,12 @@ export function Sidebar(props: {
                     sidebar's own new-chat entry keeps the empty case
                     discoverable. */}
                 <Show when={wt()}>
-                  <Tip
-                    label={
-                      removeArmed() === group().dir
-                        ? t("worktree.removeConfirm")
-                        : t("action.removeWorktree")
-                    }
-                  >
+                  <Tip label={t("action.removeWorktree")} disabled={Boolean(removePrompt()) || Boolean(removing())}>
                     <Button
                       variant="quiet"
                       size="icon-2xs"
-                      class={ghost(
-                        removeArmed() === group().dir
-                          ? "text-destructive hover:text-destructive"
-                          : undefined,
-                      )}
+                      class={ghost("hover:text-destructive")}
+                      disabled={Boolean(removing())}
                       aria-label={t("action.removeWorktree")}
                       onClick={() => void dropWorktree(group().dir!)}
                     >
@@ -613,7 +577,7 @@ export function Sidebar(props: {
                       </DropdownMenuItem>
                       <Show when={inDesktopShell()}>
                         <DropdownMenuItem
-                          onSelect={() => void revealPath(key).catch((err) => list().setActionErr(explain(err)))}
+                          onSelect={() => void revealPath(key).catch((err) => list().setActionErr(explain(err, "error.path")))}
                         >
                           <Icon name="folder-open" class="size-3.5" />
                           {t("sidebar.project.reveal")}
@@ -1046,7 +1010,7 @@ export function Sidebar(props: {
                     const danger = kind === "listError" || kind === "failed" || kind === "unreachable";
                     const title =
                       kind === "listError"
-                        ? explain(list().data.error)
+                        ? explain(list().data.error, "error.sessionList")
                         : kind === "connecting"
                           ? t("sidebar.backend.connecting")
                           : kind === "failed"
@@ -1067,7 +1031,7 @@ export function Sidebar(props: {
                         class="px-4 py-10"
                         title={title}
                         action={
-                          kind === "none" ? (
+                          kind === "none" && !props.fleetActive ? (
                             <Button size="sm" variant="quiet" onClick={() => props.onNewSession()}>
                               {t("action.newSession")}
                             </Button>
@@ -1173,6 +1137,21 @@ export function Sidebar(props: {
         sessions={list().sessions()}
         onClose={() => props.onCloseCompare()}
         onPick={(id) => props.onPickCompare(id)}
+      />
+      <ConfirmDialog
+        open={removePrompt() !== undefined}
+        title={t("worktree.removeTitle")}
+        description={t(removePrompt()?.reason === "locked" ? "worktree.locked" : "worktree.dirty", {
+          dir: removePrompt()?.dir ?? "",
+        })}
+        confirmLabel={t(removePrompt()?.reason === "locked" ? "worktree.force" : "worktree.discard")}
+        cancelLabel={t("confirm.cancel")}
+        onConfirm={() => {
+          const target = removePrompt();
+          setRemovePrompt(undefined);
+          if (target) void dropWorktree(target.dir, true);
+        }}
+        onCancel={() => setRemovePrompt(undefined)}
       />
       <ConfirmDialog
         open={sessionDelete() !== undefined}

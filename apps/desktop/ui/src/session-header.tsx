@@ -1,3 +1,4 @@
+import { explain } from "./errors";
 import { createSignal, Show, type JSX } from "solid-js";
 import { downloadExport, fmtUsd, folderLabel, realWorkspace, type SessionView } from "./api";
 import { copyText } from "./clipboard";
@@ -108,7 +109,7 @@ export function SessionHeader(props: {
 }) {
   const exportSession = () =>
     void downloadExport(props.view.session_id, props.view.title).catch((err) =>
-      props.onError(err instanceof Error ? err.message : t("err.network")),
+      props.onError(explain(err, "error.sessionExport")),
     );
   const [copied, setCopied] = createSignal<"path" | "branch">();
   let copyToken = 0;
@@ -116,8 +117,10 @@ export function SessionHeader(props: {
   const copyChip = async (kind: "path" | "branch", text: string) => {
     const mine = ++copyToken;
     clearTimeout(copyTimer);
-    if (!(await copyText(text))) return;
+    setCopied(undefined);
+    const ok = await copyText(text);
     if (mine !== copyToken) return;
+    if (!ok) return props.onError(t("error.copy"));
     setCopied(kind);
     copyTimer = setTimeout(() => setCopied(undefined), 1500);
   };
@@ -171,7 +174,7 @@ export function SessionHeader(props: {
         <Show when={realWorkspace(props.view.workspace)}>
           {(ws) => (
             <Tip
-              label={copied() === "path" ? t("message.copied") : ws()}
+              label={copied() === "path" ? t("message.copied") : t("header.path.tip", { path: ws() })}
               class="min-w-0 max-w-[21%] @max-[360px]/identity:hidden"
             >
               <Button
@@ -179,7 +182,7 @@ export function SessionHeader(props: {
                 variant="quiet"
                 size="xs"
                 class="min-w-0 max-w-40 px-1.5 font-mono text-2xs font-normal hover:bg-secondary"
-                aria-label={t("header.copyPath")}
+                aria-label={copied() === "path" ? t("message.copied") : t("header.copyPath")}
                 onClick={() => void copyChip("path", ws())}
               >
                 <span class="min-w-0 truncate">{folderLabel(ws())}</span>
@@ -209,7 +212,7 @@ export function SessionHeader(props: {
                 variant="quiet"
                 size="xs"
                 class="min-w-0 max-w-32 gap-1 px-1.5 font-mono text-2xs font-normal hover:bg-secondary"
-                aria-label={t("header.copyBranch")}
+                aria-label={copied() === "branch" ? t("message.copied") : t("header.copyBranch")}
                 onClick={() => void copyChip("branch", branch())}
               >
                 <Icon name="branch" class="h-3 w-3 shrink-0" />

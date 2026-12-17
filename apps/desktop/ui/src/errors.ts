@@ -11,21 +11,32 @@ import { t, type MessageKey } from "./i18n";
  */
 export class ServiceError extends Error {
   readonly code: string | undefined;
-  constructor(message: string, code?: string) {
+  constructor(message: string, code?: string, readonly status?: number) {
     super(message);
     this.name = "ServiceError";
     this.code = code;
   }
+
+  static http(status: number, message?: string, code?: string): ServiceError {
+    const fallback = status === 499 || status === 503 ? t("api.err.busy") : t("api.err.service", { status });
+    return new ServiceError(message ?? fallback, code, status);
+  }
 }
 
-/**
- * The translated sentence for a service error code, when there is one.
- *
- * The codes are the ones the service's path checks answer with. A code that
- * is not in this table falls through to its English message — an unknown
- * failure is better shown as the server wrote it than swallowed.
- */
+/** Only for messages built locally from UI strings. Never wrap a backend response. */
+export class DisplayError extends Error {}
+
 const CODE_TEXT: Record<string, MessageKey> = {
+  connection_not_found: "error.connectionMissing",
+  workspace_invalid: "error.workspace",
+  workspace_unknown: "error.workspace",
+  skill_exists: "error.skillExists",
+  skill_id: "skills.form.id.invalid",
+  skill_not_found: "skills.notFound",
+  skill_readonly: "error.skillReadonly",
+  skill_symlink: "skills.readonly.symlink",
+  skill_size: "error.skillSize",
+  skill_path: "error.skillPath",
   missing: "path.err.missing",
   outside: "path.err.outside",
   "not-absolute": "path.err.notAbsolute",
@@ -36,14 +47,22 @@ const CODE_TEXT: Record<string, MessageKey> = {
   "inbox-gone": "message.queued.gone",
 };
 
-/** The browser's fetch failure is "Load failed" — say what is actually unreachable. */
-export function explain(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
-  if (msg === "Load failed" || msg === "Failed to fetch") return t("error.serviceUnreachable");
-  const code = err instanceof ServiceError ? err.code : undefined;
-  const key = code ? CODE_TEXT[code] : undefined;
-  if (key) return t(key);
-  return msg;
+/** Keep raw service details available to the caller, never in a user-facing fallback. */
+export function explain(err: unknown, fallback: MessageKey = "error.action"): string {
+  if (err instanceof DisplayError) return err.message;
+  if (err instanceof ServiceError) {
+    if (err.code && Object.hasOwn(CODE_TEXT, err.code)) return t(CODE_TEXT[err.code]!);
+    if (err.status === 408 || err.status === 504) return t("error.timeout");
+    if (err.status === 499 || err.status === 503) return t("error.busy");
+    if (err.status) return t("error.status", { message: t(fallback), status: err.status });
+  }
+  if (err instanceof Error && err.name === "TimeoutError") return t("error.timeout");
+  const message = err instanceof Error ? err.message : err;
+  if (message === "Load failed" || message === "Failed to fetch" ||
+      message === "NetworkError when attempting to fetch resource.") {
+    return t("error.serviceUnreachable");
+  }
+  return t(fallback);
 }
 
 /**

@@ -119,10 +119,10 @@ test("the directory leads to a deep-linked detail, with restart kept under About
   setPluginId("sessions");
   await vi.waitFor(() => expect(host.querySelector("[data-plugin-detail='sessions']")).toBeTruthy());
   expect(host.textContent).toContain("v1.0.0");
-  expect(host.textContent).not.toContain("再次点击将重启插件");
+  expect(host.textContent).not.toContain("重启插件将释放");
   const about = [...host.querySelectorAll("button")].find((button) => button.textContent === "关于");
   about!.click();
-  expect(host.textContent).toContain("再次点击将重启插件");
+  expect(host.textContent).toContain("重启插件将释放");
 });
 
 test("schema settings still save as a patch through the existing host API", async () => {

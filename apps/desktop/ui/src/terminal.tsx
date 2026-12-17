@@ -32,7 +32,7 @@ import {
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { Tip } from "@/tip";
-import { fadeSignal } from "./errors";
+import { explain, fadeSignal } from "./errors";
 import { createRequestOwner } from "./request-owner";
 import { EmptyState } from "@/components/ui/empty-state";
 
@@ -52,7 +52,7 @@ export function TerminalPane(props: { sessionId: string; onEmpty?: () => void; l
     sockets.invalidate();
   });
 
-  const fail = (e: unknown) => setErr(e instanceof Error ? e.message : t("terminal.failed"));
+  const fail = (e: unknown) => setErr(explain(e, "error.terminal"));
 
   const load = async (sessionId: string) => {
     const token = requests.begin(sessionId);
@@ -109,7 +109,7 @@ export function TerminalPane(props: { sessionId: string; onEmpty?: () => void; l
       setTabs((rows) => [...rows.filter((row) => row.id !== created.id), created]);
       setActive(created.id);
     } catch (e) {
-      if (requests.isCurrent(token)) fail(e);
+      if (requests.isCurrent(token)) setErr(explain(e, "terminal.failed"));
     } finally {
       if (requests.isCurrent(token)) opening = false;
     }

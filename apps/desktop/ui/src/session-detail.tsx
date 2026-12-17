@@ -1,3 +1,4 @@
+import { explain } from "./errors";
 import {
   createEffect,
   createMemo,
@@ -531,7 +532,7 @@ export function SessionDetail(props: {
       // The pane is now showing one session's chrome over another's content,
       // which is worse than either. Say so and let the next change retry.
       console.error(`switching to ${id} failed; the pane still shows ${activeSessionId}:`, err);
-      composer.setSendErr(err instanceof Error ? err.message : t("err.network"));
+      composer.setSendErr(explain(err, "error.sessionSwitch"));
       return;
     }
     void (async () => {
@@ -811,7 +812,7 @@ export function SessionDetail(props: {
         composer.setDraft(text);
         queueMicrotask(() => composer.autogrow());
       }
-    })().catch((err) => composer.setSendErr(err instanceof Error ? err.message : t("err.network")));
+    })().catch((err) => composer.setSendErr(explain(err, "error.revert")));
   };
 
   // Ctrl+F stays "find in what I am reading". Windowing the transcript took the
@@ -1107,7 +1108,7 @@ export function SessionDetail(props: {
                   reverted={Boolean(v().revert_turn_id)}
                   onRestore={() =>
                     void unrevertSession(props.id).catch((err) =>
-                      composer.setSendErr(err instanceof Error ? err.message : t("err.network")),
+                      composer.setSendErr(explain(err, "error.restore")),
                     )
                   }
                   disconnected={caps()?.connected === false}

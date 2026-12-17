@@ -139,7 +139,7 @@ export function PluginSettings(props: {
         t(restarting ? "settings.plugins.settings.savedRestarted" : "settings.plugins.settings.saved"),
       );
     } catch (error) {
-      setFeedback(plugin.id, explain(error));
+      setFeedback(plugin.id, explain(error, "error.plugin"));
     } finally {
       setSavingId("");
     }
@@ -176,7 +176,7 @@ export function PluginSettings(props: {
       await refreshPlugins();
       if (action === "disable") markJustDisabled(id, true);
     } catch (error) {
-      setFeedback(id, explain(error));
+      setFeedback(id, explain(error, "error.plugin"));
     } finally {
       setBusyId("");
     }
@@ -214,9 +214,10 @@ export function PluginSettings(props: {
   const messages = (plugin: PluginSummary) => (
     <>
       <Show when={plugin.error}>
-        <p class="mt-2 whitespace-pre-wrap break-words text-2xs leading-4 text-destructive">
-          {plugin.error}
-        </p>
+        <details class="mt-2 text-2xs text-destructive">
+          <summary class="cursor-pointer">{t("error.details")}</summary>
+          <p class="select-text whitespace-pre-wrap break-words">{plugin.error}</p>
+        </details>
       </Show>
       <Show when={feedback()[plugin.id]}>
         <p class="mt-2 text-2xs leading-4 text-destructive">{feedback()[plugin.id]}</p>

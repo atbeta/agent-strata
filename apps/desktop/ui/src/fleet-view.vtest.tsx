@@ -1,3 +1,4 @@
+import { createSignal } from "solid-js";
 import { afterEach, expect, test, vi } from "vitest";
 import { render } from "solid-js/web";
 import { setLocale } from "./i18n";
@@ -145,4 +146,27 @@ test("the overview reports a permission denial instead of stopping at accepted",
   await vi.waitFor(() => expect(host!.textContent).toContain("权限被拒绝"));
   expect(host!.textContent).not.toContain("已发送，");
   expect(host!.textContent).not.toContain("权限被拒绝 ·");
+});
+
+test("an empty connected overview only offers creation after a successful read", () => {
+  setLocale("zh");
+  const create = vi.fn();
+  const retry = vi.fn();
+  const [state, setState] = createSignal("loading");
+  host = document.createElement("div");
+  document.body.append(host);
+  dispose = render(() => (
+    <FleetView sessions={[]} schedules={[]} now={Date.now()} onOpen={vi.fn()} onOpenAutomation={vi.fn()}
+      onOpenProject={vi.fn()} loadingSessions={state() === "loading"} sessionsFailed={state() === "failed"}
+      onNewSession={create} retrySessions={retry} />
+  ), host);
+  const button = (label: string) => [...host!.querySelectorAll("button")].find((b) => b.textContent === label);
+  expect(button("新建会话")).toBeUndefined();
+  setState("failed");
+  expect(button("新建会话")).toBeUndefined();
+  button("重试")!.click();
+  expect(retry).toHaveBeenCalledOnce();
+  setState("ready");
+  button("新建会话")!.click();
+  expect(create).toHaveBeenCalledOnce();
 });
