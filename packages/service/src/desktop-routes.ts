@@ -95,15 +95,26 @@ export async function desktopRoute(
     const dirs = await deps.knownDirs();
     const target = revealTarget(body?.path, revealRoots(deps.desktopDir, dirs.values()));
     if ("error" in target) return Response.json({ error: target.error, code: target.code }, { status: 400 });
-    const bin = Bun.which(target.cmd[0]!);
+    // Explorer lives in %SystemRoot%, which is not always on the PATH a
+    // sidecar inherits; without the fallback `which` misses it on Windows.
+    const bin =
+      Bun.which(target.cmd[0]!) ??
+      (process.platform === "win32" && target.cmd[0] === "explorer.exe"
+        ? (() => {
+            const root = process.env.SystemRoot ?? process.env.WINDIR ?? "C:\\Windows";
+            const candidate = join(root, "explorer.exe");
+            return existsSync(candidate) ? candidate : undefined;
+          })()
+        : undefined);
     if (!bin) return Response.json({ error: "file manager is not available" }, { status: 400 });
     try {
+      // No windowsHide here: on Windows it becomes SW_HIDE for the child, so
+      // Explorer opens the folder in a hidden window and nothing appears.
       Bun.spawn({
         cmd: [bin, ...target.cmd.slice(1)],
         stdin: "ignore",
         stdout: "ignore",
         stderr: "ignore",
-        windowsHide: true,
       });
     } catch (error) {
       return Response.json({ error: String(error) }, { status: 500 });

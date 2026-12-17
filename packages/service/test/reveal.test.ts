@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
@@ -24,6 +24,16 @@ describe("revealing a path in the file manager", () => {
     expect(revealTarget(file, [root], "win32")).toEqual({
       cmd: ["explorer.exe", "/select,", file],
     });
+  });
+
+  test("the reveal spawn leaves Explorer's window visible", () => {
+    // windowsHide becomes SW_HIDE for the child on Windows, so Explorer opens
+    // the requested folder in a hidden window and the reader sees nothing.
+    const source = readFileSync(join(import.meta.dir, "..", "src", "desktop-routes.ts"), "utf8");
+    const start = source.indexOf('if (path === "/desktop/reveal"');
+    const block = source.slice(start, source.indexOf('if (path === "/desktop/paths"', start));
+    expect(block.length).toBeGreaterThan(0);
+    expect(block).not.toMatch(/windowsHide\s*:\s*true/);
   });
 
   test("~ expands against the service's home", () => {
