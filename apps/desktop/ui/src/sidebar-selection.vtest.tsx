@@ -375,7 +375,7 @@ test("the project menu owns pinning and the advanced worktree action", async () 
     repoOf: "/tmp/proj",
   });
   await vi.waitFor(() => expect(host.textContent).toContain("alpha"));
-  expect(host.querySelector('[aria-label="新建 worktree 会话"]')).toBeNull();
+  expect(host.querySelector('[aria-label="在新工作树中创建会话"]')).toBeNull();
 
   const trigger = host.querySelector<HTMLButtonElement>('[aria-label="项目操作"]')!;
   const plus = host.querySelector<HTMLButtonElement>('section[data-group="/tmp/proj"] [aria-label="新建会话"]')!;
@@ -395,8 +395,8 @@ test("the project menu owns pinning and the advanced worktree action", async () 
   await vi.waitFor(() => expect(onPin).toHaveBeenCalledWith("/tmp/proj"));
 
   openMenu();
-  await vi.waitFor(() => expect(document.body.textContent).toContain("新建 worktree 会话"));
-  const worktree = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes("新建 worktree 会话"))!;
+  await vi.waitFor(() => expect(document.body.textContent).toContain("在新工作树中创建会话"));
+  const worktree = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent?.includes("在新工作树中创建会话"))!;
   worktree.focus();
   worktree.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   await vi.waitFor(() => expect(onNewSession).toHaveBeenCalledWith("/tmp/proj", true));

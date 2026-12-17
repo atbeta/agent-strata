@@ -351,7 +351,14 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
       >
         <Show
           when={connections().length > 0}
-          fallback={<EmptyState icon="spark" layout="inline" title={t("skills.noConnections")} description={t("skills.noConnectionsHint")} />}
+          fallback={
+            <EmptyState
+              icon="spark"
+              layout="inline"
+              title={t("skills.noConnections")}
+              description={t("skills.noConnectionsHint", { section: t("settings.section.backends") })}
+            />
+          }
         >
           <Card>
             <Show when={connections().length > 1}>

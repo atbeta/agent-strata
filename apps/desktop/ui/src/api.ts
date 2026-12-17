@@ -189,6 +189,8 @@ export interface SessionComparison {
 }
 
 export interface PendingAsk {
+  /** True for shared-policy requests, false for backend requests. Absent on older services. */
+  local?: boolean;
   request_id: string;
   session_id: string;
   tool: string;

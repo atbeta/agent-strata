@@ -189,7 +189,7 @@ test("a denied run exposes its reason, tool, and recovery actions", async () => 
   };
   mount(data);
   await vi.waitFor(() => expect(host!.textContent).toContain("权限被拒绝"));
-  expect(host!.textContent).toContain("超时自动拒绝");
+  expect(host!.textContent).toContain("已超时，自动拒绝");
   expect(host!.textContent).toContain("bash");
   expect(host!.textContent).toContain("调整权限");
   expect(host!.textContent).toContain("重新运行");
@@ -208,7 +208,7 @@ test("a waiting run links directly to its permission request", async () => {
   mount(data);
   await vi.waitFor(() => expect(host!.textContent).toContain("等待授权"));
   expect(host!.textContent).toContain("后端请求的时限由后端决定");
-  const handle = [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("去处理"));
+  const handle = [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("处理授权"));
   handle!.click();
   expect(location.hash).toBe("#/session/opencode%3Arun1");
 });
@@ -239,7 +239,7 @@ test("a session handoff opens one prefilled full-page form and consumes the rout
       new_session: false,
     });
   });
-  await vi.waitFor(() => expect(host!.textContent).not.toContain("新建自动化名称"));
+  await vi.waitFor(() => expect(host!.textContent).not.toContain("新建定时任务名称"));
 });
 
 test("run now uses the manual route and creation names its workspace", async () => {
@@ -250,7 +250,7 @@ test("run now uses the manual route and creation names its workspace", async () 
   run!.click();
   await vi.waitFor(() => expect(requests.some((request) => request.method === "POST" && request.url.includes("/sch_daily/run"))).toBe(true));
 
-  const createOpen = [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("新建自动化"));
+  const createOpen = [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("新建定时任务"));
   createOpen!.click();
   expect(host!.textContent).toContain("桌面端发起的请求在 5 分钟后自动拒绝");
   expect(host!.textContent).toContain("查看权限规则");

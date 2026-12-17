@@ -63,8 +63,8 @@ export default {
   "transcript.image.save": "Save image…",
   "transcript.image.saved": "Saved to {path}",
   "transcript.image.close": "Close",
-  "transcript.toolRun.one": "Ran {n} tool",
-  "transcript.toolRun.other": "Ran {n} tools",
+  "transcript.toolRun.one": "{n} tool call",
+  "transcript.toolRun.other": "{n} tool calls",
   "transcript.toolRun.read.one": "Read {n} file",
   "transcript.toolRun.read.other": "Read {n} files",
   "transcript.toolRun.edit.one": "Edited {n} file",
@@ -99,7 +99,7 @@ export default {
   // Shown when a diagram could not be drawn. The sentence already says "this is
   // mermaid source", so what follows is the engine's reason rather than a second
   // statement that rendering failed — a reader needs the why, not the what.
-  "diagram.failed": "This is mermaid source that could not be drawn:",
+  "diagram.failed": "Could not render the Mermaid diagram. Showing source. Error:",
 
   // The run status line: what the agent is doing while the transcript stops
   // moving. Every word is a fact that was received, and even not-knowing has a

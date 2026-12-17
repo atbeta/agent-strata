@@ -62,8 +62,8 @@ export default {
   "transcript.image.save": "保存图片…",
   "transcript.image.saved": "已保存到 {path}",
   "transcript.image.close": "关闭",
-  "transcript.toolRun.one": "执行了 {n} 个工具",
-  "transcript.toolRun.other": "执行了 {n} 个工具",
+  "transcript.toolRun.one": "调用工具 {n} 次",
+  "transcript.toolRun.other": "调用工具 {n} 次",
   "transcript.toolRun.read.one": "读取 {n} 个文件",
   "transcript.toolRun.read.other": "读取 {n} 个文件",
   "transcript.toolRun.edit.one": "编辑 {n} 个文件",
@@ -96,7 +96,7 @@ export default {
 
   // mermaid 画不出来时的说明。句子本身已经说了"这是一段源码"，所以后面接的
   // 是引擎给的原因，不再重复"渲染失败"——读者要的是为什么，不是发生了什么。
-  "diagram.failed": "这是一段 mermaid 源码，未能绘制：",
+  "diagram.failed": "Mermaid 图表渲染失败，已显示源码。原因：",
 
   // 运行状态行。转录不动的时候，这一行说 agent 在干什么——每个词都对应一件
   // 已经收到的事实，没有一件是猜的；连"不知道"也有自己的词，因为那才是这一行

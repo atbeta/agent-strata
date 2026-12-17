@@ -133,7 +133,7 @@ export async function openCold(ctx: FlowContext, name: string, id: string): Prom
   // transcript only mounts once the reader enters with local history. The
   // open is timed from that click: what came before it is the gate, not the
   // transcript.
-  const gate = ctx.page.getByRole("button", { name: /enter with local history only|仅本地历史/i });
+  const gate = ctx.page.getByRole("button", { name: /view local history|查看本地记录/i });
   const rows = ctx.page.locator("[data-transcript-scroller] [data-turn-id]").first();
   await Promise.race([gate.waitFor({ timeout: 20_000 }), rows.waitFor({ timeout: 20_000 })]);
   let from = 0;

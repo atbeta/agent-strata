@@ -72,7 +72,7 @@ function TurnPairRow(props: { pair: TurnPair; i: number; diverged: boolean }) {
           <span class="ml-auto flex max-w-full flex-wrap items-center justify-end gap-x-1 font-mono tabular-nums">
             <span class="text-muted-foreground">{t("compare.delta.mark")}</span>
             <span>
-              tok <Delta value={props.pair.delta.input + props.pair.delta.output} />
+              {t("fleet.unit.tokens")} <Delta value={props.pair.delta.input + props.pair.delta.output} />
             </span>
             <span>
               · <Delta value={props.pair.delta.cost_usd} money />
@@ -155,7 +155,7 @@ function SideCard(props: {
         <Show when={props.model}>{(model) => <span class="font-mono"> · {model()}</span>}</Show>
       </div>
       <div class="mt-2 break-words font-mono text-xs text-muted-foreground tabular-nums">
-        {tn("compare.totals.tools", props.tools)} · {num(props.tokens)} tok · {fmtUsd(props.cost)}
+        {tn("compare.totals.tools", props.tools)} · {num(props.tokens)} {t("fleet.unit.tokens")} · {fmtUsd(props.cost)}
       </div>
     </RowButton>
   );

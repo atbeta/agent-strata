@@ -15,7 +15,7 @@ export function promptRoute(
   if (path === "/permissions" && req.method === "GET") {
     return Response.json({
       pending: [...requests.pendingAsks.values()].map(
-        ({ resolve: _resolve, submitting: _submitting, local: _local, ...pending }) => pending,
+        ({ resolve: _resolve, submitting: _submitting, ...pending }) => pending,
       ),
     });
   }

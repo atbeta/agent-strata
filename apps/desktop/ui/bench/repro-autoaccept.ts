@@ -80,9 +80,8 @@ async function main() {
     })).json()) as { id: string };
     out.session = created.id;
 
-    // 2. The ask. /dev blocks on the reader's answer, so it is left running.
-    // The ask blocks on the reader's answer, so the request is left running.
-    void post("/dev", { session_id: created.id, command: "sleep 30" }).catch(() => undefined);
+    // 2. Starting a dev process blocks on the reader's answer, so it is left running.
+    void post("/plugins/dev/tools/start", { session_id: created.id, input: { command: "sleep 30" } }).catch(() => undefined);
     let ask: { request_id: string } | undefined;
     for (let i = 0; i < 200 && !ask; i++) {
       const pending = (await (await fetch(`${base}/permissions`, {
@@ -110,7 +109,7 @@ async function main() {
     await page.getByText(/sleep 30|dev_start/).first().waitFor({ timeout: 30_000 });
     await page.waitForTimeout(1500);
 
-    const toggle = page.getByLabel(/本会话暂时不再询问|Don't ask in this session/).first();
+    const toggle = page.getByLabel(/本会话临时自动授权|Temporary auto-approval for this session/).first();
     const buttons = await page.evaluate(() =>
       [...document.querySelectorAll("button")].map((b) => ({
         aria: b.getAttribute("aria-label"),
@@ -140,12 +139,9 @@ async function main() {
       // How long until the switch says it is on: the reader's own read moves
       // first, so this is the UI acknowledging the click, not the service.
       const flipped = await Promise.race([
-        page
-          .waitForFunction(
-            () => document.querySelector('[aria-label="本会话暂时不再询问"]')?.getAttribute("aria-pressed") === "true",
-            undefined,
-            { timeout: 15_000 },
-          )
+        toggle
+          .and(page.locator('[aria-pressed="true"]'))
+          .waitFor({ timeout: 15_000 })
           .then(() => "flipped")
           .catch(() => "never flipped"),
         Bun.sleep(15_000).then(() => "timeout"),

@@ -111,7 +111,8 @@ export function useSessionAsks(
     // header says the session is not waiting any more is the same disagreement
     // this whole switch is meant to remove, and it is the one a reader meets
     // first — they are looking at a permission when they reach for the button.
-    const held = next === "auto" ? (asks() ?? []).map((a) => a.request_id) : [];
+    // /permissions is global. Only answer cards belonging to this session tree.
+    const held = next === "auto" ? openAsks().map((a) => a.request_id) : [];
     for (const request_id of held) setHiddenAsks((cur) => new Set(cur).add(request_id));
     try {
       await setSessionPolicy(props.id, next);
@@ -128,7 +129,7 @@ export function useSessionAsks(
       refetchAsks();
     } catch (err) {
       for (const request_id of held) unhideAsk(request_id);
-      setAutoAcceptErr(err instanceof Error ? err.message : String(err));
+      setAutoAcceptErr(err instanceof Error ? err.message : t("header.autoAccept.err"));
       refetchAutoAccept();
     }
   };

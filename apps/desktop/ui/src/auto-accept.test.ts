@@ -27,7 +27,7 @@ describe("the per-session auto-accept switch", () => {
     const src = read("session-asks.tsx");
     const start = src.indexOf("const toggleAutoAccept");
     const body = src.slice(start, src.indexOf("\n  const ", start + 1));
-    expect(body).toContain('next === "auto" ? (asks() ?? [])');
+    expect(body).toContain('next === "auto" ? openAsks()');
     expect(body).toContain('respondPermission(request_id, "allow", "once")');
     // And it puts the card back if the switch itself did not land.
     expect(body).toContain("unhideAsk(request_id)");

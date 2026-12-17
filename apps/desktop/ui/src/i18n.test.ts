@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { compactNum, locale, num, setLocale } from "./i18n";
+import { compactNum, locale, num, setLocale, t, tn } from "./i18n";
+import { zh, type MessageKey } from "./locales/zh";
+import { en } from "./locales/en";
 
 /** Run `body` in `lang`, then hand the window back the language it had. */
 function withLocale(lang: "zh" | "en", body: () => void): void {
@@ -41,4 +43,32 @@ describe("a figure in a stat tile", () => {
   test("a figure that is not a number reads as zero", () => {
     expect(compactNum(Number.NaN)).toBe(num(0));
   });
+});
+
+describe("interface copy", () => {
+  test("both languages use the same interpolation variables", () => {
+    const vars = (text: string) => Array.from(text.matchAll(/\{(\w+)\}/g), (m) => m[1]).sort();
+    for (const key of Object.keys(zh) as MessageKey[]) {
+      expect({ key, vars: vars(en[key]) }).toEqual({ key, vars: vars(zh[key]) });
+    }
+  });
+
+  for (const lang of ["zh", "en"] as const) {
+    test(`${lang} session lists and filters use the same status labels`, () => {
+      withLocale(lang, () => {
+        expect(t("sidebar.status.waiting")).toBe(t("session.status.needsInput"));
+        expect(t("sidebar.project.filter.status.waiting")).toBe(t("session.status.needsInput"));
+        expect(t("fleet.status.waiting")).toBe(t("session.status.needsInput"));
+        expect(t("sidebar.status.running")).toBe(t("session.status.running"));
+        expect(t("fleet.status.running")).toBe(t("session.status.running"));
+      });
+    });
+
+    test(`${lang} counts tool calls, including repeated uses of the same tool`, () => {
+      withLocale(lang, () => {
+        expect(tn("compare.totals.tools", 1)).toBe(lang === "zh" ? "1 次工具调用" : "1 tool call");
+        expect(tn("compare.totals.tools", 26)).toBe(lang === "zh" ? "26 次工具调用" : "26 tool calls");
+      });
+    });
+  }
 });

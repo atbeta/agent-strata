@@ -9,6 +9,7 @@ const PLUGIN_ICONS: Record<string, Name> = {
   sessions: "message",
   terminal: "terminal",
   memory: "brain",
+  worktree: "branch",
 };
 
 const DECLARED_ICONS = new Set<Name>(Object.values(PLUGIN_ICONS));
@@ -26,6 +27,7 @@ const NAME_KEYS: Record<string, MessageKey> = {
   sessions: "plugin.sessions.name",
   terminal: "plugin.terminal.name",
   memory: "plugin.memory.name",
+  worktree: "plugin.worktree.name",
 };
 
 const DESCRIPTION_KEYS: Record<string, MessageKey> = {
@@ -36,6 +38,7 @@ const DESCRIPTION_KEYS: Record<string, MessageKey> = {
   sessions: "plugin.sessions.description",
   terminal: "plugin.terminal.description",
   memory: "plugin.memory.description",
+  worktree: "plugin.worktree.description",
 };
 
 const SUMMARY_KEYS: Record<string, MessageKey> = {
@@ -46,6 +49,7 @@ const SUMMARY_KEYS: Record<string, MessageKey> = {
   sessions: "plugin.sessions.summary",
   terminal: "plugin.terminal.summary",
   memory: "plugin.memory.summary",
+  worktree: "plugin.worktree.summary",
 };
 
 export function pluginDisplayName(id: string, fallback: string): string {

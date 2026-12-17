@@ -204,13 +204,13 @@ test("SessionRail keeps panel tabs visible and still offers the full launcher", 
   tabButton("后台")?.click();
   expect(tab()).toBe("background");
   expect(tabButton("后台")?.getAttribute("aria-selected")).toBe("true");
-  expect(host.textContent).toContain("这个会话还没有后台进程");
+  expect(host.textContent).toContain("当前会话暂无后台进程");
   expect(host.textContent).not.toContain("从这里开始");
 
   setOpen(false);
   await new Promise((resolve) => setTimeout(resolve, 160));
   setOpen(true);
-  expect(host.textContent).toContain("这个会话还没有后台进程");
+  expect(host.textContent).toContain("当前会话暂无后台进程");
   expect(host.textContent).not.toContain("从这里开始");
 
   switcher()?.click();

@@ -158,7 +158,7 @@ test("a fact the reader adds is saved and shows up on the page", async () => {
   dispose = render(() => <MemorySettings />, host);
 
   await vi.waitFor(() => expect(host.textContent).toContain("Traditional Chinese"));
-  const add = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("添加一条记忆"));
+  const add = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("添加记忆"));
   expect(add).toBeTruthy();
   add!.click();
 
@@ -184,11 +184,11 @@ test("forgetting one asks first", async () => {
   dispose = render(() => <MemorySettings />, host);
 
   await vi.waitFor(() => expect(host.textContent).toContain("Traditional Chinese"));
-  const forget = [...host.querySelectorAll("button")].find((b) => b.textContent === "忘掉");
+  const forget = [...host.querySelectorAll("button")].find((b) => b.textContent === "删除");
   expect(forget).toBeTruthy();
   forget!.click();
 
-  await vi.waitFor(() => expect(document.body.textContent).toContain("忘掉这条记忆？"));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("删除此条记忆？"));
   // Nothing has been deleted yet: the reader has not answered.
   expect(seen.some((line) => line.startsWith("DELETE"))).toBe(false);
 });
@@ -203,11 +203,11 @@ test("a disabled plugin says so instead of showing a list that cannot load", asy
   document.body.appendChild(host);
   dispose = render(() => <MemorySettings disabled onEnable={() => {}} />, host);
 
-  await vi.waitFor(() => expect(host.textContent).toContain("插件没有运行"));
+  await vi.waitFor(() => expect(host.textContent).toContain("插件已停用"));
   // The page asked the plugin nothing, and offered no control that would fail.
   expect(seen).toHaveLength(0);
   expect(host.textContent).not.toContain("User prefers Traditional Chinese.");
-  expect(host.textContent).not.toContain("添加一条记忆");
+  expect(host.textContent).not.toContain("添加记忆");
 });
 
 test("a disabled plugin offers a way back", async () => {
@@ -243,7 +243,7 @@ test("turning the plugin on loads the workspaces it has seen", async () => {
     host,
   );
 
-  await vi.waitFor(() => expect(host.textContent).toContain("插件没有运行"));
+  await vi.waitFor(() => expect(host.textContent).toContain("插件已停用"));
   // The plugin was off, so the page asked it nothing.
   expect(seen).toHaveLength(0);
 
@@ -284,7 +284,7 @@ test("a workspace read that lands after the plugin was turned off paints no erro
 
   await vi.waitFor(() => expect(host.textContent).toContain("Traditional Chinese"));
   setDisabled(true);
-  await vi.waitFor(() => expect(host.textContent).toContain("插件没有运行"));
+  await vi.waitFor(() => expect(host.textContent).toContain("插件已停用"));
 
   // The read comes back now, failing the way a plugin that is off would.
   release!();
@@ -302,11 +302,11 @@ test("forgetting everything asks first, and names what it will do", async () => 
   dispose = render(() => <MemorySettings />, host);
 
   await vi.waitFor(() => expect(host.textContent).toContain("Traditional Chinese"));
-  const forgetAll = [...host.querySelectorAll("button")].find((b) => b.textContent === "忘掉全部");
+  const forgetAll = [...host.querySelectorAll("button")].find((b) => b.textContent === "全部删除");
   expect(forgetAll).toBeTruthy();
   forgetAll!.click();
 
-  await vi.waitFor(() => expect(document.body.textContent).toContain("忘掉这个范围的全部记忆？"));
+  await vi.waitFor(() => expect(document.body.textContent).toContain("删除所选范围内的全部记忆？"));
   // Nothing is cleared until the reader answers.
   expect(seen.some((line) => line.startsWith("DELETE"))).toBe(false);
 });

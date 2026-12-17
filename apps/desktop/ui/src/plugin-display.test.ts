@@ -18,6 +18,9 @@ describe("plugin display names", () => {
   });
 
   test("localizes builtin names and descriptions", () => {
+    expect(pluginDisplayName("worktree", "Isolated worktrees")).toBe("独立工作树");
+    expect(pluginDisplaySummary("worktree")).toContain("Git 工作树");
+    expect(pluginDisplayDescription("worktree")).toContain("新会话");
     expect(pluginDisplayName("browser", "Browser")).toBe("浏览器");
     expect(pluginDisplayName("dev", "Long-running commands")).toBe("后台进程");
     expect(pluginDisplayName("schedule", "Scheduled prompts")).toBe("定时任务");
@@ -34,7 +37,7 @@ describe("plugin display names", () => {
     setLocale("en");
     expect(pluginDisplayName("browser", "Browser")).toBe("Browser");
     expect(pluginDisplayName("dev", "Long-running commands")).toBe("Background Processes");
-    expect(pluginDisplayName("schedule", "Scheduled prompts")).toBe("Scheduled Prompts");
+    expect(pluginDisplayName("schedule", "Scheduled prompts")).toBe("Scheduled Tasks");
     expect(pluginDisplayName("sessions", "Session memory")).toBe("Session Memory");
     expect(pluginDisplayName("terminal", "Interactive terminals")).toBe("Interactive Terminals");
     expect(pluginDisplayDescription("terminal")).toContain("reconnect");

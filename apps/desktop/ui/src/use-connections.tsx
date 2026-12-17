@@ -571,7 +571,7 @@ export function ConnectionEmpty(props: { conns: ConnectionsCtl }) {
  * The same fact as `ConnectionEmpty`, as a row above a page that has something
  * to show anyway.
  *
- * The startup gate offers 「先进入（仅本地历史）」, and the sessions, the usage
+ * The startup gate offers 「查看本地记录」, and the sessions, the usage
  * and the background processes on this machine are all readable without a
  * backend. Answering that offer with the full-page state hid every one of them
  * behind a screen about the thing the reader had just declined to wait for —

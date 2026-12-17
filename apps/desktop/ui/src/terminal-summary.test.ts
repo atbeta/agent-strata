@@ -30,7 +30,7 @@ describe("terminal capsule detail", () => {
       command: "ssh prod",
       cwd: "/work/agent-strata",
       mode: "shared",
-    })).toBe("终端 2 · 与 Agent 共享 · ssh prod · agent-strata");
+    })).toBe("终端 2 · 与智能体共享 · ssh prod · agent-strata");
   });
 
   test("a title that already is the command is not repeated", () => {

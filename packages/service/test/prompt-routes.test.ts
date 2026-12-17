@@ -100,6 +100,17 @@ describe("an ask that waits on the reader", () => {
 });
 
 describe("prompt response routes", () => {
+  test("permission cards can distinguish a shared rule from a backend decision", async () => {
+    const { requests, store } = harness({
+      asks: [{ ...ask(), local: true, submitting: true }, { ...ask(), request_id: "perm2", local: false }],
+    });
+    const res = await promptRoute(new Request("http://localhost/permissions"), "/permissions", requests);
+    const { pending } = await res!.json();
+    expect(pending).toMatchObject([{ request_id: "perm1", local: true }, { request_id: "perm2", local: false }]);
+    expect(pending[0]).not.toHaveProperty("submitting");
+    store.close();
+  });
+
   test("invalid permission responses fail closed and leave the ask pending", async () => {
     let replies = 0;
     const { requests, store } = harness({

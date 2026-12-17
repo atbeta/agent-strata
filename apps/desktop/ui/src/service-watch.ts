@@ -161,8 +161,8 @@ export function serviceUnreachableTitle(): string {
   return restarting() ? t("session.service_restarting") : t("session.service_unreachable");
 }
 
-export function serviceUnreachableDescription(): string {
+export function serviceUnreachableDescription(): string | undefined {
   const reason = crash();
   if (reason) return reason;
-  return restarting() ? t("session.service_restarting_hint") : t("session.service_unreachable_hint");
+  return restarting() ? undefined : t("session.service_unreachable_hint");
 }

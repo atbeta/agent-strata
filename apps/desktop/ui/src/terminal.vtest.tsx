@@ -73,10 +73,10 @@ test("terminal tabs have compact mode icons, sharing toggles, and cut-title tips
   });
   const mode = host?.querySelector('[data-terminal-mode="user"]');
   expect(mode?.textContent).toBe("");
-  expect(mode?.getAttribute("aria-label")).toContain("Agent 不可见");
+  expect(mode?.getAttribute("aria-label")).toContain("仅自己可见");
   expect(mode?.className).toContain("size-[var(--control-icon-xs)]");
   expect(mode?.querySelector("svg")?.getAttribute("class")).toContain("h-3.5");
-  expect(host?.querySelector('[data-terminal-mode="shared"]')?.getAttribute("aria-label")).toContain("都可操作");
+  expect(host?.querySelector('[data-terminal-mode="shared"]')?.getAttribute("aria-label")).toContain("智能体可查看并操作终端");
 
   mode?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   await vi.waitFor(() => {
@@ -104,7 +104,7 @@ test("opening the rail tab does not start a terminal", async () => {
   dispose = render(() => <TerminalPane sessionId="opencode:s" layout="panel" />, host);
 
   await vi.waitFor(() => {
-    expect(host?.textContent).toContain("还没有终端");
+    expect(host?.textContent).toContain("暂无终端");
   });
   expect(openTerminal).not.toHaveBeenCalled();
 });

@@ -738,7 +738,9 @@ export function ProviderSettings(props: { conns: ConnectionsCtl }) {
   return (
     <Group label={t("settings.provider.title")} hint={t("settings.provider.hint")}>
       <Show when={settled(props.conns.conns) !== undefined && opencode().length === 0}>
-        <p class="mt-3 text-sm text-muted-foreground">{t("settings.provider.offline")}</p>
+        <p class="mt-3 text-sm text-muted-foreground">
+          {t("settings.provider.offline", { section: t("settings.section.backends") })}
+        </p>
       </Show>
       <Show when={opencode().length > 1}>
         <div class="mt-3">

@@ -83,7 +83,7 @@ describe("finished tool runs", () => {
     ];
     const shell = { tool: "bash", input: { command: "bun test" } };
     withLocale("en", () => {
-      expect(toolRunSummary(other)).toBe("Ran 4 tools");
+      expect(toolRunSummary(other)).toBe("4 tool calls");
       expect(toolRunSummary([shell, shell, ...other])).toBe("Ran 2 commands · 4 other calls");
     });
   });

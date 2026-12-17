@@ -98,7 +98,7 @@ test("new leaves the session dialog and opens the prefilled application route", 
   const createOpen = [...document.querySelectorAll("button")].find((button) => button.textContent?.includes("新建"));
   createOpen!.click();
   expect(location.hash).toBe("#/automations?create=1&session=opencode%3Ame");
-  expect(document.body.textContent).not.toContain("新建自动化名称");
+  expect(document.body.textContent).not.toContain("新建定时任务名称");
   expect(requests.some((request) => request.method === "POST")).toBe(false);
 });
 

@@ -156,7 +156,7 @@ export function BackendSettings(props: { conns: ConnectionsCtl }) {
     <>
       <EngineSettings conns={props.conns} />
 
-      <Group label={t("settings.backends.connected")} hint={t("settings.backends.history")}>
+      <Group label={t("settings.backends.connected")} hint={servers().length ? t("settings.backends.history") : undefined}>
         <Card class="px-0">
           <Show
             when={servers().length > 0}

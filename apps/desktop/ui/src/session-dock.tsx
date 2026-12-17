@@ -69,9 +69,6 @@ export function SessionDock(props: {
                   <div class="text-sm text-destructive">
                     {t("prompt.load_failed")}
                   </div>
-                  <div class="mt-0.5 text-2xs leading-4 text-muted-foreground">
-                    {t("prompt.load_failed_hint")}
-                  </div>
                 </div>
                 <Button
                   type="button"

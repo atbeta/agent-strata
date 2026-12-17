@@ -58,7 +58,7 @@ function button(host: HTMLElement, text: string): HTMLButtonElement {
 test("the empty page guides rule creation and keeps advanced content folded", async () => {
   setLocale("zh");
   const { host, seen } = mount();
-  await vi.waitFor(() => expect(host.textContent).toContain("还没有自定义规则"));
+  await vi.waitFor(() => expect(host.textContent).toContain("暂无自定义规则"));
   expect(host.textContent).not.toContain(FILE);
   expect(host.textContent).not.toContain("保存策略");
   expect(host.textContent).not.toContain("输入（JSON）");
@@ -71,22 +71,22 @@ test("the empty page guides rule creation and keeps advanced content folded", as
 
   button(host, "验证规则").click();
   expect(host.textContent).toContain("输入（JSON）");
-  button(host, "运行").click();
+  button(host, "运行验证").click();
   await vi.waitFor(() => expect(seen.some((entry) => entry.url.endsWith("/policy/test"))).toBe(true));
 });
 
 test("default changes offer cancel and save, then report the saved policy", async () => {
   setLocale("zh");
   const { host, seen } = mount();
-  await vi.waitFor(() => expect(host.textContent).toContain("还没有自定义规则"));
-  button(host, "不再询问").click();
+  await vi.waitFor(() => expect(host.textContent).toContain("暂无自定义规则"));
+  button(host, "默认允许").click();
   expect(host.textContent).toContain("有未保存的更改");
   button(host, "取消").click();
   expect(host.textContent).not.toContain("有未保存的更改");
 
-  button(host, "不再询问").click();
+  button(host, "默认允许").click();
   button(host, "保存策略").click();
-  await vi.waitFor(() => expect(host.textContent).toContain("已保存，实时连接会立即生效"));
+  await vi.waitFor(() => expect(host.textContent).toContain("策略已保存，当前连接立即生效。"));
   expect(seen.find((entry) => entry.method === "PUT")?.body).toMatchObject({ default: "allow" });
   expect(host.textContent).not.toContain("有未保存的更改");
 });
@@ -94,7 +94,7 @@ test("default changes offer cancel and save, then report the saved policy", asyn
 test("adding a rule opens its editor and creates a dirty draft", async () => {
   setLocale("zh");
   const { host } = mount();
-  await vi.waitFor(() => expect(host.textContent).toContain("还没有自定义规则"));
+  await vi.waitFor(() => expect(host.textContent).toContain("暂无自定义规则"));
   button(host, "添加规则").click();
   expect(host.textContent).toContain("规则 ID");
   expect(host.textContent).toContain("有未保存的更改");
@@ -122,7 +122,7 @@ test("clearing asks first and only then deletes the server policy", async () => 
   expect(seen.some((entry) => entry.method === "DELETE")).toBe(false);
   const confirm = [...dialog.querySelectorAll("button")].find((item) => item.textContent === "清空规则");
   confirm!.click();
-  await vi.waitFor(() => expect(host.textContent).toContain("已清空，恢复为逐项确认"));
+  await vi.waitFor(() => expect(host.textContent).toContain("规则已清空，已恢复为「逐项确认」。"));
   expect(seen.some((entry) => entry.method === "DELETE")).toBe(true);
-  expect(host.textContent).toContain("还没有自定义规则");
+  expect(host.textContent).toContain("暂无自定义规则");
 });

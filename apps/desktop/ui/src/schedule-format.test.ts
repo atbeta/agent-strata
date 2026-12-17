@@ -258,7 +258,7 @@ describe("the one line under a card", () => {
     withLocale("en", () => {
       const facts = scheduleFacts(row({ target: { kind: "new_session" } }), "opencode:me", now);
       expect(facts.target).toContain("new session");
-      expect(facts.last).toContain("not run");
+      expect(facts.last).toBe("Never run");
       expect(runResultTone("missed")).toBe("bad");
       expect(runResultTone("ok")).toBe("neutral");
     });

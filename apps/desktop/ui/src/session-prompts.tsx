@@ -56,6 +56,10 @@ export function AskCard(props: {
   onRespond: (id: string, decision: "allow" | "deny", scope?: "once" | "always") => void;
 }) {
   const detail = () => permissionView(props.ask);
+  const scopeHint = () => {
+    if (props.ask.local === undefined) return t("permission.scope.unknown");
+    return t(props.ask.local ? "permission.scope.shared" : "permission.scope.backend");
+  };
   const body = () => {
     const view = detail();
     if (view.kind === "command") {
@@ -158,7 +162,10 @@ export function AskCard(props: {
       <Show when={detail().kind !== "empty"}>
         <div class="px-3.5 py-3">{body()}</div>
       </Show>
-      <div class="flex items-center gap-2 border-t border-border/80 bg-secondary/20 px-3 py-2">
+      <p class="border-t border-border/80 px-3.5 py-2 text-2xs text-muted-foreground">
+        {scopeHint()}
+      </p>
+      <div class="flex flex-wrap items-center gap-2 bg-secondary/20 px-3 py-2">
         <Button
           variant="ghost"
           size="sm"
@@ -167,14 +174,14 @@ export function AskCard(props: {
         >
           {t("permission.deny")}
         </Button>
-        <div class="ml-auto flex items-center gap-2">
+        <div class="ml-auto flex flex-wrap justify-end gap-2">
           <Button
             variant="outline"
             size="sm"
             class="bg-card/40"
             onClick={() => props.onRespond(props.ask.request_id, "allow", "always")}
           >
-            {t("permission.always")}
+            {t(props.ask.local ? "permission.alwaysTool" : "permission.always")}
           </Button>
           <Button size="sm" onClick={() => props.onRespond(props.ask.request_id, "allow", "once")}>
             {t("permission.once")}
