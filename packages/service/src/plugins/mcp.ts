@@ -34,11 +34,55 @@ export interface McpDeps {
     input: Record<string, unknown>,
     signal: AbortSignal,
     callId: string,
-  ) => Promise<{ output: string; isError?: boolean }>;
+  ) => Promise<{
+    output: string;
+    isError?: boolean;
+    attachments?: { type: "image"; mime: string; data: string }[];
+  }>;
   json: (data: unknown, status?: number) => Response;
 }
 
 const PROTOCOL_VERSION = "2025-06-18";
+
+/**
+ * The most base64 an image block may carry over MCP.
+ *
+ * A screenshot is useful to the model but a tool result is not a file
+ * transfer: past this the caller gets the text result plus a note, rather
+ * than a response that blows up the agent's context or the transport.
+ */
+export const MCP_IMAGE_MAX_BASE64 = 4 * 1024 * 1024;
+const MCP_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+/**
+ * A tool result as MCP content blocks: the text always, images when the
+ * plugin attached any.
+ *
+ * The HTTP tool route already carries `attachments`; the MCP face used to
+ * wrap only the text and drop them, so an ACP agent could not see a
+ * screenshot. The mapping is additive - text-only results are unchanged.
+ */
+export function mcpToolContent(result: {
+  output: string;
+  isError?: boolean;
+  attachments?: { type: "image"; mime: string; data: string }[];
+}): { content: Record<string, unknown>[]; isError?: boolean } {
+  const content: Record<string, unknown>[] = [{ type: "text", text: result.output }];
+  for (const attachment of result.attachments ?? []) {
+    if (!attachment || attachment.type !== "image") continue;
+    if (!MCP_IMAGE_MIMES.has(attachment.mime)) continue;
+    if (typeof attachment.data !== "string" || attachment.data.length === 0) continue;
+    if (attachment.data.length > MCP_IMAGE_MAX_BASE64) {
+      content.push({
+        type: "text",
+        text: `[an image attachment (${attachment.mime}) was omitted: ${Math.ceil(attachment.data.length / 1024)} KB of base64 exceeds the inline limit]`,
+      });
+      continue;
+    }
+    content.push({ type: "image", data: attachment.data, mimeType: attachment.mime });
+  }
+  return { content, ...(result.isError ? { isError: true } : {}) };
+}
 
 interface Rpc {
   jsonrpc?: string;
@@ -139,10 +183,7 @@ async function handle(
       const callId = `mcp:${crypto.randomUUID()}`;
       try {
         const result = await deps.execute(split.pluginId, split.tool, sessionId, args, signal, callId);
-        return ok({
-          content: [{ type: "text", text: result.output }],
-          ...(result.isError ? { isError: true } : {}),
-        });
+        return ok(mcpToolContent(result));
       } catch (e) {
         // A refusal or a failure inside the plugin is a *tool* result, not a
         // protocol error: the model has to read it and decide what to do.

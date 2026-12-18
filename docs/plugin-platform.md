@@ -312,6 +312,8 @@ manifest 可以声明 `default: "disabled"`：**出厂即关，等读者打开**
 
 ## 5. 浏览器作为第一个 capability 插件
 
+> 本节保留早期由插件启动 Chrome 并在右栏投屏的设计。连接用户正在使用的 Chrome 时，参见[浏览器插件选型与授权设计](chrome-browser-plugin.md)。
+
 ### 5.1 谁来持有浏览器
 
 浏览器不是无状态工具：它有一个长期存活的 Chrome、持久 profile、跨 session 的 tab 集合、CDP 端口、截图/录屏流，以及重启后的接管。这些东西不能放在“每次调用起一个子进程”的形态里，否则：

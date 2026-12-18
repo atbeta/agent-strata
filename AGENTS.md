@@ -24,6 +24,11 @@
 - Each package's `package.json` `exports` map is the whole reachable surface. To expose a module outside `src/index.ts`, add a subpath there (see `@agent-strata/service`'s `./prompt-parts`); deep imports not listed fail resolution.
 - `@agent-strata/*` imports must be declared in the importer's `package.json`; the boundary check verifies both the declaration and the exports-map entry.
 
+## Chrome browser extension (`packages/plugin-browser/extension`)
+- `bun run extension` builds `extension/dist/` (gitignored; its manifest gets `key` from `extension/store-key.txt` when that exists) and the Chrome Web Store upload zip `extension/strata-extension-<version>.zip` (gitignored; the zip's manifest never has `key` because the Web Store rejects it). `build.rs` runs the same build before compiling the shell, which embeds every dist file (`chrome_extension.rs`) and writes it to `<dataDir>/chrome-extension` for Chrome's Load unpacked; `chrome://extensions` → Reload after it changes. There is no hot reload for the extension.
+- `bun run test:browser-e2e` launches a Chrome for Testing (Playwright cache or `CHROME_PATH`; branded Chrome ignores `--load-extension`) and drives the real tools against a local site. It is not part of `bun test packages`; run it when changing `extension/src`, the bridge, or the page scripts.
+- First release ships the extension only through the bundled unpacked install (developer mode); the Chrome Web Store submission is postponed. `docs/chrome-extension-release.md` keeps the store materials for later; the privacy policy is `docs/chrome-extension-privacy-policy.md`. Set `CHROME_EXTENSION_STORE_URL` in `apps/desktop/ui/src/browser-api.ts` only after a store item is actually published.
+
 ## Transcript bench (`apps/desktop/ui/bench`)
 Replays a reader's journeys (cold open, scroll up, wheel, outline jump, session switches) in Playwright WebKit and Chromium against an isolated service + Vite on random ports (temp HOME and DB, never `~/.agent-strata`).
 - `cd apps/desktop/ui && bun run bench` — deterministic synthetic fixtures (1,600-turn `long`, 38 heavy turns, 4 small, 30-turn `giant` with two 200-message turns), 3 reps, flows A/B/C.

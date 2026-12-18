@@ -22,3 +22,6 @@ scripts/brand.local.ts
 # Transcript benchmark artifacts
 apps/desktop/ui/bench/.cache/
 apps/desktop/ui/bench/results/
+
+# Chrome extension build output that is not part of dist/
+packages/plugin-browser/extension/*.zip

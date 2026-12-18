@@ -18,6 +18,7 @@
 // and that wait returns only once the process groups are gone.
 
 mod brand;
+mod chrome_extension;
 mod embed;
 mod plugin_install;
 
@@ -1536,6 +1537,26 @@ fn service_crash() -> Option<serde_json::Value> {
 
 /// Open the log the shell and the embedded server share. The path is fixed,
 /// not passed in: this is a doctor button, not a general file opener.
+/// The bundled Chrome extension, materialised for loading through
+/// chrome://extensions → Load unpacked.
+///
+/// The settings page asks for this path to show it to the reader and calls
+/// `open_chrome_extension_folder` when they press "open folder".
+#[tauri::command]
+fn chrome_extension_folder() -> Result<String, String> {
+    let dir = chrome_extension::install(&data_dir())
+        .map_err(|error| format!("could not prepare the Chrome extension: {error}"))?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn open_chrome_extension_folder() -> Result<String, String> {
+    let dir = chrome_extension::install(&data_dir())
+        .map_err(|error| format!("could not prepare the Chrome extension: {error}"))?;
+    open_path(&dir).map_err(|error| format!("could not open {}: {error}", dir.display()))?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 fn open_log_file() -> Result<String, String> {
     let path = data_dir().join("service.log");
@@ -1815,6 +1836,8 @@ fn main() {
             retry_service,
             service_crash,
             open_log_file,
+            open_chrome_extension_folder,
+            chrome_extension_folder,
             open_notification_settings,
             opencode_runtime,
             set_opencode_bin,
@@ -1878,6 +1901,13 @@ fn main() {
                     ],
                 )?;
                 app.set_menu(Menu::with_items(app, &[&app_menu])?)?;
+            }
+
+            // Make the bundled Chrome extension available to the settings
+            // page even before the reader opens that section. Failure is not
+            // fatal to the app; the page's own call will retry and report it.
+            if let Err(error) = chrome_extension::install(&data_dir()) {
+                eprintln!("agent-strata: could not prepare the Chrome extension: {error}");
             }
 
             app.manage(Sidecars::start());

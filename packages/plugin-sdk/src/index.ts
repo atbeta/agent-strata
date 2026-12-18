@@ -222,6 +222,17 @@ export const PluginManifestSchema = z
         systemPrompt: z.boolean().default(false),
       })
       .optional(),
+    /**
+     * WebSocket subpaths below `/plugins/<id>` that do their own authentication.
+     *
+     * An upgrade normally has to present the service's API token, which a
+     * browser extension cannot hold. A plugin that is reached by a separately
+     * paired program may name the exact subpaths where it will verify the
+     * peer itself (loopback, Origin, a credential of its own). Nothing else is
+     * exempt, and the host still only forwards upgrades while the plugin is
+     * running.
+     */
+    selfAuthenticatedUpgrade: z.array(z.string().regex(/^\/[a-z0-9][a-z0-9/-]*$/)).optional(),
     ui: z
       .object({
         background: z.object({ resource: z.string().regex(/^[a-z][a-z0-9-]*$/) }).optional(),
@@ -518,6 +529,17 @@ export interface PluginUpgradeResult {
   handlers: PluginSocketHandlers;
 }
 
+/** What the host knows about the socket that asked for an upgrade. */
+export interface PluginUpgradeContext {
+  /**
+   * The address the connection came from, when the server can tell.
+   *
+   * A plugin that is its own gatekeeper uses this to insist the caller is on
+   * this machine. The host does not make the decision; it just reports.
+   */
+  peer?: string;
+}
+
 /**
  * The methods a builtin plugin may implement.
  *
@@ -536,7 +558,11 @@ export interface StrataPlugin {
   /** `/plugins/:id/<rest>`; returning undefined leaves it a 404 */
   route?(req: Request, subpath: string): Promise<Response | undefined>;
   /** `/plugins/:id/<rest>` WebSocket upgrade; a Response refuses the upgrade. */
-  upgrade?(req: Request, subpath: string): Promise<PluginUpgradeResult | Response | undefined>;
+  upgrade?(
+    req: Request,
+    subpath: string,
+    context?: PluginUpgradeContext,
+  ): Promise<PluginUpgradeResult | Response | undefined>;
   /** hooks.beforeTool: called before one of the tools it named runs */
   beforeToolCall?(req: {
     tool: string;

@@ -48,6 +48,11 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
+      # Also writes the Chrome Web Store zip. The Rust build embeds the  dist/
+      # directory, and this catches a broken extension build in the check job.
+      - name: Build the Chrome extension
+        run: bun run extension
+
       - name: Lint
         run: bun run lint
 
@@ -90,6 +95,11 @@ jobs:
 
       - name: Install workspace dependencies
         run: bun install --frozen-lockfile
+
+      # The shell embeds the built Chrome extension (build.rs runs this too if
+      # it is missing); running it explicitly keeps the two jobs alike.
+      - name: Build the Chrome extension
+        run: bun run extension
 
       # `tauri_build` refuses to compile the shell unless
       # `binaries/strata-service-<target>` is already there. The file is not in

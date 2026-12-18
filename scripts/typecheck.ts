@@ -31,6 +31,7 @@ const projects = [
   "packages/core",
   "packages/plugin-sdk",
   "packages/plugin-background",
+  "packages/plugin-browser",
   "packages/plugin-dev-process",
   "packages/plugin-echo",
   "packages/plugin-memory",

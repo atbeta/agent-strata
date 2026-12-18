@@ -1,0 +1,1356 @@
+// The browser bridge: pairing, page ownership, and the tool-facing side of
+// the Chrome connection.
+//
+// Everything here is local to the Strata service. The Chrome extension is a
+// separate, explicitly paired program; this file is the only place that
+// decides what a session may read, click or close. The extension mirrors the
+// grants so it can refuse on its own when the desktop cannot answer, but the
+// bridge never trusts it to decide.
+
+import { randomBytes } from "node:crypto";
+import type {
+  Logger,
+  PluginSocket,
+  PluginUpgradeContext,
+  PluginUpgradeResult,
+  ToolCallResult,
+} from "@agent-strata/plugin-sdk";
+import {
+  BROWSER_PROTOCOL,
+  BRIDGE_PATH,
+  MAX_FRAME_CHARS,
+  PAIRING_ALPHABET,
+  PAIRING_CODE_LENGTH,
+  PAIRING_CODE_TTL_MS,
+  errorMessage,
+  isHttpUrl,
+  isObject,
+  normalizePairingCode,
+  originOf,
+  parseFrame,
+  redactUrl,
+  type EventFrame,
+  type GrantStatus,
+  type HelloFrame,
+  type RequestFrame,
+  type ResponseFrame,
+  type StateFrame,
+  type TabInfo,
+  type WireGrant,
+} from "./protocol";
+import { PairingStore, hashToken, newClientId, newToken, type PairedClient } from "./store";
+
+/** A refusal a caller can show to a person (HTTP route or tool result). */
+export class BrowserError extends Error {
+  constructor(
+    message: string,
+    readonly code = "browser_error",
+    readonly status = 400,
+  ) {
+    super(message);
+    this.name = "BrowserError";
+  }
+}
+
+export interface BrowserGrant {
+  /** Opaque handle the agent sees. Chrome's tab id never leaves the bridge. */
+  id: string;
+  clientId: string;
+  tabId: number;
+  origin: string;
+  url: string;
+  title: string;
+  createdBy: "user" | "agent";
+  createdAt: number;
+  lastUsedAt: number;
+  status: GrantStatus;
+  reason?: string;
+}
+
+export interface BrowserBridgeOptions {
+  dataDir: string;
+  now?: () => number;
+  logger?: Logger;
+  /**
+   * Why this session may not hold a local Chrome page, or undefined when it
+   * may. Remote backends, web-mode use and unattended sessions are refused
+   * here — at the execution boundary, not by hiding a button.
+   */
+  sessionBlocked?: (sessionId: string) => string | undefined;
+  requestTimeoutMs?: number;
+  idleMs?: number;
+  pairingTtlMs?: number;
+}
+
+interface Connection {
+  ws: PluginSocket;
+  extensionId: string;
+  openedAt: number;
+  welcomed: boolean;
+  clientId?: string;
+  credentialId?: string;
+  extensionVersion?: string;
+  hello?: ReturnType<typeof setTimeout>;
+}
+
+interface Pending {
+  conn: Connection;
+  method: string;
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+  signal?: AbortSignal;
+  onAbort?: () => void;
+}
+
+interface SnapshotElement {
+  ref?: unknown;
+  role?: unknown;
+  tag?: unknown;
+  name?: unknown;
+  type?: unknown;
+  disabled?: unknown;
+  checked?: unknown;
+}
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 45_000;
+/** A page the reader stopped using for an hour is let go; they can re-grant. */
+const DEFAULT_GRANT_IDLE_MS = 60 * 60_000;
+/** The most base64 a screenshot may carry back over the bridge. */
+export const MAX_SCREENSHOT_BASE64 = 4 * 1024 * 1024;
+
+function intIn(value: unknown, fallback: number, min: number, max: number): number {
+  const number = typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : fallback;
+  return Math.min(max, Math.max(min, number));
+}
+
+function textIn(value: unknown, fallback = "", max = 4000): string {
+  if (typeof value !== "string") return fallback;
+  return value.length > max ? value.slice(0, max) : value;
+}
+
+function isLoopbackHostHeader(host: string): boolean {
+  if (!host) return false;
+  try {
+    const name = new URL(`http://${host}`).hostname.toLowerCase();
+    return name === "localhost" || name === "::1" || name === "[::1]" || name.startsWith("127.");
+  } catch {
+    return false;
+  }
+}
+
+function isLoopbackPeer(peer: string | undefined): boolean {
+  if (!peer) return false;
+  const address = peer.trim().toLowerCase();
+  if (address === "::1" || address === "localhost") return true;
+  if (address.startsWith("127.")) return true;
+  if (address === "::ffff:7f00:1" || address === "0:0:0:0:0:ffff:7f00:1") return true;
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(address);
+  return !!mapped && mapped[1]!.startsWith("127.");
+}
+
+function normalizeTabs(raw: unknown): TabInfo[] {
+  if (!Array.isArray(raw)) return [];
+  const tabs: TabInfo[] = [];
+  for (const item of raw.slice(0, 500)) {
+    if (!isObject(item)) continue;
+    if (typeof item.tabId !== "number" || !Number.isInteger(item.tabId) || item.tabId <= 0) continue;
+    if (typeof item.url !== "string" || !isHttpUrl(item.url)) continue;
+    tabs.push({
+      tabId: item.tabId,
+      title: textIn(item.title, "", 500),
+      url: item.url,
+      ...(typeof item.windowId === "number" ? { windowId: item.windowId } : {}),
+    });
+  }
+  return tabs;
+}
+
+export class BrowserBridge {
+  readonly store: PairingStore;
+  private readonly options: BrowserBridgeOptions;
+  private readonly now: () => number;
+  private readonly timeoutMs: number;
+  private readonly idleMs: number;
+  private readonly pairingTtlMs: number;
+
+  private readonly bySocket = new Map<PluginSocket, Connection>();
+  private readonly byClient = new Map<string, Connection>();
+  private readonly pending = new Map<string, Pending>();
+  private readonly grants = new Map<string, BrowserGrant>();
+  /** The page each session last chose to work with; a convenience, not a lock. */
+  private readonly activePage = new Map<string, string>();
+  private readonly tabsByClient = new Map<string, Map<number, TabInfo>>();
+  private pairing: { code: string; expiresAt: number } | undefined;
+  private sequence = 0;
+
+  constructor(options: BrowserBridgeOptions) {
+    this.options = options;
+    this.now = options.now ?? (() => Date.now());
+    this.timeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+    this.idleMs = options.idleMs ?? DEFAULT_GRANT_IDLE_MS;
+    this.pairingTtlMs = options.pairingTtlMs ?? PAIRING_CODE_TTL_MS;
+    this.store = new PairingStore(options.dataDir);
+    // A corrupt file is a visible failure on enable, not a silent reset.
+    this.store.load();
+  }
+
+  // -----------------------------------------------------------------------
+  // Settings surface (HTTP routes; only reachable through the service's own
+  // authenticated surface, i.e. the reader's settings page)
+  // -----------------------------------------------------------------------
+
+  async handleRoute(req: Request, subpath: string): Promise<Response | undefined> {
+    const method = req.method.toUpperCase();
+    const json = (data: unknown, status = 200) => Response.json(data, { status });
+    try {
+      if (subpath === "/state" && method === "GET") return json(this.settingsState());
+      if (subpath === "/pairing-code" && method === "POST") return json(this.createPairingCode());
+      if (subpath === "/pairing-code" && method === "DELETE") {
+        this.pairing = undefined;
+        return json({ ok: true });
+      }
+      if (subpath === "/stop-all" && method === "POST") return json(this.stopAll());
+      if (subpath === "/grants" && method === "POST") {
+        const body = await readJson(req);
+        const grant = this.createGrantFromBody(body, "user");
+        return json({ grant: this.settingsGrant(grant) }, 201);
+      }
+      const grantMatch = /^\/grants\/(p_[a-f0-9]+)$/.exec(subpath);
+      if (grantMatch && method === "PATCH") {
+        const body = await readJson(req);
+        return json({ grant: this.settingsGrant(this.patchGrant(grantMatch[1]!, body)) });
+      }
+      if (grantMatch && method === "DELETE") {
+        this.revokeGrant(grantMatch[1]!);
+        return json({ ok: true });
+      }
+      const clientMatch = /^\/clients\/([A-Za-z0-9_-]+)$/.exec(subpath);
+      if (clientMatch && method === "DELETE") {
+        this.revokeClient(clientMatch[1]!);
+        return json({ ok: true });
+      }
+      return undefined;
+    } catch (error) {
+      if (error instanceof BrowserError) return json({ error: error.message, code: error.code }, error.status);
+      throw error;
+    }
+  }
+
+  private settingsState() {
+    const now = this.now();
+    this.sweep(now);
+    const connectedCredentials = new Set<string>();
+    for (const conn of this.byClient.values()) {
+      if (conn.credentialId) connectedCredentials.add(conn.credentialId);
+    }
+    const clients = this.store.clients().map((client) => ({
+      id: client.id,
+      extensionId: client.extensionId,
+      extensionVersion: client.extensionVersion,
+      pairedAt: client.pairedAt,
+      lastSeenAt: client.lastSeenAt,
+      connected: connectedCredentials.has(client.id),
+    }));
+    const tabs: Record<string, unknown>[] = [];
+    for (const [clientId, byTab] of this.tabsByClient) {
+      if (!this.byClient.has(clientId)) continue;
+      for (const tab of byTab.values()) {
+        const grant = this.grantForTab(clientId, tab.tabId);
+        tabs.push({
+          clientId,
+          tabId: tab.tabId,
+          title: tab.title,
+          url: tab.url,
+          windowId: tab.windowId,
+          page: grant?.id,
+        });
+      }
+    }
+    return {
+      paired: clients.length > 0,
+      connected: this.byClient.size > 0,
+      pairingCode:
+        this.pairing && this.pairing.expiresAt > now
+          ? { code: this.pairing.code, expiresAt: this.pairing.expiresAt }
+          : null,
+      clients,
+      tabs,
+      grants: [...this.grants.values()].map((grant) => this.settingsGrant(grant)),
+    };
+  }
+
+  private createPairingCode(): { code: string; expiresAt: number } {
+    let code = "";
+    for (let i = 0; i < PAIRING_CODE_LENGTH; i++) {
+      code += PAIRING_ALPHABET[randomBytes(1)[0]! % PAIRING_ALPHABET.length]!;
+    }
+    const expiresAt = this.now() + this.pairingTtlMs;
+    this.pairing = { code, expiresAt };
+    return { code, expiresAt };
+  }
+
+  private stopAll(): { revoked: number } {
+    const all = [...this.grants.values()];
+    for (const grant of all) this.dropGrant(grant);
+    this.pushState();
+    return { revoked: all.length };
+  }
+
+  private createGrantFromBody(body: Record<string, unknown>, createdBy: "user" | "agent"): BrowserGrant {
+    // A tab is the whole grant. It is shared by every session that may use
+    // Chrome; the caller never selects a conversation or a permission level.
+    const tabId = typeof body.tabId === "number" && Number.isInteger(body.tabId) ? body.tabId : undefined;
+    if (tabId === undefined) throw new BrowserError("tabId is required");
+    let clientId = typeof body.clientId === "string" ? body.clientId : undefined;
+    if (!clientId) {
+      const matches = [...this.tabsByClient.entries()].filter(([id, tabs]) => this.byClient.has(id) && tabs.has(tabId));
+      if (matches.length !== 1) throw new BrowserError("clientId is required to tell Chrome instances apart", "ambiguous_client", 409);
+      clientId = matches[0]![0];
+    }
+    if (!this.byClient.has(clientId)) throw new BrowserError("Chrome is not connected", "not_connected", 409);
+    const tab = this.tabsByClient.get(clientId)?.get(tabId);
+    if (!tab) throw new BrowserError("no such tab — it may have been closed or is not a normal web page", "no_such_tab", 404);
+    const origin = originOf(tab.url);
+    if (!origin) throw new BrowserError("only http(s) pages can be granted", "not_http", 400);
+
+    const existing = this.grantForTab(clientId, tabId);
+    const now = this.now();
+    if (existing) {
+      // Choosing the tab again is a fresh reader decision: refresh the page's
+      // facts and clear a paused or blocked state. It stays the same page.
+      Object.assign(existing, { url: tab.url, title: tab.title, origin, lastUsedAt: now, status: "active" });
+      existing.reason = undefined;
+      this.pushState(clientId);
+      return existing;
+    }
+    const grant: BrowserGrant = {
+      id: `p_${randomBytes(6).toString("hex")}`,
+      clientId,
+      tabId,
+      origin,
+      url: tab.url,
+      title: tab.title,
+      createdBy,
+      createdAt: now,
+      lastUsedAt: now,
+      status: "active",
+    };
+    this.grants.set(grant.id, grant);
+    this.pushState(clientId);
+    return grant;
+  }
+
+  private patchGrant(id: string, body: Record<string, unknown>): BrowserGrant {
+    const grant = this.grants.get(id);
+    if (!grant) throw new BrowserError("no such grant", "no_such_grant", 404);
+    if (body.retry === true && grant.status === "blocked") {
+      grant.status = "active";
+      grant.reason = undefined;
+    }
+    this.pushState(grant.clientId);
+    return grant;
+  }
+
+  private revokeClient(id: string): void {
+    if (!this.store.get(id)) throw new BrowserError("no such pairing", "no_such_client", 404);
+    this.store.revoke(id);
+    for (const [clientId, conn] of [...this.byClient.entries()]) {
+      if (conn.credentialId !== id) continue;
+      for (const grant of [...this.grants.values()]) {
+        if (grant.clientId === clientId) this.dropGrant(grant);
+      }
+      this.tabsByClient.delete(clientId);
+      this.byClient.delete(clientId);
+      try {
+        conn.ws.close(4003, "pairing revoked");
+      } catch {}
+    }
+  }
+
+  /** The reader's revoke: drop the grant and tell the extension at once. */
+  private revokeGrant(id: string): void {
+    const grant = this.grants.get(id);
+    if (!grant) throw new BrowserError("no such grant", "no_such_grant", 404);
+    this.dropGrant(grant);
+    this.pushState(grant.clientId);
+  }
+
+  private assertSession(sessionId: string): void {
+    const blocked = this.options.sessionBlocked?.(sessionId);
+    if (blocked) throw new BrowserError(blocked, "session_not_allowed", 403);
+  }
+
+  private settingsGrant(grant: BrowserGrant) {
+    return {
+      ...this.wireGrant(grant),
+      clientId: grant.clientId,
+    };
+  }
+
+  private wireGrant(grant: BrowserGrant): WireGrant {
+    return {
+      id: grant.id,
+      tabId: grant.tabId,
+      origin: grant.origin,
+      url: grant.url,
+      title: grant.title,
+      status: grant.status,
+      ...(grant.reason ? { reason: grant.reason } : {}),
+      createdBy: grant.createdBy,
+      createdAt: grant.createdAt,
+      lastUsedAt: grant.lastUsedAt,
+    };
+  }
+
+  private pushState(clientId?: string): void {
+    for (const conn of this.byClient.values()) {
+      if (clientId !== undefined && conn.clientId !== clientId) continue;
+      if (!conn.clientId) continue;
+      const frame: StateFrame = {
+        t: "state",
+        grants: [...this.grants.values()]
+          .filter((grant) => grant.clientId === conn.clientId)
+          .map((grant) => this.wireGrant(grant)),
+      };
+      try {
+        conn.ws.send(JSON.stringify(frame));
+      } catch {}
+    }
+  }
+
+  private dropGrant(grant: BrowserGrant): void {
+    this.grants.delete(grant.id);
+    for (const [sessionId, pageId] of this.activePage) {
+      if (pageId === grant.id) this.activePage.delete(sessionId);
+    }
+  }
+
+  private grantForTab(clientId: string, tabId: number): BrowserGrant | undefined {
+    for (const grant of this.grants.values()) {
+      if (grant.clientId === clientId && grant.tabId === tabId) return grant;
+    }
+    return undefined;
+  }
+
+  sweep(now = this.now()): void {
+    if (!this.idleMs) return;
+    let changed = false;
+    for (const grant of [...this.grants.values()]) {
+      if (now - grant.lastUsedAt > this.idleMs) {
+        this.dropGrant(grant);
+        changed = true;
+      }
+    }
+    if (changed) this.pushState();
+  }
+
+  // -----------------------------------------------------------------------
+  // The WebSocket upgrade
+  // -----------------------------------------------------------------------
+
+  async upgrade(
+    req: Request,
+    subpath: string,
+    context?: PluginUpgradeContext,
+  ): Promise<PluginUpgradeResult | Response | undefined> {
+    if (subpath !== BRIDGE_PATH) return undefined;
+    const origin = req.headers.get("origin") ?? "";
+    const extensionId = /^chrome-extension:\/\/([a-p]{32})$/.exec(origin)?.[1];
+    if (!extensionId) return new Response("forbidden", { status: 403 });
+    if (!isLoopbackHostHeader(req.headers.get("host") ?? "")) return new Response("forbidden", { status: 403 });
+    if (!isLoopbackPeer(context?.peer)) return new Response("forbidden", { status: 403 });
+    return {
+      handlers: {
+        open: (ws) => this.onOpen(ws, extensionId),
+        message: (ws, message) => this.onMessage(ws, message),
+        close: (ws) => this.onClose(ws),
+      },
+    };
+  }
+
+  private onOpen(ws: PluginSocket, extensionId: string): void {
+    const conn: Connection = { ws, extensionId, openedAt: this.now(), welcomed: false };
+    conn.hello = setTimeout(() => {
+      if (!conn.welcomed) this.rejectAndClose(conn, "hello_timeout", "The extension did not introduce itself");
+    }, 10_000);
+    this.bySocket.set(ws, conn);
+  }
+
+  private rejectAndClose(conn: Connection, code: string, message: string): void {
+    try {
+      conn.ws.send(JSON.stringify({ t: "reject", code, message }));
+    } catch {}
+    try {
+      conn.ws.close(1008, message.slice(0, 100));
+    } catch {}
+  }
+
+  private onMessage(ws: PluginSocket, message: string | Uint8Array): void {
+    const conn = this.bySocket.get(ws);
+    if (!conn) return;
+    const raw = typeof message === "string" ? message : new TextDecoder().decode(message);
+    if (raw.length > MAX_FRAME_CHARS) {
+      this.rejectAndClose(conn, "frame_too_large", "A frame was too large");
+      return;
+    }
+    const frame = parseFrame(raw);
+    if (!frame) {
+      this.rejectAndClose(conn, "bad_frame", "A frame was not valid JSON");
+      return;
+    }
+    if (!conn.welcomed) {
+      if (frame.t !== "hello") {
+        this.rejectAndClose(conn, "hello_expected", "The first frame must be hello");
+        return;
+      }
+      this.acceptHello(conn, frame);
+      return;
+    }
+    switch (frame.t) {
+      case "res":
+        this.acceptResponse(frame);
+        break;
+      case "req":
+        void this.acceptRequest(conn, frame);
+        break;
+      case "event":
+        this.acceptEvent(conn, frame);
+        break;
+      case "hello":
+        this.rejectAndClose(conn, "already_hello", "hello was already received");
+        break;
+      default:
+        break;
+    }
+  }
+
+  private onClose(ws: PluginSocket): void {
+    const conn = this.bySocket.get(ws);
+    if (!conn) return;
+    this.bySocket.delete(ws);
+    if (conn.hello) clearTimeout(conn.hello);
+    for (const [id, pending] of [...this.pending.entries()]) {
+      if (pending.conn !== conn) continue;
+      this.pending.delete(id);
+      clearTimeout(pending.timer);
+      if (pending.signal && pending.onAbort) pending.signal.removeEventListener("abort", pending.onAbort);
+      pending.reject(new BrowserError("Chrome disconnected before the action finished.", "disconnected", 503));
+    }
+    if (!conn.clientId || this.byClient.get(conn.clientId) !== conn) return;
+    this.byClient.delete(conn.clientId);
+    this.tabsByClient.delete(conn.clientId);
+    // Connection loss voids every grant for that Chrome: after a reconnect the
+    // reader grants again, so a stale document is never resumed silently.
+    for (const grant of [...this.grants.values()]) {
+      if (grant.clientId === conn.clientId) this.dropGrant(grant);
+    }
+  }
+
+  private acceptHello(conn: Connection, frame: HelloFrame): void {
+    if (frame.protocol !== BROWSER_PROTOCOL) {
+      this.rejectAndClose(
+        conn,
+        "unsupported_protocol",
+        `This Strata build speaks browser protocol ${BROWSER_PROTOCOL}; the extension sent ${String(frame.protocol)}. Update the extension.`,
+      );
+      return;
+    }
+    const clientId = typeof frame.clientId === "string" ? frame.clientId : "";
+    if (!/^[A-Za-z0-9_-]{6,80}$/.test(clientId)) {
+      this.rejectAndClose(conn, "bad_client", "The extension sent an invalid client id");
+      return;
+    }
+    const extensionVersion = textIn(frame.extensionVersion, "unknown", 60);
+    const now = this.now();
+    let credential: PairedClient | undefined;
+    let issuedToken: string | undefined;
+
+    if (typeof frame.token === "string" && frame.token.length > 0) {
+      credential = this.store.byToken(frame.token);
+      if (credential && credential.extensionId !== conn.extensionId) credential = undefined;
+      if (!credential) {
+        this.rejectAndClose(conn, "unauthorized", "This Chrome extension is not paired with Strata (or the pairing was revoked)");
+        return;
+      }
+    } else if (typeof frame.code === "string") {
+      const code = normalizePairingCode(frame.code);
+      const pairing = this.pairing;
+      if (!code || !pairing || pairing.expiresAt <= now || pairing.code !== code) {
+        this.rejectAndClose(conn, "pairing_code", "The pairing code is wrong, expired, or was already used");
+        return;
+      }
+      // Single use: spend it before anything else can go wrong.
+      this.pairing = undefined;
+      issuedToken = newToken();
+      credential = {
+        id: newClientId(),
+        extensionId: conn.extensionId,
+        tokenHash: hashToken(issuedToken),
+        pairedAt: now,
+        lastSeenAt: now,
+        extensionVersion,
+      };
+      this.store.add(credential);
+    } else {
+      this.rejectAndClose(conn, "unauthorized", "This Chrome extension is not paired with Strata");
+      return;
+    }
+
+    // If another connection already speaks for this Chrome (a reload, say),
+    // retire it and its grants before the new one starts fresh.
+    const old = this.byClient.get(clientId);
+    if (old && old !== conn) {
+      for (const grant of [...this.grants.values()]) {
+        if (grant.clientId === clientId) this.dropGrant(grant);
+      }
+      this.tabsByClient.delete(clientId);
+      this.byClient.delete(clientId);
+      try {
+        old.ws.close(4001, "replaced");
+      } catch {}
+    }
+
+    conn.clientId = clientId;
+    conn.credentialId = credential.id;
+    conn.extensionVersion = extensionVersion;
+    conn.welcomed = true;
+    if (conn.hello) clearTimeout(conn.hello);
+    this.byClient.set(clientId, conn);
+    try {
+      this.store.touch(credential.id, now, extensionVersion);
+    } catch (error) {
+      this.options.logger?.warn("could not record the extension's last connection", errorMessage(error));
+    }
+
+    // Timestamps the reader's Chrome recorded while the desktop could not
+    // hear about them still void the grants they name.
+    const stoppedAt = typeof frame.stoppedAt === "number" ? frame.stoppedAt : undefined;
+    if (stoppedAt !== undefined) {
+      for (const grant of [...this.grants.values()]) {
+        if (grant.clientId === clientId && grant.createdAt <= stoppedAt) this.dropGrant(grant);
+      }
+    }
+    if (isObject(frame.stoppedTabs)) {
+      for (const [key, at] of Object.entries(frame.stoppedTabs)) {
+        const tabId = Number(key);
+        if (!Number.isInteger(tabId) || typeof at !== "number") continue;
+        const grant = this.grantForTab(clientId, tabId);
+        if (grant && grant.createdAt <= at) this.dropGrant(grant);
+      }
+    }
+
+    const welcome = {
+      t: "welcome",
+      protocol: BROWSER_PROTOCOL,
+      name: "Strata",
+      ...(issuedToken ? { token: issuedToken } : {}),
+      clientId,
+    };
+    try {
+      conn.ws.send(JSON.stringify(welcome));
+    } catch {}
+    this.pushState(clientId);
+    void this.ask(conn, "tabs.list", {}).then(
+      (value) => {
+        if (isObject(value) && Array.isArray(value.tabs)) this.setTabs(conn, value.tabs);
+      },
+      () => {},
+    );
+  }
+
+  private acceptResponse(frame: ResponseFrame): void {
+    const pending = this.pending.get(frame.id);
+    if (!pending) return;
+    this.pending.delete(frame.id);
+    clearTimeout(pending.timer);
+    if (pending.signal && pending.onAbort) pending.signal.removeEventListener("abort", pending.onAbort);
+    if (frame.ok) {
+      pending.resolve(frame.value);
+    } else {
+      const error = frame.error;
+      pending.reject(new BrowserError(error?.message || "The Chrome extension refused the request", error?.code || "extension_error", 500));
+    }
+  }
+
+  private acceptRequest(conn: Connection, frame: RequestFrame): void {
+    const id = typeof frame.id === "string" ? frame.id : "";
+    const fail = (error: unknown) => {
+      const message = errorMessage(error);
+      const code = error instanceof BrowserError ? error.code : "bad_request";
+      try {
+        conn.ws.send(JSON.stringify({ t: "res", id, ok: false, error: { code, message } }));
+      } catch {}
+    };
+    const ok = (value: unknown) => {
+      try {
+        conn.ws.send(JSON.stringify({ t: "res", id, ok: true, value }));
+      } catch {}
+    };
+    if (!id || typeof frame.method !== "string") {
+      fail(new BrowserError("A request needs an id and a method", "bad_request"));
+      return;
+    }
+    try {
+      if (frame.method === "ping") {
+        ok({ ok: true });
+        return;
+      }
+      if (frame.method === "tabs.list") {
+        ok({ tabs: this.tabsFor(conn.clientId!) });
+        return;
+      }
+      if (frame.method === "grant.create") {
+        const params = isObject(frame.params) ? frame.params : {};
+        const grant = this.createGrantFromBody({ ...params, clientId: conn.clientId }, "user");
+        ok({ grant: this.wireGrant(grant) });
+        return;
+      }
+      if (frame.method === "grant.revoke") {
+        const params = isObject(frame.params) ? frame.params : {};
+        const tabId = typeof params.tabId === "number" ? params.tabId : -1;
+        const grant = conn.clientId ? this.grantForTab(conn.clientId, tabId) : undefined;
+        if (grant) {
+          this.dropGrant(grant);
+          this.pushState(grant.clientId);
+        }
+        ok({ ok: true });
+        return;
+      }
+      if (frame.method === "grant.stop-all") {
+        let revoked = 0;
+        for (const grant of [...this.grants.values()]) {
+          if (grant.clientId === conn.clientId) {
+            this.dropGrant(grant);
+            revoked++;
+          }
+        }
+        if (revoked > 0) this.pushState(conn.clientId);
+        ok({ revoked });
+        return;
+      }
+      fail(new BrowserError(`unknown request method ${frame.method}`, "unknown_method"));
+    } catch (error) {
+      fail(error);
+    }
+  }
+
+  private setTabs(conn: Connection, raw: unknown): void {
+    if (!conn.clientId) return;
+    const tabs = normalizeTabs(raw);
+    this.tabsByClient.set(
+      conn.clientId,
+      new Map(tabs.map((tab) => [tab.tabId, tab] as const)),
+    );
+  }
+
+  private tabsFor(clientId: string): TabInfo[] {
+    return [...(this.tabsByClient.get(clientId)?.values() ?? [])];
+  }
+
+  private acceptEvent(conn: Connection, frame: EventFrame): void {
+    const clientId = conn.clientId;
+    if (!clientId) return;
+    const event = frame.event;
+    if (!isObject(event) || typeof event.type !== "string") return;
+    if (event.type === "tabs") {
+      this.setTabs(conn, (event as { tabs?: unknown }).tabs);
+      return;
+    }
+    if (event.type === "navigated") {
+      const tabId = typeof event.tabId === "number" ? event.tabId : -1;
+      const grant = this.grantForTab(clientId, tabId);
+      if (!grant) return;
+      const rawUrl = typeof event.url === "string" ? event.url : "";
+      if (typeof event.title === "string") grant.title = event.title.slice(0, 500);
+      const tab = this.tabsByClient.get(clientId)?.get(tabId);
+      if (tab && isHttpUrl(rawUrl)) {
+        tab.url = rawUrl;
+        this.tabsByClient.get(clientId)!.set(tabId, tab);
+      }
+      if (grant.status === "blocked") return;
+      const origin = isHttpUrl(rawUrl) ? originOf(rawUrl) : undefined;
+      grant.url = rawUrl;
+      if (origin) {
+        // The tab is the grant. A navigation to another origin stays active:
+        // browser_open can already open any URL without a confirmation, so
+        // pausing here was friction rather than a boundary. The origin field
+        // is kept current as metadata for the extension and the reader.
+        grant.origin = origin;
+        grant.status = "active";
+        grant.reason = undefined;
+      } else {
+        // A non-web page cannot be read or acted on. It stays parked until the
+        // tab returns to an http(s) page.
+        grant.status = "paused";
+        grant.reason = "The page left the http(s) web. Reading and acting are paused.";
+      }
+      this.pushState(clientId);
+      return;
+    }
+    if (event.type === "closed") {
+      const tabId = typeof event.tabId === "number" ? event.tabId : -1;
+      const grant = this.grantForTab(clientId, tabId);
+      this.tabsByClient.get(clientId)?.delete(tabId);
+      if (grant) {
+        this.dropGrant(grant);
+        this.pushState(clientId);
+      }
+      return;
+    }
+    if (event.type === "detached" || event.type === "attach-failed") {
+      const tabId = typeof event.tabId === "number" ? event.tabId : -1;
+      const grant = this.grantForTab(clientId, tabId);
+      if (!grant) return;
+      const why = typeof event.reason === "string" && event.reason ? event.reason : "Chrome detached the debugger";
+      grant.status = "blocked";
+      grant.reason =
+        event.type === "detached"
+          ? `Chrome stopped debugging this page (${why}). Click "Retry" in Strata → Settings → Plugins → Browser, or grant the page again.`
+          : `Strata could not attach to this page: ${why}. Close DevTools on this tab or check the page, then click "Retry" in Strata → Settings → Plugins → Browser.`;
+      this.pushState(clientId);
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // Requests to the extension
+  // -----------------------------------------------------------------------
+
+  private ask<T>(
+    conn: Connection,
+    method: string,
+    params: unknown,
+    opts?: { timeoutMs?: number; signal?: AbortSignal },
+  ): Promise<T> {
+    if (!conn.welcomed || this.bySocket.get(conn.ws) !== conn) {
+      return Promise.reject(new BrowserError("Chrome is not connected.", "not_connected", 503));
+    }
+    if (opts?.signal?.aborted) {
+      return Promise.reject(new BrowserError("The action was interrupted.", "aborted", 499));
+    }
+    const id = `b${++this.sequence}`;
+    return new Promise<T>((resolve, reject) => {
+      const timeoutMs = opts?.timeoutMs ?? this.timeoutMs;
+      const finish = (error?: Error, value?: unknown) => {
+        const pending = this.pending.get(id);
+        if (!pending) return;
+        this.pending.delete(id);
+        clearTimeout(pending.timer);
+        if (pending.signal && pending.onAbort) pending.signal.removeEventListener("abort", pending.onAbort);
+        if (error) reject(error);
+        else resolve(value as T);
+      };
+      const timer = setTimeout(() => {
+        const pending = this.pending.get(id);
+        if (pending) finish(new BrowserError(`Chrome did not answer ${method} within ${Math.round(timeoutMs / 1000)} seconds.`, "timeout", 504));
+        try {
+          conn.ws.send(JSON.stringify({ t: "event", event: { type: "cancel", id } }));
+        } catch {}
+      }, timeoutMs);
+      const entry: Pending = { conn, method, timer, resolve: (v) => resolve(v as T), reject, signal: opts?.signal };
+      if (opts?.signal) {
+        const signal = opts.signal;
+        entry.onAbort = () => {
+          finish(new BrowserError("The action was interrupted.", "aborted", 499));
+          try {
+            conn.ws.send(JSON.stringify({ t: "event", event: { type: "cancel", id } }));
+          } catch {}
+        };
+        signal.addEventListener("abort", entry.onAbort, { once: true });
+      }
+      this.pending.set(id, entry);
+      try {
+        conn.ws.send(JSON.stringify({ t: "req", id, method, params }));
+      } catch (error) {
+        finish(new BrowserError(`Could not reach Chrome: ${errorMessage(error)}`, "not_connected", 503));
+      }
+    });
+  }
+
+  private connFor(grant: BrowserGrant): Connection {
+    const conn = this.byClient.get(grant.clientId);
+    if (!conn || !conn.welcomed) {
+      throw new BrowserError(
+        "Chrome is not connected. Open Chrome with the Strata extension, or check Settings → Plugins → Browser.",
+        "not_connected",
+        503,
+      );
+    }
+    return conn;
+  }
+
+  private sendToGrant<T>(grant: BrowserGrant, method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+    return this.ask<T>(this.connFor(grant), method, { tabId: grant.tabId, ...params }, { signal });
+  }
+
+  private touch(grant: BrowserGrant): void {
+    grant.lastUsedAt = this.now();
+  }
+
+  /** The plugin is being shut down (disable, restart, service stop). */
+  shutdown(): void {
+    for (const [id, pending] of [...this.pending.entries()]) {
+      this.pending.delete(id);
+      clearTimeout(pending.timer);
+      if (pending.signal && pending.onAbort) pending.signal.removeEventListener("abort", pending.onAbort);
+      pending.reject(new BrowserError("The browser plugin was stopped.", "shutdown", 503));
+    }
+    for (const conn of this.bySocket.values()) {
+      if (conn.hello) clearTimeout(conn.hello);
+      try {
+        conn.ws.close(1001, "browser plugin stopped");
+      } catch {}
+    }
+    this.byClient.clear();
+    this.bySocket.clear();
+    this.tabsByClient.clear();
+    this.grants.clear();
+    this.pairing = undefined;
+  }
+
+  /** A session was deleted: its pages go back to the reader, no one else gets them. */
+  sessionEnded(sessionId: string): void {
+    // A page is shared: deleting a conversation must not take it away from
+    // the others. Only that conversation's "current page" pointer goes.
+    this.activePage.delete(sessionId);
+  }
+
+  // -----------------------------------------------------------------------
+  // Tools
+  // -----------------------------------------------------------------------
+
+  async callTool(
+    tool: string,
+    input: Record<string, unknown>,
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<ToolCallResult> {
+    try {
+      this.sweep();
+      this.assertSession(sessionId);
+      switch (tool) {
+        case "status":
+          return this.statusTool(sessionId);
+        case "tabs":
+          return this.tabsTool(sessionId);
+        case "snapshot_page":
+          return await this.snapshotTool(input, sessionId, signal);
+        case "wait_for":
+          return await this.waitTool(input, sessionId, signal);
+        case "click_element":
+          return await this.clickTool(input, sessionId, signal);
+        case "fill_element":
+          return await this.fillTool(input, sessionId, signal);
+        case "press_key":
+          return await this.pressTool(input, sessionId, signal);
+        case "scroll_page":
+          return await this.scrollTool(input, sessionId, signal);
+        case "open":
+          return await this.openTool(input, sessionId, signal);
+        case "navigate_page":
+          return await this.navigateTool(input, sessionId, signal);
+        case "take_screenshot":
+          return await this.screenshotTool(input, sessionId, signal);
+        case "console_messages":
+          return await this.consoleTool(input, sessionId, signal);
+        case "network":
+          return await this.networkTool(input, sessionId, signal);
+        case "release":
+          return this.releaseTool(input, sessionId);
+        case "close":
+          return await this.closeTool(input, sessionId, signal);
+        default:
+          return { output: `unknown browser tool ${tool}`, isError: true };
+      }
+    } catch (error) {
+      if (error instanceof BrowserError) return { output: error.message, isError: true };
+      return { output: `browser tool failed: ${errorMessage(error)}`, isError: true };
+    }
+  }
+
+  private allGrants(): BrowserGrant[] {
+    return [...this.grants.values()];
+  }
+
+  /**
+   * Which page a call is about.
+   *
+   * A page is shared by every conversation, so a caller can name any grant.
+   * With no `page`, the call uses the page this conversation last worked
+   * with; a reader-granted tab is usable without ever picking a session.
+   */
+  private resolveTargets(sessionId: string, page: unknown): BrowserGrant[] {
+    const all = this.allGrants();
+    if (page === "all") return all;
+    if (typeof page === "string" && page.length > 0) {
+      const found = all.find((grant) => grant.id === page);
+      if (!found) throw new BrowserError(`No page ${page} is authorized. browser_tabs lists the shared pages.`, "no_such_page", 404);
+      this.activePage.set(sessionId, found.id);
+      return [found];
+    }
+    const currentId = this.activePage.get(sessionId);
+    const current = currentId ? all.find((grant) => grant.id === currentId) : undefined;
+    if (current) return [current];
+    if (all.length === 1) {
+      this.activePage.set(sessionId, all[0]!.id);
+      return [all[0]!];
+    }
+    if (all.length === 0) {
+      throw new BrowserError(
+        "No Chrome page is authorized yet. The reader hands one over with the Strata Handoff extension (Chrome right-click → “Hand to Agent Strata”, or the settings page).",
+        "no_page",
+        404,
+      );
+    }
+    throw new BrowserError(
+      `No current page for this session. Call browser_tabs, then pass page (for example "${all[0]!.id}").`,
+      "page_required",
+      400,
+    );
+  }
+
+  private requireActive(grant: BrowserGrant): void {
+    if (grant.status !== "active") {
+      throw new BrowserError(
+        grant.reason || "The page is paused; ask the reader to confirm it in Strata → Settings → Plugins → Browser.",
+        grant.status === "blocked" ? "blocked" : "paused",
+        409,
+      );
+    }
+  }
+
+  private statusTool(sessionId: string): ToolCallResult {
+    const clients = [...this.byClient.values()].filter((conn) => conn.welcomed);
+    const paired = this.store.clients().length;
+    const all = this.allGrants();
+    const lines: string[] = [];
+    if (clients.length > 0) {
+      const versions = [...new Set(clients.map((conn) => conn.extensionVersion ?? "unknown"))].join(", ");
+      lines.push(`Chrome extension: connected (${clients.length} connection${clients.length === 1 ? "" : "s"}, v${versions}).`);
+    } else if (paired > 0) {
+      lines.push("Chrome extension: paired but not connected. Open Chrome with the Strata Handoff extension, or re-pair in Strata → Settings → Plugins → Browser.");
+    } else {
+      lines.push("Chrome extension: not paired. Ask the reader to pair it in Strata → Settings → Plugins → Browser.");
+    }
+    const currentId = this.activePage.get(sessionId);
+    if (all.length === 0) {
+      lines.push("No Chrome page is authorized. The reader hands one over in Chrome or in Strata → Settings → Plugins → Browser.");
+    } else {
+      lines.push(`Authorized pages, shared by every session (${all.length}):`);
+      for (const grant of all) {
+        lines.push(`- ${this.summaryLine(grant)}${grant.id === currentId ? " · this session's current page" : ""}`);
+      }
+    }
+    return { output: lines.join("\n") };
+  }
+
+  private summaryLine(grant: BrowserGrant): string {
+    return `${grant.id} · ${grant.title || "(untitled)"} · ${grant.url} · ${grant.status}`;
+  }
+
+  private tabsTool(sessionId: string): ToolCallResult {
+    const all = this.allGrants();
+    if (all.length === 0) {
+      return {
+        output:
+          "No Chrome page is authorized yet. The reader hands one over with the Strata Handoff extension (Chrome right-click → “Hand to Agent Strata”, or the settings page).",
+      };
+    }
+    const currentId = this.activePage.get(sessionId);
+    const lines: string[] = [];
+    for (const grant of all) {
+      lines.push(`${grant.id} — ${grant.title || "(untitled)"}${grant.id === currentId ? "  [this session's current page]" : ""}`);
+      lines.push(`  URL: ${grant.url}`);
+      lines.push(`  ${grant.status}${grant.createdBy === "agent" ? " · opened by a session" : ""}${grant.reason ? ` · ${grant.reason}` : ""}`);
+    }
+    lines.push("Pages are shared by every allowed session. Pass page on a call to switch this session's current page.");
+    return { output: lines.join("\n") };
+  }
+
+  private formatSnapshot(grant: BrowserGrant, value: unknown): string {
+    if (!isObject(value)) throw new BrowserError("Chrome returned an empty snapshot", "bad_snapshot", 502);
+    const doc = typeof value.doc === "string" ? value.doc : "?";
+    const url = typeof value.url === "string" ? value.url : grant.url;
+    const title = typeof value.title === "string" ? value.title : grant.title;
+    const elements = Array.isArray(value.elements) ? (value.elements as SnapshotElement[]) : [];
+    const truncated = typeof value.truncated === "number" ? value.truncated : 0;
+    const lines = [`Page ${grant.id}: ${title || "(untitled)"}`, `URL: ${url}`, `Document: ${doc}`];
+    if (typeof value.dialog === "string" && value.dialog) {
+      lines.push(`A page dialog was dismissed with Cancel: ${value.dialog.slice(0, 500)}`);
+    }
+    if (elements.length === 0) {
+      lines.push("No interactive elements were found.");
+    } else {
+      lines.push(`Interactive elements (${elements.length} shown${truncated > 0 ? `, ${truncated} more` : ""}):`);
+      for (const element of elements) {
+        const ref = textIn(element.ref, "?", 12);
+        const role = textIn(element.role, "element", 40);
+        const name = textIn(element.name, "", 240).replace(/\s+/g, " ");
+        const bits = [`[${ref}] ${role}`];
+        if (name) bits.push(JSON.stringify(name));
+        if (typeof element.type === "string" && element.type) bits.push(`type=${element.type}`);
+        if (element.disabled === true) bits.push("disabled");
+        if (element.checked === true) bits.push("checked");
+        lines.push(bits.join(" "));
+      }
+    }
+    return lines.join("\n");
+  }
+
+  private async snapshotTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    const maxElements = intIn(input.max_elements, 200, 1, 500);
+    const result = await this.sendToGrant<unknown>(grant, "page.snapshot", { max_elements: maxElements }, signal);
+    this.touch(grant);
+    return { output: this.formatSnapshot(grant, result) };
+  }
+
+  private async waitTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    const params: Record<string, unknown> = {
+      timeout_ms: intIn(input.timeout_ms, 5000, 50, 30_000),
+    };
+    if (typeof input.text === "string" && input.text.length > 0) params.text = input.text;
+    if (typeof input.selector === "string" && input.selector.length > 0) params.selector = input.selector;
+    if (typeof input.url_contains === "string" && input.url_contains.length > 0) params.url_contains = input.url_contains;
+    if (!("text" in params) && !("selector" in params) && !("url_contains" in params)) {
+      throw new BrowserError("Give one of text, selector or url_contains to wait for.", "bad_wait", 400);
+    }
+    const result = await this.sendToGrant<{ met?: boolean; waitedMs?: number }>(grant, "page.wait", params, signal);
+    this.touch(grant);
+    const waited = typeof result?.waitedMs === "number" ? Math.round(result.waitedMs) : params.timeout_ms;
+    return {
+      output: result?.met ? `Condition met after ${waited} ms.` : `No matching condition within ${waited} ms.`,
+    };
+  }
+
+  private refIn(value: unknown): string {
+    if (typeof value !== "string" || !/^e\d{1,5}$/.test(value)) {
+      throw new BrowserError("ref must be an element reference from browser_snapshot_page, such as e3.", "bad_ref", 400);
+    }
+    return value;
+  }
+
+  private async clickTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    const ref = this.refIn(input.ref);
+    await this.sendToGrant(grant, "page.click", { ref }, signal);
+    this.touch(grant);
+    return { output: `Page ${grant.id}: clicked ${ref}.` + this.pauseNote(grant) };
+  }
+
+  private pauseNote(grant: BrowserGrant): string {
+    if (grant.status === "paused" || grant.status === "blocked") {
+      return `\n${grant.reason ?? "The page is now paused."}`;
+    }
+    return "";
+  }
+
+  private async fillTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    const ref = this.refIn(input.ref);
+    if (typeof input.text !== "string") throw new BrowserError("text must be a string", "bad_text", 400);
+    if (input.text.length > 100_000) throw new BrowserError("text is too long", "bad_text", 400);
+    await this.sendToGrant(grant, "page.fill", { ref, text: input.text }, signal);
+    this.touch(grant);
+    return { output: `Page ${grant.id}: filled ${ref} (${input.text.length} characters).` + this.pauseNote(grant) };
+  }
+
+  private async pressTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    if (typeof input.key !== "string" || input.key.length === 0 || input.key.length > 40) {
+      throw new BrowserError("key is required (for example Enter, Tab, or ctrl+a)", "bad_key", 400);
+    }
+    const params: Record<string, unknown> = { key: input.key };
+    if (input.ref !== undefined) params.ref = this.refIn(input.ref);
+    await this.sendToGrant(grant, "page.press", params, signal);
+    this.touch(grant);
+    return { output: `Page ${grant.id}: pressed ${input.key}.` + this.pauseNote(grant) };
+  }
+
+  private async scrollTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    const direction = input.direction === "up" ? "up" : "down";
+    const amount = intIn(input.amount, 600, 1, 3000);
+    const result = await this.sendToGrant<{ scrollY?: number }>(grant, "page.scroll", { direction, amount }, signal);
+    this.touch(grant);
+    const y = typeof result?.scrollY === "number" ? ` (scrollY ${Math.round(result.scrollY)})` : "";
+    return { output: `Page ${grant.id}: scrolled ${direction} ${amount}px${y}.` + this.pauseNote(grant) };
+  }
+
+  private pickConnection(): Connection {
+    const conns = [...this.byClient.values()].filter((conn) => conn.welcomed);
+    if (conns.length === 0) {
+      throw new BrowserError(
+        "Chrome is not connected. Open Chrome with the Strata extension, or check Settings → Plugins → Browser.",
+        "not_connected",
+        503,
+      );
+    }
+    return conns[0]!;
+  }
+
+  private async openTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    if (!isHttpUrl(input.url)) throw new BrowserError("url must be an http(s) URL without embedded credentials", "bad_url", 400);
+    const conn = this.pickConnection();
+    // No Chrome tab group: its label took a chip's worth of the tab strip.
+    // The extension shows a small badge dot for a controlled tab instead.
+    const result = await this.ask<{ tabId?: number; url?: string; title?: string }>(
+      conn,
+      "page.open",
+      { url: input.url },
+      { signal },
+    );
+    const tabId = typeof result?.tabId === "number" ? result.tabId : undefined;
+    if (tabId === undefined) throw new BrowserError("Chrome did not return the new tab", "bad_open", 502);
+    const finalUrl = typeof result?.url === "string" && isHttpUrl(result.url) ? result.url : input.url;
+    const origin = originOf(finalUrl);
+    if (!origin) throw new BrowserError("the new tab did not end up on an http(s) page", "bad_open", 502);
+    const now = this.now();
+    const grant: BrowserGrant = {
+      id: `p_${randomBytes(6).toString("hex")}`,
+      clientId: conn.clientId!,
+      tabId,
+      origin,
+      url: finalUrl,
+      title: typeof result?.title === "string" ? result.title : "",
+      createdBy: "agent",
+      createdAt: now,
+      lastUsedAt: now,
+      status: "active",
+    };
+    this.grants.set(grant.id, grant);
+    this.activePage.set(sessionId, grant.id);
+    const tabs = this.tabsByClient.get(conn.clientId!);
+    tabs?.set(tabId, { tabId, url: finalUrl, title: grant.title });
+    this.pushState(conn.clientId);
+    return {
+      output: `Opened ${finalUrl} as page ${grant.id} (${grant.title || "untitled"}).\nIt is shared with every allowed session. Use browser_snapshot_page with page ${grant.id} (or no page from this session) to read it.`,
+    };
+  }
+
+  private async navigateTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    if (!isHttpUrl(input.url)) throw new BrowserError("url must be an http(s) URL without embedded credentials", "bad_url", 400);
+    await this.sendToGrant(grant, "page.navigate", { url: input.url }, signal);
+    this.touch(grant);
+    const where = grant.url || input.url;
+    return { output: `Page ${grant.id}: navigated to ${where}.` + this.pauseNote(grant) };
+  }
+
+  private async screenshotTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    const fullPage = input.full_page === true;
+    const result = await this.sendToGrant<{ data?: unknown; mime?: unknown }>(
+      grant,
+      "page.screenshot",
+      { full_page: fullPage },
+      signal,
+    );
+    this.touch(grant);
+    const data = typeof result?.data === "string" ? result.data : "";
+    const mime = result?.mime === "image/jpeg" ? "image/jpeg" : "image/png";
+    if (!data || !/^[A-Za-z0-9+/]+={0,2}$/.test(data.slice(0, 2000)) || data.length > MAX_SCREENSHOT_BASE64) {
+      throw new BrowserError("Chrome returned no usable screenshot (it may be too large)", "bad_screenshot", 502);
+    }
+    const kb = Math.round((data.length * 3) / 4 / 1024);
+    return {
+      output: `Screenshot of page ${grant.id} (${fullPage ? "full page" : "viewport"}, ${mime}, about ${kb} KB).`,
+      attachments: [{ type: "image", mime, data }],
+    };
+  }
+
+  private async consoleTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    const params: Record<string, unknown> = { limit: intIn(input.limit, 50, 1, 200) };
+    if (typeof input.after === "number" && Number.isFinite(input.after)) params.after = Math.max(0, Math.floor(input.after));
+    const result = await this.sendToGrant<{ entries?: unknown }>(grant, "page.console", params, signal);
+    this.touch(grant);
+    const entries = Array.isArray(result?.entries) ? result.entries : [];
+    if (entries.length === 0) return { output: `Page ${grant.id}: no console messages since it was granted.` };
+    const lines = entries.map((raw) => {
+      const entry = isObject(raw) ? raw : {};
+      const seq = typeof entry.seq === "number" ? entry.seq : 0;
+      const level = textIn(entry.level, "log", 20);
+      const text = textIn(entry.text, "", 1200).replace(/\s+/g, " ");
+      return `#${seq} [${level}] ${text}`;
+    });
+    return { output: `Console for page ${grant.id} (${entries.length}):\n${lines.join("\n")}` };
+  }
+
+  private async networkTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    const params = {
+      limit: intIn(input.limit, 30, 1, 100),
+      failed_only: input.failed_only === true,
+    };
+    const result = await this.sendToGrant<{ entries?: unknown }>(grant, "page.network", params, signal);
+    this.touch(grant);
+    const entries = Array.isArray(result?.entries) ? result.entries : [];
+    if (entries.length === 0) return { output: `Page ${grant.id}: no network requests recorded since it was granted.` };
+    const lines = entries.map((raw) => {
+      const entry = isObject(raw) ? raw : {};
+      const seq = typeof entry.seq === "number" ? entry.seq : 0;
+      const method = textIn(entry.method, "GET", 10);
+      const url = redactUrl(textIn(entry.url, "", 2000));
+      const status = typeof entry.status === "number" ? String(entry.status) : typeof entry.failed === "string" ? `failed: ${entry.failed}` : "pending";
+      const duration = typeof entry.durationMs === "number" ? `, ${Math.round(entry.durationMs)} ms` : "";
+      const type = typeof entry.type === "string" ? ` [${entry.type}]` : "";
+      return `#${seq} ${method} ${url} → ${status}${duration}${type}`;
+    });
+    return { output: `Network for page ${grant.id} (${entries.length}):\n${lines.join("\n")}` };
+  }
+
+  private releaseTool(input: Record<string, unknown>, sessionId: string): ToolCallResult {
+    const targets = this.resolveTargets(sessionId, input.page);
+    if (targets.length === 0) return { output: "No pages are authorized to this session." };
+    for (const grant of targets) this.dropGrant(grant);
+    this.pushState();
+    const pages = targets.map((grant) => grant.id).join(", ");
+    return { output: `Released ${targets.length === 1 ? "page" : "pages"} ${pages}. The tabs stay open.` };
+  }
+
+  private async closeTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const targets = this.resolveTargets(sessionId, input.page);
+    if (targets.length === 0) return { output: "No pages are authorized to this session." };
+    if (input.page !== "all" && targets.some((grant) => grant.createdBy !== "agent")) {
+      throw new BrowserError(
+        "Only pages this session opened with browser_open can be closed. Use browser_release to hand the reader's page back.",
+        "not_created",
+        403,
+      );
+    }
+    const closable = targets.filter((grant) => grant.createdBy === "agent");
+    const skipped = targets.filter((grant) => grant.createdBy !== "agent");
+    const closed: string[] = [];
+    for (const grant of closable) {
+      await this.sendToGrant(grant, "page.close", {}, signal);
+      this.dropGrant(grant);
+      closed.push(grant.id);
+    }
+    this.pushState();
+    const lines: string[] = [];
+    if (closed.length > 0) lines.push(`Closed page${closed.length === 1 ? "" : "s"} ${closed.join(", ")}.`);
+    if (skipped.length > 0) lines.push(`Left open (not opened by this session): ${skipped.map((grant) => grant.id).join(", ")}.`);
+    if (lines.length === 0) lines.push("No pages were closed.");
+    return { output: lines.join("\n") };
+  }
+}
+
+async function readJson(req: Request): Promise<Record<string, unknown>> {
+  const body = await req.json().catch(() => null);
+  if (!isObject(body)) throw new BrowserError("expected a JSON object", "bad_json", 400);
+  return body;
+}
+
+export { isLoopbackHostHeader, isLoopbackPeer, normalizeTabs };

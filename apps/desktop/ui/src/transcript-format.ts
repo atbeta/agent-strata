@@ -478,6 +478,13 @@ export function toolHeadline(call: Pick<ToolCallView, "tool" | "input">): ToolHe
   const url = field(input, ["url", "href"]);
   const processId = field(input, ["process_id"]);
 
+  // A Code Mode script is not a shell command. The backend calls it `execute`
+  // and hands the program in `code`; showing "Bash execute" made a browser
+  // click look like something typed into a terminal.
+  if (call.tool.toLowerCase() === "execute" && typeof input.code === "string") {
+    return { kind, verb: t("tool.verb.code"), title: commandLine(input.code) };
+  }
+
   // The dev_* family renders as shell work, but the verb is the tool's own
   // name in every locale, the way the terminal family below is: "Dev start",
   // "Dev logs", "Dev stop", "Dev list". A translated verb named nothing, and

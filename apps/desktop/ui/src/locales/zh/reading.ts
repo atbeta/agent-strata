@@ -4,6 +4,8 @@ export default {
   // 走的是 `call.tool` 首字母大写回显，那条路径不经过这里。Bash/Read/Write
   // 这类词在中文界面里仍然是读者天天敲的术语，硬译反而更难认。
   "tool.verb.bash": "Bash",
+  "tool.verb.code": "脚本",
+  "tool.subcalls": "调用",
   "tool.verb.read": "Read",
   "tool.verb.write": "Write",
   "tool.verb.edit": "Edit",

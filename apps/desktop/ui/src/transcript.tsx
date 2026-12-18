@@ -750,6 +750,7 @@ function ToolCallCard(props: {
   onOpenChild?: (id: string) => void;
 }) {
   const headline = createMemo(() => toolHeadline(props.call));
+  const subcalls = () => props.call.subcalls ?? [];
   const child = () => {
     const id = props.call.child_session_id;
     return id ? props.childOf?.(id) : undefined;
@@ -785,7 +786,13 @@ function ToolCallCard(props: {
   // belongs, echoing what the shell actually ran.
   const command = () => {
     if (headline().kind !== "shell") return undefined;
-    const c = props.call.input?.command ?? props.call.input?.cmd;
+    const direct = props.call.input?.command ?? props.call.input?.cmd;
+    const c =
+      typeof direct === "string"
+        ? direct
+        : props.call.tool === "execute" && typeof props.call.input?.code === "string"
+          ? props.call.input.code
+          : undefined;
     return typeof c === "string" ? c : undefined;
   };
   // Terminal tools answer with a JSON envelope; the well wants the PTY text
@@ -1043,6 +1050,25 @@ function ToolCallCard(props: {
           </div>
         </Show>
       </div>
+      {/* A Code Mode call is one `execute` row, but its result names the tools
+          the script actually called. Show them under the row so a browser
+          click is visible as a browser click, not hidden in a JSON blob. */}
+      <Show when={subcalls().length > 0}>
+        <div class="ml-[22px] flex flex-wrap items-center gap-1 pb-1 pt-0.5" data-subcalls="">
+          <span class="text-2xs text-muted-foreground">{t("tool.subcalls")}</span>
+          <For each={subcalls()}>
+            {(sub) => (
+              <span
+                class={`rounded bg-secondary px-1.5 py-0.5 font-mono text-2xs ${
+                  sub.status === "error" ? "text-destructive" : "text-foreground/80"
+                }`}
+              >
+                {sub.tool}
+              </span>
+            )}
+          </For>
+        </div>
+      </Show>
       <Show when={state() !== false}>
         {/* Expanded content aligns under the row's text, past the icon and its
             gap — a box carries the boundary now, so no rail is needed. */}

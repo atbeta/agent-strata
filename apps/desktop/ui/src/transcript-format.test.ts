@@ -102,6 +102,19 @@ describe("tool headlines", () => {
     });
   });
 
+  test("a Code Mode script is not labelled as a Bash command", () => {
+    withLocale("en", () => {
+      expect(toolHeadline({ tool: "execute", input: { code: "const a = 1;\nreturn a" } })).toEqual({
+        kind: "shell",
+        verb: "Script",
+        title: "const a = 1; …",
+      });
+    });
+    withLocale("zh", () => {
+      expect(toolHeadline({ tool: "execute", input: { code: "x" } }).verb).toBe("脚本");
+    });
+  });
+
   test("read and edit prefer a path", () => {
     withLocale("en", () => {
       expect(toolHeadline({ tool: "read", input: { filePath: "apps/desktop/ui/src/session-detail.tsx" } }).title).toBe(

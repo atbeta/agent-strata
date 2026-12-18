@@ -15,6 +15,20 @@
 // a rail, and a capability nobody can switch off from a menu should not be in
 // the box. It lives on `local/browser-plugin` until that is settled.
 //
+/** Why a session may not hold a page in the reader's local Chrome, or undefined when it may. */
+export function browserSessionBlocked(options: BuiltinOptions, sessionId: string): string | undefined {
+  if (options.webMode === true) {
+    return "The web UI cannot control Chrome on this machine by default. Use the desktop app to grant a page.";
+  }
+  if (options.isLocalSession && !options.isLocalSession(sessionId)) {
+    return "This session's backend runs on another machine, so it cannot control Chrome on this machine.";
+  }
+  if (options.isAutonomousSession?.(sessionId)) {
+    return "This session is running unattended (a schedule or a goal), so it cannot control the reader's Chrome. Grant the page to a session the reader is using directly.";
+  }
+  return undefined;
+}
+
 // The `echo` reference plugin is deliberately *not* here. It exists to prove
 // that a capability is a package and a line of registration, and a proof that
 // ships is a tool every user sees: its three tools would appear in the tool
@@ -24,6 +38,7 @@
 
 import type { RegisteredPlugin } from "./host";
 import { manifest as backgroundManifest, createBackgroundPlugin } from "@agent-strata/plugin-background";
+import { manifest as browserManifest, createBrowserPlugin } from "@agent-strata/plugin-browser";
 import { manifest as devManifest, createDevPlugin } from "@agent-strata/plugin-dev-process";
 import { manifest as memoryManifest, createMemoryPlugin } from "@agent-strata/plugin-memory";
 import { manifest as scheduleManifest, createSchedulePlugin, type ScheduleHost } from "@agent-strata/plugin-schedule";
@@ -48,6 +63,12 @@ export interface BuiltinOptions {
     | undefined;
   isPending?: ScheduleHost["isPending"];
   pendingToolAsk?: ScheduleHost["pendingToolAsk"];
+  /** Whether a session's backend runs on this machine (remote backends cannot drive local Chrome). */
+  isLocalSession?: (sessionId: string) => boolean;
+  /** Whether a session is unattended (an active goal or a scheduler's turn). */
+  isAutonomousSession?: (sessionId: string) => boolean;
+  /** The service is being served in web mode; browser control is desktop-only. */
+  webMode?: boolean;
   /** Known workspace roots for app-level schedules. */
   workspaces: () => Promise<string[]>;
   /** Origins the reader forgot; a schedule may not be aimed at their sessions. */
@@ -96,6 +117,13 @@ export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {
     {
       manifest: terminalManifest,
       create: () => createTerminalPlugin({ workspaceOf: options.workspaceOf, remoteOf: options.terminalRemoteOf }),
+    },
+    {
+      manifest: browserManifest,
+      create: () =>
+        createBrowserPlugin({
+          sessionBlocked: (sessionId) => browserSessionBlocked(options, sessionId),
+        }),
     },
     {
       manifest: memoryManifest,

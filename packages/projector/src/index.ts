@@ -27,6 +27,11 @@ export interface ToolCallView {
   child_session_id?: string;
   /** what the tool produced besides text — screenshots, files, web finds */
   attachments?: ContentBlock[];
+  /**
+   * Calls a Code Mode script made, as its result reported them. The script
+   * itself is one `execute` call; these say which tools it actually used.
+   */
+  subcalls?: { tool: string; status?: string; input?: Record<string, unknown> }[];
 }
 
 export interface Turn {
@@ -518,6 +523,7 @@ export function projectSession(events: Event[]): SessionView {
         call.status = e.data.status;
         call.output = e.data.output;
         call.attachments = e.data.attachments;
+        call.subcalls = e.data.subcalls;
         call.latency_ms = e.data.latency_ms;
         if (e.data.child_session_id) call.child_session_id = e.data.child_session_id;
         if (e.data.status === "error" || e.data.status === "interrupted")

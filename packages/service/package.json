@@ -15,6 +15,7 @@
     "@agent-strata/adapter-opencode": "workspace:*",
     "@agent-strata/core": "workspace:*",
     "@agent-strata/plugin-background": "workspace:*",
+    "@agent-strata/plugin-browser": "workspace:*",
     "@agent-strata/plugin-dev-process": "workspace:*",
     "@agent-strata/plugin-memory": "workspace:*",
     "@agent-strata/plugin-schedule": "workspace:*",

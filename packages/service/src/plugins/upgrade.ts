@@ -8,6 +8,8 @@ export interface PluginSocketLink {
 
 interface UpgradeServer {
   upgrade(req: Request, options: { data: PluginSocketLink }): boolean;
+  /** Bun.serve reports the socket's peer; a test double may not. */
+  requestIP?(req: Request): { address: string } | null | undefined;
 }
 
 export function isPluginSocketLink(value: unknown): value is PluginSocketLink {
@@ -25,7 +27,8 @@ export async function pluginUpgrade(
   const rest = url.pathname.slice("/plugins/".length);
   const match = /^([a-z][a-z0-9-]*)(\/.*)$/.exec(rest);
   if (!match) return undefined;
-  const result = await host.upgrade(match[1]!, req, match[2]!);
+  const peer = server.requestIP?.(req)?.address;
+  const result = await host.upgrade(match[1]!, req, match[2]!, peer);
   if (result instanceof Response) return result;
   if (!result) return Response.json({ error: "not found" }, { status: 404 });
   const data: PluginSocketLink = { kind: "plugin", handlers: result.handlers };

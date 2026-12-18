@@ -19,6 +19,8 @@
     "audit": "bun run scripts/audit.ts",
     "brand": "bun run scripts/brand.ts",
     "web": "bun run scripts/web.ts",
+    "extension": "bun run packages/plugin-browser/extension/build.ts",
+    "test:browser-e2e": "bun run packages/service/test/browser-chrome-e2e.ts",
     "sidecar": "bun run scripts/build-sidecar.ts",
     "sidecar:force": "bun run scripts/build-sidecar.ts --force",
     "icons:providers": "bun run scripts/provider-icons.ts",

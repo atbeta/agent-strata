@@ -3,7 +3,7 @@ import { openStore } from "@agent-strata/store";
 import { connectOpencode } from "../src/index";
 import { OpencodeMapper } from "../src/map";
 import { snapshotEvents } from "../src/mapping/snapshot";
-import { createVersionedOpencodeClient, normalizeV2Event, normalizeV2Events } from "../src/v2-client";
+import { createVersionedOpencodeClient, legacyMessage, normalizeV2Event, normalizeV2Events } from "../src/v2-client";
 
 const info = {
   id: "ses_v2",
@@ -24,6 +24,90 @@ const user = {
 function requestOf(input: Request | URL | string): Request {
   return input instanceof Request ? input : new Request(input);
 }
+
+describe("v2 stored tool metadata", () => {
+  test("a Code Mode execute part keeps its nested toolCalls for the mapper", () => {
+    const mapped = legacyMessage(
+      {
+        id: "msg_exec",
+        type: "assistant",
+        time: { created: 1, completed: 2 },
+        model: { providerID: "p", id: "m" },
+        content: [
+          {
+            type: "tool",
+            id: "part_exec",
+            name: "execute",
+            state: {
+              status: "completed",
+              input: { code: "await tools.browser_open({ url })" },
+              content: [{ type: "text", text: "opened" }],
+              metadata: {
+                toolCalls: [
+                  { tool: "browser_open", status: "completed", input: { url: "https://example.com" } },
+                  { tool: "browser_tabs", status: "completed" },
+                ],
+                truncated: false,
+              },
+            },
+          },
+        ],
+      },
+      "ses_v2",
+      "msg_user",
+    ) as { parts: Array<{ type: string; state?: { metadata?: Record<string, unknown> } }> };
+    const tool = mapped.parts[0]!;
+    expect(tool.type).toBe("tool");
+    expect(tool.state?.metadata?.toolCalls).toEqual([
+      { tool: "browser_open", status: "completed", input: { url: "https://example.com" } },
+      { tool: "browser_tabs", status: "completed" },
+    ]);
+  });
+});
+
+describe("v2 stored tool file content", () => {
+  test("a screenshot file block in state.content becomes a legacy attachment for the mapper", () => {
+    const mapped = legacyMessage(
+      {
+        id: "msg_shot",
+        type: "assistant",
+        time: { created: 1, completed: 2 },
+        model: { providerID: "p", id: "m" },
+        content: [
+          {
+            type: "tool",
+            id: "part_shot",
+            name: "browser_take_screenshot",
+            callID: "call_shot",
+            state: {
+              status: "completed",
+              input: { page: "p_1" },
+              content: [
+                { type: "text", text: "Page p_1: captured screenshot." },
+                { type: "file", mime: "image/png", uri: "data:image/png;base64,aGVsbG8=" },
+              ],
+            },
+          },
+        ],
+      },
+      "ses_v2",
+      "msg_user",
+    ) as {
+      parts: Array<{
+        type: string;
+        state?: {
+          output?: string;
+          attachments?: Array<{ type: string; mime: string; url: string }>;
+        };
+      }>;
+    };
+    const state = mapped.parts[0]!.state!;
+    expect(state.output).toBe("Page p_1: captured screenshot.");
+    expect(state.attachments).toEqual([
+      { type: "file", mime: "image/png", url: "data:image/png;base64,aGVsbG8=" },
+    ]);
+  });
+});
 
 describe("OpenCode client versions", () => {
   test("an omitted API version keeps the v1 routes", async () => {

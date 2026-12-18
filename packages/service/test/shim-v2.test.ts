@@ -22,6 +22,7 @@ interface V2Tool {
   name: string;
   description: string;
   input: Record<string, unknown>;
+  options?: { namespace?: string; codemode?: boolean };
   execute(
     args: Record<string, unknown>,
     context: { id?: string; sessionID?: string; signal?: AbortSignal },
@@ -134,10 +135,16 @@ describe("the OpenCode 2 shim", () => {
       expect(typeof tool.description).toBe("string");
       expect(tool.description.length).toBeGreaterThan(0);
       expect(typeof tool.input).toBe("object");
+      // Direct tools, no brand prefix in their names. OpenCode's built-in
+      // `browser` namespace owns the old browser_snapshot/browser_click/…;
+      // the browser manifest avoids those names rather than namespacing all
+      // plugin tools under the app brand.
+      expect(tool.options).toEqual({ codemode: false });
+      expect(tool.name.startsWith("strata_")).toBe(false);
     }
   }, 60_000);
 
-  test("every answer is an object with an output, because code mode reads it that way", async () => {
+  test("every answer is an object with content — output without a schema fails Code Mode", async () => {
     withService(base);
     const shim = await loadShim();
     const { ctx, tools } = fakeEditor();
@@ -147,15 +154,15 @@ describe("the OpenCode 2 shim", () => {
 
     const answer = await say.execute({ text: "through the v2 shim" }, { id: "call-1", sessionID: "opencode:ses_shim_v2" });
 
-    // OpenCode 2 reads the answer with `"output" in result`. A bare string
-    // throws there, and the turn dies on a TypeError instead of on the tool.
+    // OpenCode 2 reads the result with `"output" in result`. A bare string
+    // throws there; an object with `output` but no `output` schema throws the
+    // Code Mode error. `content` is the shape that works with neither.
     expect(typeof answer).not.toBe("string");
-    expect(typeof (answer as { output?: unknown }).output).toBe("string");
-    expect((answer as { output: string }).output).toBe("through the v2 shim");
-    expect(() => "output" in (answer as object)).not.toThrow();
+    expect((answer as { content?: unknown }).content).toBe("through the v2 shim");
+    expect("output" in (answer as object)).toBe(false);
   }, 60_000);
 
-  test("a tool that fails is an object with an output too", async () => {
+  test("a tool that fails is an object with content too", async () => {
     withService(base);
     const shim = await loadShim();
     const { ctx, tools } = fakeEditor();
@@ -166,7 +173,58 @@ describe("the OpenCode 2 shim", () => {
     // the model in the same shape as every other answer.
     const answer = await say.execute({ text: "no-such-tool" }, { id: "call-2", sessionID: "opencode:ses_shim_v2" });
     expect(typeof answer).not.toBe("string");
-    expect(typeof (answer as { output?: unknown }).output).toBe("string");
+    expect(typeof (answer as { content?: unknown }).content).toBe("string");
+  }, 60_000);
+
+  test("a screenshot attachment is a v2 file block with uri (not v1's url)", async () => {
+    // OpenCode 2's Tool.Content file block is { type: "file", uri, mime }.
+    // Sending the v1 attachment shape { url } made the tool result vanish at
+    // model-request conversion: the UI showed only "Tool result missing".
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path === "/plugins/tools") {
+          return Response.json({
+            tools: [
+              {
+                plugin_id: "browser",
+                tool: "screenshot",
+                name: "browser_take_screenshot",
+                description: "shot",
+                input: { type: "object", properties: {} },
+              },
+            ],
+          });
+        }
+        if (path === "/plugins/browser/tools/screenshot") {
+          return Response.json({
+            output: "Page: captured screenshot",
+            attachments: [{ type: "image", mime: "image/png", data: "aGVsbG8=" }],
+          });
+        }
+        return Response.json({});
+      },
+    });
+    try {
+      withService(`http://127.0.0.1:${server.port}`);
+      const shim = await loadShim();
+      const { ctx, tools } = fakeEditor();
+      await shim.setup(ctx);
+      const shot = tools.find((candidate) => candidate.name === "browser_take_screenshot")!;
+      const answer = (await shot.execute({}, { id: "call-shot", sessionID: "opencode:ses_shim_v2" })) as {
+        content?: unknown[];
+      };
+      expect(answer).not.toHaveProperty("output");
+      expect(answer.content).toEqual([
+        { type: "text", text: "Page: captured screenshot" },
+        { type: "file", uri: "data:image/png;base64,aGVsbG8=", mime: "image/png" },
+      ]);
+      expect(answer.content?.[1]).not.toHaveProperty("url");
+    } finally {
+      server.stop(true);
+      withService(base);
+    }
   }, 60_000);
 
   test("a request keeps one text system message at the start", async () => {
@@ -265,7 +323,7 @@ describe("the OpenCode 2 shim", () => {
     expect(messages).toHaveLength(3);
   }, 30_000);
 
-  test("a service that cannot answer is an object with an output, not a crash", async () => {
+  test("a service that cannot answer is an object with content, not a crash", async () => {
     withService("http://127.0.0.1:1");
     const shim = await loadShim();
     const { ctx, tools } = fakeEditor();
@@ -274,6 +332,6 @@ describe("the OpenCode 2 shim", () => {
     if (!say) return;
     const answer = await say.execute({ text: "hello" }, { id: "call-3", sessionID: "opencode:ses_shim_v2" });
     expect(typeof answer).not.toBe("string");
-    expect(typeof (answer as { output?: unknown }).output).toBe("string");
+    expect(typeof (answer as { content?: unknown }).content).toBe("string");
   }, 60_000);
 });

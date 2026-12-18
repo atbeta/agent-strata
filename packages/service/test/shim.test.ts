@@ -169,6 +169,50 @@ describe("the shim with a service", () => {
     }
   }, 60_000);
 
+  test("the legacy shim lists every browser tool under its own name", async () => {
+    // OpenCode 1 has no Code Mode and no built-in `browser` namespace: these
+    // stay direct, unprefixed tools. All 15 must arrive — the v2 shim needs a
+    // `strata` namespace only because OpenCode 2's own browser tools claim
+    // nine of these names.
+    const enabled = await fetch(`${base}/plugins/browser/lifecycle`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "enable" }),
+    });
+    expect(enabled.status).toBe(200);
+    for (let i = 0; i < 200; i++) {
+      const listing = (await (await fetch(`${base}/plugins`)).json()) as {
+        plugins: { id: string; state: string }[];
+      };
+      if (listing.plugins.some((p) => p.id === "browser" && p.state === "running")) break;
+      await Bun.sleep(50);
+    }
+    withService(base);
+    const plugin: Shim = await loadShim();
+    const browser = Object.keys(plugin.tool)
+      .filter((name) => name.startsWith("browser_"))
+      .sort();
+    expect(browser).toEqual(
+      [
+        "browser_status",
+        "browser_tabs",
+        "browser_snapshot_page",
+        "browser_wait_for",
+        "browser_click_element",
+        "browser_fill_element",
+        "browser_press_key",
+        "browser_scroll_page",
+        "browser_open",
+        "browser_navigate_page",
+        "browser_take_screenshot",
+        "browser_console_messages",
+        "browser_network",
+        "browser_release",
+        "browser_close",
+      ].sort(),
+    );
+  }, 60_000);
+
   test("execute forwards the session and the input, and returns the plugin's text", async () => {
     withService(base);
     const plugin: Shim = await loadShim();

@@ -108,6 +108,16 @@
         "@agent-strata/plugin-sdk": "workspace:*",
       },
     },
+    "packages/plugin-browser": {
+      "name": "@agent-strata/plugin-browser",
+      "version": "0.0.0",
+      "dependencies": {
+        "@agent-strata/plugin-sdk": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/chrome": "^0.3.10",
+      },
+    },
     "packages/plugin-dev-process": {
       "name": "@agent-strata/plugin-dev-process",
       "version": "0.0.0",
@@ -204,6 +214,7 @@
         "@agent-strata/api": "workspace:*",
         "@agent-strata/core": "workspace:*",
         "@agent-strata/plugin-background": "workspace:*",
+        "@agent-strata/plugin-browser": "workspace:*",
         "@agent-strata/plugin-dev-process": "workspace:*",
         "@agent-strata/plugin-memory": "workspace:*",
         "@agent-strata/plugin-schedule": "workspace:*",
@@ -252,6 +263,8 @@
 
     "@agent-strata/plugin-background": ["@agent-strata/plugin-background@workspace:packages/plugin-background"],
 
+    "@agent-strata/plugin-browser": ["@agent-strata/plugin-browser@workspace:packages/plugin-browser"],
+
     "@agent-strata/plugin-dev-process": ["@agent-strata/plugin-dev-process@workspace:packages/plugin-dev-process"],
 
     "@agent-strata/plugin-echo": ["@agent-strata/plugin-echo@workspace:packages/plugin-echo"],
@@ -277,6 +290,10 @@
     "@agent-strata/service": ["@agent-strata/service@workspace:packages/service"],
 
     "@agent-strata/store": ["@agent-strata/store@workspace:packages/store"],
+
+    "@types/har-format": ["@types/har-format@1.2.16", "", {}, "sha512-fluxdy7ryD3MV6h8pTfTYpy/xQzCFC7m89nOH9y94cNqJ1mDIDPut7MnRHI3F6qRmh/cT2fUjG1MLdCNb4hE9A=="],
+
+    "@types/chrome": ["@types/chrome@0.3.10", "", { "dependencies": { "@types/har-format": "*" } }, "sha512-hDbSZEGS5M89m2NiUliZNYjaLE9f2cKuJnjlk3gVMwtvTNvPA3xm3K8t0Pa6V5X9xsrvqJz3A5lGqUdaccoslw=="],
 
     "@agentclientprotocol/sdk": ["@agentclientprotocol/sdk@0.21.0", "", { "peerDependencies": { "zod": "^3.25.0 || ^4.0.0" } }, "sha512-ONj+Q8qOdNQp5XbH5jnMwzT9IKZJsSN0p0lkceS4GtUtNOPVLpNzSS8gqQdGMKfBvA0ESbkL8BTaSN1Rc9miEw=="],
 

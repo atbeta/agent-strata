@@ -268,6 +268,25 @@ const data = {
     child_session_id: z.string().min(1).optional(),
     /** Same as `tool.call.plugin_id`; kept so a result alone can be attributed. */
     plugin_id: z.string().optional(),
+    /**
+     * The tool calls a Code Mode script made, as the backend reported them
+     * alongside its result.
+     *
+     * A Code Mode `execute` call is one tool call to the record: the work
+     * inside it never surfaces as its own `tool.call`. Copied here so the
+     * transcript can show what a script actually did (browser clicks,
+     * searches) instead of only the script's final JSON.
+     */
+    subcalls: z
+      .array(
+        z.object({
+          tool: z.string().min(1),
+          status: z.string().optional(),
+          input: z.record(z.unknown()).optional(),
+        }),
+      )
+      .max(200)
+      .optional(),
   }),
   /**
    * A plugin tool's own progress. Memory only — never stored.

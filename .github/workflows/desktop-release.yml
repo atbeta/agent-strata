@@ -142,6 +142,12 @@ jobs:
             echo "config=" >> "$GITHUB_OUTPUT"
           fi
 
+      # The extension travels inside the installer (the shell embeds it and
+      # writes it to the data directory for chrome://extensions → Load
+      # unpacked). This also produces the store zip for the same run.
+      - name: Build the Chrome extension
+        run: bun run extension
+
       - name: Compile the service sidecar
         run: bun run sidecar:force
 

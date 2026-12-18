@@ -406,6 +406,47 @@ describe("a task tool names the child session it opened", () => {
     expect(bashRunning.find((e) => e.type === "tool.call")!.data).not.toHaveProperty("child_session_id");
     expect(bashDone.find((e) => e.type === "tool.result")!.data).not.toHaveProperty("child_session_id");
   });
+
+  test("a Code Mode execute result carries the nested tool calls its metadata names", () => {
+    const m = new OpencodeMapper();
+    m.handle(sessionCreated());
+    m.handle(assistant());
+    const start = m.handle(toolPart("pexec", "c-exec", "execute", {
+      status: "running",
+      input: { code: "await tools.browser_open({ url })" },
+      metadata: {},
+      time: { start: 21 },
+    }));
+    const done = m.handle(toolPart("pexec", "c-exec", "execute", {
+      status: "completed",
+      input: { code: "await tools.browser_open({ url })" },
+      output: "{}",
+      title: "execute",
+      metadata: {
+        toolCalls: [
+          { tool: "browser_open", status: "completed", input: { url: "https://example.com" } },
+          { tool: "search", status: "error" },
+          { nope: true },
+        ],
+        truncated: false,
+      },
+      time: { start: 21, end: 31 },
+    }));
+    expect(start.find((e) => e.type === "tool.result")).toBeUndefined();
+    const result = done.find((e) => e.type === "tool.result")!;
+    expect(result.data).toMatchObject({ status: "ok" });
+    expect((result.data as { subcalls?: unknown[] }).subcalls).toEqual([
+      { tool: "browser_open", status: "completed", input: { url: "https://example.com" } },
+      { tool: "search", status: "error" },
+    ]);
+
+    // An ordinary tool has no subcalls field — an empty list is not written.
+    const plain = m.handle(toolPart("pother", "c-other", "read", {
+      status: "completed", input: { filePath: "/x" }, output: "x", title: "read",
+      metadata: { toolCalls: [] }, time: { start: 32, end: 33 },
+    }));
+    expect(plain.find((e) => e.type === "tool.result")!.data).not.toHaveProperty("subcalls");
+  });
 });
 
 });

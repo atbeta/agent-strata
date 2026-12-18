@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Strata Handoff</title>
+    <link rel="stylesheet" href="ui.css" />
+  </head>
+  <body class="popup">
+    <header class="top">
+      <div>
+        <h1>Strata Handoff</h1>
+        <p class="muted" id="version"></p>
+      </div>
+      <span class="dot" id="dot" aria-hidden="true"></span>
+    </header>
+
+    <p class="status" id="status">…</p>
+    <p class="error" id="error" hidden></p>
+
+    <section id="pair-section" hidden>
+      <h2>Connect to Strata</h2>
+      <label class="field">
+        <span>服务地址</span>
+        <input id="server" type="text" spellcheck="false" autocomplete="off" value="127.0.0.1:7700" />
+      </label>
+      <label class="field">
+        <span>配对码</span>
+        <input id="code" type="text" spellcheck="false" autocomplete="off" maxlength="12" placeholder="XXXX-XXXX" />
+      </label>
+      <button id="pair" class="primary" type="button">配对</button>
+      <p class="hint">在 Strata 的「设置 → 插件 → Chrome 浏览器」里启用插件并生成一次性配对码。</p>
+    </section>
+
+    <section id="paired-section" hidden>
+      <div class="row">
+        <button id="grant-current" type="button">授权当前标签页</button>
+      </div>
+      <h2>已授权的页面</h2>
+      <p class="muted" id="no-grants" hidden>还没有页面交给 Strata。</p>
+      <ul id="grants" class="grants"></ul>
+      <div class="row">
+        <button id="stop-all" class="danger" type="button">全部停止</button>
+        <button id="forget" type="button">解除配对</button>
+      </div>
+      <p class="hint">「全部停止」会让所有会话立即失去对本机 Chrome 的控制，已打开的标签页保留。</p>
+    </section>
+
+    <p class="error" id="action-error" hidden></p>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

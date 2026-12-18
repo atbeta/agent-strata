@@ -7,7 +7,7 @@ import { makeEvent, type EventInput } from "@agent-strata/schema";
 import { startService } from "../src/index";
 import { PluginHost } from "../src/plugins/host";
 import { pluginRoute } from "../src/plugins/routes";
-import { mcpRoute } from "../src/plugins/mcp";
+import { mcpRoute, mcpToolContent, MCP_IMAGE_MAX_BASE64 } from "../src/plugins/mcp";
 import { createMcpTickets } from "../src/plugins/tickets";
 import { manifest as echoManifest, createEchoPlugin } from "@agent-strata/plugin-echo";
 
@@ -681,6 +681,34 @@ describe("the MCP endpoint ACP agents are handed", () => {
     );
     expect(notified!.status).toBe(202);
   });
+
+  test("MCP content carries an image attachment and bounds what it inlines", () => {
+    const image = mcpToolContent({
+      output: "captured",
+      attachments: [{ type: "image", mime: "image/png", data: "iVBORw0KGgo=" }],
+    });
+    expect(image.content).toEqual([
+      { type: "text", text: "captured" },
+      { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+    ]);
+    // Text-only results are byte-for-byte the same shape they always were.
+    expect(mcpToolContent({ output: "just text" })).toEqual({ content: [{ type: "text", text: "just text" }] });
+    // A non-image attachment or an unsupported mime never reaches the model.
+    expect(
+      mcpToolContent({
+        output: "x",
+        attachments: [{ type: "image", mime: "text/html", data: "PGh0bWw+" }],
+      }).content,
+    ).toHaveLength(1);
+    // Past the limit the data is replaced by a readable note, not truncated
+    // base64 that would decode into a corrupt picture.
+    const huge = "A".repeat(MCP_IMAGE_MAX_BASE64 + 4);
+    const limited = mcpToolContent({ output: "x", attachments: [{ type: "image", mime: "image/png", data: huge }] });
+    expect(limited.content).toHaveLength(2);
+    expect(limited.content[1]).toMatchObject({ type: "text" });
+    expect(String((limited.content[1] as { text: string }).text)).toContain("omitted");
+    expect(JSON.stringify(limited)).not.toContain(huge.slice(0, 100));
+  });
 });
 
 describe("a policy rule can be scoped to a plugin", () => {
@@ -763,12 +791,13 @@ describe("what a fresh install ships", () => {
       // Wait for every plugin to be listed, not just for the first one: the
       // registry fills in as the plugins register, and a listing taken
       // half-way through would be a race rather than a fact.
-      for (let i = 0; i < 240 && listing.plugins.length < 7; i++) {
+      for (let i = 0; i < 240 && listing.plugins.length < 8; i++) {
         listing = (await (await fetch(`http://127.0.0.1:${svc.port}/plugins`)).json()) as typeof listing;
-        if (listing.plugins.length < 7) await Bun.sleep(50);
+        if (listing.plugins.length < 8) await Bun.sleep(50);
       }
       expect(listing.plugins.map((p) => p.id).sort()).toEqual([
         "background",
+        "browser",
         "dev",
         "memory",
         "schedule",
@@ -780,11 +809,15 @@ describe("what a fresh install ships", () => {
       // reader's own preferences, and nobody agreed to that by installing
       // the app.
       expect(listing.plugins.find((p) => p.id === "memory")?.state).toBe("disabled");
+      // Browser control is the same promise the other way round: the reader's
+      // Chrome and its logins are theirs until they explicitly pair it.
+      expect(listing.plugins.find((p) => p.id === "browser")?.state).toBe("disabled");
       const table = (await (await fetch(`http://127.0.0.1:${svc.port}/plugins/tools`)).json()) as {
         tools: { name: string }[];
       };
       expect(table.tools.some((t) => t.name.startsWith("echo_"))).toBe(false);
       expect(table.tools.some((t) => t.name.startsWith("memory_"))).toBe(false);
+      expect(table.tools.some((t) => t.name.startsWith("browser_"))).toBe(false);
       const prompt = (await (await fetch(`http://127.0.0.1:${svc.port}/hooks/system-prompt?session=x`)).json()) as {
         text: string;
       };

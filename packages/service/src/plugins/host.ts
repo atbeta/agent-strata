@@ -586,10 +586,26 @@ export class PluginHost {
     pluginId: string,
     req: Request,
     subpath: string,
+    peer?: string,
   ): Promise<PluginUpgradeResult | Response | undefined> {
     const record = this.records.get(pluginId);
     if (!record || record.state !== "running" || !record.plugin.upgrade) return undefined;
-    return record.plugin.upgrade(req, subpath);
+    return record.plugin.upgrade(req, subpath, { peer });
+  }
+
+  /**
+   * Whether this upgrade path is one a running plugin authenticates itself.
+   *
+   * Looked up from the manifest, so the service never has to know a plugin's
+   * name: a plugin opts its own subpath out of the shared-token admission,
+   * and the host still requires the plugin to be running before it forwards.
+   */
+  selfAuthenticatedUpgrade(pathname: string): boolean {
+    const match = /^\/plugins\/([a-z][a-z0-9-]*)(\/.*)$/.exec(pathname);
+    if (!match) return false;
+    const record = this.records.get(match[1]!);
+    if (!record || record.state !== "running") return false;
+    return record.manifest.selfAuthenticatedUpgrade?.includes(match[2]!) === true;
   }
 
   // -------------------------------------------------------------------------

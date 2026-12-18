@@ -184,16 +184,32 @@ function signalOf(context) {
  * `execute` is `(args, context)`. The call id is `context.id`; the abort
  * signal is `context.signal` (some builds still say `abort`).
  *
- * The result is always an object with an `output`. OpenCode v2 reads the
- * answer with `"output" in result`, so a bare string throws a TypeError the
- * moment a code-mode turn calls this tool — the text is fine, the shape is
- * not.
+ * The result object carries `content`, not `output`. OpenCode v2 treats
+ * `output` as a declared structured-output field: a tool that returns it
+ * without supplying a matching `output` schema fails every call (Code Mode
+ * reports "Tool result declared output without an output schema"). A plain
+ * string result also dies on the `"output" in result` check, so content is
+ * the shape that works for both modes. `content` may be text or content
+ * blocks (the attachment form).
  */
 function addedTool(tool) {
+  // OpenCode registers plugin tools as Code Mode tools by default: the model
+  // then only sees one `execute` tool and writes JavaScript calling
+  // `tools.browser_snapshot_page(...)`. That hid the plugin's tools from the
+  // conversation — the record showed just `execute`, reading like a shell
+  // command. Expose them directly instead, so each call is its own tool card
+  // named after the tool the plugin registered.
+  //
+  // No namespace: a `strata_` (or any brand) prefix must not leak into the
+  // model-visible tool name. OpenCode 2's built-in `browser` namespace claims
+  // the old names browser_snapshot/browser_click/…; the browser plugin's
+  // manifest now uses its own non-colliding names (snapshot_page, click_element,
+  // …) so the registered browser_* names stay unique without a prefix.
   return {
     name: tool.name,
     description: tool.description + "\n\n(Provided by the \"" + tool.plugin_id + "\" plugin.)",
     input: tool.input && typeof tool.input === "object" ? tool.input : { type: "object", properties: {} },
+    options: { codemode: false },
     async execute(args, context) {
       const body = {
         session_id: sessionOf(context),
@@ -214,15 +230,15 @@ function addedTool(tool) {
         )
       } catch (e) {
         const signal = signalOf(context)
-        if (signal && signal.aborted) return { output: "Cancelled." }
+        if (signal && signal.aborted) return { content: "Cancelled." }
         return {
-          output:
+          content:
             "The " + tool.plugin_id + " plugin's " + tool.tool + " did not run: " + (e && e.message ? e.message : String(e)),
         }
       }
       if (result && result.is_error) {
         return {
-          output:
+          content:
             typeof result.output === "string" && result.output.length > 0
               ? result.output
               : "The " + tool.plugin_id + " plugin's " + tool.tool + " failed.",
@@ -230,15 +246,17 @@ function addedTool(tool) {
       }
       const output = result && typeof result.output === "string" ? result.output : ""
       const attachments = Array.isArray(result?.attachments) ? result.attachments : []
-      if (attachments.length === 0) return { output }
+      if (attachments.length === 0) return { content: output }
       return {
-        output,
         content: [
           { type: "text", text: output },
           ...attachments.map((a) => ({
             type: "file",
+            // OpenCode 2's Tool.Content file block calls this `uri` (the v1
+            // plugin's attachment shape used `url`). Without `uri` the model
+            // request dies with "Tool result missing" and no image arrives.
+            uri: "data:" + a.mime + ";base64," + a.data,
             mime: a.mime,
-            url: "data:" + a.mime + ";base64," + a.data,
           })),
         ],
       }

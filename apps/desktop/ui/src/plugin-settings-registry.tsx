@@ -1,6 +1,7 @@
 import type { Component } from "solid-js";
 import { EmptyState } from "@/components/ui/empty-state";
 import { BackgroundImageSettings } from "./background-image-settings";
+import { BrowserSettings } from "./browser-settings";
 import { t } from "./i18n";
 import { MemorySettings } from "./memory-settings";
 
@@ -12,6 +13,9 @@ export interface PluginSettingsComponentProps {
 
 const COMPONENTS: Record<string, Component<PluginSettingsComponentProps>> = {
   background: (props) => <BackgroundImageSettings onChanged={props.onChanged} />,
+  browser: (props) => (
+    <BrowserSettings disabled={props.disabled} onEnable={props.onEnable} onChanged={props.onChanged} />
+  ),
   memory: (props) => <MemorySettings disabled={props.disabled} onEnable={props.onEnable} />,
 };
 

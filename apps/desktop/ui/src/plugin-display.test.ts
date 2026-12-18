@@ -21,7 +21,7 @@ describe("plugin display names", () => {
     expect(pluginDisplayName("worktree", "Isolated worktrees")).toBe("独立工作树");
     expect(pluginDisplaySummary("worktree")).toContain("Git 工作树");
     expect(pluginDisplayDescription("worktree")).toContain("新会话");
-    expect(pluginDisplayName("browser", "Browser")).toBe("浏览器");
+    expect(pluginDisplayName("browser", "Browser")).toBe("Chrome 浏览器");
     expect(pluginDisplayName("dev", "Long-running commands")).toBe("后台进程");
     expect(pluginDisplayName("schedule", "Scheduled prompts")).toBe("定时任务");
     expect(pluginDisplayName("sessions", "Session memory")).toBe("会话记忆");
@@ -29,13 +29,13 @@ describe("plugin display names", () => {
     expect(pluginDisplayName("terminal", "Interactive terminals")).toBe("交互终端");
     expect(pluginDisplayDescription("terminal")).toContain("重新连接");
     expect(pluginSettingTitle("background", "fit", "Image fit")).toBe("填充方式");
-    expect(pluginDisplayDescription("browser")).toContain("浏览器");
+    expect(pluginDisplayDescription("browser")).toContain("Chrome 扩展");
     expect(pluginDisplayDescription("schedule")).toContain("发送消息");
     expect(pluginDisplayDescription("sessions")).toContain("历史会话");
     expect(pluginDisplaySummary("sessions")).toBe("检索历史会话内容");
     expect(pluginSettingDescription("sessions", "scope", "Read scope")).toContain("工作区");
     setLocale("en");
-    expect(pluginDisplayName("browser", "Browser")).toBe("Browser");
+    expect(pluginDisplayName("browser", "Browser")).toBe("Chrome browser");
     expect(pluginDisplayName("dev", "Long-running commands")).toBe("Background Processes");
     expect(pluginDisplayName("schedule", "Scheduled prompts")).toBe("Scheduled Tasks");
     expect(pluginDisplayName("sessions", "Session memory")).toBe("Session Memory");

@@ -135,14 +135,42 @@ function outputText(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/**
+ * A v2 tool's file content blocks, in the v1 FilePart shape the existing
+ * attachment mapper already handles. `state.content` may hold text and
+ * {type:"file", uri, mime} blocks; `state.attachments` is the v1 spelling.
+ */
+function legacyToolAttachments(content: unknown): Extract<Part, { type: "file" }>[] | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const files: Extract<Part, { type: "file" }>[] = [];
+  for (const entry of content) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as Obj;
+    if (item.type !== "file" || typeof item.uri !== "string" || item.uri.length === 0) continue;
+    const filename = text(item.name);
+    files.push({
+      type: "file",
+      mime: text(item.mime, "application/octet-stream"),
+      url: item.uri,
+      ...(filename ? { filename } : {}),
+    } as unknown as Extract<Part, { type: "file" }>);
+  }
+  return files.length > 0 ? files : undefined;
+}
+
 function legacyTool(raw: Obj, messageID: string, sessionID: string, index = 0): Part {
   const state = object(raw.state);
   const status = text(state.status, "completed");
   const content = outputText(state.content);
+  const reported = object(state.metadata);
   const metadata = {
     ...object(state.structured),
     ...(state.content !== undefined ? { content: state.content } : {}),
     ...(state.result !== undefined ? { result: state.result } : {}),
+    // A Code Mode `execute` call says which tools its script called here.
+    // Dropping it left the transcript with an opaque script and the mapper
+    // had nothing to attach as `tool.result.subcalls`.
+    ...(Array.isArray(reported.toolCalls) ? { toolCalls: reported.toolCalls } : {}),
   };
   const mappedState =
     status === "error"
@@ -160,7 +188,11 @@ function legacyTool(raw: Obj, messageID: string, sessionID: string, index = 0): 
             output: content || outputText(state.result),
             time: { start: number(object(raw.time).created), end: number(object(raw.time).completed) },
             metadata,
-            ...(state.attachments !== undefined ? { attachments: state.attachments } : {}),
+            ...(() => {
+              const attachments = legacyToolAttachments(state.content);
+              if (attachments !== undefined) return { attachments };
+              return state.attachments !== undefined ? { attachments: state.attachments } : {};
+            })(),
           }
         : {
             status: status === "pending" ? "pending" : "running",

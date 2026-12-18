@@ -117,6 +117,26 @@ export function attachmentBlocks(
   return blocks.length ? { attachments: blocks } : {};
 }
 
+/** The inner calls a Code Mode `execute` tool reports, when the backend sends them. */
+function subcallsOf(metadata: Record<string, unknown> | undefined) {
+  const raw = metadata?.toolCalls;
+  if (!Array.isArray(raw)) return undefined;
+  const out: { tool: string; status?: string; input?: Record<string, unknown> }[] = [];
+  for (const item of raw.slice(0, 200)) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as { tool?: unknown; status?: unknown; input?: unknown };
+    if (typeof row.tool !== "string" || !row.tool) continue;
+    out.push({
+      tool: row.tool,
+      ...(typeof row.status === "string" ? { status: row.status } : {}),
+      ...(row.input && typeof row.input === "object" && !Array.isArray(row.input)
+        ? { input: row.input as Record<string, unknown> }
+        : {}),
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 export function toolEvents(
   s: SessionState,
   m: MsgState,
@@ -180,6 +200,7 @@ export function toolEvents(
   }
   if (!t.emittedResult && (st.status === "completed" || st.status === "error")) {
     t.emittedResult = true;
+    const subcalls = st.status === "completed" ? subcallsOf(st.metadata as Record<string, unknown> | undefined) : undefined;
     out.push(
       ev(
         s,
@@ -191,6 +212,7 @@ export function toolEvents(
           ...(st.status === "completed" ? attachmentBlocks(st.attachments, spill) : {}),
           latency_ms: Math.max(0, Math.round(st.time.end - st.time.start)),
           ...(child ? { child_session_id: child } : {}),
+          ...(subcalls ? { subcalls } : {}),
         },
         `opencode:${part.id}:tool.result`,
         sourceTime(st.time.end || s.updated),

@@ -73,6 +73,21 @@ describe("projector", () => {
     expect(v.orphans.length).toBe(0);
   });
 
+  test("Code Mode nested calls ride the tool result onto the call", () => {
+    const v = projectSession([
+      mk("s", "tool.call", { turn_id: "t", call_id: "c1", tool: "execute", input: { code: "x" } }),
+      mk("s", "tool.result", {
+        call_id: "c1",
+        status: "ok",
+        output: "{}",
+        subcalls: [{ tool: "browser_snapshot", status: "completed", input: { page: "p_1" } }],
+      }),
+    ]);
+    expect(v.turns[0]!.tool_calls[0]!.subcalls).toEqual([
+      { tool: "browser_snapshot", status: "completed", input: { page: "p_1" } },
+    ]);
+  });
+
   test("a tool result names the child session on the call it completes", () => {
     const v = projectSession([
       mk("s", "session.started", { workspace: "/w" }),

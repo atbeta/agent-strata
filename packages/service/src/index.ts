@@ -16,6 +16,7 @@ import { PermissionRequests } from "./permission-requests";
 import { listRowOf } from "./session-list";
 import { ConnectionRegistry } from "./connection-registry";
 import { GoalRunner } from "./goal-runner";
+import { sessionAutonomous } from "./goal";
 import type { BackendDriver, BackendSink } from "./driver";
 import { connectOpencodeDriver } from "./opencode-driver";
 import { LiveOverlay } from "./live";
@@ -33,6 +34,7 @@ import {
   isEmbeddedOrigin,
   isLoopback,
   looksEmbedded,
+  machineTier,
   sameServer,
   sessionOrigin,
   type ConnectBody,
@@ -366,6 +368,25 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   });
   for (const builtin of builtinPlugins({
     dataDir: desktopDir,
+    webMode: web.enabled,
+    isLocalSession: (sessionId) => {
+      const driver = driverFor(sessionId);
+      if (driver?.nativeId(sessionId)) return machineTier(driver.backend, driver.baseUrl) === "local";
+      // No live driver (the backend is gone, or a test seeded a finished
+      // session): fall back to the origin recorded with the session. An
+      // unknown origin is not local — this gate only fails closed.
+      const origin = store.listSessions({ sessionId, limit: 1 })[0]?.origin;
+      if (!origin) return false;
+      if (isEmbeddedOrigin(origin) || origin.startsWith("acp:")) return true;
+      return origin.startsWith("opencode:") && isLoopback(origin.slice("opencode:".length));
+    },
+    isAutonomousSession: (sessionId) => {
+      try {
+        return sessionAutonomous(sessionView(sessionId));
+      } catch {
+        return false;
+      }
+    },
     workspaceOf: (sessionId) => directoryOf(sessionId) ?? driverFor(sessionId)?.directory,
     workspaces: async () => [...(await knownDirs()).keys()],
     isPending: (sessionId, requestId) => permissionRequests.pendingAsks.get(requestId)?.session_id === sessionId,
@@ -1240,7 +1261,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
             const verdict = await authorize(sessionId, found.entry, input);
             if (!verdict.allow) throw new Error(verdict.error);
             const result = await plugins.callTool(pluginId, tool, { callId, sessionId, input, signal });
-            return { output: result.output, isError: result.isError };
+            return { output: result.output, isError: result.isError, attachments: result.attachments };
           },
           sessionOf: (ticket) => mcpTickets.sessionOf(ticket),
           json,
@@ -1326,9 +1347,18 @@ export function startService(opts: ServiceOpts = {}): RunningService {
         "x-content-type-options": "nosniff",
         ...shellCors(req.headers.get("origin")),
       };
-      if (refused(req, web.reach)) return Response.json({ error: "forbidden" }, { status: 403, headers: allow });
       const url = new URL(req.url);
       if (web.enabled) url.pathname = stripApiPrefix(url.pathname);
+      const isUpgrade = req.headers.get("upgrade")?.toLowerCase() === "websocket";
+      // A Chrome extension's Origin is not this page's origin, and it should
+      // not be: the extension is a separately paired program. Let its named
+      // upgrade path through the page-origin gate and let the plugin do the
+      // checking (it insists on loopback plus its own credential). Every
+      // other request still goes through the gate below.
+      const selfAuthenticatedBridge = isUpgrade && plugins.selfAuthenticatedUpgrade(url.pathname);
+      if (!selfAuthenticatedBridge && refused(req, web.reach)) {
+        return Response.json({ error: "forbidden" }, { status: 403, headers: allow });
+      }
       const declared = Number(req.headers.get("content-length") ?? "");
       if (Number.isFinite(declared) && declared > MAX_REQUEST_BODY_BYTES) {
         return Response.json({ error: "request body too large" }, { status: 413, headers: allow });
@@ -1362,14 +1392,20 @@ export function startService(opts: ServiceOpts = {}): RunningService {
           return authed;
         }
       }
-      const upgrade = req.headers.get("upgrade")?.toLowerCase() === "websocket";
+      const upgrade = isUpgrade;
       const browserless =
         upgrade || url.pathname === "/stream" || /^\/plugins\/[a-z][a-z0-9-]*\/events$/.test(url.pathname);
       const ticket = url.pathname === "/plugins/mcp";
       const health = req.method === "GET" && url.pathname === "/health";
+      // A plugin that names its own WebSocket subpath as self-authenticated
+      // is admitted without the shared token: the caller is a separately
+      // paired program (a Chrome extension) which cannot hold it. The plugin
+      // checks the peer, Origin and credential itself; the host only decides
+      // whether the manifest opted this subpath out.
+      const selfAuthenticated = upgrade && plugins.selfAuthenticatedUpgrade(url.pathname);
       const admitted = requestAdmitted({
         health,
-        ticket,
+        ticket: ticket || selfAuthenticated,
         tokenConfigured: !!apiToken,
         tokenOk: !!apiToken && (tokenOk(req, apiToken) || (browserless && queryTokenOk(url, apiToken))),
         passwordRequired: web.auth.required,

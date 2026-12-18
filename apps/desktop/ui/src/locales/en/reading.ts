@@ -5,6 +5,8 @@ export default {
   // Bash/Read/Write stay as typed in both languages — a literal gloss of a
   // command the reader just ran is harder to recognise, not easier.
   "tool.verb.bash": "Bash",
+  "tool.verb.code": "Script",
+  "tool.subcalls": "Calls",
   "tool.verb.read": "Read",
   "tool.verb.write": "Write",
   "tool.verb.edit": "Edit",
