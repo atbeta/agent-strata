@@ -1,8 +1,7 @@
 // The Chrome browser plugin.
 //
-// Its manifest is the whole capability as the agent sees it: fifteen
-// browser_* tools that read and act on pages the reader has explicitly handed
-// to the session. The plugin owns no browser of its own — the reader's Chrome,
+// Its manifest is the whole capability as the agent sees it: browser_* tools
+// that read and act on pages the reader has explicitly handed to Strata. The plugin owns no browser of its own — the reader's Chrome,
 // with its existing logins, is the browser — and talks to it over a paired
 // WebSocket handled by the bridge.
 
@@ -17,10 +16,23 @@ const page = {
   description: "Page id from browser_tabs (or browser_open). Omit to use this session's current page — the last page it chose.",
 };
 
+const ref = { type: "string", description: "Element ref from the latest browser_snapshot_page, such as e3." };
+const selector = {
+  type: "string",
+  description: "CSS selector instead of ref; it must match exactly one element. Needs no snapshot.",
+};
+const actionWait = {
+  type: "integer",
+  minimum: 0,
+  maximum: 30000,
+  description:
+    "Auto-wait in ms (default 5000): keep retrying while the element is missing (selector), hidden, disabled, moving or covered by another element.",
+};
+
 export const manifest: PluginManifest = {
   id: "browser",
   name: "Chrome browser",
-  version: "1.0.0",
+  version: "1.1.0",
   description:
     "Work with the tabs the reader hands over in their own Chrome: read page structure, click, type, navigate, screenshot, and inspect console or network output. Off until the reader enables it and pairs the Chrome extension.",
   summary: "Use tabs in the reader's Chrome",
@@ -40,6 +52,13 @@ export const manifest: PluginManifest = {
       status: { kind: "read", icon: "globe" },
       tabs: { kind: "read", icon: "list" },
       snapshot_page: { kind: "read", icon: "page" },
+      read_text: { kind: "read", icon: "page" },
+      evaluate_script: { kind: "generic", icon: "page" },
+      resize: { kind: "generic", icon: "page" },
+      route: { kind: "generic", icon: "globe" },
+      unroute: { kind: "generic", icon: "globe" },
+      record_trace: { kind: "generic", icon: "clock" },
+      save_pdf: { kind: "generic", icon: "page" },
       wait_for: { kind: "read", icon: "clock" },
       click_element: { kind: "generic", icon: "page" },
       fill_element: { kind: "generic", icon: "pencil" },
@@ -74,7 +93,7 @@ export const manifest: PluginManifest = {
     {
       name: "snapshot_page",
       description:
-        "Read a page's interactive elements. Each gets a short ref (e1, e2…) for browser_click_element, browser_fill_element and browser_press_key. Refs belong to one document: take a fresh snapshot after a refresh, navigation or page change. Password values are never returned. Pages are shared by every allowed session; page is optional when this session has a current page.",
+        "Read a page's interactive elements (not its text — use browser_read_text for that). Each gets a short ref (e1, e2…) for browser_click_element, browser_fill_element and browser_press_key. Refs belong to one document: take a fresh snapshot after a refresh, navigation or page change. Password values are never returned. Pages are shared by every allowed session; page is optional when this session has a current page.",
       input: {
         type: "object",
         properties: {
@@ -85,6 +104,11 @@ export const manifest: PluginManifest = {
             maximum: 500,
             description: "How many interactive elements to return; default 200.",
           },
+          locators: {
+            type: "boolean",
+            description:
+              "Also suggest a Playwright locator per element (getByRole / getByTestId / getByPlaceholder …) and a unique CSS selector when one exists — for writing tests or acting by selector.",
+          },
         },
         additionalProperties: false,
       },
@@ -94,13 +118,19 @@ export const manifest: PluginManifest = {
     {
       name: "wait_for",
       description:
-        "Wait until the page shows some text, contains an element matching a CSS selector, or its URL contains a substring. Conditions are checked in the page about every 200 ms until timeout_ms (default 5000, maximum 30000). All the conditions you give must hold at once. A timeout is reported as a normal negative result.",
+        "Wait until the page shows some text (or stops showing it), a CSS selector reaches a state, or its URL contains a substring — the assertion step after an action. Conditions are checked in the page about every 200 ms until timeout_ms (default 5000, maximum 30000). All the conditions you give must hold at once. A timeout is reported as a normal negative result.",
       input: {
         type: "object",
         properties: {
           page,
           text: { type: "string", description: "Visible page text that must appear." },
-          selector: { type: "string", description: "CSS selector that must match an element." },
+          text_gone: { type: "string", description: "Visible page text that must disappear (a spinner, an error, 'Saving…')." },
+          selector: { type: "string", description: "CSS selector whose element must reach state." },
+          state: {
+            type: "string",
+            enum: ["attached", "detached", "visible", "hidden"],
+            description: "For selector: attached (default, in the DOM), detached (gone), visible, or hidden (gone or invisible).",
+          },
           url_contains: { type: "string", description: "Substring the page URL must contain." },
           timeout_ms: { type: "integer", minimum: 50, maximum: 30000, description: "Default 5000." },
         },
@@ -112,14 +142,10 @@ export const manifest: PluginManifest = {
     {
       name: "click_element",
       description:
-        "Click an element from a fresh browser_snapshot_page, with a real trusted mouse event. The page must be one the reader handed to Agent Strata. Refs are stale after a refresh or navigation; take a fresh snapshot instead of guessing. A click may submit data — only act on what the reader authorized.",
+        "Click an element with a real trusted mouse event, named by a ref from a fresh browser_snapshot_page or by a unique CSS selector. Before clicking it waits (timeout_ms) until the element is visible, enabled, holding still and not covered by another element, and says what covers it if it never is. Refs are stale after a refresh or navigation; take a fresh snapshot instead of guessing. A click may submit data — only act on what the reader authorized.",
       input: {
         type: "object",
-        properties: {
-          page,
-          ref: { type: "string", description: "Element ref from the latest browser_snapshot_page, such as e3." },
-        },
-        required: ["ref"],
+        properties: { page, ref, selector, timeout_ms: actionWait },
         additionalProperties: false,
       },
       policy: { default: "allow", risk: "write" },
@@ -128,15 +154,17 @@ export const manifest: PluginManifest = {
     {
       name: "fill_element",
       description:
-        "Replace the content of a text input, textarea or contenteditable element the way a person typing would (the framework sees input and change events). Needs a ref from the latest snapshot on an authorized page. Does not submit the form.",
+        "Replace the content of a text input, textarea, select (by option label or value) or contenteditable element the way a person typing would (the framework sees input and change events). Name it by ref from the latest snapshot or by a unique CSS selector; it waits until the field is visible and editable. Does not submit the form.",
       input: {
         type: "object",
         properties: {
           page,
-          ref: { type: "string", description: "Element ref from the latest browser_snapshot_page." },
+          ref,
+          selector,
           text: { type: "string", description: "The new content." },
+          timeout_ms: actionWait,
         },
-        required: ["ref", "text"],
+        required: ["text"],
         additionalProperties: false,
       },
       policy: { default: "allow", risk: "write" },
@@ -145,13 +173,15 @@ export const manifest: PluginManifest = {
     {
       name: "press_key",
       description:
-        "Press a key or chord in the page: Enter, Tab, Escape, Backspace, Delete, ArrowUp / ArrowDown / ArrowLeft / ArrowRight, Home, End, PageUp, PageDown, Space, or a single character. Chords join modifiers with +, such as ctrl+a, shift+Tab or meta+k. Give ref from the latest snapshot to focus that element first. A key press can submit data.",
+        "Press a key or chord in the page: Enter, Tab, Escape, Backspace, Delete, ArrowUp / ArrowDown / ArrowLeft / ArrowRight, Home, End, PageUp, PageDown, Space, or a single character. Chords join modifiers with +, such as ctrl+a, shift+Tab or meta+k. Give ref (or selector) to focus that element first. A key press can submit data.",
       input: {
         type: "object",
         properties: {
           page,
           key: { type: "string", description: "Key name or modifier+key chord, e.g. Enter or ctrl+a." },
           ref: { type: "string", description: "Optional element ref from the latest browser_snapshot_page to focus first." },
+          selector: { type: "string", description: "Optional unique CSS selector to focus first, instead of ref." },
+          timeout_ms: actionWait,
         },
         required: ["key"],
         additionalProperties: false,
@@ -178,7 +208,7 @@ export const manifest: PluginManifest = {
     {
       name: "open",
       description:
-        "Open an http(s) URL in a new background tab. The new page is shared with every allowed session and can immediately be read, clicked, screenshotted, and inspected. A small blue dot on the Strata toolbar icon marks the controlled tab. Use this when the page should not disturb the reader's own tab. localhost and 127.0.0.1 work. Call browser_snapshot_page to read the page.",
+        "Open an http(s) URL in a new background tab. The tab is under Strata's control before it loads, so browser_network and browser_console_messages include the first document and every resource it pulled in. The new page is shared with every allowed session. A small blue dot on the Strata toolbar icon marks the controlled tab. Use this when the page should not disturb the reader's own tab. localhost and 127.0.0.1 work.",
       input: {
         type: "object",
         properties: { url: { type: "string", description: "An http(s) URL." } },
@@ -192,19 +222,151 @@ export const manifest: PluginManifest = {
     {
       name: "navigate_page",
       description:
-        "Navigate an authorized page to an http(s) URL. The page stays active when it moves to another origin — the tab is the whole grant. Take a fresh snapshot after navigating.",
+        "Navigate an authorized page: to an http(s) URL, back, forward, or reload. Reports the main document's HTTP status. A failed load or an HTTP error with no body leaves the tab on Chrome's error page; the page stays usable and this tool is the way out. The page stays active when it moves to another origin — the tab is the whole grant. Reload a page the reader handed over to record its first load in browser_network. Take a fresh snapshot after navigating.",
       input: {
         type: "object",
         properties: {
           page,
-          url: { type: "string", description: "An http(s) URL." },
+          url: { type: "string", description: "An http(s) URL (for action goto, the default)." },
+          action: { type: "string", enum: ["goto", "back", "forward", "reload"], description: "Default goto." },
+          ignore_cache: { type: "boolean", description: "With reload: bypass the cache." },
         },
-        required: ["url"],
         additionalProperties: false,
       },
       policy: { default: "allow", risk: "network" },
       guards: { url: "net" },
       timeout_ms: 60_000,
+    },
+    {
+      name: "read_text",
+      description:
+        "Read what a page says: its visible text (innerText) — the body of an article, a table, a JSON or plain-text response — or, with format html, its sanitized HTML (no scripts, styles, or password values). Scope it to one element with ref or selector. Long pages come in slices of max_chars (default 20000); the answer says which offset to ask for next.",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          ref,
+          selector,
+          format: { type: "string", enum: ["text", "html"], description: "Default text." },
+          offset: { type: "integer", minimum: 0, description: "Character offset to start from; default 0." },
+          max_chars: { type: "integer", minimum: 100, maximum: 100000, description: "Default 20000." },
+          timeout_ms: actionWait,
+        },
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "read" },
+      timeout_ms: 45_000,
+    },
+    {
+      name: "evaluate_script",
+      description:
+        "Run JavaScript in the page and return its result as JSON — to extract structured data, read app state, or set up a scenario (localStorage, sessionStorage, document.cookie for non-HttpOnly cookies). expression is either an expression / statements (the last value is returned; top-level await works) or a function: () => …, or (el) => … together with ref or selector to receive that element. Promises are awaited. It runs as the page, in the reader's logged-in session: never read or send credentials, and change state only as the task requires.",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          expression: { type: "string", description: "JavaScript expression, statements, or a function." },
+          ref,
+          selector,
+          eval_timeout_ms: { type: "integer", minimum: 100, maximum: 60000, description: "How long the script may run; default 10000." },
+          timeout_ms: actionWait,
+        },
+        required: ["expression"],
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "exec" },
+      timeout_ms: 90_000,
+    },
+    {
+      name: "resize",
+      description:
+        "Emulate a viewport size on an authorized page for responsive checks: width × height in CSS pixels, optional device_scale_factor and mobile (touch, mobile viewport rules). The emulation applies to the tab itself until reset: true, release, or the reader stops the page. Pair with browser_take_screenshot to compare breakpoints.",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          width: { type: "integer", minimum: 200, maximum: 4000 },
+          height: { type: "integer", minimum: 200, maximum: 4000 },
+          device_scale_factor: { type: "number", minimum: 0.5, maximum: 4, description: "Default 1." },
+          mobile: { type: "boolean", description: "Emulate a mobile device: touch events and mobile viewport behavior." },
+          reset: { type: "boolean", description: "Clear the emulation and return to the window's own size." },
+        },
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "write" },
+      timeout_ms: 30_000,
+    },
+    {
+      name: "route",
+      description:
+        "Intercept this page's requests whose URL matches a pattern (* matches anything, ? one character, e.g. *://*/api/users*): fulfill them with a mocked response (status, json or body, headers), abort them with a network error, or continue them with request headers added or replaced (a Cookie or Authorization header scoped to this tab, without touching the reader's cookie jar). Only this tab is affected; routes end on browser_unroute, release, or stop. The newest matching route wins; times limits how often it applies.",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          url: { type: "string", description: "URL pattern to match." },
+          action: { type: "string", enum: ["fulfill", "abort", "continue"], description: "Default fulfill." },
+          status: { type: "integer", minimum: 100, maximum: 599, description: "fulfill: HTTP status, default 200." },
+          json: { description: "fulfill: a JSON body (sets Content-Type: application/json)." },
+          body: { type: "string", description: "fulfill: a text body." },
+          content_type: { type: "string", description: "fulfill: Content-Type header." },
+          headers: { type: "object", description: "fulfill: response headers, name → value." },
+          request_headers: { type: "object", description: "continue: request headers to add or replace, name → value." },
+          error: {
+            type: "string",
+            description: "abort: network error, e.g. Failed (default), TimedOut, ConnectionRefused, NameNotResolved, InternetDisconnected, BlockedByClient.",
+          },
+          times: { type: "integer", minimum: 1, description: "Remove the route after it matched this many requests." },
+        },
+        required: ["url"],
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "write" },
+      timeout_ms: 30_000,
+    },
+    {
+      name: "unroute",
+      description: "Remove a request route from browser_route by id, or \"all\". Without id, list the page's active routes and their hit counts.",
+      input: {
+        type: "object",
+        properties: { page, id: { type: "string", description: "Route id such as r1, or \"all\"." } },
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "write" },
+      timeout_ms: 30_000,
+    },
+    {
+      name: "record_trace",
+      description:
+        "Record a Chrome performance trace of an authorized page for evidence and replay: action start, reproduce the problem, action stop. The trace (with a screenshot filmstrip unless screenshots: false) is saved as a file the reader opens in Chrome DevTools → Performance or ui.perfetto.dev; the reply gives its path, not its contents.",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          action: { type: "string", enum: ["start", "stop"] },
+          screenshots: { type: "boolean", description: "start: include the screenshot filmstrip. Default true." },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "read" },
+      timeout_ms: 120_000,
+    },
+    {
+      name: "save_pdf",
+      description:
+        "Print an authorized page to a PDF file with its print stylesheet, as Chrome's Save as PDF would, and return the file's path.",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          landscape: { type: "boolean" },
+          background: { type: "boolean", description: "Print background colors and images. Default true." },
+        },
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "read" },
+      timeout_ms: 120_000,
     },
     {
       name: "take_screenshot",
@@ -240,7 +402,7 @@ export const manifest: PluginManifest = {
     {
       name: "network",
       description:
-        "List recent network requests of an authorized page: method, URL without its query string, status, duration and resource type. No headers or bodies are exposed. limit is 1–100 (default 30); failed_only=true returns only failed requests and 4xx/5xx responses.",
+        "List recent network requests of an authorized page: method, URL without its query string, status, duration and resource type. No headers or bodies are exposed. Recording starts when Strata attaches: browser_open pages are covered from their first request; for a page the reader handed over, browser_navigate_page with action reload captures its load. limit is 1–100 (default 30); failed_only=true returns only failed requests and 4xx/5xx responses.",
       input: {
         type: "object",
         properties: {

@@ -209,6 +209,13 @@ describe("the shim with a service", () => {
         "browser_network",
         "browser_release",
         "browser_close",
+        "browser_read_text",
+        "browser_evaluate_script",
+        "browser_resize",
+        "browser_route",
+        "browser_unroute",
+        "browser_record_trace",
+        "browser_save_pdf",
       ].sort(),
     );
   }, 60_000);

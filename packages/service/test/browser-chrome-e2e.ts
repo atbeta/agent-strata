@@ -174,13 +174,43 @@ async function main(): Promise<void> {
     </script></body></html>`;
   const pageSecond = `<!doctype html><html><head><title>Second page</title></head><body><h1>Second content</h1><button>Next</button></body></html>`;
   const pageOther = `<!doctype html><html><head><title>Other origin</title></head><body><h1>Other origin</h1><button>Other button</button></body></html>`;
+  const html = (body: string) => new Response(body, { headers: { "content-type": "text/html" } });
+  const pageData = `<!doctype html><html><head><title>Data</title></head><body><h1>Items</h1><div id="items">loading</div><script>
+    fetch("/api/items").then((r) => r.json()).then((d) => { document.getElementById("items").textContent = "items:" + d.items.join(","); })
+      .catch(() => { document.getElementById("items").textContent = "items:error"; });
+    console.log("data page booted");
+  </script></body></html>`;
+  const pageResponsive = `<!doctype html><html><head><title>Responsive</title><meta name="viewport" content="width=device-width">
+    <style>.narrow{display:none}@media (max-width: 600px){.narrow{display:block}.wide{display:none}}</style></head>
+    <body><p class="wide">layout:wide</p><p class="narrow">layout:narrow</p></body></html>`;
+  const pageDelayed = `<!doctype html><html><head><title>Delayed</title></head><body>
+    <p id="status">Loading…</p><div id="slot"></div>
+    <div id="cover" style="position:fixed;inset:0;background:rgba(0,0,0,.2)"></div>
+    <script>
+      setTimeout(() => {
+        const b = document.createElement("button"); b.id = "late"; b.textContent = "Late button";
+        b.onclick = () => { document.getElementById("status").textContent = "late clicked"; };
+        document.getElementById("slot").append(b);
+      }, 400);
+      setTimeout(() => { document.getElementById("cover").remove(); document.getElementById("status").textContent = "ready"; }, 1200);
+    </script></body></html>`;
+  const pageCovered = `<!doctype html><html><head><title>Covered</title></head><body>
+    <button id="under">Under</button><div id="cover" style="position:fixed;inset:0"></div></body></html>`;
   const site = Bun.serve({
     port: 0,
     fetch(req) {
       const path = new URL(req.url).pathname;
       if (path === "/api") return Response.json({ ok: true });
-      if (path === "/second") return new Response(pageSecond, { headers: { "content-type": "text/html" } });
-      return new Response(pageMain, { headers: { "content-type": "text/html" } });
+      if (path === "/api/items") return Response.json({ items: ["real"] });
+      if (path === "/echo") return new Response(req.headers.get("x-strata-test") ?? "none");
+      if (path === "/json") return Response.json({ name: "strata", nested: { ok: true } });
+      if (path === "/status/500") return new Response(null, { status: 500 });
+      if (path === "/second") return html(pageSecond);
+      if (path === "/data") return html(pageData);
+      if (path === "/responsive") return html(pageResponsive);
+      if (path === "/delayed") return html(pageDelayed);
+      if (path === "/covered") return html(pageCovered);
+      return html(pageMain);
     },
   });
   const otherSite = Bun.serve({
@@ -461,6 +491,137 @@ async function main(): Promise<void> {
       const afterClose = await state();
       check(!afterClose.grants.some((entry: any) => entry.id === openedId), "the closed page's grant is gone");
     }
+
+    // ---------------------------------------------------------------------
+    // Data extraction, responsive checks, mocks, recovery, auto-wait, evidence
+    // ---------------------------------------------------------------------
+    const page = grant.id;
+    const firstLoad = await callTool("open", { url: `${origin}/data` });
+    const dataId = firstLoad.output.match(/page (p_[a-f0-9]+)/)?.[1];
+    check(!firstLoad.is_error && /HTTP 200/.test(firstLoad.output), "browser_open reports the document status", firstLoad.output);
+    if (dataId) {
+      const firstNet = await until("the opened page's first load in the network log", () => callTool("network", { page: dataId, limit: 50 }), (reply) => reply.output.includes("/api/items"));
+      check(firstNet.output.includes(`${origin}/data → 200`), "browser_network includes the opened page's own document", firstNet.output);
+      check(/\/api\/items → 200/.test(firstNet.output), "browser_network includes requests made during the first load", firstNet.output);
+      const firstConsole = await callTool("console_messages", { page: dataId });
+      check(firstConsole.output.includes("data page booted"), "console output from the first load is recorded", firstConsole.output);
+      await callTool("close", { page: dataId });
+    }
+
+    // Reading text: the JSON case the agent could only screenshot before.
+    await callTool("navigate_page", { page, url: `${origin}/json` });
+    const jsonText = await callTool("read_text", { page });
+    check(!jsonText.is_error && jsonText.output.includes('"name":"strata"'), "browser_read_text reads a JSON response body", jsonText.output);
+    check(jsonText.output.includes("Content-Type: application/json"), "browser_read_text reports the content type", jsonText.output);
+    const evaluated = await callTool("evaluate_script", { page, expression: "() => JSON.parse(document.body.innerText).nested" });
+    check(!evaluated.is_error && /"ok": true/.test(evaluated.output), "browser_evaluate_script returns structured JSON", evaluated.output);
+    const statements = await callTool("evaluate_script", { page, expression: "const r = await fetch('/api/items'); (await r.json()).items.length" });
+    check(!statements.is_error && statements.output.endsWith("\n1"), "browser_evaluate_script runs statements with top-level await", statements.output);
+    const thrown = await callTool("evaluate_script", { page, expression: "() => { throw new Error('boom here') }" });
+    check(thrown.is_error === true && thrown.output.includes("boom here"), "a script exception comes back as an error", thrown.output);
+    await callTool("navigate_page", { page, url: `${origin}/` });
+    const scoped = await callTool("read_text", { page, selector: "h1" });
+    check(scoped.output.endsWith("\n\nStrata E2E"), "browser_read_text can be scoped to an element", scoped.output);
+    const htmlRead = await callTool("read_text", { page, format: "html" });
+    check(htmlRead.output.includes("<button") && !htmlRead.output.includes("topsecret") && !htmlRead.output.includes("<script"), "html format drops scripts and password values", htmlRead.output.slice(0, 600));
+    const paged = await callTool("read_text", { page, format: "html", max_chars: 100 });
+    check(/more: call again with offset 100/.test(paged.output), "long text is paged with an offset", paged.output.split("\n").slice(0, 4));
+
+    // Locators for tests.
+    const located = await callTool("snapshot_page", { page, locators: true });
+    check(located.output.includes('getByRole("button", { name: "Click me", exact: true })'), "the snapshot suggests a role locator", located.output);
+    check(located.output.includes('getByPlaceholder("Your name", { exact: true })') && located.output.includes("css=#name"), "the snapshot suggests placeholder and CSS locators", located.output);
+    const bySelector = await callTool("fill_element", { page, selector: "#name", text: "Grace" });
+    check(!bySelector.is_error && (await cdp.evaluate('document.getElementById("name").value').catch(() => "")) !== undefined, "fill_element accepts a CSS selector", bySelector);
+
+    // An HTTP error with no body, then a refused connection: both recoverable.
+    const fiveHundred = await callTool("navigate_page", { page, url: `${origin}/status/500` });
+    check(!fiveHundred.is_error && /HTTP 500/.test(fiveHundred.output), "navigating to an empty 500 reports the status", fiveHundred.output);
+    const errState = (await state()).grants.find((entry: any) => entry.id === page);
+    check(errState?.status === "active", "Chrome's error page leaves the page active", errState);
+    const errText = await callTool("read_text", { page });
+    check(!errText.is_error, "Chrome's error page can still be read", errText.output.slice(0, 300));
+    const back = await callTool("navigate_page", { page, action: "back" });
+    check(!back.is_error && back.output.includes(`${origin}/`), "browser_navigate_page goes back from the error page", back.output);
+    const closed = Bun.serve({ port: 0, fetch: () => new Response("") });
+    const closedPort = closed.port;
+    closed.stop(true);
+    const refusedNav = await callTool("navigate_page", { page, url: `http://127.0.0.1:${closedPort}/` });
+    check(refusedNav.is_error === true && /ERR_CONNECTION_REFUSED/.test(refusedNav.output), "a refused connection is an error that names the cause", refusedNav.output);
+    const recovered = await callTool("navigate_page", { page, url: `${origin}/second` });
+    check(!recovered.is_error && /HTTP 200/.test(recovered.output), "the page recovers from a failed load with a plain navigation", recovered.output);
+    const reloaded = await callTool("navigate_page", { page, action: "reload" });
+    check(!reloaded.is_error && /reloaded .*HTTP 200/.test(reloaded.output), "reload reports the fresh document's status", reloaded.output);
+
+    // Responsive: the same page at two breakpoints.
+    await callTool("navigate_page", { page, url: `${origin}/responsive` });
+    const narrow = await callTool("resize", { page, width: 375, height: 740, mobile: true, device_scale_factor: 2 });
+    check(!narrow.is_error && /375×740/.test(narrow.output), "browser_resize emulates a phone viewport", narrow.output);
+    const narrowText = await callTool("read_text", { page });
+    check(narrowText.output.includes("layout:narrow") && !narrowText.output.includes("layout:wide"), "media queries see the emulated width", narrowText.output);
+    const narrowShot = await callTool("take_screenshot", { page });
+    const shotWidth = narrowShot.attachments?.[0] ? Buffer.from(narrowShot.attachments[0].data, "base64").readUInt32BE(16) : 0;
+    check(shotWidth === 750, "the screenshot is taken at the emulated size and DPR", shotWidth);
+    await callTool("resize", { page, reset: true });
+    const wideText = await callTool("read_text", { page });
+    check(wideText.output.includes("layout:wide"), "reset returns to the window's own size", wideText.output);
+
+    // Mocks and scoped request headers.
+    await callTool("navigate_page", { page, url: `${origin}/data` });
+    await callTool("wait_for", { page, text: "items:real" });
+    const mocked = await callTool("route", { page, url: "*/api/items*", json: { items: ["mocked", "twice"] } });
+    check(!mocked.is_error && /route r\d+ added/.test(mocked.output), "browser_route adds a mock", mocked.output);
+    await callTool("navigate_page", { page, action: "reload" });
+    const sawMock = await callTool("wait_for", { page, text: "items:mocked,twice", timeout_ms: 5000 });
+    check(sawMock.output.includes("Condition met"), "the page renders the mocked response", sawMock.output);
+    const aborted = await callTool("route", { page, url: "*/api/items*", action: "abort", error: "ConnectionRefused" });
+    check(!aborted.is_error, "an abort route is accepted", aborted.output);
+    await callTool("navigate_page", { page, action: "reload" });
+    const sawAbort = await callTool("wait_for", { page, text: "items:error", timeout_ms: 5000 });
+    check(sawAbort.output.includes("Condition met"), "the newest route wins and fails the request", sawAbort.output);
+    const listed = await callTool("unroute", { page });
+    check(/hits [1-9]/.test(listed.output), "unroute without id lists routes with hit counts", listed.output);
+    await callTool("unroute", { page, id: "all" });
+    await callTool("route", { page, url: "*/echo", action: "continue", request_headers: { "x-strata-test": "hello" } });
+    const echoed = await callTool("evaluate_script", { page, expression: "fetch('/echo').then((r) => r.text())" });
+    check(echoed.output.endsWith("\nhello"), "a continue route adds request headers for this tab", echoed.output);
+    await callTool("unroute", { page, id: "all" });
+    const plain = await callTool("evaluate_script", { page, expression: "fetch('/echo').then((r) => r.text())" });
+    check(plain.output.endsWith("\nnone"), "after unroute the request is untouched", plain.output);
+
+    // Auto-wait: a button that appears late under an overlay that lifts later.
+    await callTool("navigate_page", { page, url: `${origin}/delayed` });
+    const lateClick = await callTool("click_element", { page, selector: "#late", timeout_ms: 5000 });
+    check(!lateClick.is_error, "click waits for a late, covered element", lateClick.output);
+    const lateDone = await callTool("wait_for", { page, text: "late clicked", text_gone: "Loading…" });
+    check(lateDone.output.includes("Condition met"), "the late click landed (text and text_gone together)", lateDone.output);
+    await callTool("navigate_page", { page, url: `${origin}/covered` });
+    const covered = await callTool("click_element", { page, selector: "#under", timeout_ms: 600 });
+    check(covered.is_error === true && /another element would receive the click: <div#cover>/.test(covered.output), "a covered element is refused with what covers it", covered.output);
+    const hidden = await callTool("wait_for", { page, selector: "#nothing", state: "detached", timeout_ms: 500 });
+    check(hidden.output.includes("Condition met"), "wait_for supports selector states", hidden.output);
+
+    // Evidence: a trace and a PDF land on disk.
+    await callTool("navigate_page", { page, url: `${origin}/` });
+    const traceStart = await callTool("record_trace", { page, action: "start" });
+    check(!traceStart.is_error, "browser_record_trace starts", traceStart.output);
+    await callTool("click_element", { page, selector: "#go" });
+    await sleep(300);
+    const traceStop = await callTool("record_trace", { page, action: "stop" });
+    const tracePath = traceStop.output.match(/saved to (\S+\.json)/)?.[1];
+    check(!traceStop.is_error && !!tracePath && existsSync(tracePath), "the trace is saved to a file", traceStop.output);
+    if (tracePath) {
+      const trace = JSON.parse(readFileSync(tracePath, "utf8")) as { traceEvents?: unknown[] } | unknown[];
+      const events = Array.isArray(trace) ? trace : trace.traceEvents ?? [];
+      check(events.length > 50, "the trace file holds trace events", events.length);
+    }
+    const pdf = await callTool("save_pdf", { page });
+    const pdfPath = pdf.output.match(/saved to (\S+\.pdf)/)?.[1];
+    check(!pdf.is_error && !!pdfPath && readFileSync(pdfPath!).subarray(0, 4).toString() === "%PDF", "browser_save_pdf writes a real PDF", pdf.output);
+    const asNode = await callTool("evaluate_script", { page, expression: "document.querySelector('h1')" });
+    check(!asNode.is_error && asNode.output.includes("h1"), "an element result is described, not serialised", asNode.output);
+    // Put the reader's tab back where the stop-all checks below expect it.
+    await callTool("navigate_page", { page, url: `${otherOrigin}/` });
 
     // Stop everything from the Strata side.
     const stopped = await api("/plugins/browser/stop-all", { method: "POST" });

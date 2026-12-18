@@ -29,9 +29,12 @@ import {
   currentDocExpression,
   fillExpression,
   focusExpression,
+  readTextExpression,
   scrollInfoExpression,
   snapshotExpression,
   waitExpression,
+  type Target,
+  type WaitConditions,
 } from "./page-scripts";
 
 const PAIRING_KEY = "strata.pairing.v1";
@@ -70,6 +73,20 @@ interface NetworkEntry {
   failed?: string;
 }
 
+interface Route {
+  id: string;
+  pattern: string;
+  regex: RegExp;
+  action: "fulfill" | "abort" | "continue";
+  status: number;
+  headers: { name: string; value: string }[];
+  body?: string;
+  requestHeaders?: Record<string, string>;
+  errorReason?: string;
+  times?: number;
+  hits: number;
+}
+
 interface TabRuntime {
   attached: boolean;
   domains: Set<string>;
@@ -79,6 +96,14 @@ interface TabRuntime {
   consoleSeq: number;
   networkEntries: NetworkEntry[];
   networkSeq: number;
+  mainFrameId?: string;
+  /** The main document's HTTP status from the last navigation. */
+  lastDocument?: { url: string; status: number };
+  routes: Route[];
+  routeSeq: number;
+  emulated?: { width: number; height: number; deviceScaleFactor: number; mobile: boolean };
+  tracing?: { startedAt: number };
+  traceDone?: (stream: string | undefined) => void;
 }
 
 class PageError extends Error {
@@ -113,6 +138,12 @@ let legacyGroupsCleaned = false;
 let tabs = new Map<number, TabInfo>();
 const runtimes = new Map<number, TabRuntime>();
 const attaching = new Map<number, Promise<void>>();
+/**
+ * Tabs browser_open created and attached before loading, so the first
+ * document's requests and console are recorded. The grant arrives a moment
+ * later in a state frame; until then these must not be detached.
+ */
+const opening = new Set<number>();
 const stoppedReports = new Set<string>();
 const navWaiters = new Map<number, Set<() => void>>();
 const inFlight = new Map<string, AbortController>();
@@ -166,7 +197,16 @@ async function evaluate(tabId: number, expression: string): Promise<unknown> {
 function runtimeFor(tabId: number): TabRuntime {
   let runtime = runtimes.get(tabId);
   if (!runtime) {
-    runtime = { attached: false, domains: new Set(), consoleEntries: [], consoleSeq: 0, networkEntries: [], networkSeq: 0 };
+    runtime = {
+      attached: false,
+      domains: new Set(),
+      consoleEntries: [],
+      consoleSeq: 0,
+      networkEntries: [],
+      networkSeq: 0,
+      routes: [],
+      routeSeq: 0,
+    };
     runtimes.set(tabId, runtime);
   }
   return runtime;
@@ -538,7 +578,7 @@ async function applyState(frame: StateFrame): Promise<void> {
     next.set(grant.tabId, grant);
   }
   for (const tabId of [...runtimes.keys()]) {
-    if (!next.has(tabId)) await detachTab(tabId);
+    if (!next.has(tabId) && !opening.has(tabId)) await detachTab(tabId);
   }
   grants = next;
   await refreshTabs(false).catch(() => {});
@@ -565,6 +605,7 @@ async function syncAttachments(): Promise<void> {
   }
   for (const tabId of [...runtimes.keys()]) {
     const grant = grants.get(tabId);
+    if (opening.has(tabId)) continue;
     if (!grant || grant.status === "blocked") await detachTab(tabId);
   }
 }
@@ -572,6 +613,11 @@ async function syncAttachments(): Promise<void> {
 async function attachTab(tabId: number): Promise<void> {
   const grant = grants.get(tabId);
   if (!grant || grant.status === "blocked") return;
+  await attachDebugger(tabId, () => grants.has(tabId));
+}
+
+/** Attach and turn on the domains every granted page records. */
+async function attachDebugger(tabId: number, stillWanted: () => boolean): Promise<void> {
   if (runtimes.get(tabId)?.attached) return;
   const busy = attaching.get(tabId);
   if (busy) return busy;
@@ -581,10 +627,11 @@ async function attachTab(tabId: number): Promise<void> {
     } catch (error) {
       const reason = chromeError(error);
       if (/No tab with id/i.test(reason)) return;
+      if (/already attached/i.test(reason) && runtimes.get(tabId)?.attached) return;
       sendEvent({ type: "attach-failed", tabId, reason: friendlyAttachError(reason) });
       return;
     }
-    if (!grants.has(tabId)) {
+    if (!stillWanted()) {
       try {
         await chrome.debugger.detach({ tabId });
       } catch {}
@@ -595,6 +642,9 @@ async function attachTab(tabId: number): Promise<void> {
     try {
       await cdp(tabId, "Page.enable");
       runtime.domains.add("Page");
+      const tree = await cdp(tabId, "Page.getFrameTree").catch(() => ({}) as Record<string, unknown>);
+      const frame = isObject(tree.frameTree) && isObject(tree.frameTree.frame) ? tree.frameTree.frame : undefined;
+      if (frame && typeof frame.id === "string") runtime.mainFrameId = frame.id;
       await cdp(tabId, "Runtime.enable");
       runtime.domains.add("Runtime");
       // A tab the reader is not looking at is a background tab: Chrome
@@ -712,7 +762,15 @@ function findNetwork(runtime: TabRuntime, requestId: string): NetworkEntry | und
   return undefined;
 }
 
-function onMainFrameNavigated(tabId: number, url: string): void {
+/**
+ * A main-frame commit. Chrome's own error page (`chrome-error://`, after a
+ * failed load or an HTTP error with no body) is reported under the URL it
+ * failed to load: the tab is still the reader's page and still reachable by
+ * a navigation, not a page that left the web.
+ */
+function onMainFrameNavigated(tabId: number, committed: string, unreachableUrl?: string): void {
+  const errorPage = committed.startsWith("chrome-error://") && !!unreachableUrl && isHttpUrl(unreachableUrl);
+  const url = errorPage ? unreachableUrl! : committed;
   const runtime = runtimes.get(tabId);
   if (runtime) runtime.refDoc = undefined;
   void (async () => {
@@ -733,7 +791,7 @@ function onMainFrameNavigated(tabId: number, url: string): void {
         });
       }
     } catch {}
-    sendEvent({ type: "navigated", tabId, url, title });
+    sendEvent({ type: "navigated", tabId, url, title, ...(errorPage ? { errorPage: true } : {}) });
     for (const waiter of navWaiters.get(tabId) ?? []) waiter();
     navWaiters.delete(tabId);
   })();
@@ -744,13 +802,27 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   if (typeof tabId !== "number") return;
   const runtime = runtimes.get(tabId);
   const grant = grants.get(tabId);
-  if (!runtime || !grant) return;
+  if (!runtime || (!grant && !opening.has(tabId))) return;
   const data = isObject(params) ? params : {};
 
+  if (method === "Fetch.requestPaused") {
+    void onRequestPaused(tabId, runtime, data);
+    return;
+  }
+  if (method === "Tracing.tracingComplete") {
+    const done = runtime.traceDone;
+    runtime.traceDone = undefined;
+    runtime.tracing = undefined;
+    done?.(typeof data.stream === "string" ? data.stream : undefined);
+    return;
+  }
   if (method === "Page.frameNavigated") {
     const frame = isObject(data.frame) ? data.frame : undefined;
     if (!frame || frame.parentId !== undefined) return;
-    if (typeof frame.url === "string") onMainFrameNavigated(tabId, frame.url);
+    if (typeof frame.id === "string") runtime.mainFrameId = frame.id;
+    if (typeof frame.url === "string") {
+      onMainFrameNavigated(tabId, frame.url, typeof frame.unreachableUrl === "string" ? frame.unreachableUrl : undefined);
+    }
     return;
   }
   if (method === "Page.javascriptDialogOpening") {
@@ -806,6 +878,14 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     const entry = id ? findNetwork(runtime, id) : undefined;
     const response = isObject(data.response) ? data.response : {};
     if (entry && typeof response.status === "number") entry.status = response.status;
+    if (
+      data.type === "Document" &&
+      typeof response.status === "number" &&
+      typeof response.url === "string" &&
+      (runtime.mainFrameId === undefined || data.frameId === runtime.mainFrameId)
+    ) {
+      runtime.lastDocument = { url: response.url, status: response.status };
+    }
     if (entry && typeof data.type === "string") entry.type = data.type;
     return;
   }
@@ -850,12 +930,16 @@ chrome.debugger.onDetach.addListener((source, reason) => {
 // Bridge → extension page commands
 // ---------------------------------------------------------------------------
 
-function needGrant(tabId: number): WireGrant {
+/**
+ * The grant a command may run under. A paused page (it left the web) can
+ * still be navigated back — that is the way out, so it must stay open.
+ */
+function needGrant(tabId: number, allowPaused = false): WireGrant {
   const grant = grants.get(tabId);
   if (!grant) throw new PageError("NO_GRANT", t("这个页面没有授权给 Strata。", "Strata has no grant for this page."));
   if (isLocallyStopped(grant)) throw new PageError("STOPPED", t("用户已停止这个页面的自动化。", "The reader stopped automation for this page."));
-  if (grant.status !== "active") throw new PageError("PAUSED", grant.reason ?? t("这个页面已暂停。", "This page is paused."));
-  return grant;
+  if (grant.status === "active" || (allowPaused && grant.status === "paused")) return grant;
+  throw new PageError("PAUSED", grant.reason ?? t("这个页面已暂停。", "This page is paused."));
 }
 
 async function requireAttached(tabId: number): Promise<TabRuntime> {
@@ -1013,6 +1097,157 @@ async function handleBridgeRequest(frame: RequestFrame): Promise<void> {
   }
 }
 
+/** A ref (from the latest snapshot) or a CSS selector, never both. */
+function targetFrom(params: Record<string, unknown>, required: boolean): Target | undefined {
+  if (typeof params.ref === "string") {
+    if (!/^e\d{1,5}$/.test(params.ref)) throw new PageError("BAD_REF", "ref must look like e3");
+    return { ref: params.ref };
+  }
+  if (typeof params.selector === "string" && params.selector.trim()) return { selector: params.selector };
+  if (required) throw new PageError("BAD_REQUEST", "give ref (from browser_snapshot_page) or selector");
+  return undefined;
+}
+
+function waitBudget(params: Record<string, unknown>): number {
+  return Math.min(30_000, Math.max(0, typeof params.timeout_ms === "number" ? Math.floor(params.timeout_ms) : 5000));
+}
+
+type Found = { ok?: boolean; why?: string; retry?: boolean; doc?: string } & Record<string, unknown>;
+
+/**
+ * Evaluate a target-resolving expression until it reports ok.
+ *
+ * This is the auto-wait: a selector with no match yet, an element that is
+ * hidden, disabled or covered keeps being retried until `budget` runs out,
+ * then the last reason is the error. A stale ref fails at once.
+ */
+async function untilReady(
+  tabId: number,
+  runtime: TabRuntime,
+  target: Target,
+  expression: () => string,
+  budget: number,
+  signal: AbortSignal,
+  settle?: (found: Found) => Promise<boolean>,
+): Promise<Found> {
+  if ("ref" in target && !runtime.refDoc) {
+    throw new PageError("STALE_REF", "Take a fresh browser_snapshot_page before using an element ref.");
+  }
+  const deadline = Date.now() + budget;
+  for (;;) {
+    if (signal.aborted) throw new PageError("ABORTED", "the action was interrupted");
+    const found = (await evaluate(tabId, expression()).catch((error) => {
+      if (error instanceof PageError && error.code === "PAGE_ERROR") return { ok: false, why: error.message, retry: true };
+      throw error;
+    })) as Found | undefined;
+    if (isObject(found) && found.ok === true) {
+      if ("ref" in target) checkRefDoc(runtime, found.doc);
+      if (!settle || (await settle(found))) return found;
+    } else {
+      const why = isObject(found) && typeof found.why === "string" ? found.why : "the element is not ready";
+      const retry = isObject(found) && found.retry === true;
+      if (!retry || Date.now() >= deadline) {
+        const stale = why.includes("snapshot");
+        const hint = "ref" in target ? " Take a fresh browser_snapshot_page." : "";
+        const waited = retry && budget > 0 ? ` (waited ${Math.round(budget / 100) / 10} s)` : "";
+        throw new PageError(stale ? "STALE_REF" : retry ? "NOT_READY" : "BAD_TARGET", `${why}${waited}.${hint}`);
+      }
+    }
+    if (Date.now() >= deadline) throw new PageError("NOT_READY", "the element did not settle in time");
+    await sleep(100);
+  }
+}
+
+function globToRegExp(glob: string): RegExp {
+  const body = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp(`^${body}$`);
+}
+
+async function syncFetch(tabId: number, runtime: TabRuntime): Promise<void> {
+  if (runtime.routes.length === 0) {
+    await cdp(tabId, "Fetch.disable").catch(() => {});
+    runtime.domains.delete("Fetch");
+    return;
+  }
+  await cdp(tabId, "Fetch.enable", {
+    patterns: runtime.routes.map((route) => ({ urlPattern: route.pattern, requestStage: "Request" })),
+  });
+  runtime.domains.add("Fetch");
+}
+
+function publicRoutes(runtime: TabRuntime) {
+  return runtime.routes.map((route) => ({
+    id: route.id,
+    url: route.pattern,
+    action: route.action,
+    hits: route.hits,
+    ...(route.action === "fulfill" ? { status: route.status } : {}),
+    ...(route.times !== undefined ? { times: route.times } : {}),
+  }));
+}
+
+/** A request matched a route's pattern: answer it, fail it, or let it through changed. */
+async function onRequestPaused(tabId: number, runtime: TabRuntime, data: Record<string, unknown>): Promise<void> {
+  const requestId = typeof data.requestId === "string" ? data.requestId : "";
+  if (!requestId) return;
+  const request = isObject(data.request) ? data.request : {};
+  const url = typeof request.url === "string" ? request.url : "";
+  // The newest route wins, as in Playwright.
+  const route = [...runtime.routes].reverse().find((entry) => entry.regex.test(url));
+  try {
+    if (!route) {
+      await cdp(tabId, "Fetch.continueRequest", { requestId });
+      return;
+    }
+    route.hits += 1;
+    if (route.times !== undefined && route.hits >= route.times) {
+      runtime.routes = runtime.routes.filter((entry) => entry !== route);
+      void syncFetch(tabId, runtime).catch(() => {});
+    }
+    if (route.action === "abort") {
+      await cdp(tabId, "Fetch.failRequest", { requestId, errorReason: route.errorReason ?? "Failed" });
+    } else if (route.action === "fulfill") {
+      await cdp(tabId, "Fetch.fulfillRequest", {
+        requestId,
+        responseCode: route.status,
+        responseHeaders: route.headers,
+        ...(route.body !== undefined ? { body: route.body } : {}),
+      });
+    } else {
+      const original = isObject(request.headers) ? (request.headers as Record<string, unknown>) : {};
+      const merged = new Map<string, { name: string; value: string }>();
+      for (const [name, value] of Object.entries(original)) {
+        if (typeof value === "string") merged.set(name.toLowerCase(), { name, value });
+      }
+      for (const [name, value] of Object.entries(route.requestHeaders ?? {})) merged.set(name.toLowerCase(), { name, value });
+      await cdp(tabId, "Fetch.continueRequest", { requestId, headers: [...merged.values()] });
+    }
+  } catch {
+    await cdp(tabId, "Fetch.continueRequest", { requestId }).catch(() => {});
+  }
+}
+
+/** Base64 of a UTF-8 string, for Fetch.fulfillRequest. */
+function base64Utf8(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+const TRACE_CATEGORIES = [
+  "devtools.timeline",
+  "v8.execute",
+  "disabled-by-default-devtools.timeline",
+  "disabled-by-default-devtools.timeline.frame",
+  "toplevel",
+  "blink.console",
+  "blink.user_timing",
+  "latencyInfo",
+  "disabled-by-default-devtools.timeline.stack",
+  "disabled-by-default-v8.cpu_profiler",
+];
+
 async function runPageMethod(method: string, params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
   if (method === "page.open") return pageOpen(params, signal);
   if (method === "page.close") return pageClose(params);
@@ -1020,13 +1255,14 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
 
   const tabId = typeof params.tabId === "number" ? params.tabId : -1;
   if (tabId <= 0) throw new PageError("BAD_REQUEST", "tabId is required");
+  if (method === "page.navigate") return pageNavigate(tabId, params, signal);
   const grant = needGrant(tabId);
 
   switch (method) {
     case "page.snapshot": {
       const runtime = await requireAttached(tabId);
       const max = Math.min(500, Math.max(1, typeof params.max_elements === "number" ? Math.floor(params.max_elements) : 200));
-      const value = await evaluate(tabId, snapshotExpression(max));
+      const value = await evaluate(tabId, snapshotExpression(max, params.locators === true));
       if (!isObject(value)) throw new PageError("PAGE_ERROR", "the page returned no snapshot");
       runtime.refDoc = typeof value.doc === "string" ? value.doc : undefined;
       if (runtime.dialog) {
@@ -1036,12 +1272,88 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       }
       return value;
     }
+    case "page.text": {
+      const runtime = await requireAttached(tabId);
+      const target = targetFrom(params, false);
+      const format = params.format === "html" ? "html" : "text";
+      const offset = Math.max(0, typeof params.offset === "number" ? Math.floor(params.offset) : 0);
+      const max = Math.min(100_000, Math.max(100, typeof params.max_chars === "number" ? Math.floor(params.max_chars) : 20_000));
+      if (!target) {
+        const value = await evaluate(tabId, readTextExpression(undefined, format, offset, max));
+        if (!isObject(value) || value.ok !== true) throw new PageError("PAGE_ERROR", "the page returned no text");
+        return value;
+      }
+      return untilReady(tabId, runtime, target, () => readTextExpression(target, format, offset, max), waitBudget(params), signal);
+    }
+    case "page.evaluate": {
+      const runtime = await requireAttached(tabId);
+      const expression = typeof params.expression === "string" ? params.expression : "";
+      if (!expression.trim()) throw new PageError("BAD_REQUEST", "expression is required");
+      const timeout = Math.min(60_000, Math.max(100, typeof params.eval_timeout_ms === "number" ? Math.floor(params.eval_timeout_ms) : 10_000));
+      const target = targetFrom(params, false);
+      const fnLike = /^\s*(async\s+)?(function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)/.test(expression);
+      let source = expression;
+      if (target) {
+        if (!fnLike) throw new PageError("BAD_REQUEST", "with ref or selector, expression must be a function such as (el) => el.textContent");
+        await untilReady(tabId, runtime, target, () => focusFreeProbe(target), waitBudget(params), signal);
+        const element =
+          "ref" in target
+            ? `document.querySelector('[data-strata-ref="${target.ref}"]')`
+            : `document.querySelector(${JSON.stringify(target.selector)})`;
+        source = `(${expression})(${element})`;
+      } else if (fnLike) {
+        source = `(${expression})()`;
+      }
+      // REPL mode awaits top-level `await`, but a completion value that is
+      // itself a promise comes back unsettled: settle it by handle.
+      const group = "strata-eval";
+      let result = await cdp(tabId, "Runtime.evaluate", {
+        expression: source,
+        returnByValue: fnLike,
+        awaitPromise: true,
+        userGesture: true,
+        replMode: !fnLike,
+        timeout,
+        ...(fnLike ? {} : { objectGroup: group }),
+      });
+      if (!fnLike) {
+        try {
+          const handle = (isObject(result.result) ? result.result : {}) as { subtype?: string; objectId?: string };
+          if (!result.exceptionDetails && handle.objectId && handle.subtype !== "node") {
+            result =
+              handle.subtype === "promise"
+                ? await cdp(tabId, "Runtime.awaitPromise", { promiseObjectId: handle.objectId, returnByValue: true })
+                : await cdp(tabId, "Runtime.callFunctionOn", { objectId: handle.objectId, functionDeclaration: "function () { return this; }", returnByValue: true });
+          }
+        } finally {
+          await cdp(tabId, "Runtime.releaseObjectGroup", { objectGroup: group }).catch(() => {});
+        }
+      }
+      const details = result.exceptionDetails as { text?: string; exception?: { description?: string } } | undefined;
+      if (details) {
+        const text = details.exception?.description ?? details.text ?? "evaluation failed";
+        throw new PageError("EVAL_ERROR", text.slice(0, 2000));
+      }
+      const inner = (isObject(result.result) ? result.result : {}) as { type?: string; subtype?: string; value?: unknown; description?: string; unserializableValue?: string };
+      if (inner.type === "undefined") return { type: "undefined" };
+      if (inner.unserializableValue !== undefined) return { type: inner.type, text: inner.unserializableValue };
+      if (inner.subtype === "node" || (inner.value === undefined && inner.description)) {
+        return { type: inner.subtype ?? inner.type, text: inner.description ?? "" };
+      }
+      return { type: inner.type, value: inner.value };
+    }
     case "page.wait": {
-      const conditions: { text?: string; selector?: string; url_contains?: string } = {};
+      const conditions: WaitConditions = {};
       if (typeof params.text === "string") conditions.text = params.text;
+      if (typeof params.text_gone === "string") conditions.text_gone = params.text_gone;
       if (typeof params.selector === "string") conditions.selector = params.selector;
+      if (params.state === "attached" || params.state === "detached" || params.state === "visible" || params.state === "hidden") {
+        conditions.state = params.state;
+      }
       if (typeof params.url_contains === "string") conditions.url_contains = params.url_contains;
-      if (Object.keys(conditions).length === 0) throw new PageError("BAD_REQUEST", "nothing to wait for");
+      if (conditions.text === undefined && conditions.text_gone === undefined && conditions.selector === undefined && conditions.url_contains === undefined) {
+        throw new PageError("BAD_REQUEST", "nothing to wait for");
+      }
       const timeout = Math.min(30_000, Math.max(50, typeof params.timeout_ms === "number" ? params.timeout_ms : 5000));
       const started = Date.now();
       const expression = waitExpression(conditions);
@@ -1066,14 +1378,21 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
     }
     case "page.click": {
       const runtime = await requireAttached(tabId);
-      const ref = typeof params.ref === "string" ? params.ref : "";
-      if (!/^e\d{1,5}$/.test(ref)) throw new PageError("BAD_REF", "ref must look like e3");
-      const box = await evaluate(tabId, boxExpression(ref));
-      if (!isObject(box) || box.ok !== true) {
-        const why = isObject(box) && typeof box.why === "string" ? box.why : "not on the page";
-        throw new PageError(why.includes("snapshot") ? "STALE_REF" : "BAD_REF", `${why}. Take a fresh browser_snapshot_page.`);
-      }
-      checkRefDoc(runtime, box.doc);
+      const target = targetFrom(params, true)!;
+      // Two reads 60 ms apart must agree before the click: an element still
+      // animating into place would take the click at its old position.
+      let previous: Found | undefined;
+      const box = await untilReady(tabId, runtime, target, () => boxExpression(target), waitBudget(params), signal, async (found) => {
+        const same =
+          previous !== undefined &&
+          Math.abs(Number(found.x) - Number(previous.x)) < 1 &&
+          Math.abs(Number(found.y) - Number(previous.y)) < 1 &&
+          Math.abs(Number(found.w) - Number(previous.w)) < 1 &&
+          Math.abs(Number(found.h) - Number(previous.h)) < 1;
+        previous = found;
+        if (!same) await sleep(60);
+        return same;
+      });
       const before = typeof box.doc === "string" ? box.doc : "";
       const x = typeof box.x === "number" ? box.x : 0;
       const y = typeof box.y === "number" ? box.y : 0;
@@ -1087,31 +1406,16 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
     }
     case "page.fill": {
       const runtime = await requireAttached(tabId);
-      const ref = typeof params.ref === "string" ? params.ref : "";
+      const target = targetFrom(params, true)!;
       const text = typeof params.text === "string" ? params.text : "";
-      if (!/^e\d{1,5}$/.test(ref)) throw new PageError("BAD_REF", "ref must look like e3");
-      if (!runtime.refDoc) throw new PageError("STALE_REF", "Take a fresh browser_snapshot_page before filling an element.");
-      const result = await evaluate(tabId, fillExpression(ref, text));
-      if (!isObject(result) || result.ok !== true) {
-        const why = isObject(result) && typeof result.why === "string" ? result.why : "could not fill the element";
-        throw new PageError(why.includes("snapshot") ? "STALE_REF" : "BAD_REF", `${why}. Take a fresh browser_snapshot_page.`);
-      }
-      checkRefDoc(runtime, result.doc);
+      await untilReady(tabId, runtime, target, () => fillExpression(target, text), waitBudget(params), signal);
       return { ok: true };
     }
     case "page.press": {
       const runtime = await requireAttached(tabId);
       const key = typeof params.key === "string" ? params.key : "";
-      if (typeof params.ref === "string") {
-        if (!/^e\d{1,5}$/.test(params.ref)) throw new PageError("BAD_REF", "ref must look like e3");
-        if (!runtime.refDoc) throw new PageError("STALE_REF", "Take a fresh browser_snapshot_page before focusing an element.");
-        const result = await evaluate(tabId, focusExpression(params.ref));
-        if (!isObject(result) || result.ok !== true) {
-          const why = isObject(result) && typeof result.why === "string" ? result.why : "could not focus the element";
-          throw new PageError(why.includes("snapshot") ? "STALE_REF" : "BAD_REF", `${why}. Take a fresh browser_snapshot_page.`);
-        }
-        checkRefDoc(runtime, result.doc);
-      }
+      const target = targetFrom(params, false);
+      if (target) await untilReady(tabId, runtime, target, () => focusExpression(target), waitBudget(params), signal);
       await pressKey(tabId, key);
       await sleep(20);
       return { ok: true };
@@ -1127,20 +1431,127 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       await sleep(60);
       return (await evaluate(tabId, scrollInfoExpression)) ?? {};
     }
-    case "page.navigate": {
-      const url = typeof params.url === "string" ? params.url : "";
-      if (!isHttpUrl(url)) throw new PageError("BAD_URL", "url must be http(s)");
-      const gate = waitForNav(tabId, 8000, signal);
-      const result = await cdp(tabId, "Page.navigate", { url });
-      if (typeof result.errorText === "string" && result.errorText) throw new PageError("NAVIGATION_FAILED", result.errorText);
-      const arrived = await gate;
-      if (arrived) await sleep(60);
-      let current = url;
+    case "page.resize": {
+      const runtime = await requireAttached(tabId);
+      if (params.reset === true) {
+        await cdp(tabId, "Emulation.clearDeviceMetricsOverride");
+        await cdp(tabId, "Emulation.setTouchEmulationEnabled", { enabled: false }).catch(() => {});
+        runtime.emulated = undefined;
+      } else {
+        const width = Math.min(4000, Math.max(200, typeof params.width === "number" ? Math.floor(params.width) : 0));
+        const height = Math.min(4000, Math.max(200, typeof params.height === "number" ? Math.floor(params.height) : 0));
+        const deviceScaleFactor = typeof params.device_scale_factor === "number" ? Math.min(4, Math.max(0.5, params.device_scale_factor)) : 1;
+        const mobile = params.mobile === true;
+        await cdp(tabId, "Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor, mobile });
+        await cdp(tabId, "Emulation.setTouchEmulationEnabled", mobile ? { enabled: true, maxTouchPoints: 5 } : { enabled: false }).catch(() => {});
+        runtime.emulated = { width, height, deviceScaleFactor, mobile };
+      }
+      await sleep(80);
+      const viewport = await evaluate(tabId, "({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio })").catch(() => undefined);
+      return { emulated: runtime.emulated ?? null, viewport: isObject(viewport) ? viewport : null };
+    }
+    case "page.route": {
+      const runtime = await requireAttached(tabId);
+      const pattern = typeof params.url === "string" ? params.url : "";
+      if (!pattern || pattern.length > 2000) throw new PageError("BAD_REQUEST", "url pattern is required");
+      const action = params.action === "abort" || params.action === "continue" ? params.action : "fulfill";
+      const headers: { name: string; value: string }[] = [];
+      if (isObject(params.headers)) {
+        for (const [name, value] of Object.entries(params.headers)) if (typeof value === "string") headers.push({ name, value });
+      }
+      let body: string | undefined;
+      if (typeof params.body === "string") body = base64Utf8(params.body);
+      if (typeof params.content_type === "string" && !headers.some((h) => h.name.toLowerCase() === "content-type")) {
+        headers.push({ name: "Content-Type", value: params.content_type });
+      }
+      const requestHeaders: Record<string, string> = {};
+      if (isObject(params.request_headers)) {
+        for (const [name, value] of Object.entries(params.request_headers)) if (typeof value === "string") requestHeaders[name] = value;
+      }
+      const route: Route = {
+        id: `r${++runtime.routeSeq}`,
+        pattern,
+        regex: globToRegExp(pattern),
+        action,
+        status: typeof params.status === "number" ? Math.min(599, Math.max(100, Math.floor(params.status))) : 200,
+        headers,
+        ...(body !== undefined ? { body } : {}),
+        ...(Object.keys(requestHeaders).length > 0 ? { requestHeaders } : {}),
+        ...(typeof params.error === "string" ? { errorReason: params.error } : {}),
+        ...(typeof params.times === "number" && params.times >= 1 ? { times: Math.floor(params.times) } : {}),
+        hits: 0,
+      };
+      runtime.routes.push(route);
       try {
-        const tab = await chrome.tabs.get(tabId);
-        if (tab.url) current = tab.url;
-      } catch {}
-      return { url: current, arrived };
+        await syncFetch(tabId, runtime);
+      } catch (error) {
+        runtime.routes = runtime.routes.filter((entry) => entry !== route);
+        throw new PageError("ROUTE_FAILED", chromeError(error));
+      }
+      return { id: route.id, routes: publicRoutes(runtime) };
+    }
+    case "page.unroute": {
+      const runtime = await requireAttached(tabId);
+      const id = typeof params.id === "string" ? params.id : "all";
+      const before = runtime.routes.length;
+      runtime.routes = id === "all" ? [] : runtime.routes.filter((route) => route.id !== id);
+      if (runtime.routes.length === before && id !== "all") throw new PageError("NO_ROUTE", `no route ${id} on this page`);
+      await syncFetch(tabId, runtime);
+      return { removed: before - runtime.routes.length, routes: publicRoutes(runtime) };
+    }
+    case "page.routes": {
+      const runtime = await requireAttached(tabId);
+      return { routes: publicRoutes(runtime) };
+    }
+    case "page.trace.start": {
+      const runtime = await requireAttached(tabId);
+      if (runtime.tracing) throw new PageError("TRACING", "a trace is already recording on this page");
+      const included = [...TRACE_CATEGORIES];
+      if (params.screenshots !== false) included.push("disabled-by-default-devtools.screenshot");
+      await cdp(tabId, "Tracing.start", {
+        transferMode: "ReturnAsStream",
+        streamFormat: "json",
+        traceConfig: { includedCategories: included, excludedCategories: ["*"] },
+      });
+      runtime.tracing = { startedAt: Date.now() };
+      return { startedAt: runtime.tracing.startedAt };
+    }
+    case "page.trace.stop": {
+      const runtime = await requireAttached(tabId);
+      if (!runtime.tracing) throw new PageError("NOT_TRACING", "no trace is recording on this page; start one first");
+      const startedAt = runtime.tracing.startedAt;
+      const stream = new Promise<string | undefined>((resolve) => {
+        runtime.traceDone = resolve;
+        setTimeout(() => resolve(undefined), 30_000);
+      });
+      await cdp(tabId, "Tracing.end");
+      const handle = await stream;
+      runtime.tracing = undefined;
+      if (!handle) throw new PageError("TRACE_FAILED", "Chrome did not hand back the trace");
+      return { handle, startedAt, durationMs: Date.now() - startedAt };
+    }
+    case "page.pdf": {
+      await requireAttached(tabId);
+      const result = await cdp(tabId, "Page.printToPDF", {
+        transferMode: "ReturnAsStream",
+        printBackground: params.background !== false,
+        landscape: params.landscape === true,
+        preferCSSPageSize: true,
+      });
+      if (typeof result.stream !== "string") throw new PageError("PDF_FAILED", "Chrome returned no PDF");
+      return { handle: result.stream };
+    }
+    case "page.stream.read": {
+      await requireAttached(tabId);
+      const handle = typeof params.handle === "string" ? params.handle : "";
+      const size = Math.min(2 * 1024 * 1024, Math.max(1024, typeof params.size === "number" ? Math.floor(params.size) : 1024 * 1024));
+      const chunk = await cdp(tabId, "IO.read", { handle, size });
+      return { data: typeof chunk.data === "string" ? chunk.data : "", base64: chunk.base64Encoded === true, eof: chunk.eof === true };
+    }
+    case "page.stream.close": {
+      const handle = typeof params.handle === "string" ? params.handle : "";
+      await cdp(tabId, "IO.close", { handle }).catch(() => {});
+      return { ok: true };
     }
     case "page.screenshot": {
       await requireAttached(tabId);
@@ -1203,12 +1614,103 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
   }
 }
 
-async function pageOpen(params: Record<string, unknown>, signal: AbortSignal): Promise<{ tabId: number; url: string; title: string }> {
+/** Resolve a target without side effects: evaluate only needs it to exist. */
+function focusFreeProbe(target: Target): string {
+  return readTextExpression(target, "text", 0, 100);
+}
+
+/**
+ * Go somewhere: a URL, back, forward, or a reload.
+ *
+ * A paused page is allowed here (that is how a page that left the web, or
+ * landed on Chrome's error page, comes back). Without a debugger — Chrome
+ * may have let go on an error page — the tabs API moves the tab instead and
+ * the debugger is attached again once it lands.
+ */
+async function pageNavigate(tabId: number, params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  needGrant(tabId, true);
+  const action = params.action === "back" || params.action === "forward" || params.action === "reload" ? params.action : "goto";
+  const url = typeof params.url === "string" ? params.url : "";
+  if (action === "goto" && !isHttpUrl(url)) throw new PageError("BAD_URL", "url must be http(s)");
+  let runtime = runtimes.get(tabId);
+  if (!runtime?.attached) {
+    if (action === "goto") await chrome.tabs.update(tabId, { url });
+    else if (action === "back") await chrome.tabs.goBack(tabId);
+    else if (action === "forward") await chrome.tabs.goForward(tabId);
+    else await chrome.tabs.reload(tabId, { bypassCache: params.ignore_cache === true });
+    await sleep(150);
+    await waitForTabComplete(tabId, 15_000, signal);
+    await attachTab(tabId);
+    runtime = runtimes.get(tabId);
+    let current = url;
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      if (tab.url) current = tab.url;
+    } catch {}
+    return { url: current, arrived: true, reattached: !!runtime?.attached };
+  }
+  runtime.lastDocument = undefined;
+  const gate = waitForNav(tabId, 10_000, signal);
+  let errorText: string | undefined;
+  if (action === "goto") {
+    const result = await cdp(tabId, "Page.navigate", { url });
+    if (typeof result.errorText === "string" && result.errorText) errorText = result.errorText;
+  } else if (action === "reload") {
+    await cdp(tabId, "Page.reload", { ignoreCache: params.ignore_cache === true });
+  } else {
+    const history = await cdp(tabId, "Page.getNavigationHistory");
+    const entries = Array.isArray(history.entries) ? (history.entries as { id?: number }[]) : [];
+    const index = (typeof history.currentIndex === "number" ? history.currentIndex : 0) + (action === "back" ? -1 : 1);
+    const entry = entries[index];
+    if (!entry || typeof entry.id !== "number") {
+      throw new PageError("NO_HISTORY", action === "back" ? "there is no earlier page in this tab" : "there is no later page in this tab");
+    }
+    await cdp(tabId, "Page.navigateToHistoryEntry", { entryId: entry.id });
+  }
+  const arrived = await gate;
+  if (arrived) await waitForTabComplete(tabId, 8000, signal);
+  let current = url;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (tab.url) current = tab.url;
+  } catch {}
+  const document = runtimes.get(tabId)?.lastDocument;
+  return {
+    url: current,
+    arrived,
+    ...(document ? { status: document.status } : {}),
+    ...(errorText ? { errorText } : {}),
+  };
+}
+
+/**
+ * Open a background tab already under the debugger, then load the URL: the
+ * first document's requests and console output are recorded from the start,
+ * which an attach after the load could never see.
+ */
+async function pageOpen(params: Record<string, unknown>, signal: AbortSignal): Promise<{ tabId: number; url: string; title: string; status?: number }> {
   const url = typeof params.url === "string" ? params.url : "";
   if (!isHttpUrl(url)) throw new PageError("BAD_URL", "url must be http(s)");
-  const created = await chrome.tabs.create({ url, active: false });
+  const created = await chrome.tabs.create({ url: "about:blank", active: false });
   const tabId = created.id;
   if (typeof tabId !== "number") throw new PageError("OPEN_FAILED", "Chrome did not create a tab");
+  opening.add(tabId);
+  // The bridge grants the tab right after this returns; if it never does,
+  // do not keep a debugger on a tab nobody can use.
+  setTimeout(() => {
+    opening.delete(tabId);
+    if (!grants.has(tabId)) void detachTab(tabId);
+  }, 20_000);
+  await attachDebugger(tabId, () => opening.has(tabId) || grants.has(tabId));
+  const runtime = runtimes.get(tabId);
+  if (runtime?.attached) {
+    const gate = waitForNav(tabId, 12_000, signal);
+    await cdp(tabId, "Page.navigate", { url }).catch(() => undefined);
+    await gate;
+  } else {
+    await chrome.tabs.update(tabId, { url });
+    await sleep(150);
+  }
   await waitForTabComplete(tabId, 12_000, signal);
   if (signal.aborted) return { tabId, url, title: "" };
   // Deliberately no tab group: even a one-character group label is a whole
@@ -1218,7 +1720,8 @@ async function pageOpen(params: Record<string, unknown>, signal: AbortSignal): P
   try {
     final = await chrome.tabs.get(tabId);
   } catch {}
-  return { tabId, url: final.url ?? url, title: final.title ?? "" };
+  const document = runtimes.get(tabId)?.lastDocument;
+  return { tabId, url: final.url ?? url, title: final.title ?? "", ...(document ? { status: document.status } : {}) };
 }
 
 async function pageClose(params: Record<string, unknown>): Promise<{ ok: boolean }> {

@@ -131,7 +131,7 @@ export interface ResponseFrame {
 
 export type ExtensionEvent =
   | { type: "tabs"; tabs: TabInfo[] }
-  | { type: "navigated"; tabId: number; url: string; title?: string }
+  | { type: "navigated"; tabId: number; url: string; title?: string; errorPage?: boolean }
   | { type: "closed"; tabId: number }
   | { type: "detached"; tabId: number; reason: string }
   | { type: "attach-failed"; tabId: number; reason: string }
@@ -154,6 +154,8 @@ export type BridgeFrame =
 /** The request methods the extension serves for the bridge. */
 export type PageMethod =
   | "page.snapshot"
+  | "page.text"
+  | "page.evaluate"
   | "page.wait"
   | "page.click"
   | "page.fill"
@@ -164,6 +166,15 @@ export type PageMethod =
   | "page.screenshot"
   | "page.console"
   | "page.network"
+  | "page.resize"
+  | "page.route"
+  | "page.unroute"
+  | "page.routes"
+  | "page.trace.start"
+  | "page.trace.stop"
+  | "page.pdf"
+  | "page.stream.read"
+  | "page.stream.close"
   | "page.release"
   | "page.close";
 

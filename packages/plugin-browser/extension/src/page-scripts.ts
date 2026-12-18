@@ -22,11 +22,12 @@ const SELECTOR = [
 ].join(",");
 
 /** Assign refs and return the interactive elements of the top document. */
-export function snapshotExpression(maxElements: number): string {
+export function snapshotExpression(maxElements: number, locators = false): string {
   return `(() => {
   const REF = "data-strata-ref";
   const SELECTOR = ${JSON.stringify(SELECTOR)};
   const MAX = ${JSON.stringify(maxElements)};
+  const LOCATORS = ${JSON.stringify(locators)};
   const doc = (window.__strataDocId ||= (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()));
   document.querySelectorAll("[" + REF + "]").forEach((el) => el.removeAttribute(REF));
   const TAG_ROLE = { a: "link", button: "button", select: "combobox", textarea: "textbox", summary: "button" };
@@ -41,29 +42,63 @@ export function snapshotExpression(maxElements: number): string {
     }
     return TAG_ROLE[tag] || "generic";
   };
-  const nameOf = (el) => {
+  // [name, where it came from]: the source decides which locator fits.
+  const named = (el) => {
     const direct = el.getAttribute("aria-label");
-    if (direct && direct.trim()) return direct.trim().slice(0, 240);
+    if (direct && direct.trim()) return [direct.trim().slice(0, 240), "aria"];
     const by = el.getAttribute("aria-labelledby");
     if (by) {
       const text = by.split(/\\s+/)
         .map((id) => { const node = document.getElementById(id); return node && node.textContent ? node.textContent.trim() : ""; })
         .filter(Boolean).join(" ");
-      if (text) return text.slice(0, 240);
+      if (text) return [text.slice(0, 240), "aria"];
     }
-    const own = (el.innerText || el.textContent || "").trim();
-    if (own) return own.replace(/\\s+/g, " ").slice(0, 240);
+    const labels = el.labels ? Array.from(el.labels).map((l) => (l.innerText || "").trim()).filter(Boolean) : [];
+    if (labels.length > 0) return [labels.join(" ").replace(/\\s+/g, " ").slice(0, 240), "label"];
     const tag = el.tagName.toLowerCase();
     const type = tag === "input" ? (el.getAttribute("type") || "text").toLowerCase() : "";
+    const own = tag === "input" || tag === "select" || tag === "textarea" ? "" : (el.innerText || el.textContent || "").trim();
+    if (own) return [own.replace(/\\s+/g, " ").slice(0, 240), "text"];
     // A password field's value is never a name, and an ordinary input's
     // prefilled value is page data — use only the author-provided labels.
     if (tag === "input" && (type === "submit" || type === "button" || type === "reset")) {
       const value = el.getAttribute("value");
-      if (value && value.trim()) return value.trim().slice(0, 240);
+      if (value && value.trim()) return [value.trim().slice(0, 240), "text"];
     }
     for (const attr of ["placeholder", "title", "alt", "name"]) {
       const v = el.getAttribute(attr);
-      if (v && v.trim()) return v.trim().slice(0, 240);
+      if (v && v.trim()) return [v.trim().slice(0, 240), attr];
+    }
+    return ["", ""];
+  };
+  const q = (text) => JSON.stringify(text);
+  const uniqueCss = (css) => { try { return document.querySelectorAll(css).length === 1; } catch { return false; } };
+  // A Playwright locator a test could keep, strongest signal first. It is a
+  // suggestion: roles and names here approximate the accessibility tree.
+  const locatorOf = (el, role, name, source) => {
+    const testId = el.getAttribute("data-testid");
+    if (testId) return "getByTestId(" + q(testId) + ")";
+    if (name && role !== "generic" && (source === "aria" || source === "label" || source === "text")) {
+      return "getByRole(" + q(role) + ", { name: " + q(name) + ", exact: true })";
+    }
+    if (name && source === "placeholder") return "getByPlaceholder(" + q(name) + ", { exact: true })";
+    if (name && source === "alt") return "getByAltText(" + q(name) + ", { exact: true })";
+    if (name && source === "title") return "getByTitle(" + q(name) + ", { exact: true })";
+    if (el.id && uniqueCss("#" + CSS.escape(el.id))) return "locator(" + q("#" + CSS.escape(el.id)) + ")";
+    for (const attr of ["data-test", "data-test-id", "data-qa", "name"]) {
+      const v = el.getAttribute(attr);
+      const css = v ? el.tagName.toLowerCase() + "[" + attr + "=" + q(v) + "]" : "";
+      if (css && uniqueCss(css)) return "locator(" + q(css) + ")";
+    }
+    return "";
+  };
+  // A short CSS selector the action tools accept, when one is unique.
+  const cssOf = (el) => {
+    if (el.id && uniqueCss("#" + CSS.escape(el.id))) return "#" + CSS.escape(el.id);
+    for (const attr of ["data-testid", "data-test", "data-test-id", "data-qa", "name"]) {
+      const v = el.getAttribute(attr);
+      const css = v ? el.tagName.toLowerCase() + "[" + attr + "=" + q(v) + "]" : "";
+      if (css && uniqueCss(css)) return css;
     }
     return "";
   };
@@ -84,15 +119,33 @@ export function snapshotExpression(maxElements: number): string {
     const ref = "e" + (elements.length + 1);
     el.setAttribute(REF, ref);
     const tag = el.tagName.toLowerCase();
-    const name = nameOf(el);
+    const [name, source] = named(el);
     const type = tag === "input" ? (el.getAttribute("type") || "text").toLowerCase() : undefined;
     const disabled = el.disabled === true || el.getAttribute("aria-disabled") === "true";
     const row = { ref, role: roleOf(el), tag };
     if (name) row.name = name;
+    if (LOCATORS) {
+      const locator = locatorOf(el, row.role, name, source);
+      if (locator) row.locator = locator;
+      const css = cssOf(el);
+      if (css) row.css = css;
+    }
     if (type) row.type = type;
     if (disabled) row.disabled = true;
     if (tag === "input" && (type === "checkbox" || type === "radio") && el.checked === true) row.checked = true;
     elements.push(row);
+  }
+  if (LOCATORS) {
+    const seen = new Map();
+    for (const row of elements) {
+      if (!row.locator) continue;
+      const list = seen.get(row.locator) || [];
+      list.push(row);
+      seen.set(row.locator, list);
+    }
+    for (const [locator, rows] of seen) {
+      if (rows.length > 1) rows.forEach((row, i) => { row.locator = locator + ".nth(" + i + ")"; });
+    }
   }
   return { url: location.href, title: document.title, doc, elements, truncated: Math.max(0, found - elements.length) };
 })()`;
@@ -105,36 +158,88 @@ export const pageStateExpression = `({ url: location.href, title: document.title
 
 export const scrollInfoExpression = `({ scrollY: window.scrollY })`;
 
-/** Find a ref's click point after scrolling it into view, for a trusted click. */
-export function boxExpression(ref: string): string {
+/** An element named by a snapshot ref or by a CSS selector. */
+export type Target = { ref: string } | { selector: string };
+
+/**
+ * Source for `resolve()`, shared by every action.
+ *
+ * A ref that is gone means the document moved on: not worth waiting for. A
+ * selector that matches nothing yet may match in a moment (auto-wait); one
+ * that matches several is a mistake to report, never a guess.
+ */
+function resolver(target: Target): string {
+  return `const TARGET = ${JSON.stringify(target)};
+  const resolve = () => {
+    if (TARGET.ref) {
+      const doc = window.__strataDocId || "";
+      if (!doc) return { why: "no snapshot for this document" };
+      const el = document.querySelector('[data-strata-ref="' + TARGET.ref + '"]');
+      return el ? { el, doc } : { why: "not on the page (the snapshot is stale)" };
+    }
+    let list;
+    try { list = document.querySelectorAll(TARGET.selector); } catch (e) { return { why: "invalid selector: " + (e && e.message) }; }
+    if (list.length === 0) return { why: "no element matches " + TARGET.selector, retry: true };
+    if (list.length > 1) return { why: TARGET.selector + " matches " + list.length + " elements; make it unique" };
+    return { el: list[0], doc: window.__strataDocId || "" };
+  };
+  const visible = (el) => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return false;
+    const style = getComputedStyle(el);
+    return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
+  };
+  const describe = (el) => {
+    const id = el.id ? "#" + el.id : "";
+    const cls = typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\\s+/).slice(0, 2).join(".") : "";
+    return "<" + el.tagName.toLowerCase() + id + cls + ">";
+  };`;
+}
+
+/**
+ * Where a trusted click would land, after scrolling the element into view.
+ *
+ * `retry: true` marks a state that may pass in a moment — not visible yet,
+ * disabled, covered by an overlay, a selector with no match. The extension
+ * keeps asking until it passes or the action's wait runs out, and checks
+ * that the box held still between two reads before it clicks.
+ */
+export function boxExpression(target: Target): string {
   return `(() => {
-  const ref = ${JSON.stringify(ref)};
-  const doc = window.__strataDocId || "";
-  if (!doc) return { ok: false, why: "no snapshot for this document" };
-  const el = document.querySelector('[data-strata-ref="' + ref + '"]');
-  if (!el) return { ok: false, why: "not on the page" };
-  if (el.disabled === true) return { ok: false, why: "the element is disabled" };
-  el.scrollIntoView({ block: "center", inline: "center" });
+  ${resolver(target)}
+  const found = resolve();
+  if (!found.el) return { ok: false, why: found.why, retry: !!found.retry };
+  const el = found.el;
+  if (el.disabled === true || el.getAttribute("aria-disabled") === "true") return { ok: false, why: "the element is disabled", retry: true };
+  if (!visible(el)) return { ok: false, why: "the element is not visible", retry: true };
+  el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
   const rect = el.getBoundingClientRect();
-  if (rect.width === 0 || rect.height === 0) return { ok: false, why: "the element is not visible" };
-  const style = getComputedStyle(el);
-  if (style.visibility === "hidden" || style.display === "none") return { ok: false, why: "the element is not visible" };
-  return { ok: true, doc, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  const root = el.getRootNode();
+  const hit = (root && root.elementFromPoint ? root : document).elementFromPoint(x, y);
+  if (hit && hit !== el && !el.contains(hit)) {
+    const label = hit.closest ? hit.closest("label") : null;
+    if (!(label && label.control === el)) {
+      return { ok: false, why: "another element would receive the click: " + describe(hit), retry: true };
+    }
+  }
+  return { ok: true, doc: found.doc, x, y, w: rect.width, h: rect.height };
 })()`;
 }
 
 /** Replace a field's value the way a person typing would. */
-export function fillExpression(ref: string, text: string): string {
+export function fillExpression(target: Target, text: string): string {
   return `(() => {
-  const ref = ${JSON.stringify(ref)};
+  ${resolver(target)}
   const text = ${JSON.stringify(text)};
-  const doc = window.__strataDocId || "";
-  if (!doc) return { ok: false, why: "no snapshot for this document" };
-  const el = document.querySelector('[data-strata-ref="' + ref + '"]');
-  if (!el) return { ok: false, why: "not on the page" };
+  const found = resolve();
+  if (!found.el) return { ok: false, why: found.why, retry: !!found.retry };
+  const el = found.el;
   if (el.disabled === true || el.readOnly === true || el.getAttribute("aria-disabled") === "true") {
-    return { ok: false, why: "the element is disabled or read-only" };
+    return { ok: false, why: "the element is disabled or read-only", retry: true };
   }
+  if (!visible(el)) return { ok: false, why: "the element is not visible", retry: true };
   el.focus();
   const tag = el.tagName.toLowerCase();
   if (tag === "select") {
@@ -143,47 +248,105 @@ export function fillExpression(ref: string, text: string): string {
     el.value = option.value;
     el.dispatchEvent(new Event("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
-    return { ok: true, doc };
+    return { ok: true, doc: found.doc };
   }
   if (el.isContentEditable) {
     el.textContent = text;
     el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertReplacementText", data: text }));
-    return { ok: true, doc };
+    return { ok: true, doc: found.doc };
   }
-  let proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  if (!(el instanceof HTMLInputElement) && !(el instanceof HTMLTextAreaElement)) {
+    return { ok: false, why: "the element is not a text field, select or contenteditable" };
+  }
   if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
     return { ok: false, why: "use browser_click_element for a checkbox or radio button" };
   }
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, "value");
   if (setter && setter.set) setter.set.call(el, text);
   else el.value = text;
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
-  return { ok: true, doc };
+  return { ok: true, doc: found.doc };
 })()`;
 }
 
-/** Focus a ref so a key press lands in it. */
-export function focusExpression(ref: string): string {
+/** Focus an element so a key press lands in it. */
+export function focusExpression(target: Target): string {
   return `(() => {
-  const ref = ${JSON.stringify(ref)};
-  const doc = window.__strataDocId || "";
-  if (!doc) return { ok: false, why: "no snapshot for this document" };
-  const el = document.querySelector('[data-strata-ref="' + ref + '"]');
-  if (!el) return { ok: false, why: "not on the page" };
-  el.focus();
-  return { ok: true, doc };
+  ${resolver(target)}
+  const found = resolve();
+  if (!found.el) return { ok: false, why: found.why, retry: !!found.retry };
+  found.el.focus();
+  return { ok: true, doc: found.doc };
 })()`;
+}
+
+/**
+ * The page's text (or sanitized HTML) for browser_read_text.
+ *
+ * innerText is what a reader sees: hidden nodes, scripts and input values
+ * stay out. The HTML form drops scripts and styles and never carries a
+ * password field's value attribute.
+ */
+export function readTextExpression(
+  target: Target | undefined,
+  format: "text" | "html",
+  offset: number,
+  maxChars: number,
+): string {
+  return `(() => {
+  ${target ? resolver(target) : "const resolve = () => ({ el: document.body || document.documentElement, doc: '' });"}
+  const found = resolve();
+  if (!found.el) return { ok: false, why: found.why, retry: !!found.retry };
+  const root = found.el;
+  let text = "";
+  if (${JSON.stringify(format)} === "html") {
+    const clone = root.cloneNode(true);
+    clone.querySelectorAll("script,style,noscript,template").forEach((node) => node.remove());
+    clone.querySelectorAll("input").forEach((input) => {
+      if ((input.getAttribute("type") || "").toLowerCase() === "password") input.removeAttribute("value");
+    });
+    if (clone.removeAttribute) clone.removeAttribute("data-strata-ref");
+    clone.querySelectorAll("[data-strata-ref]").forEach((node) => node.removeAttribute("data-strata-ref"));
+    text = clone.outerHTML || "";
+  } else {
+    text = (root.innerText !== undefined ? root.innerText : root.textContent) || "";
+    text = text.replace(/[ \\t]+\\n/g, "\\n").replace(/\\n{3,}/g, "\\n\\n");
+  }
+  const offset = ${JSON.stringify(offset)};
+  const max = ${JSON.stringify(maxChars)};
+  return { ok: true, url: location.href, title: document.title, contentType: document.contentType, total: text.length, offset, text: text.slice(offset, offset + max) };
+})()`;
+}
+
+export interface WaitConditions {
+  text?: string;
+  text_gone?: string;
+  selector?: string;
+  /** For selector: attached (default), detached, visible or hidden. */
+  state?: "attached" | "detached" | "visible" | "hidden";
+  url_contains?: string;
 }
 
 /** Boolean expression for browser_wait_for; all given conditions must hold. */
-export function waitExpression(conditions: { text?: string; selector?: string; url_contains?: string }): string {
+export function waitExpression(conditions: WaitConditions): string {
   const parts: string[] = [];
+  const bodyText = `(document.body ? (document.body.innerText || "") : "")`;
   if (typeof conditions.selector === "string") {
-    parts.push(`!!document.querySelector(${JSON.stringify(conditions.selector)})`);
+    const el = `document.querySelector(${JSON.stringify(conditions.selector)})`;
+    const shown = `((el) => { if (!el) return false; const r = el.getBoundingClientRect(); if (!r.width || !r.height) return false; const s = getComputedStyle(el); return s.visibility !== "hidden" && s.display !== "none" && s.opacity !== "0"; })`;
+    const state = conditions.state ?? "attached";
+    if (state === "attached") parts.push(`!!${el}`);
+    else if (state === "detached") parts.push(`!${el}`);
+    else if (state === "visible") parts.push(`${shown}(${el})`);
+    else parts.push(`!${shown}(${el})`);
   }
   if (typeof conditions.text === "string") {
-    parts.push(`(document.body ? (document.body.innerText || "") : "").includes(${JSON.stringify(conditions.text)})`);
+    parts.push(`${bodyText}.includes(${JSON.stringify(conditions.text)})`);
+  }
+  if (typeof conditions.text_gone === "string") {
+    parts.push(`!${bodyText}.includes(${JSON.stringify(conditions.text_gone)})`);
   }
   if (typeof conditions.url_contains === "string") {
     parts.push(`location.href.includes(${JSON.stringify(conditions.url_contains)})`);

@@ -8,6 +8,7 @@ import { startService } from "../src/index";
 import { sessionOrigin } from "../src/connections";
 import { FakeExtension, EXTENSION_ORIGIN, testTab } from "./browser-extension-fixture";
 import { browserSessionBlocked } from "../src/plugins/builtin";
+import { manifest as browserManifest } from "@agent-strata/plugin-browser";
 
 const TOKEN = "secret-token";
 const SESSION_A = "opencode:ses_browser_a";
@@ -191,14 +192,15 @@ describe("browser plugin over the service", () => {
     expect(before.status).toBe(404);
   });
 
-  test("enabling it exposes the fifteen tools and an empty, unpaired state", async () => {
+  test("enabling it exposes every manifest tool and an empty, unpaired state", async () => {
     const res = await api("/plugins/browser/lifecycle", { method: "POST", body: JSON.stringify({ action: "enable" }) });
     expect(res.status).toBe(200);
     await waitPluginState("running");
     const tools = await json<{ tools: { name: string }[] }>("/plugins/tools");
     const names = tools.tools.map((tool) => tool.name).filter((name) => name.startsWith("browser_"));
-    expect(names.length).toBe(15);
+    expect(names.length).toBe(browserManifest.tools.length);
     expect(names).toContain("browser_snapshot_page");
+    expect(names).toContain("browser_read_text");
     const snapshot = await state();
     expect(snapshot.paired).toBe(false);
     expect(snapshot.connected).toBe(false);

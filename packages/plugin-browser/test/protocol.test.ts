@@ -35,8 +35,34 @@ describe("browser plugin protocol", () => {
         "network",
         "release",
         "close",
+        "read_text",
+        "evaluate_script",
+        "resize",
+        "route",
+        "unroute",
+        "record_trace",
+        "save_pdf",
       ].sort(),
     );
+  });
+
+  test("no tool name collides with OpenCode's own browser namespace", () => {
+    // OpenCode 2.4.3 registers these as browser_<name> (dots become
+    // underscores). Its registry keys tools by that name, so a plugin tool
+    // with the same one is dropped silently — the model then never sees it.
+    const opencode = [
+      "back", "check", "click", "console", "cpu.analyze", "cpu.start", "cpu.stop", "dialog", "drag", "evaluate",
+      "files.drop", "files.get", "files.list", "files.upload", "fill", "find", "forward", "frames", "heap.compare",
+      "heap.object", "heap.query", "heap.snapshot", "heap.summary", "hover", "lighthouse", "navigate", "network.get",
+      "network.list", "press", "reload", "screenshot", "scroll", "select", "snapshot", "stop", "tabs.close",
+      "tabs.focus", "tabs.list", "tabs.open", "trace.analyze", "trace.start", "trace.stop", "wait",
+    ].map((name) => `browser_${name.replace(/\./g, "_")}`);
+    const ours = manifest.tools.map((tool) => `browser_${tool.name}`);
+    expect(ours.filter((name) => opencode.includes(name))).toEqual([]);
+  });
+
+  test("every tool follows the reader's posture: no manifest floor above allow", () => {
+    for (const tool of manifest.tools) expect(tool.policy?.default).toBe("allow");
   });
 
   test("no browser tool name carries the app brand", () => {

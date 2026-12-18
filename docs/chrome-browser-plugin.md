@@ -120,7 +120,9 @@ Bridge 复用现有 service 端口的插件 WS 升级路径，不另开端口。
 | `browser_take_screenshot`、`browser_console_messages`、`browser_network` | 按需授权。截图可能包含私人内容。网络诊断默认只返回方法、脱敏路径、状态和耗时 |
 | `browser_release`、`browser_close` | 可释放本会话持有的页面。关闭仅限该会话创建的页面，用户原有页面始终保留 |
 
-首版排除任意 JavaScript 执行、原始 CDP 命令、凭据读取、文件上传、隐身窗口和浏览器内部页面。工具策略中的自动批准不能扩大页面授权。点击和按键也可能提交数据，无法判断后果的写操作应暂停，请用户确认或接管。停止后如动作结果未知，显示「结果未确认」，不自动重试。
+首版排除任意 JavaScript 执行、原始 CDP 命令、凭据读取、文件上传、隐身窗口和浏览器内部页面。
+
+> 1.1（2026-12-19）放开了其中的 JavaScript 执行：`browser_evaluate_script` 风险级别为 `exec`，走统一权限（读者全局默认允许或显式规则才放行）；同时加了 `browser_read_text`、`browser_resize`、`browser_route`/`browser_unroute`（只作用于本标签页，不写 Chrome cookie jar）、`browser_record_trace`、`browser_save_pdf`。原始 CDP、凭据读取、HttpOnly cookie 写入、文件上传仍不做。细节见 [plugin-platform-status.md](plugin-platform-status.md) 的「1.1」一节。工具策略中的自动批准不能扩大页面授权。点击和按键也可能提交数据，无法判断后果的写操作应暂停，请用户确认或接管。停止后如动作结果未知，显示「结果未确认」，不自动重试。
 
 网页文字与控制台内容按外部输入处理，不能据此扩大工具权限。页面快照和截图可能进入模型上下文及会话记录，授权界面应说明数据去向。审计只记会话、操作类型、脱敏来源、授权决定和结果。配对凭据、输入正文、Cookie、请求头和响应正文不得进入审计日志。
 

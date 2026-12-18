@@ -8,6 +8,8 @@
 // bridge never trusts it to decide.
 
 import { randomBytes } from "node:crypto";
+import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type {
   Logger,
   PluginSocket,
@@ -65,6 +67,8 @@ export interface BrowserGrant {
   lastUsedAt: number;
   status: GrantStatus;
   reason?: string;
+  /** The tab shows Chrome's error page for `url` (failed load or empty HTTP error). */
+  errorPage?: boolean;
 }
 
 export interface BrowserBridgeOptions {
@@ -111,6 +115,8 @@ interface SnapshotElement {
   type?: unknown;
   disabled?: unknown;
   checked?: unknown;
+  locator?: unknown;
+  css?: unknown;
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 45_000;
@@ -118,6 +124,12 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 45_000;
 const DEFAULT_GRANT_IDLE_MS = 60 * 60_000;
 /** The most base64 a screenshot may carry back over the bridge. */
 export const MAX_SCREENSHOT_BASE64 = 4 * 1024 * 1024;
+/** browser_evaluate_script's answer is cut here; read_text pages instead. */
+const MAX_EVAL_OUTPUT = 50_000;
+/** A trace or PDF larger than this is cut off rather than filling the disk. */
+const MAX_ARTIFACT_BYTES = 200 * 1024 * 1024;
+/** Saved traces and PDFs kept in the plugin's data directory. */
+const KEEP_ARTIFACTS = 30;
 
 function intIn(value: unknown, fallback: number, min: number, max: number): number {
   const number = typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : fallback;
@@ -669,6 +681,16 @@ export class BrowserBridge {
       pending.resolve(frame.value);
     } else {
       const error = frame.error;
+      if (error?.code === "UNKNOWN_METHOD") {
+        pending.reject(
+          new BrowserError(
+            `The Strata Handoff extension is older than this Strata and does not know ${pending.method}. Reload it in chrome://extensions (Strata writes the current build there on start).`,
+            "extension_outdated",
+            409,
+          ),
+        );
+        return;
+      }
       pending.reject(new BrowserError(error?.message || "The Chrome extension refused the request", error?.code || "extension_error", 500));
     }
   }
@@ -771,6 +793,9 @@ export class BrowserBridge {
       if (grant.status === "blocked") return;
       const origin = isHttpUrl(rawUrl) ? originOf(rawUrl) : undefined;
       grant.url = rawUrl;
+      // Chrome's own error page, reported under the URL that failed: the
+      // grant stays active so the page can be read and navigated away from.
+      grant.errorPage = (event as { errorPage?: unknown }).errorPage === true;
       if (origin) {
         // The tab is the grant. A navigation to another origin stays active:
         // browser_open can already open any URL without a confirmation, so
@@ -935,6 +960,20 @@ export class BrowserBridge {
           return this.tabsTool(sessionId);
         case "snapshot_page":
           return await this.snapshotTool(input, sessionId, signal);
+        case "read_text":
+          return await this.readTextTool(input, sessionId, signal);
+        case "evaluate_script":
+          return await this.evaluateTool(input, sessionId, signal);
+        case "resize":
+          return await this.resizeTool(input, sessionId, signal);
+        case "route":
+          return await this.routeTool(input, sessionId, signal);
+        case "unroute":
+          return await this.unrouteTool(input, sessionId, signal);
+        case "record_trace":
+          return await this.traceTool(input, sessionId, signal);
+        case "save_pdf":
+          return await this.pdfTool(input, sessionId, signal);
         case "wait_for":
           return await this.waitTool(input, sessionId, signal);
         case "click_element":
@@ -1045,7 +1084,7 @@ export class BrowserBridge {
   }
 
   private summaryLine(grant: BrowserGrant): string {
-    return `${grant.id} · ${grant.title || "(untitled)"} · ${grant.url} · ${grant.status}`;
+    return `${grant.id} · ${grant.title || "(untitled)"} · ${grant.url} · ${grant.status}${grant.errorPage ? " · Chrome error page" : ""}`;
   }
 
   private tabsTool(sessionId: string): ToolCallResult {
@@ -1075,6 +1114,7 @@ export class BrowserBridge {
     const elements = Array.isArray(value.elements) ? (value.elements as SnapshotElement[]) : [];
     const truncated = typeof value.truncated === "number" ? value.truncated : 0;
     const lines = [`Page ${grant.id}: ${title || "(untitled)"}`, `URL: ${url}`, `Document: ${doc}`];
+    if (grant.errorPage) lines.push("Chrome is showing its own error page for this URL; browser_navigate_page can go elsewhere, back or reload.");
     if (typeof value.dialog === "string" && value.dialog) {
       lines.push(`A page dialog was dismissed with Cancel: ${value.dialog.slice(0, 500)}`);
     }
@@ -1091,6 +1131,8 @@ export class BrowserBridge {
         if (typeof element.type === "string" && element.type) bits.push(`type=${element.type}`);
         if (element.disabled === true) bits.push("disabled");
         if (element.checked === true) bits.push("checked");
+        if (typeof element.css === "string" && element.css) bits.push(`css=${textIn(element.css, "", 200)}`);
+        if (typeof element.locator === "string" && element.locator) bits.push(`→ page.${textIn(element.locator, "", 400)}`);
         lines.push(bits.join(" "));
       }
     }
@@ -1101,7 +1143,12 @@ export class BrowserBridge {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
     const maxElements = intIn(input.max_elements, 200, 1, 500);
-    const result = await this.sendToGrant<unknown>(grant, "page.snapshot", { max_elements: maxElements }, signal);
+    const result = await this.sendToGrant<unknown>(
+      grant,
+      "page.snapshot",
+      { max_elements: maxElements, locators: input.locators === true },
+      signal,
+    );
     this.touch(grant);
     return { output: this.formatSnapshot(grant, result) };
   }
@@ -1113,10 +1160,12 @@ export class BrowserBridge {
       timeout_ms: intIn(input.timeout_ms, 5000, 50, 30_000),
     };
     if (typeof input.text === "string" && input.text.length > 0) params.text = input.text;
+    if (typeof input.text_gone === "string" && input.text_gone.length > 0) params.text_gone = input.text_gone;
     if (typeof input.selector === "string" && input.selector.length > 0) params.selector = input.selector;
+    if (["attached", "detached", "visible", "hidden"].includes(String(input.state))) params.state = input.state;
     if (typeof input.url_contains === "string" && input.url_contains.length > 0) params.url_contains = input.url_contains;
-    if (!("text" in params) && !("selector" in params) && !("url_contains" in params)) {
-      throw new BrowserError("Give one of text, selector or url_contains to wait for.", "bad_wait", 400);
+    if (!("text" in params) && !("text_gone" in params) && !("selector" in params) && !("url_contains" in params)) {
+      throw new BrowserError("Give one of text, text_gone, selector or url_contains to wait for.", "bad_wait", 400);
     }
     const result = await this.sendToGrant<{ met?: boolean; waitedMs?: number }>(grant, "page.wait", params, signal);
     this.touch(grant);
@@ -1133,13 +1182,35 @@ export class BrowserBridge {
     return value;
   }
 
+  /** `{ ref }` or `{ selector }` plus the auto-wait budget, as the extension takes them. */
+  private targetIn(input: Record<string, unknown>, required: boolean): { params: Record<string, unknown>; label: string } {
+    const params: Record<string, unknown> = {};
+    if (input.timeout_ms !== undefined) params.timeout_ms = intIn(input.timeout_ms, 5000, 0, 30_000);
+    if (input.ref !== undefined && input.selector !== undefined) {
+      throw new BrowserError("Give ref or selector, not both.", "bad_target", 400);
+    }
+    if (input.ref !== undefined) {
+      params.ref = this.refIn(input.ref);
+      return { params, label: String(params.ref) };
+    }
+    if (typeof input.selector === "string" && input.selector.trim()) {
+      if (input.selector.length > 1000) throw new BrowserError("selector is too long", "bad_target", 400);
+      params.selector = input.selector;
+      return { params, label: input.selector };
+    }
+    if (required) {
+      throw new BrowserError("Give ref (from browser_snapshot_page) or a CSS selector.", "bad_target", 400);
+    }
+    return { params, label: "" };
+  }
+
   private async clickTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
-    const ref = this.refIn(input.ref);
-    await this.sendToGrant(grant, "page.click", { ref }, signal);
+    const target = this.targetIn(input, true);
+    await this.sendToGrant(grant, "page.click", target.params, signal);
     this.touch(grant);
-    return { output: `Page ${grant.id}: clicked ${ref}.` + this.pauseNote(grant) };
+    return { output: `Page ${grant.id}: clicked ${target.label}.` + this.pauseNote(grant) };
   }
 
   private pauseNote(grant: BrowserGrant): string {
@@ -1152,12 +1223,12 @@ export class BrowserBridge {
   private async fillTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
-    const ref = this.refIn(input.ref);
+    const target = this.targetIn(input, true);
     if (typeof input.text !== "string") throw new BrowserError("text must be a string", "bad_text", 400);
     if (input.text.length > 100_000) throw new BrowserError("text is too long", "bad_text", 400);
-    await this.sendToGrant(grant, "page.fill", { ref, text: input.text }, signal);
+    await this.sendToGrant(grant, "page.fill", { ...target.params, text: input.text }, signal);
     this.touch(grant);
-    return { output: `Page ${grant.id}: filled ${ref} (${input.text.length} characters).` + this.pauseNote(grant) };
+    return { output: `Page ${grant.id}: filled ${target.label} (${input.text.length} characters).` + this.pauseNote(grant) };
   }
 
   private async pressTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
@@ -1166,8 +1237,7 @@ export class BrowserBridge {
     if (typeof input.key !== "string" || input.key.length === 0 || input.key.length > 40) {
       throw new BrowserError("key is required (for example Enter, Tab, or ctrl+a)", "bad_key", 400);
     }
-    const params: Record<string, unknown> = { key: input.key };
-    if (input.ref !== undefined) params.ref = this.refIn(input.ref);
+    const params: Record<string, unknown> = { key: input.key, ...this.targetIn(input, false).params };
     await this.sendToGrant(grant, "page.press", params, signal);
     this.touch(grant);
     return { output: `Page ${grant.id}: pressed ${input.key}.` + this.pauseNote(grant) };
@@ -1201,7 +1271,7 @@ export class BrowserBridge {
     const conn = this.pickConnection();
     // No Chrome tab group: its label took a chip's worth of the tab strip.
     // The extension shows a small badge dot for a controlled tab instead.
-    const result = await this.ask<{ tabId?: number; url?: string; title?: string }>(
+    const result = await this.ask<{ tabId?: number; url?: string; title?: string; status?: number }>(
       conn,
       "page.open",
       { url: input.url },
@@ -1230,19 +1300,314 @@ export class BrowserBridge {
     const tabs = this.tabsByClient.get(conn.clientId!);
     tabs?.set(tabId, { tabId, url: finalUrl, title: grant.title });
     this.pushState(conn.clientId);
+    const status = typeof result?.status === "number" ? ` · HTTP ${result.status}` : "";
     return {
-      output: `Opened ${finalUrl} as page ${grant.id} (${grant.title || "untitled"}).\nIt is shared with every allowed session. Use browser_snapshot_page with page ${grant.id} (or no page from this session) to read it.`,
+      output: `Opened ${finalUrl} as page ${grant.id} (${grant.title || "untitled"})${status}.\nIt is shared with every allowed session; its requests and console were recorded from the first byte. Use browser_snapshot_page or browser_read_text with page ${grant.id} (or no page from this session) to read it.`,
     };
   }
 
   private async navigateTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
-    this.requireActive(grant);
-    if (!isHttpUrl(input.url)) throw new BrowserError("url must be an http(s) URL without embedded credentials", "bad_url", 400);
-    await this.sendToGrant(grant, "page.navigate", { url: input.url }, signal);
+    // A paused page — off the web, or on Chrome's error page — is exactly
+    // the page that needs a way out. Only a blocked one (no debugger) is not.
+    if (grant.status === "blocked") this.requireActive(grant);
+    const action = ["back", "forward", "reload"].includes(String(input.action)) ? String(input.action) : "goto";
+    const params: Record<string, unknown> = { action };
+    if (action === "goto") {
+      if (!isHttpUrl(input.url)) throw new BrowserError("url must be an http(s) URL without embedded credentials (or pass action back, forward or reload)", "bad_url", 400);
+      params.url = input.url;
+    }
+    if (action === "reload" && input.ignore_cache === true) params.ignore_cache = true;
+    const result = await this.sendToGrant<{ url?: string; arrived?: boolean; status?: number; errorText?: string }>(
+      grant,
+      "page.navigate",
+      params,
+      signal,
+    );
     this.touch(grant);
-    const where = grant.url || input.url;
-    return { output: `Page ${grant.id}: navigated to ${where}.` + this.pauseNote(grant) };
+    const where = (typeof result?.url === "string" && result.url) || grant.url || String(input.url ?? "");
+    const verb = action === "goto" ? "navigated to" : action === "reload" ? "reloaded" : `went ${action} to`;
+    const status = typeof result?.status === "number" ? ` (HTTP ${result.status})` : "";
+    const lines = [`Page ${grant.id}: ${verb} ${where}${status}.`];
+    if (result?.errorText) {
+      const http = typeof result.status === "number";
+      lines.push(
+        http
+          ? `Chrome shows its own error page (${result.errorText}): the server answered ${result.status} with no body. The page is still usable — read it, go back, or navigate elsewhere.`
+          : `Chrome could not load it (${result.errorText}) and shows its error page. The page is still usable — go back, reload, or navigate elsewhere.`,
+      );
+      if (!http) return { output: lines.join("\n") + this.pauseNote(grant), isError: true };
+    } else if (typeof result?.status === "number" && result.status >= 400) {
+      lines.push(`The server answered ${result.status}; the page shows the server's error document.`);
+    }
+    if (action !== "goto" && result?.arrived === false) lines.push("No new document committed within 10 s (a same-document history entry, or still loading).");
+    return { output: lines.join("\n") + this.pauseNote(grant) };
+  }
+
+  private async readTextTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    const target = this.targetIn(input, false);
+    const format = input.format === "html" ? "html" : "text";
+    const offset = intIn(input.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+    const maxChars = intIn(input.max_chars, 20_000, 100, 100_000);
+    const result = await this.sendToGrant<{ url?: string; title?: string; contentType?: string; total?: number; offset?: number; text?: string }>(
+      grant,
+      "page.text",
+      { ...target.params, format, offset, max_chars: maxChars },
+      signal,
+    );
+    this.touch(grant);
+    const text = typeof result?.text === "string" ? result.text : "";
+    const total = typeof result?.total === "number" ? result.total : text.length;
+    const end = offset + text.length;
+    const head = [
+      `Page ${grant.id}: ${textIn(result?.title, grant.title, 300) || "(untitled)"}`,
+      `URL: ${textIn(result?.url, grant.url, 2000)}`,
+      `Content-Type: ${textIn(result?.contentType, "unknown", 100)}${target.label ? ` · scope: ${target.label}` : ""} · ${format}`,
+      total === 0
+        ? "The page has no text here."
+        : `Characters ${offset}–${end} of ${total}${end < total ? ` (more: call again with offset ${end})` : ""}:`,
+    ];
+    if (grant.errorPage) head.push("This is Chrome's own error page for the URL above.");
+    return { output: `${head.join("\n")}\n\n${text}` };
+  }
+
+  private async evaluateTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    if (typeof input.expression !== "string" || !input.expression.trim()) {
+      throw new BrowserError("expression is required", "bad_expression", 400);
+    }
+    if (input.expression.length > 100_000) throw new BrowserError("expression is too long", "bad_expression", 400);
+    const target = this.targetIn(input, false);
+    const params: Record<string, unknown> = {
+      ...target.params,
+      expression: input.expression,
+      eval_timeout_ms: intIn(input.eval_timeout_ms, 10_000, 100, 60_000),
+    };
+    const result = await this.sendToGrant<{ type?: string; value?: unknown; text?: string }>(grant, "page.evaluate", params, signal);
+    this.touch(grant);
+    let rendered: string;
+    if (result?.type === "undefined") rendered = "undefined";
+    else if (typeof result?.text === "string") rendered = result.text;
+    else {
+      try {
+        rendered = typeof result?.value === "string" ? result.value : JSON.stringify(result?.value, null, 2) ?? String(result?.value);
+      } catch {
+        rendered = String(result?.value);
+      }
+    }
+    const cut = rendered.length > MAX_EVAL_OUTPUT;
+    return {
+      output:
+        `Page ${grant.id} → ${result?.type ?? "value"}${cut ? ` (first ${MAX_EVAL_OUTPUT} of ${rendered.length} characters)` : ""}:\n` +
+        (cut ? rendered.slice(0, MAX_EVAL_OUTPUT) : rendered),
+    };
+  }
+
+  private async resizeTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    const reset = input.reset === true;
+    if (!reset && (typeof input.width !== "number" || typeof input.height !== "number")) {
+      throw new BrowserError("Give width and height (CSS pixels), or reset: true.", "bad_size", 400);
+    }
+    const params: Record<string, unknown> = reset
+      ? { reset: true }
+      : {
+          width: intIn(input.width, 1280, 200, 4000),
+          height: intIn(input.height, 800, 200, 4000),
+          mobile: input.mobile === true,
+          ...(typeof input.device_scale_factor === "number" ? { device_scale_factor: input.device_scale_factor } : {}),
+        };
+    const result = await this.sendToGrant<{ viewport?: { width?: number; height?: number; dpr?: number } | null }>(
+      grant,
+      "page.resize",
+      params,
+      signal,
+    );
+    this.touch(grant);
+    const vp = result?.viewport;
+    const seen = vp ? ` The page now reports ${vp.width}×${vp.height} at devicePixelRatio ${vp.dpr}.` : "";
+    return {
+      output: reset
+        ? `Page ${grant.id}: viewport emulation cleared.${seen}`
+        : `Page ${grant.id}: emulating ${params.width}×${params.height}${params.mobile ? " (mobile, touch)" : ""}.${seen} It stays until resize reset, release, or the reader stops the page.`,
+    };
+  }
+
+  private async routeTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    if (typeof input.url !== "string" || !input.url.trim() || input.url.length > 2000) {
+      throw new BrowserError("url is a URL pattern, for example *://*/api/users* (* matches anything, ? one character)", "bad_route", 400);
+    }
+    const action = input.action === "abort" || input.action === "continue" ? input.action : "fulfill";
+    const params: Record<string, unknown> = { url: input.url, action };
+    if (action === "fulfill") {
+      params.status = intIn(input.status, 200, 100, 599);
+      let body: string | undefined;
+      if (input.json !== undefined) {
+        body = JSON.stringify(input.json);
+        params.content_type = "application/json";
+      } else if (typeof input.body === "string") {
+        body = input.body;
+      }
+      if (body !== undefined) {
+        if (body.length > 2_000_000) throw new BrowserError("the mocked body is limited to 2 MB", "bad_route", 400);
+        params.body = body;
+      }
+      if (typeof input.content_type === "string") params.content_type = input.content_type;
+      if (isObject(input.headers)) params.headers = this.stringRecord(input.headers);
+    } else if (action === "abort") {
+      const reasons = ["Failed", "Aborted", "TimedOut", "AccessDenied", "ConnectionClosed", "ConnectionReset", "ConnectionRefused", "ConnectionAborted", "ConnectionFailed", "NameNotResolved", "InternetDisconnected", "AddressUnreachable", "BlockedByClient", "BlockedByResponse"];
+      if (input.error !== undefined && !reasons.includes(String(input.error))) {
+        throw new BrowserError(`error must be one of ${reasons.join(", ")}`, "bad_route", 400);
+      }
+      if (input.error !== undefined) params.error = input.error;
+    } else if (isObject(input.request_headers)) {
+      params.request_headers = this.stringRecord(input.request_headers);
+    }
+    if (typeof input.times === "number") params.times = intIn(input.times, 1, 1, 10_000);
+    const result = await this.sendToGrant<{ id?: string; routes?: unknown }>(grant, "page.route", params, signal);
+    this.touch(grant);
+    return { output: `Page ${grant.id}: route ${result?.id ?? "?"} added.\n${this.routeLines(result?.routes)}` };
+  }
+
+  private async unrouteTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    if (input.id === undefined) {
+      const listed = await this.sendToGrant<{ routes?: unknown }>(grant, "page.routes", {}, signal);
+      return { output: `Page ${grant.id}:\n${this.routeLines(listed?.routes)}\nPass id (or "all") to remove.` };
+    }
+    const id = String(input.id);
+    if (id !== "all" && !/^r\d{1,6}$/.test(id)) throw new BrowserError('id is a route id such as r1, or "all"', "bad_route", 400);
+    const result = await this.sendToGrant<{ removed?: number; routes?: unknown }>(grant, "page.unroute", { id }, signal);
+    this.touch(grant);
+    return { output: `Page ${grant.id}: removed ${result?.removed ?? 0} route(s).\n${this.routeLines(result?.routes)}` };
+  }
+
+  private stringRecord(value: Record<string, unknown>): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const [name, raw] of Object.entries(value).slice(0, 50)) {
+      if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/.test(name)) throw new BrowserError(`bad header name ${name}`, "bad_route", 400);
+      if (typeof raw !== "string" || raw.length > 8000 || /[\r\n]/.test(raw)) throw new BrowserError(`bad value for header ${name}`, "bad_route", 400);
+      out[name] = raw;
+    }
+    return out;
+  }
+
+  private routeLines(raw: unknown): string {
+    const routes = Array.isArray(raw) ? raw.filter(isObject) : [];
+    if (routes.length === 0) return "No routes are active on this page.";
+    const lines = routes.map((route) => {
+      const status = typeof route.status === "number" ? ` ${route.status}` : "";
+      const times = typeof route.times === "number" ? `, ${route.times} time(s)` : "";
+      return `- ${textIn(route.id, "?", 10)}: ${textIn(route.url, "", 300)} → ${textIn(route.action, "?", 10)}${status} (hits ${Number(route.hits) || 0}${times})`;
+    });
+    return `Active routes (newest wins):\n${lines.join("\n")}`;
+  }
+
+  // -----------------------------------------------------------------------
+  // Artifacts: traces and PDFs are files for the reader, not model context
+  // -----------------------------------------------------------------------
+
+  private artifactsDir(): string {
+    const dir = join(this.options.dataDir, "artifacts");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    return dir;
+  }
+
+  private artifactPath(kind: string, grant: BrowserGrant, ext: string): string {
+    const stamp = new Date(this.now()).toISOString().replace(/[:.]/g, "-").replace(/Z$/, "");
+    return join(this.artifactsDir(), `${kind}-${grant.id}-${stamp}.${ext}`);
+  }
+
+  /** Read a Chrome IO stream into a file, chunk by chunk over the bridge. */
+  private async saveStream(grant: BrowserGrant, handle: string, path: string, signal?: AbortSignal): Promise<{ bytes: number; cut: boolean }> {
+    writeFileSync(path, "", { mode: 0o600 });
+    let bytes = 0;
+    let cut = false;
+    try {
+      for (;;) {
+        const chunk = await this.sendToGrant<{ data?: string; base64?: boolean; eof?: boolean }>(
+          grant,
+          "page.stream.read",
+          { handle, size: 1024 * 1024 },
+          signal,
+        );
+        const data = typeof chunk?.data === "string" ? chunk.data : "";
+        const buffer = chunk?.base64 ? Buffer.from(data, "base64") : Buffer.from(data, "utf8");
+        if (bytes + buffer.length > MAX_ARTIFACT_BYTES) {
+          cut = true;
+          break;
+        }
+        appendFileSync(path, buffer);
+        bytes += buffer.length;
+        if (chunk?.eof || data.length === 0) break;
+      }
+    } finally {
+      await this.sendToGrant(grant, "page.stream.close", { handle }).catch(() => {});
+      this.pruneArtifacts();
+    }
+    return { bytes, cut };
+  }
+
+  private pruneArtifacts(): void {
+    try {
+      const dir = this.artifactsDir();
+      const files = readdirSync(dir)
+        .map((name) => ({ path: join(dir, name), at: statSync(join(dir, name)).mtimeMs }))
+        .sort((a, b) => b.at - a.at);
+      for (const file of files.slice(KEEP_ARTIFACTS)) rmSync(file.path, { force: true });
+    } catch (error) {
+      this.options.logger?.warn("could not prune browser artifacts", errorMessage(error));
+    }
+  }
+
+  private async traceTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    if (input.action === "start") {
+      await this.sendToGrant(grant, "page.trace.start", { screenshots: input.screenshots !== false }, signal);
+      this.touch(grant);
+      return {
+        output: `Page ${grant.id}: performance trace recording${input.screenshots === false ? "" : " (with screenshots)"}. Reproduce the problem, then call browser_record_trace with action stop.`,
+      };
+    }
+    if (input.action !== "stop") throw new BrowserError('action is "start" or "stop"', "bad_trace", 400);
+    const stopped = await this.sendToGrant<{ handle?: string; durationMs?: number }>(grant, "page.trace.stop", {}, signal);
+    if (typeof stopped?.handle !== "string") throw new BrowserError("Chrome returned no trace", "bad_trace", 502);
+    const path = this.artifactPath("trace", grant, "json");
+    const saved = await this.saveStream(grant, stopped.handle, path, signal);
+    this.touch(grant);
+    const seconds = typeof stopped.durationMs === "number" ? `${Math.round(stopped.durationMs / 100) / 10} s, ` : "";
+    return {
+      output: [
+        `Page ${grant.id}: trace saved to ${path} (${seconds}${Math.round(saved.bytes / 1024)} KB${saved.cut ? ", cut off at the size limit" : ""}).`,
+        "Open it in Chrome DevTools → Performance → Load profile, or at https://ui.perfetto.dev. It is a file for the reader; its contents are not in this reply.",
+      ].join("\n"),
+    };
+  }
+
+  private async pdfTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    const result = await this.sendToGrant<{ handle?: string }>(
+      grant,
+      "page.pdf",
+      { landscape: input.landscape === true, background: input.background !== false },
+      signal,
+    );
+    if (typeof result?.handle !== "string") throw new BrowserError("Chrome returned no PDF", "bad_pdf", 502);
+    const path = this.artifactPath("page", grant, "pdf");
+    const saved = await this.saveStream(grant, result.handle, path, signal);
+    this.touch(grant);
+    return {
+      output: `Page ${grant.id}: PDF saved to ${path} (${Math.round(saved.bytes / 1024)} KB${saved.cut ? ", cut off at the size limit" : ""}). It is printed with print CSS, as Chrome's Save as PDF would.`,
+    };
   }
 
   private async screenshotTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
