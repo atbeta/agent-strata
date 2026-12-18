@@ -33,6 +33,8 @@ export interface TurnSegment extends TurnPart {
   id: string;
   turn: Turn;
   turnIndex: number;
+  /** Grouped activity runs (by first message index) whose child needs attention. */
+  attentionKey?: string;
 }
 
 /** Part 0 keeps the turn's own id so jumpTo, remembered readings and the outline resolve unchanged. */
@@ -112,10 +114,42 @@ function estimateGrouped(seg: TurnSegment): number {
     } else if (row.kind === "tools") {
       height += row.calls.length * TOOL_ROW;
     } else {
-      height += (row.entries.length > 3 ? 1 : row.entries.length) * ACTIVITY_ROW;
+      const many = row.entries.length > 3;
+      const failed = row.calls.some(
+        (call) => call.status !== "ok" || call.permission?.decision === "deny",
+      );
+      const attention = many && (seg.attentionKey?.split(",").includes(String(row.firstIndex)) ?? false);
+      if (many && (failed || attention)) {
+        // These runs open by default (see ActivityRun): estimate their entries
+        // the way the ungrouped path did rather than as a folded header.
+        for (const entry of row.entries) {
+          if (entry.type === "thinking") height += entry.block.text.length * MESSAGE_CHARS;
+          else height += TOOL_ROW;
+        }
+      } else {
+        height += (many ? 1 : row.entries.length) * ACTIVITY_ROW;
+      }
     }
   }
   return Math.round(height);
+}
+
+/** Activity runs in a slice whose child is currently waiting or failed. */
+function attentionKeyOf(
+  turn: Turn,
+  msgFrom: number,
+  msgTo: number,
+  childAttention: (sessionId: string) => boolean,
+): string {
+  if (!turn.tool_calls.some((call) => call.child_session_id)) return "";
+  const open: string[] = [];
+  for (const row of groupedFlow(turn, msgFrom, msgTo)) {
+    if (row.kind !== "activity" || row.entries.length <= 3) continue;
+    if (row.calls.some((call) => call.child_session_id && childAttention(call.child_session_id))) {
+      open.push(String(row.firstIndex));
+    }
+  }
+  return open.join(",");
 }
 
 /**
@@ -127,6 +161,7 @@ export function turnSegments(
   turns: readonly Turn[],
   prev?: readonly TurnSegment[],
   modeOf: (turn: Turn) => TurnMode = () => "plain",
+  childAttention?: (sessionId: string) => boolean,
 ): TurnSegment[] {
   let byId: Map<string, TurnSegment> | undefined;
   if (prev?.length) {
@@ -146,6 +181,10 @@ export function turnSegments(
       const msgTo = Math.min(msgFrom + SEGMENT_MESSAGES, len);
       const last = part === parts - 1;
       const id = segmentId(turn.turn_id, part);
+      const attentionKey =
+        mode === "grouped" && childAttention
+          ? attentionKeyOf(turn, msgFrom, msgTo, childAttention)
+          : undefined;
       const old = byId?.get(id);
       if (
         old !== undefined &&
@@ -155,12 +194,13 @@ export function turnSegments(
         old.last === last &&
         old.msgFrom === msgFrom &&
         old.msgTo === msgTo &&
-        old.mode === mode
+        old.mode === mode &&
+        old.attentionKey === attentionKey
       ) {
         out.push(old);
         continue;
       }
-      out.push({ id, turn, turnIndex, part, last, msgFrom, msgTo, mode });
+      out.push({ id, turn, turnIndex, part, last, msgFrom, msgTo, mode, attentionKey });
     }
   });
   return out;

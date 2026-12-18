@@ -813,6 +813,10 @@ export function SessionDetail(props: {
   const openChild = (id: string) => {
     location.hash = `/session/${encodeURIComponent(id)}`;
   };
+  const childAttention = (id: string) => {
+    const child = childOf(id);
+    return child?.busy === true || child?.status === "error";
+  };
 
   const revertTurn = (turnId: string) => {
     const v = settled(view);
@@ -1094,6 +1098,7 @@ export function SessionDetail(props: {
                       </Show>
                     }
                     turnLive={turnLive}
+                    childAttention={childAttention}
                     renderTurn={(turn, part) => (
                       <TurnBlock
                         turn={turn()}

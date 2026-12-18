@@ -96,6 +96,8 @@ export function TranscriptView(props: {
   /** Whether this turn is the session's live working turn. Used once, when
    *  the turn's layout mode is first latched; after that the latch answers. */
   turnLive?: (turn: Turn) => boolean;
+  /** Whether a child session still needs the reader; keeps its activity run open. */
+  childAttention?: (sessionId: string) => boolean;
   /** One turn segment; the <div data-turn-id data-row-id> wrapper is added here. */
   renderTurn: (turn: () => Turn, part: () => TurnPart) => JSX.Element;
   /** Receives the imperative handle once, and again on each remount. */
@@ -216,7 +218,9 @@ export function TranscriptView(props: {
           const showNav = () => props.nav && entries().length >= 2;
           // Rows are turn segments: a turn of hundreds of messages is mounted
           // as many small rows instead of one it takes hundreds of ms to build.
-          const segments = createMemo<TurnSegment[]>((prev) => turnSegments(props.turns, prev, modeOf));
+          const segments = createMemo<TurnSegment[]>((prev) =>
+            turnSegments(props.turns, prev, modeOf, props.childAttention),
+          );
           const ids = createIds(segments, (s) => s.id);
           const layout = createRowLayout({
             ids,

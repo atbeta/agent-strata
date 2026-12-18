@@ -140,6 +140,53 @@ describe("how tall a row is expected to be", () => {
     expect(estimateSegmentHeight(plain)).toBe(TURN_BASE + 4 * 1_000 * MESSAGE_CHARS + 4 * TOOL_ROW);
   });
 
+  test("a failed activity run estimates expanded, not as one header row", () => {
+    const assistant = Array.from({ length: 4 }, (_, i) => ({
+      msg_id: `m${i}`,
+      content: [{ type: "thinking" as const, text: "x".repeat(1_000) }],
+    }));
+    const t = {
+      turn_id: "t1",
+      assistant,
+      tool_calls: assistant.map((m, i) => ({
+        call_id: `c${i}`,
+        tool: "bash",
+        input: {},
+        status: i === 2 ? ("error" as const) : ("ok" as const),
+        msg_id: m.msg_id,
+      })),
+    } as unknown as Turn;
+    const grouped = turnSegments([t], undefined, () => "grouped")[0]!;
+    expect(estimateSegmentHeight(grouped)).toBe(
+      TURN_BASE + 4 * 1_000 * MESSAGE_CHARS + 4 * TOOL_ROW,
+    );
+  });
+
+  test("a run whose child needs attention estimates expanded while the resolver says so", () => {
+    const assistant = Array.from({ length: 4 }, (_, i) => ({
+      msg_id: `m${i}`,
+      content: [{ type: "thinking" as const, text: "x".repeat(1_000) }],
+    }));
+    const t = {
+      turn_id: "t1",
+      assistant,
+      tool_calls: assistant.map((m, i) => ({
+        call_id: `c${i}`,
+        tool: i === 1 ? "task" : "bash",
+        input: {},
+        status: "ok" as const,
+        msg_id: m.msg_id,
+        ...(i === 1 ? { child_session_id: "child-1" } : {}),
+      })),
+    } as unknown as Turn;
+    const groups = (attention: boolean) =>
+      turnSegments([t], undefined, () => "grouped", (id) => attention && id === "child-1");
+    expect(estimateSegmentHeight(groups(true)[0]!)).toBe(
+      TURN_BASE + 4 * 1_000 * MESSAGE_CHARS + 4 * TOOL_ROW,
+    );
+    expect(estimateSegmentHeight(groups(false)[0]!)).toBe(TURN_BASE + ACTIVITY_ROW);
+  });
+
   test("a small activity run estimates one compact row per entry", () => {
     const t = {
       turn_id: "t1",

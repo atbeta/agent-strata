@@ -359,6 +359,10 @@ const turns = () => shown().turns;
     if (!r) return undefined;
     return { title: r.title ?? "", status: r.status, busy: r.busy };
   };
+  const childAttention = (id: string) => {
+    const child = childOf(id);
+    return child?.busy === true || child?.status === "error";
+  };
 
   return (
     <>
@@ -384,6 +388,7 @@ const turns = () => shown().turns;
         </div>
       }
       turnLive={turnLive}
+      childAttention={childAttention}
       renderTurn={(turn, part) => (
         <TurnBlock
           turn={turn()}
