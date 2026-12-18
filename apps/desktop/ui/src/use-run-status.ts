@@ -1,7 +1,7 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
 import type { SessionView } from "./api";
 import { liveKind } from "./live";
-import { lastEventOf, lastFrameAt, streamAlive } from "./activity-clock";
+import { clearRunStart, lastEventOf, lastFrameAt, noteRunStart, runStartOf, streamAlive } from "./activity-clock";
 import { phaseShows, runFacts, runPhase, type RunPhase, type RunPhaseInput, type RunStatus } from "./run-phase";
 import { readRunStatusPref, RUN_STATUS_EVENT } from "./run-status-pref";
 
@@ -105,22 +105,40 @@ export function useRunStatus(deps: {
    * says nothing about either. Either one still calling it a run is enough to
    * keep the clock where it is.
    */
-  const [started, setStarted] = createSignal<{ id: string; at: number } | undefined>(undefined);
+  /**
+   * When this session's run started — written only when a pane watched the
+   * session go from idle to busy.
+   *
+   * A prompt going out is not an event on the stream, so a session that takes
+   * it and says nothing at all would have no clock to count from — and that is
+   * the longest silence there is. The transition is the one moment the start
+   * is a fact rather than a guess. A pane that arrives while a run is already
+   * going never saw it begin: stamping "now" there invents a fresh wait on
+   * every cold open, and because the silence counts from the newest proof of
+   * life, that stamp covers the stream's own older, honest clock — which is
+   * what a reader watched reset to zero every time they left the session and
+   * came back. Arriving mid-run simply has no local clock: the last event is
+   * all there is, and when there is none the line honestly has no figure.
+   *
+   * The store is the window's (see `activity-clock.ts`), keyed by session, so
+   * a pane remounting across a session switch reads the same start instead of
+   * re-observing one. "Over" is the same question the line itself asks, asked
+   * only of a view that has landed: the composer's handover can run out while
+   * the projection still says the session is busy, and a view in flight says
+   * nothing about either.
+   */
+  const idleSeen = new Set<string>();
   createEffect(() => {
     const id = deps.id();
     const v = own();
     if (!v || deps.loading()) return;
     const running = deps.generating() || v.busy === true;
-    const prev = untrack(started);
-    if (prev?.id !== id) {
-      setStarted(running ? { id, at: Date.now() } : undefined);
-      return;
-    }
     if (!running) {
-      if (prev) setStarted(undefined);
+      idleSeen.add(id);
+      clearRunStart(id);
       return;
     }
-    if (!prev) setStarted({ id, at: Date.now() });
+    if (idleSeen.has(id) && runStartOf(id) === undefined) noteRunStart(id);
   });
 
   /** The working turn's own rows, so the per-second memo never walks the transcript. */
@@ -150,7 +168,7 @@ export function useRunStatus(deps: {
     const seen = lastEventOf(id);
     const frame = lastFrameAt();
     const alive = streamAlive();
-    const run = started();
+    const runAt = runStartOf(id);
     return {
       busy: generating || v?.busy === true,
       ...(v?.retry ? { retry: v.retry } : {}),
@@ -165,7 +183,7 @@ export function useRunStatus(deps: {
       ...(seen ? { lastEventAt: seen.at, lastEventType: seen.type } : {}),
       ...(frame !== undefined ? { lastFrameAt: frame } : {}),
       ...(alive !== undefined ? { streamAlive: alive } : {}),
-      ...(run && run.id === id ? { runStartedAt: run.at } : {}),
+      ...(runAt !== undefined ? { runStartedAt: runAt } : {}),
       stallAfterMs: pref().stallAfterMs,
     };
   };

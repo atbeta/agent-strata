@@ -169,6 +169,35 @@ export function setStreamAlive(next: boolean): void {
 }
 
 /**
+ * When a run started, as a fact of the session rather than of one pane.
+ *
+ * A prompt going out is not an event on the stream, so a run that says
+ * nothing at all has no event to count its silence from — and that is the
+ * longest silence there is. The clock is written only by a pane that watched
+ * the session go from idle to busy: a pane arriving while a run is already
+ * going did not see it start, and stamping "now" there both invents a fresh
+ * wait and — because the silence counts from the newest proof of life —
+ * covers the stream's own older, honest clock. That is what a reader saw
+ * reset every time they left a session and came back.
+ *
+ * Plain and unreactive on purpose: the only reader recomputes on its
+ * per-second tick, and nothing else may depend on it.
+ */
+const runStarts = new Map<string, number>();
+
+export function noteRunStart(sessionId: string, at: number = Date.now()): void {
+  runStarts.set(sessionId, at);
+}
+
+export function runStartOf(sessionId: string): number | undefined {
+  return runStarts.get(sessionId);
+}
+
+export function clearRunStart(sessionId: string): void {
+  runStarts.delete(sessionId);
+}
+
+/**
  * The newest event for a session: exact, and subscribed to coarsely.
  *
  * The read subscribes to the store's signal so the reader hears about the next
@@ -193,6 +222,7 @@ export function streamAlive(): boolean | undefined {
 /** Drop everything. Tests, and nothing else. */
 export function resetActivityClock(): void {
   stores.clear();
+  runStarts.clear();
   frameAt = undefined;
   setFrameBucket(0);
   setAlive(undefined);

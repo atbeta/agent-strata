@@ -68,6 +68,24 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+/**
+ * Mount a pane that watches the session stand idle and then sees the run
+ * begin. The transition is the only honest start of the run's clock: a pane
+ * created inside a run that is already going never saw it start, and stamping
+ * "now" there is what used to reset the wait on every cold open.
+ */
+function paneWatchingRunStart(
+  initial: { view?: SessionView; generating?: boolean; loading?: boolean; working?: string } = {},
+) {
+  const p = pane({ view: viewOf({ busy: false }), generating: false });
+  batch(() => {
+    p.setGenerating(initial.generating ?? true);
+    p.setView(initial.view ?? viewOf());
+  });
+  if (initial.loading !== undefined) p.setLoading(initial.loading);
+  return p;
+}
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -91,7 +109,7 @@ test("a view swapping under a live run does not restart the silence", () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   saveRunStatusMode("silent");
-  const p = pane();
+  const p = paneWatchingRunStart();
   // Nothing has arrived for half a minute: the silence is past the threshold.
   vi.setSystemTime(NOW + 30_000);
   vi.advanceTimersByTime(1_000);
@@ -115,9 +133,9 @@ test("what the run has put on screen decides which silence it is", () => {
   saveRunStatusMode("silent");
   // A prompt that has not been answered: nothing of the agent's is on screen,
   // so the line keeps saying it is waiting for a response.
-  const unanswered = pane({ view: viewOf({ turns: [{ turn_id: "t1", user: [{ type: "text", text: "hi" }], assistant: [], tool_calls: [] }] }) });
+  const unanswered = paneWatchingRunStart({ view: viewOf({ turns: [{ turn_id: "t1", user: [{ type: "text", text: "hi" }], assistant: [], tool_calls: [] }] }) });
   // The same session once the agent has written something.
-  const answered = pane({
+  const answered = paneWatchingRunStart({
     view: viewOf({
       turns: [
         {
@@ -147,10 +165,10 @@ test("the last finished turn is not output of the run that just started", () => 
     assistant: [{ content: [{ type: "text", text: "earlier answer" }] }],
     tool_calls: [],
   };
-  const previousOnly = pane({
+  const previousOnly = paneWatchingRunStart({
     view: viewOf({ turns: [finished], settled_turn_id: "done" } as Partial<SessionView>),
   });
-  const newTurn = pane({
+  const newTurn = paneWatchingRunStart({
     view: viewOf({
       turns: [
         finished,
@@ -177,7 +195,7 @@ test("a view still in flight cannot end a run, and a new run inherits nothing", 
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
   saveRunStatusMode("silent");
-  const p = pane();
+  const p = paneWatchingRunStart();
   // Thirty seconds of nothing: the silence is past the threshold, and the run's
   // start is the only clock behind that.
   vi.setSystemTime(NOW + 30_000);
@@ -249,5 +267,43 @@ test("a view for another session draws nothing", () => {
   // about the wrong conversation.
   const p = pane({ view: viewOf({ session_id: "b", busy: true }) });
   expect(p.status()).toBeUndefined();
+  p.dispose();
+});
+
+test("leaving the session and coming back does not restart the wait", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  saveRunStatusMode("silent");
+  // The run begins under the first pane's nose: the clock starts honestly.
+  const first = paneWatchingRunStart();
+  vi.setSystemTime(NOW + 25_000);
+  vi.advanceTimersByTime(1_000);
+  expect(first.status()?.phase.kind).toBe("no-response");
+  // The reader switches away — the pane is gone — and comes back half a
+  // minute later. The new pane arrives inside a run already going: it never
+  // saw the start, so it must not stamp one. The wait is the session's, and
+  // it is still the same wait — past the stall threshold now, not back at
+  // zero counting the seconds since the reader returned.
+  first.dispose();
+  vi.setSystemTime(NOW + 55_000);
+  const back = pane();
+  vi.advanceTimersByTime(1_000);
+  expect(back.status()?.phase.kind).toBe("no-response");
+  expect(back.status()?.phase.quietMs).toBeGreaterThanOrEqual(55_000);
+  back.dispose();
+});
+
+test("a cold open into a run already going has no clock of its own", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  saveRunStatusMode("silent");
+  // Nothing was ever watched going idle, nothing arrived on the stream: the
+  // honest answer is a wait with no figure, not one invented at mount time.
+  const p = pane();
+  vi.setSystemTime(NOW + 30_000);
+  vi.advanceTimersByTime(1_000);
+  const phase = p.status()?.phase;
+  expect(phase?.kind).toBe("awaiting");
+  expect(phase?.quietMs).toBeUndefined();
   p.dispose();
 });
