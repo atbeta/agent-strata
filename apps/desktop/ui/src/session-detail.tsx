@@ -43,6 +43,7 @@ import { useRunStatus } from "./use-run-status";
 import { RUN_ICON } from "./run-status";
 import { createScrollDeferral, deferTranscriptWrite } from "./scroll-defer";
 import { ChildBoard } from "./child-board";
+import { LinkedSessionStrip, noteLinksChanged } from "./linked-session-strip";
 import { outlineIsPartial } from "./view-cache";
 import { registerCommand } from "./commands";
 import { PaneStage, type SessionRowSummary } from "./pane-stage";
@@ -697,6 +698,10 @@ export function SessionDetail(props: {
           void refreshPlugins();
           return;
         }
+        if (evt.type === "sessions.links.changed") {
+          noteLinksChanged();
+          return;
+        }
         if (evt.type === "tool.progress") {
           // Progress is live-only and belongs to a tool row, not to the
           // transcript. Session events were forwarded above; one with no
@@ -958,6 +963,7 @@ export function SessionDetail(props: {
               />
 
               <ChildBoard parentId={props.id} sessions={relatedSessions()} />
+              <LinkedSessionStrip sessionId={props.id} sessions={relatedSessions()} />
 
               <Show when={search.searchOpen()}>
                 <SearchPanel search={search} bindPanel={(el) => (searchPanelEl = el)} />

@@ -34,7 +34,7 @@ function fakeDriver(overrides: Partial<BackendDriver> = {}): BackendDriver {
   };
 }
 
-function harness(driver?: BackendDriver) {
+function harness(driver?: BackendDriver, directoryOf?: (sessionId: string) => string | undefined) {
   const store = openStore(":memory:");
   const connections = new ConnectionRegistry();
   if (driver) connections.add(driver, () => undefined, undefined);
@@ -55,7 +55,7 @@ function harness(driver?: BackendDriver) {
       directoryOf: () => undefined,
       hasPending: () => false,
     }),
-    directoryOf: () => "/repo",
+    directoryOf: directoryOf ?? (() => "/repo"),
     driverFor: (sessionId) => connections.driverFor(sessionId),
   });
   return { store, connections, claims, createdDirs, touched, control };
@@ -104,6 +104,51 @@ describe("sessionControl", () => {
     const { sessionId } = await h.control.create({ connectionId: "conn1" });
     await expect(h.control.prompt(sessionId, "hi")).rejects.toThrow("backend said no");
     expect(h.touched.has(sessionId)).toBe(false);
+  });
+
+  test("prompt passes the message id and the session's directory to the driver", async () => {
+    const prompts: { native: string; opts?: PromptOpts }[] = [];
+    const h = harness(fakeDriver({ prompt: async (native, _parts, opts) => void prompts.push({ native, opts }) }));
+    const { sessionId } = await h.control.create({ connectionId: "conn1", directory: "/repo" });
+    await h.control.prompt(sessionId, "hi", { messageId: "msg_0001abc" });
+    expect(prompts[0]).toMatchObject({ native: "ses_new", opts: { messageId: "msg_0001abc", directory: "/repo" } });
+  });
+
+  test("a pinned connection adopts an unowned session again with the recorded directory", async () => {
+    const prompts: PromptOpts[] = [];
+    const h = harness(fakeDriver({ prompt: async (_native, _parts, opts) => void prompts.push(opts ?? {}) }));
+    // what a restart leaves behind: the session exists upstream, nothing here owns it
+    expect(h.connections.owns("opencode:ses_new")).toBe(false);
+    await h.control.prompt("opencode:ses_new", "hi", { connectionId: "conn1", directory: "/elsewhere" });
+    expect(h.connections.connectionOf("opencode:ses_new")).toBe("conn1");
+    expect(h.claims.shadowed({ backend: "opencode", native_id: "ses_new" }, "opencode:other")).toBe(true);
+    // the harness's directoryOf already knows /repo, so the recorded one is not forced over it
+    expect(h.createdDirs.has("opencode:ses_new")).toBe(false);
+    expect(prompts[0]?.directory).toBe("/repo");
+
+    // an empty session has no events to name its directory: the recorded one is it
+    const dirs = new Map<string, string>();
+    const empty = harness(
+      fakeDriver({ prompt: async (_native, _parts, opts) => void prompts.push(opts ?? {}) }),
+      (id) => dirs.get(id),
+    );
+    const realSet = empty.createdDirs.set.bind(empty.createdDirs);
+    empty.createdDirs.set = (k, v) => (dirs.set(k, v), realSet(k, v));
+    await empty.control.prompt("opencode:ses_new", "hi", { connectionId: "conn1", directory: "/elsewhere" });
+    expect(empty.createdDirs.get("opencode:ses_new")).toBe("/elsewhere");
+    expect(prompts[1]?.directory).toBe("/elsewhere");
+  });
+
+  test("a pinned connection refuses a session another connection owns, or one that is gone", async () => {
+    const h = harness(fakeDriver());
+    h.connections.own("opencode:ses_new", "conn2");
+    await expect(h.control.prompt("opencode:ses_new", "hi", { connectionId: "conn1" })).rejects.toThrow(
+      "belongs to connection conn2",
+    );
+    const gone = harness(fakeDriver());
+    await expect(gone.control.prompt("opencode:ses_new", "hi", { connectionId: "conn9" })).rejects.toThrow(
+      "conn9 is not connected",
+    );
   });
 
   test("create and prompt refuse what they cannot do", async () => {

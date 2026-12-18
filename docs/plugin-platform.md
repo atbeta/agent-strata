@@ -37,7 +37,7 @@
 4. **ABI 是 host API，不是 MCP。** 每个后端一个哑适配器，只做三件事：向 service 拉工具表、把工具注册进本后端、调用时附上 session 转发。适配器不认识任何具体能力，加能力永远不改适配器。MCP 只是 ACP 适配器的传输层，不是执行点。
 5. **UI 贡献是类型化的，且必须有 fallback。** 工具行拿渲染元数据，面板从少量参数化 kind 里选；没有 UI 声明的工具仍然渲染成通用工具行，面板贡献失败不能拖垮主界面。任意插件代码不进主窗口。
 6. **命名空间 + 最小权限。** 路由、工具名、资源 key 都以 `plugin_id` 为前缀；第三方落地时插件拿不到全局 token。
-7. **内置插件的能力上限就是工厂注入的那些。** `BuiltinOptions` 是唯一的注入面：`sessions` 只读（list / search / view），`sessionControl` 给与 HTTP 路由同路径的 create / prompt。第三方的 `PluginContext` 保持最小，不因此长出 session 能力。policy 管的是工具执行入口（`/plugins/:id/tools/:tool`），不是插件自己的自治代码——定时器、后台循环这类不经工具调用的动作不在它的射程内；所以自治型内置插件只能通过注入面行动，而注入面走的正是用户动作的同一条路径。
+7. **内置插件的能力上限就是工厂注入的那些。** `BuiltinOptions` 是唯一的注入面：`sessions` 只读（list / search / view），`sessionControl` 给与 HTTP 路由同路径的 create / prompt（prompt 可带 `messageId` 以便超时后回查、`connectionId` 钉住连接、`directory` 让重启后的空会话被重新认领）。第三方的 `PluginContext` 保持最小，不因此长出 session 能力。policy 管的是工具执行入口（`/plugins/:id/tools/:tool`），不是插件自己的自治代码——定时器、后台循环这类不经工具调用的动作不在它的射程内；所以自治型内置插件只能通过注入面行动，而注入面走的正是用户动作的同一条路径。
 
 ## 3. 分层与术语
 

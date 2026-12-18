@@ -7,7 +7,7 @@ import { PluginSettings } from "./plugin-settings";
 
 const sessions: PluginSummary = {
   id: "sessions",
-  name: "Session memory",
+  name: "Session management",
   version: "1.0.0",
   description: "Read earlier sessions.",
   icon: "message",
@@ -94,7 +94,7 @@ function mount(pluginId?: string, plugins: PluginSummary[] = [sessions, memory])
 test("the app-owned scheduler does not have a second plugin management entry", async () => {
   setLocale("zh");
   const { host } = mount(undefined, [schedule, sessions]);
-  await vi.waitFor(() => expect(host.textContent).toContain("会话记忆"));
+  await vi.waitFor(() => expect(host.textContent).toContain("会话管理"));
   expect(host.textContent).not.toContain("定时任务");
 });
 
@@ -106,11 +106,11 @@ test("the directory leads to a deep-linked detail, with restart kept under About
   document.body.appendChild(host);
   dispose = render(() => <PluginSettings pluginId={pluginId()} />, host);
 
-  await vi.waitFor(() => expect(host.textContent).toContain("检索历史会话内容"));
+  await vi.waitFor(() => expect(host.textContent).toContain("检索历史会话，另开独立会话"));
   await vi.waitFor(() => expect(host.textContent).toContain("跨会话保存约定与偏好"));
   expect(host.textContent).not.toContain("确认重启");
   const row = [...host.querySelectorAll("button")].find((button) =>
-    button.textContent?.includes("会话记忆"),
+    button.textContent?.includes("会话管理"),
   );
   row!.click();
   expect(location.hash).toBe("#/settings/plugins/sessions");
@@ -193,7 +193,7 @@ test("enabling a plugin names the backends its tools and guards do not reach", a
   const host = document.createElement("div");
   document.body.appendChild(host);
   dispose = render(() => <PluginSettings unreached={unreached()} />, host);
-  await vi.waitFor(() => expect(host.textContent).toContain("检索历史会话内容"));
+  await vi.waitFor(() => expect(host.textContent).toContain("检索历史会话，另开独立会话"));
   // every backend carries the shim: nothing is the exception, nothing is said
   expect(host.textContent).not.toContain("不支持插件");
   setUnreached(["192.168.5.101:14198"]);

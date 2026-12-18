@@ -96,9 +96,16 @@ export interface BuiltinOptions {
     connections(): { id: string; agent: string; canPrompt: boolean }[];
     connectionOf(sessionId: string): string | undefined;
     /** throws a readable Error on an unknown connection or one that cannot prompt */
-    create(opts: { connectionId: string; title?: string; directory?: string }): Promise<{ sessionId: string }>;
-    /** throws when no backend owns the session */
-    prompt(sessionId: string, text: string): Promise<void>;
+    create(
+      opts: { connectionId: string; title?: string; directory?: string },
+      signal?: AbortSignal,
+    ): Promise<{ sessionId: string }>;
+    /** throws when no backend owns the session, or `connectionId` names another owner */
+    prompt(
+      sessionId: string,
+      text: string,
+      opts?: { signal?: AbortSignal; messageId?: string; connectionId?: string; directory?: string },
+    ): Promise<void>;
   };
 }
 
@@ -133,9 +140,24 @@ export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {
     },
     {
       manifest: sessionsManifest,
-      // read-only store access plus the same workspace lookup every builtin
-      // gets — a plugin that reads sessions cannot create one
-      create: () => createSessionsPlugin({ ...options.sessions, workspaceOf: options.workspaceOf }),
+      // store reads plus the acting surface the schedule plugin also gets;
+      // the plugin confines writes to the caller's own workspace and connection
+      create: () =>
+        createSessionsPlugin({
+          ...options.sessions,
+          workspaceOf: options.workspaceOf,
+          isAutonomousSession: options.isAutonomousSession,
+          pendingToolAsk: options.pendingToolAsk,
+          control: {
+            connectionOf: (sessionId) => options.sessionControl.connectionOf(sessionId),
+            connectionOnline: (connectionId) =>
+              options.sessionControl.connections().some((conn) => conn.id === connectionId),
+            canPrompt: (connectionId) =>
+              options.sessionControl.connections().find((conn) => conn.id === connectionId)?.canPrompt === true,
+            create: (opts, signal) => options.sessionControl.create(opts, signal),
+            prompt: (sessionId, text, opts) => options.sessionControl.prompt(sessionId, text, opts),
+          },
+        }),
     },
     {
       manifest: worktreeManifest,

@@ -1100,7 +1100,8 @@ describe("engine deadlines", () => {
       operationTimeoutMs: 20,
       control: {
         ...control(),
-        prompt: async (_sessionId: string, text: string, signal?: AbortSignal) => {
+        prompt: async (_sessionId: string, text: string, opts?: { signal?: AbortSignal }) => {
+          const signal = opts?.signal;
           if (!text.includes("first")) return;
           return new Promise<void>((_resolve, reject) => {
             if (signal?.aborted) reject(signal.reason);
@@ -1130,7 +1131,8 @@ describe("engine deadlines", () => {
     const deps = engineDeps(dir, {
       control: {
         ...control(),
-        prompt: async (_sessionId: string, text: string, signal?: AbortSignal) => {
+        prompt: async (_sessionId: string, text: string, opts?: { signal?: AbortSignal }) => {
+          const signal = opts?.signal;
           prompted.push(text);
           return new Promise<void>((_resolve, reject) => {
             signal?.addEventListener("abort", () => {

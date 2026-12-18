@@ -1,17 +1,21 @@
-// sessions_* as a builtin plugin: cross-session memory for every backend.
+// sessions_* as a builtin plugin: session management for every backend.
 //
 // One backend's own history is useless to another's, but the layer sees them
 // all — so an agent on OpenCode can recall what an ACP session did in the
-// same workspace. That is the whole feature: three read-only tools over the
-// store the service already keeps.
+// same workspace. Three read tools do that over the store the service
+// already keeps.
 //
 // Scope is the workspace, not "everything": a session in /repo-a cannot read
 // /repo-b's transcripts. Sessions in other workspaces are invisible — the
 // tool answers "no such session" rather than "exists but denied", because a
 // session that cannot see it should not learn it is there.
 //
-// Everything returned comes from the store — committed events. A turn the
+// Everything read comes from the store — committed events. A turn the
 // backend is still streaming is in flight, not memory, and is not read here.
+//
+// The write tools (create, send) and status live in `relay.ts`: a session the
+// reader is using may start another beside it and look in on it later. Their
+// limits are stricter than the reads' and do not follow the read scope.
 
 import type {
   PluginContext,
@@ -23,32 +27,51 @@ import type {
 } from "@agent-strata/plugin-sdk";
 import type { SessionView } from "@agent-strata/projector";
 import type { SearchHit, SessionSummary } from "@agent-strata/store";
+import { join } from "node:path";
 import { digest } from "./digest";
+import { LinksFile } from "./links";
+import { MAX_OPEN_CREATED, MAX_STATUS, MAX_TEXT, SessionRelay, type SessionsControl } from "./relay";
+
+export type { SessionsControl } from "./relay";
 
 /**
  * What the plugin is allowed to see of the host — the service's read-only
- * `sessions` injection plus the workspace lookup every builtin already gets.
- * Kept narrow on purpose: a plugin that can read sessions cannot create one.
+ * `sessions` injection plus the workspace lookup every builtin already gets,
+ * and the acting surface the write tools need. Without `control` the write
+ * tools answer `unsupported` and the reads work as before.
  */
 export interface SessionsHost {
-  list(opts: { workspace?: string; limit?: number; rootsOnly?: boolean }): SessionSummary[];
+  list(opts: { sessionId?: string; workspace?: string; limit?: number; rootsOnly?: boolean }): SessionSummary[];
   search(query: string, opts: { workspace?: string; sessionId?: string; limit?: number }): SearchHit[];
   view(sessionId: string): SessionView;
   /** The calling session's workspace; sessions_* only ever sees inside it. */
   workspaceOf(sessionId: string): string | undefined;
+  control?: SessionsControl;
+  /** Whether a session is running unattended (a goal or a schedule's turn). */
+  isAutonomousSession?(sessionId: string): boolean;
+  /** A plugin tool approval the session is waiting on, which its view does not show. */
+  pendingToolAsk?(sessionId: string, view: SessionView): { request_id: string; tool: string } | undefined;
 }
 
 export const manifest: PluginManifest = {
   id: "sessions",
-  name: "Session memory",
-  version: "1.0.0",
-  description: "Read other sessions in this workspace — list, search, and read transcripts the store holds.",
-  summary: "Search and read earlier sessions",
+  name: "Session management",
+  version: "1.1.0",
+  description:
+    "Read other sessions in this workspace, start a separate session beside this one, and look in on the sessions it started.",
+  summary: "Search earlier sessions and start new ones",
   icon: "message",
   entry: { kind: "builtin" },
-  provides: ["tools"],
+  provides: ["tools", "resources"],
   permissions: {},
-  resources: [],
+  resources: [
+    {
+      key: "links",
+      scope: "session",
+      mime: "application/json",
+      description: "Sessions this one created with sessions_create, and the session that created it.",
+    },
+  ],
   settings: {
     type: "object",
     properties: {
@@ -74,6 +97,9 @@ export const manifest: PluginManifest = {
         "Only sessions in the caller's workspace are visible; the store is a",
         "rebuildable cache, so a session removed upstream may still appear until",
         "the next sync.",
+        "",
+        "`created_by: \"current\"` lists only the sessions this session started",
+        "with sessions_create, including ones nothing has been written to yet.",
       ].join("\n"),
       input: {
         type: "object",
@@ -81,6 +107,11 @@ export const manifest: PluginManifest = {
           limit: { type: "integer", description: "Rows to return, 1-100 (default 20)." },
           cursor: { type: "integer", description: "Page offset from a previous `next_cursor`." },
           roots_only: { type: "boolean", description: "Only sessions without a parent." },
+          created_by: {
+            type: "enum",
+            enum: ["current"],
+            description: "\"current\": only sessions this session created with sessions_create.",
+          },
         },
       },
       policy: { default: "allow", risk: "read" },
@@ -147,6 +178,86 @@ export const manifest: PluginManifest = {
       },
       policy: { default: "allow", risk: "read" },
     },
+    {
+      name: "create",
+      description: [
+        "Start a separate top-level session in this workspace, on this session's",
+        "backend connection, and optionally hand it a task. The reader stays here;",
+        "the new session runs on its own and the reader can open it and talk to it.",
+        "",
+        "Use it only when the reader explicitly asks for another, independent",
+        "session (\"open a separate session to…\"). For a one-off investigation",
+        "prefer the backend's own subagents; to isolate file changes use",
+        "worktree_delegate.",
+        "",
+        "The new session sees only `prompt` — none of this conversation — so put",
+        "the background it needs into it. It shares the connection, not",
+        "necessarily this session's model, agent or permissions. There is no",
+        "parameter for another directory, connection, model or creator.",
+        "",
+        "Answers JSON: `session_id`, `delivery` (not_requested, submitted,",
+        "failed, unknown, cancelled) and `message_id`. Errors are JSON with an",
+        "`error` code. Afterwards: sessions_status to look in, sessions_read to",
+        "read results, sessions_send to add a message once it is idle.",
+        `One session may have at most ${MAX_OPEN_CREATED} created sessions that are not archived.`,
+      ].join("\n"),
+      input: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "A short title for the new session (not every backend keeps it)." },
+          prompt: { type: "string", description: `The task to send as its first message, up to ${MAX_TEXT} characters. Omit to create it empty.` },
+        },
+      },
+      policy: { default: "ask", risk: "write" },
+    },
+    {
+      name: "send",
+      description: [
+        "Send a message to a session this session created with sessions_create.",
+        "Only those sessions are reachable, and only while they are idle: a",
+        "session that is running, or waiting for the reader to approve or answer",
+        "something, is refused with its state rather than queued.",
+        "",
+        "Answers JSON: `session_id`, `delivery` and `message_id`. Errors are JSON",
+        "with an `error` code (not_found, busy, awaiting_permission,",
+        "awaiting_answer, archived, disconnected, moved, too_long, send_failed,",
+        "send_unknown). A send_unknown is never retried automatically — check",
+        "sessions_status before sending again.",
+      ].join("\n"),
+      input: {
+        type: "object",
+        properties: {
+          session_id: { type: "string", description: "A session id sessions_create returned." },
+          message: { type: "string", description: `The message, up to ${MAX_TEXT} characters.` },
+        },
+        required: ["session_id", "message"],
+      },
+      policy: { default: "ask", risk: "write" },
+    },
+    {
+      name: "status",
+      description: [
+        "Where sessions stand right now: connected or not, running or idle,",
+        "waiting on the reader, the last error, and — for sessions this one",
+        "created — whether the last message sent landed and was answered.",
+        "",
+        "Idle only means nothing is running at this moment. Whether the task is",
+        "done is in the transcript: read the turn with sessions_read.",
+        "Sessions outside the read scope answer `not_found`.",
+      ].join("\n"),
+      input: {
+        type: "object",
+        properties: {
+          session_ids: {
+            type: "array",
+            items: { type: "string" },
+            description: `1-${MAX_STATUS} session ids.`,
+          },
+        },
+        required: ["session_ids"],
+      },
+      policy: { default: "allow", risk: "read" },
+    },
   ],
 };
 
@@ -161,6 +272,7 @@ export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
   let ctx: PluginContext;
   /** The reader's choices: the manifest's defaults over the host's state. */
   let settings: Record<string, unknown> = {};
+  let relay: SessionRelay;
 
   /**
    * Where the reads may look.
@@ -192,6 +304,7 @@ export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
     const ws = scope.workspace;
     const limit = Math.min(Math.max(intOpt(req.input.limit) ?? 20, 1), 100);
     const offset = Math.max(intOpt(req.input.cursor) ?? 0, 0);
+    if (req.input.created_by === "current") return listCreated(req, ws, offset, limit);
     const rows = host.list({ workspace: ws, limit: offset + limit + 1, rootsOnly: req.input.roots_only === true });
     const { shown, next } = pageOf(rows, offset, limit);
     const lines = shown.map((row) => {
@@ -205,6 +318,33 @@ export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
       ...(next === null ? [] : [`next_cursor: ${next}`]),
     ];
     return { output: body.join("\n") };
+  };
+
+  /**
+   * The sessions this one created, filtered by the read scope and only then
+   * paged — the relation table is the source, not the store's listing, so a
+   * session nothing has been written to yet is still found.
+   */
+  const listCreated = (req: ToolCallRequest, ws: string | undefined, offset: number, limit: number): ToolCallResult => {
+    const rows: string[] = [];
+    for (const link of relay.created(req.sessionId)) {
+      const target = link.target!;
+      const stored = host.list({ sessionId: target, limit: 1 })[0];
+      const workspace = stored?.workspace ?? relay.viewOf(target, link)?.workspace;
+      if (ws !== undefined && workspace !== ws) continue;
+      const backend = stored?.backend ?? target.split(":")[0];
+      const title = stored?.title ?? link.title ?? "(untitled)";
+      const empty = stored ? "" : " (nothing sent yet)";
+      rows.push(`${target} | ${backend} | ${stored?.last_ts ?? link.created_at} | ${title}${empty}`);
+    }
+    const { shown, next } = pageOf(rows, offset, limit);
+    return {
+      output: [
+        "sessions created by this session:",
+        ...(shown.length > 0 ? shown : ["(none)"]),
+        ...(next === null ? [] : [`next_cursor: ${next}`]),
+      ].join("\n"),
+    };
   };
 
   const search = (req: ToolCallRequest): ToolCallResult => {
@@ -334,10 +474,18 @@ export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
     return { output: page.text };
   };
 
+  const status = (req: ToolCallRequest): ToolCallResult => {
+    const scope = readScope(req);
+    if (scope.error) return scope.error;
+    return relay.status(req, scope.workspace);
+  };
+
   return {
     async initialize(pluginCtx) {
       ctx = pluginCtx;
       settings = pluginCtx.config;
+      relay = new SessionRelay(host, new LinksFile(join(pluginCtx.dataDir, "links.json"), pluginCtx.logger), () => ctx);
+      relay.recover();
     },
     listTools(): PluginTool[] {
       return manifest.tools.map((tool) => ({ name: tool.name, description: tool.description, input: tool.input }));
@@ -350,9 +498,19 @@ export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
           return search(req);
         case "read":
           return read(req);
+        case "create":
+          return relay.create(req);
+        case "send":
+          return relay.send(req);
+        case "status":
+          return status(req);
         default:
           return err(`unknown tool: ${req.tool}`);
       }
+    },
+    async readResource(req) {
+      if (req.key !== "links" || !req.sessionId) throw new Error(`no resource ${req.key}`);
+      return { mime: "application/json", body: JSON.stringify(relay.resource(req.sessionId)) };
     },
     async shutdown() {},
   };

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { autoAccept, type Decision, type Policy } from "@agent-strata/policy";
+import { allowTool, autoAccept, type Decision, type Policy } from "@agent-strata/policy";
 import type { ToolEntry } from "@agent-strata/plugin-sdk";
+import { manifest as sessionsManifest } from "@agent-strata/plugin-sessions";
 import { createAuthorizer, judgeToolCall } from "../src/authorization";
 
 const policy = (defaultDecision: Policy["default"] = "ask", rules: Policy["rules"] = []): Policy => ({
@@ -44,6 +45,24 @@ describe("tool authorization", () => {
       decision: "allow",
       rule_id: "allow-echo",
     });
+  });
+
+  test("sessions_* writes: an exact allow for a read does not reach them, a wildcard or plugin rule does", () => {
+    const entry = (name: string): ToolEntry => {
+      const declared = sessionsManifest.tools.find((t) => t.name === name)!;
+      return tool({ plugin_id: "sessions", tool: name, name: `sessions_${name}`, policy: declared.policy });
+    };
+    // what "always allow" on a sessions_list card writes
+    const remembered = allowTool(policy("ask"), "sessions_list");
+    expect(judgeToolCall(remembered, entry("list"), {}).decision).toBe("allow");
+    expect(judgeToolCall(remembered, entry("create"), {}).decision).toBe("ask");
+    expect(judgeToolCall(remembered, entry("send"), {}).decision).toBe("ask");
+    expect(judgeToolCall(autoAccept(remembered), entry("create"), {}).decision).toBe("ask");
+    // a rule the reader wrote for the whole plugin is the reader's intent
+    const wildcard = policy("ask", [{ id: "all-sessions", effect: "allow", tool: "sessions_*" }]);
+    expect(judgeToolCall(wildcard, entry("create"), {})).toMatchObject({ decision: "allow", rule_id: "all-sessions" });
+    const byPlugin = policy("ask", [{ id: "plugin", effect: "allow", tool: "*", plugin_id: "sessions" }]);
+    expect(judgeToolCall(byPlugin, entry("send"), {})).toMatchObject({ decision: "allow", rule_id: "plugin" });
   });
 
   test("denies without asking and audits the verdict", async () => {

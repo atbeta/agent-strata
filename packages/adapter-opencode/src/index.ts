@@ -847,7 +847,9 @@ export async function connectOpencode(opts: {
         console.error(
           `opencode prompt not accepted after ${Math.round(performance.now() - started)} ms: ${why}`,
         );
-        throw new Error(promptFailure(err, said));
+        // No answer came back, so the prompt may still have landed. The cause
+        // keeps the timeout or abort for a caller that has to tell the two apart.
+        throw new Error(promptFailure(err, said), { cause: err });
       }
       if ("error" in sent && sent.error) {
         console.error(`opencode prompt refused: ${errorMessage(sent.error)}`);

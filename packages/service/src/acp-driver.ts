@@ -36,6 +36,27 @@ export async function connectAcpDriver(opts: {
         data: { state },
       } as EventInput),
     ]);
+  // The prompt call returned long before the turn failed, so the session's
+  // own record is the only place left to say it did.
+  const failed = (casfId: string, error: unknown) => {
+    // A JSON-RPC error says "Internal error" and keeps the agent's words in `data`.
+    const details = (error as { data?: { details?: unknown } } | undefined)?.data?.details;
+    const message =
+      typeof details === "string" && details ? details : error instanceof Error ? error.message : String(error);
+    opts.sink.append([
+      makeEvent({
+        session_id: casfId,
+        source: { backend: "acp", agent: opts.agentName },
+        type: "session.error",
+        data: {
+          error: {
+            message,
+            ...(error instanceof Error && error.name !== "Error" ? { name: error.name } : {}),
+          },
+        },
+      } as EventInput),
+    ]);
+  };
   const unsupported = (what: string) => async (): Promise<never> => {
     throw new Error(`${what} is not supported over ACP`);
   };
@@ -64,7 +85,10 @@ export async function connectAcpDriver(opts: {
       // ACP's prompt resolves when the turn ends; the HTTP call must not wait for that
       void agent
         .prompt(casfId, text)
-        .catch((e) => console.error(`acp prompt ${casfId} failed: ${e}`))
+        .catch((e) => {
+          console.error(`acp prompt ${casfId} failed: ${e}`);
+          failed(casfId, e);
+        })
         .finally(() => status(casfId, "idle"));
     },
     abort: (nativeId) => agent.cancel(prefix + nativeId),

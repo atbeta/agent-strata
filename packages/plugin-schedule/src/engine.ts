@@ -24,7 +24,7 @@ export interface ScheduleControl {
   connections(): { id: string; agent: string; canPrompt: boolean }[];
   connectionOf(sessionId: string): string | undefined;
   create(opts: { connectionId: string; title?: string; directory?: string }, signal?: AbortSignal): Promise<{ sessionId: string }>;
-  prompt(sessionId: string, text: string, signal?: AbortSignal): Promise<void>;
+  prompt(sessionId: string, text: string, opts?: { signal?: AbortSignal }): Promise<void>;
 }
 
 export interface EngineDeps {
@@ -295,7 +295,7 @@ export class ScheduleEngine {
           );
           s.last_note = `new session ${created.sessionId}`;
           runOptions.sessionId = created.sessionId;
-          await this.operation(this.deps.control.prompt(created.sessionId, this.text(s, runOptions.runId!), controller.signal), controller);
+          await this.operation(this.deps.control.prompt(created.sessionId, this.text(s, runOptions.runId!), { signal: controller.signal }), controller);
         } else {
           // Re-checked: the session may have turned busy between the check
           // above and this prompt. A prompt that lands on a running turn is
@@ -310,7 +310,7 @@ export class ScheduleEngine {
             this.deps.emit({ type: "changed" });
             return;
           }
-          await this.operation(this.deps.control.prompt(s.target.session_id, this.text(s, runOptions.runId!), controller.signal), controller);
+          await this.operation(this.deps.control.prompt(s.target.session_id, this.text(s, runOptions.runId!), { signal: controller.signal }), controller);
         }
         this.deps.file.mutate((all) => {
           const cur = all.find((x) => x.id === id);

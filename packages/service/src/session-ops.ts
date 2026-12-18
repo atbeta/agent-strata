@@ -92,13 +92,41 @@ export function makeSessionControl(deps: SessionOpsDeps) {
       adoptSession(deps, conn, created, opts.directory);
       return { sessionId: created.casfId };
     },
-    prompt: async (sessionId: string, text: string, signal?: AbortSignal) => {
-      const conn = deps.driverFor(sessionId);
-      if (!conn) throw new Error("no backend connected");
+    /**
+     * `connectionId` pins the send to the connection the caller recorded.
+     * A session that connection created and nobody has written to yet has
+     * no events, so after a restart neither its owner nor its directory is
+     * known anywhere but in the caller's record — `directory` carries the
+     * second, and the session is adopted again before the prompt goes out.
+     * A session owned by another connection is refused, not redirected.
+     */
+    prompt: async (
+      sessionId: string,
+      text: string,
+      opts: { signal?: AbortSignal; messageId?: string; connectionId?: string; directory?: string } = {},
+    ) => {
+      let conn: BackendDriver | undefined;
+      if (opts.connectionId !== undefined) {
+        const owner = deps.connections.connectionOf(sessionId);
+        if (owner !== undefined && owner !== opts.connectionId) {
+          throw new Error(`session belongs to connection ${owner}, not ${opts.connectionId}`);
+        }
+        conn = deps.connections.get(opts.connectionId);
+        if (!conn) throw new Error(`connection ${opts.connectionId} is not connected`);
+      } else {
+        conn = deps.driverFor(sessionId);
+        if (!conn) throw new Error("no backend connected");
+      }
       const native = conn.nativeId(sessionId);
       if (!native) throw new Error("session is not owned by a connected backend");
+      if (opts.connectionId !== undefined && !deps.connections.owns(sessionId)) {
+        adoptSession(deps, conn, { casfId: sessionId, nativeId: native }, deps.directoryOf(sessionId) ? undefined : opts.directory);
+      }
       deps.connections.own(sessionId, conn.id);
-      await sendPrompt(deps, sessionId, conn, native, [{ type: "text", text }], { signal });
+      await sendPrompt(deps, sessionId, conn, native, [{ type: "text", text }], {
+        signal: opts.signal,
+        ...(opts.messageId ? { messageId: opts.messageId } : {}),
+      });
     },
   };
 }

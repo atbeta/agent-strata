@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ContentBlock } from "@agent-strata/schema";
 import type { PluginContext, StrataPlugin, ToolCallRequest } from "@agent-strata/plugin-sdk";
 import type { SessionView, ToolCallView, Turn } from "@agent-strata/projector";
@@ -71,7 +74,7 @@ function host(over: Partial<SessionsHost> = {}): SessionsHost {
 const ctx: PluginContext = {
   pluginId: "sessions",
   resolveSession: (id: string) => (id.includes(":") ? id : `opencode:${id}`),
-  dataDir: "/tmp",
+  dataDir: mkdtempSync(join(tmpdir(), "sessions-read-")),
   config: {},
   logger: { debug() {}, info() {}, warn() {}, error() {} },
   emit: async () => {},
@@ -452,11 +455,35 @@ describe("digest", () => {
 });
 
 describe("manifest", () => {
-  test("exposes the three read tools as sessions_* with a read-only policy", () => {
+  test("keeps its id and reads, asks before writing", () => {
     expect(manifest.id).toBe("sessions");
-    expect(manifest.tools.map((t) => t.name).sort()).toEqual(["list", "read", "search"]);
-    for (const tool of manifest.tools) {
-      expect(tool.policy).toEqual({ default: "allow", risk: "read" });
-    }
+    expect(manifest.tools.map((t) => t.name).sort()).toEqual(["create", "list", "read", "search", "send", "status"]);
+    const policy = Object.fromEntries(manifest.tools.map((t) => [t.name, t.policy]));
+    for (const name of ["list", "search", "read", "status"]) expect(policy[name]).toEqual({ default: "allow", risk: "read" });
+    for (const name of ["create", "send"]) expect(policy[name]).toEqual({ default: "ask", risk: "write" });
+  });
+
+  test("the read tools' inputs are what they were, plus list's created_by", () => {
+    const props = (name: string) =>
+      Object.keys((manifest.tools.find((t) => t.name === name)!.input as { properties: object }).properties).sort();
+    expect(props("list")).toEqual(["created_by", "cursor", "limit", "roots_only"]);
+    expect(props("search")).toEqual(["cursor", "limit", "query"]);
+    expect(props("read")).toEqual(
+      ["context", "from_turn", "match", "max_chars", "max_turns", "query", "raw", "session_id"].sort(),
+    );
+    expect(manifest.tools.find((t) => t.name === "read")!.input.required).toEqual(["session_id"]);
+    expect(manifest.tools.find((t) => t.name === "search")!.input.required).toEqual(["query"]);
+  });
+
+  test("the scope setting is unchanged and the links resource is per session", () => {
+    expect(manifest.settings?.properties.scope).toMatchObject({
+      type: "enum",
+      enum: ["workspace", "global"],
+      default: "workspace",
+    });
+    expect(manifest.provides).toEqual(["tools", "resources"]);
+    expect(manifest.resources).toEqual([
+      expect.objectContaining({ key: "links", scope: "session", mime: "application/json" }),
+    ]);
   });
 });

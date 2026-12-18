@@ -49,9 +49,32 @@ export function splitScheduledPrompt(
   };
 }
 
+const RELAYED_HEADER = /^\[from session: ([^\]]+)\]\r?\n\r?\n/;
+
+/**
+ * The sessions plugin's sender line, for a message another session sent.
+ *
+ * Same contract as the schedule prefix: only the start of the first text
+ * block, and only for the model. Who sent it is the plugin's record; this is
+ * what the transcript shows in its place.
+ */
+export function splitRelayedPrompt(
+  blocks: readonly ContentBlock[],
+): { source: string; blocks: ContentBlock[] } | undefined {
+  const first = blocks[0];
+  if (first?.type !== "text") return undefined;
+  const header = RELAYED_HEADER.exec(first.text);
+  if (!header) return undefined;
+  return {
+    source: header[1]!,
+    blocks: [{ ...first, text: first.text.slice(header[0].length) }, ...blocks.slice(1)],
+  };
+}
+
 /** Public user text, with transport-only provenance kept out of copies and edits. */
 export function userMessageText(blocks: readonly ContentBlock[]): string {
-  return messageText(splitScheduledPrompt(blocks)?.blocks ?? blocks);
+  const visible = splitScheduledPrompt(blocks)?.blocks ?? blocks;
+  return messageText(splitRelayedPrompt(visible)?.blocks ?? visible);
 }
 
 /**

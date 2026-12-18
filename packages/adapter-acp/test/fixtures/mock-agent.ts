@@ -40,6 +40,12 @@ async function runTurn(
     process.exit(42);
   }
 
+  // The agent refuses the turn: the prompt call answers with an error and
+  // the process stays up.
+  if (scenario === "fail") {
+    throw new Error("model refused the request");
+  }
+
   if (scenario === "basic") {
     await upd({ sessionUpdate: "agent_thought_chunk", content: text("thinking...") });
     await upd({ sessionUpdate: "agent_message_chunk", content: text("part one. ") });

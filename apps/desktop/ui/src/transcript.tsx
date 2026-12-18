@@ -21,6 +21,7 @@ import { PendingDots } from "./pending-dots";
 import { stripAnsi } from "./ansi";
 import { Code, CodeTokens, CopyButton } from "./payload";
 import { t, tn } from "./i18n";
+import { displayTitle } from "./session-title";
 import { cn } from "@/lib/utils";
 import { readThinkingOpen } from "./thinking";
 import { stableKeys } from "./keyed";
@@ -53,6 +54,7 @@ import {
   interruptionNotice,
   waitingOnChild,
   messageText,
+  splitRelayedPrompt,
   splitScheduledPrompt,
   silentEmptyReply,
   permissionLabel,
@@ -1901,7 +1903,8 @@ export function TurnBlock(props: {
       <Show when={firstPart() ? props.turn.user : undefined}>
         {(blocks) => {
           const scheduled = createMemo(() => splitScheduledPrompt(blocks()));
-          const content = () => scheduled()?.blocks ?? blocks();
+          const relayed = createMemo(() => splitRelayedPrompt(scheduled()?.blocks ?? blocks()));
+          const content = () => relayed()?.blocks ?? scheduled()?.blocks ?? blocks();
           const text = () => messageText(content());
           return (
             <MessageMenu
@@ -1928,6 +1931,27 @@ export function TurnBlock(props: {
                         </span>
                       </p>
                     )}
+                  </Show>
+                  <Show when={relayed()}>
+                    {(prompt) => {
+                      const title = () =>
+                        displayTitle(props.childOf?.(prompt().source)?.title) ?? prompt().source;
+                      return (
+                        <p
+                          class="mb-1 flex items-center gap-1.5 text-2xs text-muted-foreground"
+                          data-message-source="relayed"
+                        >
+                          <Icon name="message" class="size-3 shrink-0" />
+                          <a
+                            href={`#/session/${encodeURIComponent(prompt().source)}`}
+                            class="min-w-0 truncate rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            title={prompt().source}
+                          >
+                            {t("message.relayed", { title: title() })}
+                          </a>
+                        </p>
+                      );
+                    }}
                   </Show>
                   <Show when={props.queued?.()}>
                     <Tip label={t("message.queued.tip")}>

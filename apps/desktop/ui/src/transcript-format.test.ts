@@ -28,6 +28,7 @@ const {
   isStoppedStop,
   isLengthStop,
   messageText,
+  splitRelayedPrompt,
   splitScheduledPrompt,
   userMessageText,
   permissionLabel,
@@ -871,6 +872,37 @@ describe("scheduled user prompts", () => {
     expect(splitScheduledPrompt(ordinary)).toBeUndefined();
     expect(splitScheduledPrompt(noBlankLine)).toBeUndefined();
     expect(splitScheduledPrompt(notFirst)).toBeUndefined();
+    expect(userMessageText(ordinary)).toBe(ordinary[0].text);
+  });
+});
+
+describe("relayed user prompts", () => {
+  test("splits the sending session from the text another session sent", () => {
+    const blocks = [
+      { type: "text", text: "[from session: opencode:ses_a]\r\n\r\nAnalyse scrolling" },
+      { type: "file_ref", path: "src/a.ts" },
+    ] as const;
+    expect(splitRelayedPrompt(blocks)).toEqual({
+      source: "opencode:ses_a",
+      blocks: [
+        { type: "text", text: "Analyse scrolling" },
+        { type: "file_ref", path: "src/a.ts" },
+      ],
+    });
+    expect(userMessageText(blocks)).toBe("Analyse scrolling");
+    expect(blocks[0].text).toContain("[from session:");
+  });
+
+  test("ordinary and malformed messages keep their text exactly as written", () => {
+    const ordinary = [{ type: "text", text: "Quote [from session: x]\n\nhere" }] as const;
+    const noBlankLine = [{ type: "text", text: "[from session: x]\nnot a header" }] as const;
+    const notFirst = [
+      { type: "thinking", text: "private" },
+      { type: "text", text: "[from session: x]\n\nnot the first block" },
+    ] as const;
+    expect(splitRelayedPrompt(ordinary)).toBeUndefined();
+    expect(splitRelayedPrompt(noBlankLine)).toBeUndefined();
+    expect(splitRelayedPrompt(notFirst)).toBeUndefined();
     expect(userMessageText(ordinary)).toBe(ordinary[0].text);
   });
 });
