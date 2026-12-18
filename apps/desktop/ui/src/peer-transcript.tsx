@@ -52,6 +52,10 @@ export function PeerSessionTranscript(props: {
   decorateTurns?: (turns: SessionView["turns"]) => SessionView["turns"];
   onEdit?: (turnId: string, text: string) => void;
   onRevert?: (turnId: string) => void;
+  onOpenModelSettings?: () => void;
+  onCompact?: () => void;
+  onContinue?: () => void;
+  continueDisabled?: () => boolean;
   /** Take a message the agent has not reached back out of the session's queue. */
   onEditQueued?: (turnId: string, text: string) => void;
   onCancelQueued?: (turnId: string) => void;
@@ -335,6 +339,10 @@ const turns = () => shown().turns;
       props.inbox === true && (peerGenerating() || v?.busy === true),
     );
   });
+  const turnLive = (turn: { turn_id: string }) =>
+    !shown().replay &&
+    peerGenerating() &&
+    (marks().working ?? turns().at(-1)?.turn_id) === turn.turn_id;
 
   /** A pane nobody is typing into still watches a session that can stop moving. */
   const runStatus = useRunStatus({
@@ -375,16 +383,13 @@ const turns = () => shown().turns;
           <SessionEmpty workspace={displayed()?.workspace} />
         </div>
       }
+      turnLive={turnLive}
       renderTurn={(turn, part) => (
         <TurnBlock
           turn={turn()}
           part={part()}
           entering={() => shown().arriving.has(turn().turn_id)}
-          live={() =>
-            !shown().replay &&
-            peerGenerating() &&
-            (marks().working ?? turns().at(-1)?.turn_id) === turn().turn_id
-          }
+          live={() => turnLive(turn())}
           tailTurn={() => turn().turn_id === turns().at(-1)?.turn_id}
           ended={() => displayed()?.status !== "active"}
           queued={() => marks().queued.has(turn().turn_id)}
@@ -398,6 +403,10 @@ const turns = () => shown().turns;
                   onRevert: props.onRevert,
                   onEditQueued: props.onEditQueued,
                   onCancelQueued: props.onCancelQueued,
+                  onOpenModelSettings: props.onOpenModelSettings,
+                  onCompact: props.onCompact,
+                  onContinue: props.onContinue,
+                  continueDisabled: props.continueDisabled,
                 }
               : {}
           }

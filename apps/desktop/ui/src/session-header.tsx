@@ -1,5 +1,5 @@
 import { explain } from "./errors";
-import { createSignal, Show, type JSX } from "solid-js";
+import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { downloadExport, fmtUsd, folderLabel, realWorkspace, type SessionView } from "./api";
 import { copyText } from "./clipboard";
 import { Icon } from "./icons";
@@ -114,6 +114,33 @@ export function SessionHeader(props: {
   const [copied, setCopied] = createSignal<"path" | "branch">();
   let copyToken = 0;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * Below this width the terminal and tools buttons fold into the More menu.
+   * The header is the `@container` those buttons' `@max-[720px]` rules measure,
+   * so measuring the header itself answers the same question the stylesheet
+   * does — and it has to be measured, not styled: the menu's content is
+   * portaled out of the container, where a container query never matches,
+   * which left the menu's own entries visible at every width beside the
+   * buttons they duplicate.
+   */
+  const [compact, setCompact] = createSignal(false);
+  let headerEl: HTMLElement | undefined;
+  onMount(() => {
+    if (!headerEl) return;
+    // Content-box, not clientWidth: a container query measures the content
+    // box, and the header's own padding would otherwise open a gap in which
+    // the buttons are hidden but the menu entries are too.
+    const measure = () => {
+      const style = getComputedStyle(headerEl!);
+      const inline =
+        headerEl!.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      setCompact(inline < 720);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(headerEl);
+    onCleanup(() => observer.disconnect());
+  });
   const copyChip = async (kind: "path" | "branch", text: string) => {
     const mine = ++copyToken;
     clearTimeout(copyTimer);
@@ -127,6 +154,7 @@ export function SessionHeader(props: {
 
   return (
     <header
+      ref={headerEl}
       class="@container flex h-9 shrink-0 items-center gap-3 border-b border-border pr-2.5 pl-4 select-none"
       data-tauri-drag-region={inDesktopShell() ? "" : undefined}
     >
@@ -257,16 +285,6 @@ export function SessionHeader(props: {
               </PanelToggle>
             </Tip>
           </Show>
-          <Tip label={props.traceOn ? t("trace.live") : t("trace.replay")}>
-            <PanelToggle
-              label={props.traceOn ? t("trace.live") : t("trace.replay")}
-              on={props.traceOn}
-              pressed={props.traceOn}
-              onClick={props.onToggleTrace}
-            >
-              <Icon name="replay" />
-            </PanelToggle>
-          </Tip>
           <Show when={props.opencode}>
             <Tip label={t("header.tools")}>
               <PanelToggle
@@ -283,7 +301,6 @@ export function SessionHeader(props: {
               </PanelToggle>
             </Tip>
           </Show>
-          <span class="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" />
         </span>
         <LayoutSwitcher
           workspace={props.workspace}
@@ -291,32 +308,19 @@ export function SessionHeader(props: {
           onSplit={props.onSplit}
           onToggleZoom={props.onToggleZoom}
         />
-        <span class="inline-flex @max-[720px]:hidden">
-          <Tip label={t("header.export")}>
-            <Button
-              type="button"
-              variant="icon"
-              size="icon-sm"
-              aria-label={t("header.export")}
-              onClick={exportSession}
-            >
-              <Icon name="export" />
-            </Button>
-          </Tip>
-        </span>
         <DropdownMenu placement="bottom-end">
           <DropdownMenuTrigger
             ref={(el: HTMLButtonElement) => props.bindMoreTrigger(el)}
             variant="icon"
             size="icon-sm"
-            class={`relative @min-[720px]:hidden ${toggleClasses(props.terminalOn || props.traceOn || props.tools.toolsOpen())}`}
+            class={`relative ${toggleClasses(props.traceOn || (compact() && (props.tools.toolsOpen() || props.terminalOn)))}`}
             aria-label={t("header.more")}
           >
             <Icon name="more" class="size-4" />
             <McpAttentionMark tone={props.tools.attention()} />
           </DropdownMenuTrigger>
           <DropdownMenuContent class="min-w-48">
-            <Show when={props.terminalAvailable}>
+            <Show when={props.terminalAvailable && compact()}>
               <DropdownMenuItem onSelect={props.onToggleTerminal}>
                 <Icon name="terminal" class="size-3.5 text-muted-foreground" />
                 <span class="flex-1">{props.terminalOn ? t("terminal.hide") : t("terminal.show")}</span>
@@ -328,7 +332,7 @@ export function SessionHeader(props: {
               <span class="flex-1">{props.traceOn ? t("trace.live") : t("trace.replay")}</span>
               <Show when={props.traceOn}><Icon name="check" class="size-3.5" /></Show>
             </DropdownMenuItem>
-            <Show when={props.opencode}>
+            <Show when={props.opencode && compact()}>
               <DropdownMenuItem onSelect={props.tools.toggleTools}>
                 <span class="relative inline-flex">
                   <Icon name="plug" class="size-3.5 text-muted-foreground" />

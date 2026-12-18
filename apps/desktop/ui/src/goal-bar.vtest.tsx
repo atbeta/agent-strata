@@ -1,7 +1,9 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { Show } from "solid-js";
 import { render } from "solid-js/web";
-import { GoalStrip, useGoal } from "./goal-bar";
-import { setLocale } from "./i18n";
+import { GoalButton, GoalStrip, goalButtonShown, useGoal } from "./goal-bar";
+import { ComposerToolbar, type ComposerActionGroup } from "./composer-toolbar";
+import { setLocale, t } from "./i18n";
 
 let dispose: (() => void) | undefined;
 
@@ -47,4 +49,65 @@ test("a running goal's button pauses it", async () => {
   const { writes, button } = mount({});
   button("暂停")!.click();
   await vi.waitFor(() => expect(writes).toEqual([{ paused: true }]));
+});
+
+test("the goal button appears for the menu-opened editor and disappears when closed empty", async () => {
+  setLocale("zh");
+  const host = document.body.appendChild(document.createElement("div"));
+  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  try {
+    dispose = render(() => {
+      const g = useGoal(
+        () => "opencode:s1",
+        () => undefined,
+        () => undefined,
+        () => undefined,
+        () => undefined,
+        () => undefined,
+      );
+      const groups: ComposerActionGroup[] = [
+        {
+          id: "session",
+          label: "会话",
+          items: [{ id: "goal", label: t("composer.actions.goal"), icon: "target", onSelect: g.openEditor }],
+        },
+      ];
+      return (
+        <ComposerToolbar
+          actionGroups={groups}
+          goal={() => (
+            <Show when={goalButtonShown(g)}>
+              <GoalButton g={g} />
+            </Show>
+          )}
+          context={() => <span />}
+          generating={false}
+          stopping={false}
+          canSend={false}
+          onSend={() => {}}
+          onStop={() => {}}
+        />
+      );
+    }, host);
+    const goalTrigger = () => host.querySelector(`button[aria-label="${t("goal.label")}"]`);
+    expect(goalTrigger()).toBeNull();
+
+    host.querySelector<HTMLButtonElement>(`button[aria-label="${t("composer.actions")}"]`)!.click();
+    const item = await vi.waitFor(() => {
+      const found = document.querySelector<HTMLButtonElement>('[data-action="goal"]');
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    item.click();
+    await vi.waitFor(() => expect(document.querySelector(`textarea[aria-label="${t("goal.label")}"]`)).toBeTruthy());
+    expect(goalTrigger()).not.toBeNull();
+
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent === t("goal.cancel"),
+    )!;
+    cancel.click();
+    await vi.waitFor(() => expect(goalTrigger()).toBeNull());
+  } finally {
+    scroll.mockRestore();
+  }
 });

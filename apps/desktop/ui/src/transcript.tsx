@@ -29,7 +29,18 @@ import { bindSearchReveal } from "./search-reveal";
 import { createDebouncer } from "./debounce";
 import { attributionOf } from "./turn-attribution";
 import {
+  groupedFlow,
+  type ActivityRow,
+  type AssistantMessageData,
+  type CallEntry,
+  type GroupedRow,
+  type MessageRow,
+  type ThinkingEntry,
+  type ToolsRow,
+} from "./transcript-grouping";
+import {
   assistantNotice,
+  classifyReplyError,
   diffStat,
   fmtElapsed,
   rowLatency,
@@ -588,6 +599,14 @@ function SubtaskBlock(props: { block: Extract<ContentBlock, { type: "subtask" }>
  */
 function blankThought(block: ContentBlock): boolean {
   return block.type === "thinking" && block.text.trim() === "";
+}
+
+function firstVisibleBlock(blocks: readonly ContentBlock[]): ContentBlock | undefined {
+  return blocks.find((block) => !blankThought(block));
+}
+
+function lastVisibleBlock(blocks: readonly ContentBlock[]): ContentBlock | undefined {
+  return blocks.findLast((block) => !blankThought(block));
 }
 
 export function BlockText(props: {
@@ -1174,10 +1193,80 @@ function ToolCallCard(props: {
   );
 }
 
-type AssistantMessageData = Turn["assistant"][number];
-type MessageRow = { kind: "message"; id: string; message: AssistantMessageData; index: number };
-type ToolsRow = { kind: "tools"; id: string; calls: ToolCallView[] };
-type FlowRow = MessageRow | ToolsRow;
+function ReplyErrorCard(props: {
+  text: string;
+  onOpenModelSettings?: () => void;
+  onCompact?: () => void;
+  onContinue?: () => void;
+  continueDisabled?: () => boolean;
+}) {
+  const kind = () => classifyReplyError(props.text);
+  const headline = () =>
+    t(
+      kind() === "auth"
+        ? "message.replyError.auth"
+        : kind() === "rate_limit"
+          ? "message.replyError.rate_limit"
+          : kind() === "context"
+            ? "message.replyError.context"
+            : kind() === "network"
+              ? "message.replyError.network"
+              : "message.replyError.other",
+    );
+  const continueBlocked = () => props.continueDisabled?.() === true;
+  const continuing = () => kind() === "rate_limit" || kind() === "network" || kind() === "other";
+  const hasAction = () =>
+    Boolean(
+      (kind() === "auth" && props.onOpenModelSettings) ||
+        (kind() === "context" && props.onCompact) ||
+        (continuing() && props.onContinue),
+    );
+  return (
+    <div
+      role="alert"
+      class="surface-card mt-1 flex items-start gap-1.5 rounded-lg border border-destructive/25 bg-destructive/6 px-3.5 py-2.5 text-xs text-destructive"
+    >
+      <span class="flex h-[1lh] shrink-0 items-center">
+        <Icon name="alert" class="size-3" />
+      </span>
+      <div class="min-w-0 flex-1">
+        <p>{headline()}</p>
+        <Show when={hasAction()}>
+          <div class="mt-2 flex flex-wrap items-center gap-1.5">
+            {kind() === "auth" && props.onOpenModelSettings ? (
+              <Button type="button" size="xs" variant="outline" onClick={props.onOpenModelSettings}>
+                {t("message.replyError.openModelSettings")}
+              </Button>
+            ) : null}
+            {kind() === "context" && props.onCompact ? (
+              <Button type="button" size="xs" variant="outline" onClick={props.onCompact}>
+                {t("message.replyError.compactContext")}
+              </Button>
+            ) : null}
+            {continuing() && props.onContinue ? (
+              <Tip label={t("message.replyError.draftBusy")} disabled={!continueBlocked()}>
+                <span class="inline-flex">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={continueBlocked()}
+                    onClick={props.onContinue}
+                  >
+                    {t("message.replyError.continue")}
+                  </Button>
+                </span>
+              </Tip>
+            ) : null}
+          </div>
+        </Show>
+        <TechnicalDetails text={props.text} />
+      </div>
+    </div>
+  );
+}
+
+type FlowRow = GroupedRow;
 
 /**
  * What a run is, for the reader.
@@ -1221,7 +1310,13 @@ function AssistantMessage(props: {
   tail?: () => boolean;
   /** The session itself has ended, so a cut reply is final. */
   ended?: () => boolean;
+  /** The row directly before this message is thinking or tool activity. */
+  afterActivity?: () => boolean;
   onFork?: (messageId: string) => void;
+  onOpenModelSettings?: () => void;
+  onCompact?: () => void;
+  onContinue?: () => void;
+  continueDisabled?: () => boolean;
 }) {
   const met = () => goalMetReply(props.message.content);
   const text = () => (met() ? t("goal.met_reply") : messageText(props.message.content));
@@ -1260,6 +1355,7 @@ function AssistantMessage(props: {
   });
   onCleanup(() => confirmInterruption.cancel());
   const empty = () => silentEmptyReply(props.message);
+  const startsWithProse = () => firstVisibleBlock(props.message.content)?.type === "text";
   const forkable = () => Boolean(props.onFork && props.message.msg_id);
   const hasFooter = () => !met() && text().trim() !== "";
   return (
@@ -1280,7 +1376,13 @@ function AssistantMessage(props: {
       {/* `py-0.5` carries the beat between this paragraph and the tool row that
           follows it: `space-y-1` margins cannot reach through MessageMenu's
           `display:contents` wrapper, so the gap lives on the row itself. */}
-      <div class="transcript-message py-0.5" data-message-role="assistant" data-message-index={props.index}>
+      <div
+        class="transcript-message py-0.5"
+        data-message-role="assistant"
+        data-message-index={props.index}
+        data-after-activity={props.afterActivity?.() ? "" : undefined}
+        data-starts-with-prose={startsWithProse() ? "" : undefined}
+      >
         <div class="relative">
           {/* The compaction summary arrives as an ordinary assistant message —
              the label is what keeps "everything before this was summarised"
@@ -1340,20 +1442,18 @@ function AssistantMessage(props: {
             )}
           </Show>
           <Show when={notice()?.kind === "error" ? notice() : undefined}>
-            {(n) => (
-              <div
-                role="alert"
-                class="surface-card mt-1 flex items-start gap-1.5 rounded-lg border border-destructive/25 bg-destructive/6 px-3.5 py-2.5 text-xs text-destructive"
-              >
-                <span class="flex h-[1lh] shrink-0 items-center">
-                  <Icon name="alert" class="size-3" />
-                </span>
-                <div class="min-w-0 flex-1">
-                  {t("message.replyFailed")}
-                  <TechnicalDetails text={n().text} />
-                </div>
-              </div>
-            )}
+            {(n) => {
+              const actionable = () => props.tail?.() === true && props.live?.() !== true;
+              return (
+                <ReplyErrorCard
+                  text={n().text}
+                  onOpenModelSettings={actionable() ? props.onOpenModelSettings : undefined}
+                  onCompact={actionable() ? props.onCompact : undefined}
+                  onContinue={actionable() ? props.onContinue : undefined}
+                  continueDisabled={props.continueDisabled}
+                />
+              );
+            }}
           </Show>
         </div>
         <Show when={props.footer && hasFooter()}>
@@ -1482,6 +1582,157 @@ function ToolRun(props: {
   );
 }
 
+function ActivityEntryRow(props: {
+  turnId: string;
+  entry: ActivityRow["entries"][number];
+  live?: boolean;
+  childOf?: (id: string) => ChildSession | undefined;
+  onOpenChild?: (id: string) => void;
+}) {
+  const thinking = () => (props.entry.type === "thinking" ? (props.entry as ThinkingEntry) : undefined);
+  const call = () => (props.entry.type === "call" ? (props.entry as CallEntry) : undefined);
+  const thinkingLive = (entry: ThinkingEntry) => {
+    const last = entry.message.content.findLastIndex((block) => !blankThought(block));
+    return entry.message.partial === true && entry.blockIndex === last;
+  };
+  return (
+    <>
+      <Show when={thinking()}>
+        {(entry) => (
+          // Search still addresses the assistant message this thought came
+          // from, and the quiet step keeps the same message-row padding it
+          // had before it joined the run.
+          <div class="transcript-message py-0.5" data-message-index={entry().msgIndex}>
+            <div class="relative">
+              <ThinkingBlock
+                text={entry().block.text}
+                live={thinkingLive(entry())}
+                scope={`${entry().message.msg_id ?? `${props.turnId}:m${entry().msgIndex}`}:${entry().blockIndex}`}
+                startedMs={entry().block.started_ms}
+                endedMs={entry().block.ended_ms}
+              />
+            </div>
+          </div>
+        )}
+      </Show>
+      <Show when={call()}>
+        {(entry) => (
+          <ToolCallCard
+            call={entry().call}
+            live={props.live}
+            childOf={props.childOf}
+            onOpenChild={props.onOpenChild}
+          />
+        )}
+      </Show>
+    </>
+  );
+}
+
+/**
+ * One contiguous run of quiet assistant steps in a completed turn.
+ *
+ * The open content is deliberately the same content those steps used to draw:
+ * one ThinkingBlock per thought, with the same disclosure scope, and one
+ * ToolCallCard per call. Only the container is new. Once the run is long
+ * enough to cost more than it explains, a settled one reads as its summary
+ * line; a failure or a live tail stays open for the same reason a tool run
+ * does.
+ */
+function ActivityRun(props: {
+  /** Stable identity of this run, so the reader's choice outlives the row. */
+  runId?: string;
+  turnId: string;
+  entries: ActivityRow["entries"];
+  calls: ToolCallView[];
+  messageIndexes: number[];
+  runKeys: string[];
+  /** This group is the last visible row of the turn and can still grow. */
+  tail: boolean;
+  /** The session is running — a `pending` call is live work, not an orphan. */
+  live?: boolean;
+  childOf?: (id: string) => ChildSession | undefined;
+  onOpenChild?: (id: string) => void;
+}) {
+  const many = () => props.entries.length > 3;
+  const settled = () => props.calls.every(toolSucceeded);
+  const quiet = () => settled() && !props.calls.some(
+    (call) => call.child_session_id && childNeedsAttention(props.childOf?.(call.child_session_id)),
+  );
+  const disclosure = useDisclosure();
+  const [chosen, setChosen] = createSignal(props.runId === undefined ? undefined : disclosure.get(props.runId));
+  const open = () => !many() || (chosen() ?? (!settled() || (props.live === true && props.tail)));
+  const toggle = () => {
+    const next = !open();
+    if (props.runId !== undefined) disclosure.set(props.runId, next);
+    setChosen(next);
+  };
+  const live = () => props.live === true && props.calls.some((c) => c.status === "pending");
+  const [watching, setWatching] = createSignal(live());
+  createEffect(() => {
+    if (!live()) setWatching(false);
+  });
+  const showLive = () => watching() && live();
+  const thoughts = () => props.entries.reduce((n, entry) => n + (entry.type === "thinking" ? 1 : 0), 0);
+  const label = createMemo(() => {
+    if (!many()) return;
+    if (props.calls.length > 0) return toolRunSummary(props.calls);
+    return tn("transcript.thoughtRun", thoughts());
+  });
+  const pureThought = () => props.calls.length === 0;
+  return (
+    <div
+      class={`space-y-1 ${showLive() ? "tool-live-in" : ""}`}
+      data-run-first={props.calls[0]?.call_id}
+      data-run-keys={props.runKeys.length ? props.runKeys.join(",") : undefined}
+      data-run-messages={props.messageIndexes.join(",")}
+      ref={(el) => bindSearchReveal(el, () => setChosen(true))}
+    >
+      <Show when={many()}>
+        <RowButton
+          class={cn("-ml-2 text-xs focus-visible:ring-inset", quiet() && "tool-settled")}
+          aria-expanded={open()}
+          onClick={toggle}
+        >
+          <Icon
+            name={pureThought() ? "brain" : "wrench"}
+            class={`size-3.5 shrink-0 ${pureThought() ? "text-muted-foreground" : "text-event-tool"}`}
+          />
+          <span
+            class={`min-w-0 truncate text-xs font-medium ${pureThought() ? "text-muted-foreground" : "text-event-tool"}`}
+            title={label()}
+          >
+            {label()}
+          </span>
+          <span
+            class="ml-auto inline-flex shrink-0 text-muted-foreground transition-transform"
+            style={{ transform: open() ? "none" : "rotate(-90deg)" }}
+          >
+            <Icon name="chevron" class="size-3" />
+          </span>
+        </RowButton>
+      </Show>
+      <Show when={open()}>
+        <div class={`expand-in ${many() ? "ml-[22px] " : ""}space-y-1`}>
+          {/* Position-keyed like ToolRun: a tail run can gain entries, but the
+              entries already on screen keep their nodes and disclosure state. */}
+          <Index each={props.entries}>
+            {(entry) => (
+              <ActivityEntryRow
+                turnId={props.turnId}
+                entry={entry()}
+                live={props.live}
+                childOf={props.childOf}
+                onOpenChild={props.onOpenChild}
+              />
+            )}
+          </Index>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
 export function TurnBlock(props: {
   turn: Turn;
   /**
@@ -1519,6 +1770,10 @@ export function TurnBlock(props: {
   onEdit?: (turnId: string, text: string) => void;
   onRevert?: (turnId: string) => void;
   onFork?: (turnId: string) => void;
+  onOpenModelSettings?: () => void;
+  onCompact?: () => void;
+  onContinue?: () => void;
+  continueDisabled?: () => boolean;
   /**
    * What a queued message can still do: take it back, or take it back and
    * write it again.
@@ -1540,6 +1795,10 @@ export function TurnBlock(props: {
     onFork?: (turnId: string) => void;
     onEditQueued?: (turnId: string, text: string) => void;
     onCancelQueued?: (turnId: string) => void;
+    onOpenModelSettings?: () => void;
+    onCompact?: () => void;
+    onContinue?: () => void;
+    continueDisabled?: () => boolean;
   };
 }) {
   /**
@@ -1559,6 +1818,10 @@ export function TurnBlock(props: {
       onFork: props.onFork,
       onEditQueued: props.onEditQueued,
       onCancelQueued: props.onCancelQueued,
+      onOpenModelSettings: props.onOpenModelSettings,
+      onCompact: props.onCompact,
+      onContinue: props.onContinue,
+      continueDisabled: props.continueDisabled,
     };
   /**
    * What this turn's own message can do.
@@ -1578,16 +1841,18 @@ export function TurnBlock(props: {
   const revertAction = () => (withdraw() ? undefined : gesture().onRevert);
   const forkAction = () => (withdraw() ? undefined : gesture().onFork);
   const cancelAction = () => (withdraw() ? gesture().onCancelQueued : undefined);
+  const mode = () => props.part?.mode ?? "plain";
   const flow = createMemo(() => {
     const msgs = props.turn.assistant;
+    const from = props.part?.msgFrom ?? 0;
+    const to = props.part?.msgTo ?? msgs.length;
+    if (mode() === "grouped") return groupedFlow(props.turn, from, to);
     // Attribution is a property of the turn, not of a segment of it: a call's
     // msg_id names an absolute message index. It is built once per turn and
     // shared by the turn's segments, so each one emits only its own slice and
     // the loose calls land in the part that ends the turn.
     const { byMessage, loose } = attributionOf(props.turn);
     const rows: FlowRow[] = [];
-    const from = props.part?.msgFrom ?? 0;
-    const to = props.part?.msgTo ?? msgs.length;
     for (let i = from; i < to; i++) {
       rows.push({ kind: "message", id: `m${i}`, message: msgs[i]!, index: i });
       const mine = byMessage.get(i);
@@ -1679,21 +1944,51 @@ export function TurnBlock(props: {
           // `For` drops a row in the same update that removed its id, and
           // whatever inside reads the row before then gets the last one it had.
           const row = createMemo<FlowRow>((prev) => byId().get(id) ?? prev!);
-          // An id names one kind for life — `m${i}` a message, `run:` a run —
-          // so the row picks its component once.
+          // An id names one kind for life — `m${i}` a message, `run:` a tool
+          // run, `act:` a quiet-step run — so the row picks its component once.
           if (row().kind === "message") {
             const message = () => row() as MessageRow;
+            const afterActivity = createMemo(() => {
+              const rows = flow();
+              const at = rows.findIndex((entry) => entry.id === id);
+              const prev = rows[at - 1];
+              if (!prev) return false;
+              if (prev.kind === "tools" || prev.kind === "activity") return true;
+              return lastVisibleBlock(prev.message.content)?.type === "thinking";
+            });
             return (
               <AssistantMessage
                 turnId={props.turn.turn_id}
                 index={message().index}
                 message={message().message}
+                afterActivity={afterActivity}
                 footer={lastPart() && id === flowIds().at(-1)}
                 live={props.live}
                 waiting={waitingChild}
                 tail={() => props.tailTurn?.() === true && lastPart() && message().index === props.turn.assistant.length - 1}
                 ended={props.ended}
                 onFork={props.onFork}
+                onOpenModelSettings={gesture().onOpenModelSettings}
+                onCompact={gesture().onCompact}
+                onContinue={gesture().onContinue}
+                continueDisabled={gesture().continueDisabled}
+              />
+            );
+          }
+          if (row().kind === "activity") {
+            const run = () => row() as ActivityRow;
+            return (
+              <ActivityRun
+                runId={`${props.turn.turn_id}:act:${run().firstIndex}`}
+                turnId={props.turn.turn_id}
+                entries={run().entries}
+                calls={run().calls}
+                messageIndexes={run().messageIndexes}
+                runKeys={run().runKeys}
+                tail={lastPart() && id === flowIds().at(-1)}
+                live={props.live?.()}
+                childOf={props.childOf}
+                onOpenChild={props.onOpenChild}
               />
             );
           }

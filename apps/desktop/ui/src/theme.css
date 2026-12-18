@@ -4095,6 +4095,10 @@ textarea {
   .md > :first-child { margin-top: 0; }
   .md > :last-child { margin-bottom: 0; }
   .transcript-message .md + .md { @apply mt-3; }
+  /* Activity is a collapsed row with its own rhythm; prose directly after it
+     needs one extra breath or the first line reads as part of the row. */
+  .transcript-message [data-thought] + .md { margin-top: 8px; }
+  .transcript-message[data-after-activity][data-starts-with-prose] { margin-top: 8px; }
   /* Blocks use a 12px step. Keep a heading closer to its own content
      by clearing the next block's competing margin. */
   .md p { @apply my-3; }
@@ -4575,6 +4579,13 @@ textarea {
   }
   .composer-queue-label {
     display: none;
+  }
+  .composer-permission-label {
+    display: none;
+  }
+  .composer-permission-toggle {
+    width: var(--control-icon-md);
+    padding-inline: 0;
   }
   .composer-toolbar .composer-model {
     max-width: min(96px, 100%);

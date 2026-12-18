@@ -189,6 +189,25 @@ export function silentEmptyReply(message: {
   return !hasMessageContent(message.content);
 }
 
+export type ReplyErrorKind = "context" | "auth" | "rate_limit" | "network" | "other";
+
+/** The provider failure's actionable class, in the order the causes overlap. */
+export function classifyReplyError(text: string): ReplyErrorKind {
+  if (/context[ _-]?length|context window|maximum context|too many tokens|prompt is too long|input is too long|context_length_exceeded|exceeds the (model's )?(maximum|max)/i.test(text)) {
+    return "context";
+  }
+  if (/\b(401|403)\b|unauthori[sz]ed|forbidden|invalid[ _-]?api[ _-]?key|incorrect api key|authentication|missing bearer/i.test(text)) {
+    return "auth";
+  }
+  if (/\b(429|529)\b|rate[ _-]?limit|too many requests|quota|usage limit|out of usage|overloaded/i.test(text)) {
+    return "rate_limit";
+  }
+  if (/ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|network|timed? ?out|\b50[234]\b/i.test(text)) {
+    return "network";
+  }
+  return "other";
+}
+
 export function assistantNotice(
   error: string | undefined,
 ): { kind: "stopped" | "error"; text: string } | undefined {

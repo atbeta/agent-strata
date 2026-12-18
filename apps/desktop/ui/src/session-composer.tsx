@@ -34,7 +34,7 @@ import { SchedulePill, type ScheduleSummary } from "./schedule-pill";
 import { TerminalPill, type TerminalSummary } from "./terminal-pill";
 import { planVisible } from "./plan-progress";
 import { PlanStrip } from "./plan-strip";
-import { GoalButton, GoalStrip, useGoal } from "./goal-bar";
+import { GoalButton, GoalStrip, goalButtonShown, useGoal } from "./goal-bar";
 import { runInProgress, SEND_GRACE_MS } from "./live";
 import { createSessionStop } from "./session-stop";
 import { ComposerToolbar, type ComposerAction, type ComposerActionGroup } from "./composer-toolbar";
@@ -1985,7 +1985,11 @@ export function SessionComposer(props: {
             actionGroups={actionGroups()}
             actionAnchor={() => composerEl}
             permission={ro() ? undefined : props.permission}
-            goal={ro() ? undefined : () => <GoalButton g={g} />}
+            goal={ro() ? undefined : () => (
+              <Show when={goalButtonShown(g)}>
+                <GoalButton g={g} />
+              </Show>
+            )}
             generating={c().generating()}
             stopping={c().stopping()}
             canSend={c().canSend()}

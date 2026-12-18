@@ -1,5 +1,7 @@
 import type { Turn } from "./api";
 import { attributionOf } from "./turn-attribution";
+import { groupedFlow } from "./transcript-grouping";
+import type { TurnMode } from "./transcript-layout";
 
 /**
  * One turn can hold hundreds of assistant messages, and mounted whole it is a
@@ -22,6 +24,8 @@ export interface TurnPart {
   last: boolean;
   msgFrom: number;
   msgTo: number;
+  /** The turn's latched layout shape in this transcript. */
+  mode: TurnMode;
 }
 
 export interface TurnSegment extends TurnPart {
@@ -54,6 +58,8 @@ export function segmentId(turnId: string, part: number): string {
 export const TURN_BASE = 120;
 export const MESSAGE_CHARS = 0.2;
 export const TOOL_ROW = 60;
+/** One collapsed activity line: the folded run's header, or one entry in a small run. */
+export const ACTIVITY_ROW = 30;
 
 /**
  * By segment object. `turnSegments` hands back the same object while its turn
@@ -70,6 +76,7 @@ export function estimateSegmentHeight(seg: TurnSegment): number {
 }
 
 function estimateFresh(seg: TurnSegment): number {
+  if (seg.mode === "grouped") return estimateGrouped(seg);
   const msgs = seg.turn.assistant;
   let chars = 0;
   for (let i = seg.msgFrom; i < seg.msgTo; i++) {
@@ -88,11 +95,39 @@ function estimateFresh(seg: TurnSegment): number {
 }
 
 /**
+ * The same rows the grouped renderer will draw. Quiet thoughts do not pay
+ * their characters here: once their run can fold, the whole run is one header
+ * line, and before that each entry is one compact activity line. Prose rows
+ * keep the character guess the ungrouped path has always used.
+ */
+function estimateGrouped(seg: TurnSegment): number {
+  let height = seg.part === 0 ? TURN_BASE : 0;
+  for (const row of groupedFlow(seg.turn, seg.msgFrom, seg.msgTo)) {
+    if (row.kind === "message") {
+      let chars = 0;
+      for (const b of row.message.content) {
+        if (b.type === "text" || b.type === "thinking") chars += b.text.length;
+      }
+      height += chars * MESSAGE_CHARS;
+    } else if (row.kind === "tools") {
+      height += row.calls.length * TOOL_ROW;
+    } else {
+      height += (row.entries.length > 3 ? 1 : row.entries.length) * ACTIVITY_ROW;
+    }
+  }
+  return Math.round(height);
+}
+
+/**
  * The rows the virtual list mounts for `turns`. `prev` is the last result:
  * a segment whose turn object and span are unchanged is handed back as the
  * same object, so a streaming tick leaves every row it did not touch alone.
  */
-export function turnSegments(turns: readonly Turn[], prev?: readonly TurnSegment[]): TurnSegment[] {
+export function turnSegments(
+  turns: readonly Turn[],
+  prev?: readonly TurnSegment[],
+  modeOf: (turn: Turn) => TurnMode = () => "plain",
+): TurnSegment[] {
   let byId: Map<string, TurnSegment> | undefined;
   if (prev?.length) {
     byId = new Map();
@@ -102,6 +137,10 @@ export function turnSegments(turns: readonly Turn[], prev?: readonly TurnSegment
   turns.forEach((turn, turnIndex) => {
     const len = turn.assistant.length;
     const parts = Math.max(1, Math.ceil(len / SEGMENT_MESSAGES));
+    // Latched by the caller, so this is one answer for every segment of the
+    // turn. It is still part of reuse: if a caller ever supplies a different
+    // answer, the old estimate-carrying segment object must not survive it.
+    const mode = modeOf(turn);
     for (let part = 0; part < parts; part++) {
       const msgFrom = part * SEGMENT_MESSAGES;
       const msgTo = Math.min(msgFrom + SEGMENT_MESSAGES, len);
@@ -115,12 +154,13 @@ export function turnSegments(turns: readonly Turn[], prev?: readonly TurnSegment
         old.part === part &&
         old.last === last &&
         old.msgFrom === msgFrom &&
-        old.msgTo === msgTo
+        old.msgTo === msgTo &&
+        old.mode === mode
       ) {
         out.push(old);
         continue;
       }
-      out.push({ id, turn, turnIndex, part, last, msgFrom, msgTo });
+      out.push({ id, turn, turnIndex, part, last, msgFrom, msgTo, mode });
     }
   });
   return out;

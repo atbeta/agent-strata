@@ -7,6 +7,7 @@ import {
   readRowHeights,
   recallReading,
   rememberReading,
+  turnMode,
   writeRowHeight,
 } from "./transcript-layout";
 
@@ -86,6 +87,16 @@ describe("a reader's open and closed choices belong to the pane and session", ()
     // A module map kept every choice for every pane and session, forever.
     expect(transcript).not.toContain("thinkingChoice");
     expect(transcript).not.toContain("runChoice");
-    expect(transcript.match(/useDisclosure\(\)/g)?.length).toBe(3);
+    expect(transcript.match(/useDisclosure\(\)/g)?.length).toBe(4);
+  });
+});
+
+describe("a turn's grouped or plain shape", () => {
+  test("the first decision latches for the pane and session", () => {
+    const key = "pane-mode:s1";
+    expect(turnMode(key, "turn", () => "plain")).toBe("plain");
+    expect(turnMode(key, "turn", () => "grouped")).toBe("plain");
+    expect(turnMode(key, "other", () => "grouped")).toBe("grouped");
+    expect(turnMode("pane-mode:s2", "turn", () => "grouped")).toBe("grouped");
   });
 });

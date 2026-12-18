@@ -9,7 +9,7 @@ import {
 } from "./api";
 import { settled } from "./resource";
 import { fleetStatus, relTime } from "./fleet";
-import { t, tn } from "./i18n";
+import { t } from "./i18n";
 import { displayTitle } from "./session-title";
 import { Icon, type Name as IconName } from "./icons";
 import { Tip } from "./tip";
@@ -230,12 +230,6 @@ export function Sidebar(props: {
   const [expanded, setExpanded] = createSignal<Set<string>>(new Set());
   /** Directories whose off-page sessions the reader has asked to see. */
   const [revealed, setRevealed] = createSignal<Set<string>>(new Set());
-  const flip = (set: Set<string>, key: string) => {
-    const next = new Set(set);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    return next;
-  };
   /** Rows offered before a long group asks for the rest. */
   const PAGE = 10;
 
@@ -653,37 +647,35 @@ export function Sidebar(props: {
               );
             }}
           </For>
-          <Show when={!expanded().has(key) && group().rows.length > PAGE}>
-            <RowButton
-              class="h-7 items-center px-2 text-2xs text-muted-foreground"
-              onClick={() =>
-                void holdPlace(() => {
-                  setExpanded((s) => flip(s, key));
-                }, key)
-              }
-            >
-              <Icon name="chevron" class="size-2.5 rotate-90 text-muted-foreground" />
-              {t("sidebar.group.more", { n: group().rows.length - PAGE })}
-            </RowButton>
-          </Show>
-          <Show
-            when={
-              group().dir !== undefined &&
-              !list().dirLoaded(group().dir) &&
-              olderCount() > 0
-            }
-          >
-            <RowButton
-              class="h-7 items-center px-2 text-2xs text-muted-foreground"
-              onClick={() => {
-                const dir = group().dir;
-                if (!dir) return;
-                void holdPlace(() => list().loadDirectory(dir), key);
-              }}
-            >
-              <Icon name="chevron" class="size-2.5 rotate-90 text-muted-foreground" />
-              {tn("sidebar.project.loadOlder", olderCount())}
-            </RowButton>
+          <Show when={(() => {
+            const hidden = expanded().has(key) ? 0 : Math.max(0, group().rows.length - PAGE);
+            const older =
+              group().dir !== undefined && !list().dirLoaded(group().dir) && olderCount() > 0
+                ? olderCount()
+                : 0;
+            return hidden + older > 0 ? { hidden, older } : undefined;
+          })()}>
+            {(more) => (
+              <RowButton
+                class="h-7 items-center px-2 text-2xs text-muted-foreground"
+                onClick={() =>
+                  void holdPlace(() => {
+                    const older = more().older;
+                    const dir = group().dir;
+                    setExpanded((s) => {
+                      if (s.has(key)) return s;
+                      const next = new Set(s);
+                      next.add(key);
+                      return next;
+                    });
+                    if (older > 0 && dir) return list().loadDirectory(dir);
+                  }, key)
+                }
+              >
+                <Icon name="chevron" class="size-2.5 text-muted-foreground" />
+                {t("sidebar.group.more", { n: more().hidden + more().older })}
+              </RowButton>
+            )}
           </Show>
           <Show
             when={

@@ -67,8 +67,6 @@ export default {
   "sidebar.project.filter.all": "All",
   "sidebar.project.filter.reset": "Reset",
   "sidebar.project.filter.noMatch": "No project matches.",
-  "sidebar.project.loadOlder.one": "Load {n} earlier session",
-  "sidebar.project.loadOlder.other": "Load {n} earlier sessions",
   "sidebar.project.loadCapped": "Only the latest 2000 sessions of a project can be loaded.",
   "sidebar.project.scopeCapped": "Only the latest 2000 sessions are shown; load a project for its earlier ones.",
 

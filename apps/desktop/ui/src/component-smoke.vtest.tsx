@@ -796,7 +796,7 @@ test("an assistant failure summarizes locally and keeps raw details inside close
   const host = document.body.appendChild(document.createElement("div"));
   const dispose = render(() => <TurnBlock turn={turn} />, host);
   const alert = host.querySelector("[role='alert']");
-  expect(alert?.textContent).toContain(t("message.replyFailed"));
+  expect(alert?.textContent).toContain(t("message.replyError.other"));
   const details = alert?.querySelector("details");
   expect(details).toBeTruthy();
   expect(details?.open).toBe(false);

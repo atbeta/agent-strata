@@ -202,11 +202,15 @@ export function useSessionAsks(
       >
         <Button
           type="button"
-          size="icon-sm"
+          size={autoAcceptOn() && !autoAcceptErr() && autoAccept()?.mode !== "unknown" ? "sm" : "icon-sm"}
           variant="icon"
           aria-pressed={autoAcceptOn()}
           aria-label={t("header.autoAccept")}
           class={`shrink-0 transition-colors ${
+            autoAcceptOn() && !autoAcceptErr() && autoAccept()?.mode !== "unknown"
+              ? "composer-permission-toggle h-[var(--control-icon-md)] gap-1 px-1.5 text-2xs"
+              : ""
+          } ${
             autoAcceptErr() || autoAccept()?.mode === "unknown"
               ? "text-destructive hover:text-destructive"
               : autoAcceptOn()
@@ -216,6 +220,9 @@ export function useSessionAsks(
           onClick={() => void toggleAutoAccept()}
         >
           <Icon name="shield" class="size-4" />
+          <Show when={autoAcceptOn() && !autoAcceptErr() && autoAccept()?.mode !== "unknown"}>
+            <span class="composer-permission-label">{t("header.autoAccept.short")}</span>
+          </Show>
         </Button>
       </Tip>
     </Show>

@@ -56,6 +56,8 @@ export default {
 
   "transcript.thinking": "Thinking",
   "transcript.thought": "Thought",
+  "transcript.thoughtRun.one": "{n} thought",
+  "transcript.thoughtRun.other": "{n} thoughts",
   "transcript.stopped": "Generation stopped",
   "transcript.image": "image",
   "transcript.image.view": "View image",

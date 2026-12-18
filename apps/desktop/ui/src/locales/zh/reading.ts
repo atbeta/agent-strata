@@ -55,6 +55,8 @@ export default {
 
   "transcript.thinking": "思考中",
   "transcript.thought": "思考",
+  "transcript.thoughtRun.one": "{n} 段思考",
+  "transcript.thoughtRun.other": "{n} 段思考",
   "transcript.stopped": "已停止生成",
   "transcript.image": "图片",
   "transcript.image.view": "查看大图",

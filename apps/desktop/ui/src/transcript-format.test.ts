@@ -15,6 +15,7 @@ const { locale, setLocale } = await import("./i18n");
 const {
   assistantMetrics,
   assistantNotice,
+  classifyReplyError,
   diffStat,
   fmtElapsed,
   fmtLatency,
@@ -1130,5 +1131,30 @@ describe("interruptionNotice", () => {
     expect(interruptionNotice({}, alive)).toBe("none");
     expect(interruptionNotice({ stop_reason: "stop" }, alive)).toBe("none");
     expect(interruptionNotice({ partial: true }, alive)).toBe("none");
+  });
+});
+
+describe("classifyReplyError", () => {
+  test("reads an OpenAI bearer failure as auth", () => {
+    expect(
+      classifyReplyError(
+        "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, url: https://api.openai.com/v1/responses",
+      ),
+    ).toBe("auth");
+  });
+
+  test("reads a 400 context overflow as context before the status can mean anything else", () => {
+    expect(
+      classifyReplyError("unexpected status 400 Bad Request: prompt is too long: 21334 tokens > 20000 maximum"),
+    ).toBe("context");
+    expect(classifyReplyError("context_length_exceeded: maximum context window exceeded")).toBe("context");
+  });
+
+  test("separates limits, network failures and the remainder", () => {
+    expect(classifyReplyError("unexpected status 429 Too Many Requests: rate limit reached")).toBe("rate_limit");
+    expect(classifyReplyError("overloaded_error: the service is overloaded")).toBe("rate_limit");
+    expect(classifyReplyError("fetch failed: socket hang up")).toBe("network");
+    expect(classifyReplyError("unexpected status 502 Bad Gateway")).toBe("network");
+    expect(classifyReplyError("the model stopped in an unexpected way")).toBe("other");
   });
 });

@@ -120,6 +120,11 @@ export function useGoal(
 
 export type GoalCtl = ReturnType<typeof useGoal>;
 
+/** The toolbar target is only worth its space while it can show or edit something. */
+export function goalButtonShown(g: GoalCtl): boolean {
+  return Boolean(g.shown() || g.metShown() || g.pausedShown() || g.open());
+}
+
 /**
  * The composer's goal button: a target glyph beside attach and auto-accept,
  * opening the editor as a popover above the toolbar.

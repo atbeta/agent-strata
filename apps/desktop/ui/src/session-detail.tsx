@@ -327,6 +327,21 @@ export function SessionDetail(props: {
           : undefined,
   });
 
+  const transcriptWritable = () =>
+    displayed()?.parent_session_id === undefined && displayed()?.archived !== true;
+  const openModelSettings = () => {
+    location.hash = "/settings/models";
+  };
+  const compactAfterError = () => composer.runQuickCommand("compact");
+  const continueAfterError = () => {
+    // Never overwrite text the reader has not sent; the button is disabled in
+    // that state too, but the click must make the same guarantee on its own.
+    if (composer.draft() !== "") return;
+    composer.setDraft(t("message.replyError.continue"));
+    composer.send();
+  };
+  const continueDisabled = () => composer.draft() !== "";
+
   let tools: ReturnType<typeof useMcpTools>;
   const search = useSessionSearch({
     sessionId: () => props.id,
@@ -415,6 +430,10 @@ export function SessionDetail(props: {
   });
   const workingTurn = () => marks().working;
   const queuedTurns = () => marks().queued;
+  const turnLive = (turn: { turn_id: string }) =>
+    replayPos() === null &&
+    composer.generating() &&
+    (workingTurn() ?? turns().at(-1)?.turn_id) === turn.turn_id;
 
   /**
    * The line that says what the agent is doing while nothing moves.
@@ -999,6 +1018,12 @@ export function SessionDetail(props: {
                     onRevert={caps()?.revert ? revertTurn : undefined}
                     onEditQueued={canWithdraw() ? composer.editQueuedTurn : undefined}
                     onCancelQueued={canWithdraw() ? composer.cancelQueuedTurn : undefined}
+                    onOpenModelSettings={transcriptWritable() ? openModelSettings : undefined}
+                    onCompact={
+                      transcriptWritable() && composer.hasBuiltin("compact") ? compactAfterError : undefined
+                    }
+                    onContinue={transcriptWritable() ? continueAfterError : undefined}
+                    continueDisabled={continueDisabled}
                     inbox={inbox()}
                     onOpenPath={(rel) => {
                       if (paneWorkspace().focusedPaneId !== paneId || props.id !== sessionId) {
@@ -1061,16 +1086,13 @@ export function SessionDetail(props: {
                         </div>
                       </Show>
                     }
+                    turnLive={turnLive}
                     renderTurn={(turn, part) => (
                       <TurnBlock
                         turn={turn()}
                         part={part()}
                         entering={() => shown().arriving.has(turn().turn_id)}
-                        live={() =>
-                          replayPos() === null &&
-                          composer.generating() &&
-                          (workingTurn() ?? turns().at(-1)?.turn_id) === turn().turn_id
-                        }
+                        live={() => turnLive(turn())}
                         tailTurn={() => turn().turn_id === turns().at(-1)?.turn_id}
                         ended={() => displayed()?.status !== "active"}
                         queued={() => queuedTurns().has(turn().turn_id)}
@@ -1081,6 +1103,12 @@ export function SessionDetail(props: {
                         onRevert={caps()?.revert ? revertTurn : undefined}
                         onEditQueued={canWithdraw() ? composer.editQueuedTurn : undefined}
                         onCancelQueued={canWithdraw() ? composer.cancelQueuedTurn : undefined}
+                        onOpenModelSettings={transcriptWritable() ? openModelSettings : undefined}
+                        onCompact={
+                          transcriptWritable() && composer.hasBuiltin("compact") ? compactAfterError : undefined
+                        }
+                        onContinue={transcriptWritable() ? continueAfterError : undefined}
+                        continueDisabled={continueDisabled}
                       />
                     )}
                     api={(a) => {

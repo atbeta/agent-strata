@@ -4,7 +4,7 @@ import { render } from "solid-js/web";
 import { Sidebar } from "./sidebar";
 import * as api from "./api";
 import * as clipboard from "./clipboard";
-import { t, tn } from "./i18n";
+import { t } from "./i18n";
 import { NO_LENS } from "./project-view";
 import type { SessionRow } from "./api";
 import type { SessionListCtl, SidebarGroup } from "./use-session-list";
@@ -59,6 +59,7 @@ function mountSidebar(
     count?: () => number | undefined;
     loaded?: () => boolean;
     onLoadDir?: (dir: string) => void;
+    loadDirectory?: (dir: string) => Promise<void>;
     onPin?: (dir: string) => void;
     onSearchProject?: (dir: string) => void;
     onHidden?: (dir: string, hidden: boolean) => void;
@@ -103,7 +104,7 @@ function mountSidebar(
     runDelete: async () => {},
     loadDirectory: (dir: string) => {
       over.onLoadDir?.(dir);
-      return Promise.resolve();
+      return over.loadDirectory?.(dir) ?? Promise.resolve();
     },
     togglePinned: () => {},
     refetch: () => {},
@@ -332,7 +333,21 @@ test("a press on a row opens that session", async () => {
   expect(opened).toEqual(["ses_b"]);
 });
 
-test("a project with sessions beyond the page loads them from its own footer", async () => {
+test("a group with only hidden rows expands them from its one footer button", async () => {
+  const rows = Array.from({ length: 12 }, (_, i) => session(`ses_${i}`, `alpha ${i}`));
+  const groups = () => [{ key: "/tmp/proj", dir: "/tmp/proj", label: "proj", rows, total: rows.length }];
+  const calls: string[] = [];
+  const { host, rowEl } = mountSidebar(rows, { groups, onLoadDir: (dir) => calls.push(dir) });
+  const label = t("sidebar.group.more", { n: 2 });
+  await vi.waitFor(() => expect(host.textContent).toContain(label));
+  expect(rowEl("alpha 11")).toBeUndefined();
+  [...host.querySelectorAll<HTMLElement>("button")].find((el) => el.textContent?.includes(label))!.click();
+  await vi.waitFor(() => expect(rowEl("alpha 11")).toBeTruthy());
+  expect(calls).toEqual([]);
+  expect(host.textContent).not.toContain(label);
+});
+
+test("a project with only older sessions loads them from the same footer button", async () => {
   const [loaded, setLoaded] = createSignal(false);
   const calls: string[] = [];
   const { host } = mountSidebar([session("ses_a", "alpha")], {
@@ -343,13 +358,52 @@ test("a project with sessions beyond the page loads them from its own footer", a
       setLoaded(true);
     },
   });
-  const label = tn("sidebar.project.loadOlder", 2);
+  const label = t("sidebar.group.more", { n: 2 });
   await vi.waitFor(() => expect(host.textContent).toContain(label));
   [...host.querySelectorAll<HTMLElement>("button")]
     .find((el) => el.textContent?.includes(label))!
     .click();
   expect(calls).toEqual(["/tmp/proj"]);
   await vi.waitFor(() => expect(host.textContent).not.toContain(label));
+});
+
+test("hidden and older sessions share one count, one expansion and one directory load", async () => {
+  const rows = Array.from({ length: 12 }, (_, i) => session(`ses_${i}`, `alpha ${i}`));
+  const groups = () => [{ key: "/tmp/proj", dir: "/tmp/proj", label: "proj", rows, total: rows.length, count: 14 }];
+  const [loaded, setLoaded] = createSignal(false);
+  const calls: string[] = [];
+  const { host, rowEl } = mountSidebar(rows, {
+    groups,
+    loaded,
+    onLoadDir: (dir) => {
+      calls.push(dir);
+      setLoaded(true);
+    },
+  });
+  const label = t("sidebar.group.more", { n: 4 });
+  await vi.waitFor(() => expect(host.textContent).toContain(label));
+  [...host.querySelectorAll<HTMLElement>("button")].find((el) => el.textContent?.includes(label))!.click();
+  expect(calls).toEqual(["/tmp/proj"]);
+  await vi.waitFor(() => expect(rowEl("alpha 11")).toBeTruthy());
+  expect(calls).toHaveLength(1);
+  await vi.waitFor(() => expect(host.textContent).not.toContain(t("sidebar.group.more", { n: 4 })));
+});
+
+test("a failed directory load leaves the expanded group and brings the older count back", async () => {
+  const rows = Array.from({ length: 12 }, (_, i) => session(`ses_${i}`, `alpha ${i}`));
+  const groups = () => [{ key: "/tmp/proj", dir: "/tmp/proj", label: "proj", rows, total: rows.length, count: 14 }];
+  const { host, rowEl } = mountSidebar(rows, {
+    groups,
+    loaded: () => false,
+    loadDirectory: () => Promise.reject(new Error("offline")),
+  });
+  const both = t("sidebar.group.more", { n: 4 });
+  const older = t("sidebar.group.more", { n: 2 });
+  await vi.waitFor(() => expect(host.textContent).toContain(both));
+  [...host.querySelectorAll<HTMLElement>("button")].find((el) => el.textContent?.includes(both))!.click();
+  await vi.waitFor(() => expect(rowEl("alpha 11")).toBeTruthy());
+  await vi.waitFor(() => expect(host.textContent).toContain(older));
+  expect(host.textContent).not.toContain(both);
 });
 
 test("a row the group drops leaves the list, and the rest keep drawing", async () => {

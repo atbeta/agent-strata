@@ -34,6 +34,7 @@ const EPS = 0.5;
 const heights = new Map<string, Map<string, number>>();
 const readings = new Map<string, Reading>();
 const disclosures = new Map<string, Map<string, boolean>>();
+const modes = new Map<string, Map<string, TurnMode>>();
 
 import type { Reading } from "./scroll-owner";
 
@@ -41,6 +42,30 @@ export type { Reading };
 
 export function layoutKey(paneId: string, sessionId: string): string {
   return `${paneId}:${sessionId}`;
+}
+
+/**
+ * How one turn's activity is laid out in this pane's transcript.
+ *
+ * The first answer is kept for the same lifetime as the measured heights.
+ * That is the invariant that makes regrouping safe: a row whose height is in
+ * the cache can never be reinterpreted in the other shape underneath the
+ * reader. A turn first seen while it is streaming therefore stays plain until
+ * the app restarts, even after it settles.
+ */
+export type TurnMode = "grouped" | "plain";
+
+export function turnMode(key: string, turnId: string, decide: () => TurnMode): TurnMode {
+  let turns = modes.get(key);
+  if (!turns) {
+    turns = new Map();
+    modes.set(key, turns);
+  }
+  const latched = turns.get(turnId);
+  if (latched !== undefined) return latched;
+  const mode = decide();
+  turns.set(turnId, mode);
+  return mode;
 }
 
 export function readRowHeights(key: string): ReadonlyMap<string, number> {

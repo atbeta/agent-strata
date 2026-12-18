@@ -31,6 +31,7 @@ import {
   readRowHeights,
   recallReading,
   rememberReading,
+  turnMode,
   writeRowHeight,
 } from "./transcript-layout";
 import { scrollCoalescer } from "./scroll-frame";
@@ -92,6 +93,9 @@ export function TranscriptView(props: {
   generating: boolean;
   /** The wrapper's layout classes, which differ between the two panes. */
   class?: string;
+  /** Whether this turn is the session's live working turn. Used once, when
+   *  the turn's layout mode is first latched; after that the latch answers. */
+  turnLive?: (turn: Turn) => boolean;
   /** One turn segment; the <div data-turn-id data-row-id> wrapper is added here. */
   renderTurn: (turn: () => Turn, part: () => TurnPart) => JSX.Element;
   /** Receives the imperative handle once, and again on each remount. */
@@ -196,11 +200,21 @@ export function TranscriptView(props: {
         {(columnKey) => {
           const replay = typeof columnKey !== "string";
           const key = replay ? paneKey() : columnKey;
+          // A replay is a still column even while the live session behind it
+          // continues. Keep its mode latch out of the live transcript's key:
+          // grouped there must never make the live working turn regroup.
+          const modeKey = replay ? `${key}:replay` : key;
+          const modeOf = (turn: Turn) =>
+            turnMode(modeKey, turn.turn_id, () =>
+              props.turnLive?.(turn) === true || turn.assistant.some((m) => m.partial)
+                ? "plain"
+                : "grouped",
+            );
           const entries = createMemo<PromptEntry[]>((prev) => promptEntries(props.turns, prev));
           const showNav = () => props.nav && entries().length >= 2;
           // Rows are turn segments: a turn of hundreds of messages is mounted
           // as many small rows instead of one it takes hundreds of ms to build.
-          const segments = createMemo<TurnSegment[]>((prev) => turnSegments(props.turns, prev));
+          const segments = createMemo<TurnSegment[]>((prev) => turnSegments(props.turns, prev, modeOf));
           const ids = createIds(segments, (s) => s.id);
           const layout = createRowLayout({
             ids,

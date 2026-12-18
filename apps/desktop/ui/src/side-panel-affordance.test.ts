@@ -14,8 +14,9 @@ const read = (file: string) => readFileSync(join(import.meta.dir, file), "utf8")
  * between two different elements and nothing about it could be transitioned.
  *
  * It is a button in the header row now, where the reader's eye already is, and
- * the reading column got the 24 pixels back. Export is a direct action on wide
- * headers and joins More on compact ones.
+ * the reading column got the 24 pixels back. Replay and export live in the
+ * header's More menu; terminal and tools keep wide-width buttons and join the
+ * menu only when the header is compact.
  */
 describe("the side panel is opened from the header, not from a strip on the edge", () => {
   const detail = read("session-detail.tsx");
@@ -52,18 +53,30 @@ describe("the side panel is opened from the header, not from a strip on the edge
     expect(headerFile).toContain('<Icon name="panel-right" />');
   });
 
-  test("wide headers export directly and compact headers keep export in More", () => {
+  test("tools stays a wide-width button, replay and export live in More", () => {
     const header = headerFile.slice(headerFile.indexOf("<header"), headerFile.indexOf("</header>"));
     expect(headerFile).toContain("downloadExport(");
-    expect(header).toContain("onClick={exportSession}");
+    expect(header).not.toContain("onClick={exportSession}");
     expect(headerFile).toContain("onSelect={exportSession}");
     expect(headerFile).not.toContain('t("header.newSchedule")');
     expect(headerFile).not.toContain("onCreateSchedule");
-    expect(header).toContain('aria-label={t("header.export")}');
-    // Tailwind @max is exclusive. Both groups must disappear at the same
-    // threshold that reveals the compact menu, including fractional widths.
-    expect(header.match(/@max-\[720px\]:hidden/g)).toHaveLength(2);
-    expect(header).toContain("@min-[720px]:hidden");
+    expect(header).not.toContain('aria-label={t("header.export")}');
+    // Replay has no header button at any width — it is menu-only.
+    expect(header).not.toContain("onClick={props.onToggleTrace}");
+    expect(header).toContain("onSelect={props.onToggleTrace}");
+    // Tools is a direct button (its panel anchors to it) at wide widths, and
+    // joins the menu only when the header is compact.
+    expect(header).toContain("onClick={props.tools.toggleTools}");
+    expect(header).toContain("onSelect={props.tools.toggleTools}");
+    expect(header).toContain("props.opencode && compact()");
+    expect(header).toContain("props.terminalAvailable && compact()");
+    // The menu is portaled out of the header's container, so width
+    // conditionals inside it cannot be container queries — they never match
+    // there, and the menu row drew beside the button it duplicates. The
+    // measured `compact()` signal is the only source for them.
+    expect(headerFile).not.toContain('@min-[720px]:hidden"');
+    expect(headerFile).toContain("new ResizeObserver(measure)");
+    expect(header.match(/@max-\[720px\]:hidden/g)).toHaveLength(1);
     expect(header).toContain("header.more");
     expect(header).toContain("<DropdownMenu");
   });
