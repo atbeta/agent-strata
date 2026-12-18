@@ -23,6 +23,7 @@ import {
   withWorktrees,
 } from "../src/worktree";
 import { delegateWorktree } from "../src/worktree-delegate";
+import { opencodeExtension } from "../src/opencode-extension";
 
 /**
  * Real git, real temp repos — the functions are thin wrappers over git's own
@@ -61,6 +62,31 @@ describe("toplevel", () => {
     expect(await toplevel(repo)).toBeTruthy();
     expect(await toplevel(tempDir())).toBeUndefined();
   });
+});
+
+test("session VCS follows local checkouts even when OpenCode keeps reporting the old branch", async () => {
+  const repo = makeRepo();
+  const dir = join(tempDir(), "linked");
+  expect(git(repo, "worktree", "add", "-b", "first", dir).status).toBe(0);
+  const stale = { branch: "old", default_branch: "main" };
+  const read = async (baseUrl: string, apiVersion: "v1" | "v2") => {
+    const ext = opencodeExtension({
+      baseUrl,
+      apiVersion,
+      fetch: (async (_input: string | URL | Request) => Response.json(apiVersion === "v1" ? stale : {
+        location: { directory: dir },
+        data: { branch: { current: "old", default: "main" } },
+      })) as typeof fetch,
+    });
+    return (await ext.get("/vcs", new URLSearchParams({ directory: repo }), dir)).json();
+  };
+  const local = "http://127.0.0.1:4096";
+  expect(await read(local, "v1")).toEqual({ ...stale, branch: "first" });
+  expect(git(dir, "checkout", "-b", "second").status).toBe(0);
+  expect(await read(local, "v2")).toEqual({ ...stale, branch: "second" });
+  expect(await read("https://remote.example", "v2")).toEqual(stale);
+  expect(git(dir, "checkout", "--detach").status).toBe(0);
+  expect(await read(local, "v2")).toEqual({ ...stale, branch: null });
 });
 
 describe("worktreeAdd", () => {

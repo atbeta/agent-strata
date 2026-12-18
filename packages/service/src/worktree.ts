@@ -128,6 +128,11 @@ export async function toplevel(dir: string): Promise<string | undefined> {
   }
 }
 
+/** A detached HEAD has no branch. A failed git read rejects instead. */
+export async function currentBranch(dir: string): Promise<string | null> {
+  return (await git(["-C", dir, "branch", "--show-current"])) || null;
+}
+
 /**
  * A linked worktree's repo and branch; nothing for the main checkout or a
  * non-repo. The answer comes from git itself — a linked checkout's git dir
@@ -141,7 +146,7 @@ export async function worktreeInfo(
     if (!gitDir.split(sep).join("/").includes("/.git/worktrees/")) return undefined;
     const common = resolve(dir, await git(["-C", dir, "rev-parse", "--git-common-dir"]));
     const repo = canonical(dirname(common));
-    const branch = (await git(["-C", dir, "branch", "--show-current"])) || undefined;
+    const branch = (await currentBranch(dir)) ?? undefined;
     return { repo, branch };
   } catch {
     return undefined;

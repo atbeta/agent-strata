@@ -625,8 +625,8 @@ export async function readOpencode<T>(
   return (await res.json()) as T;
 }
 
-export function readVcs(sessionId: string): Promise<VcsInfo | undefined> {
-  return readOpencode<VcsInfo>(sessionId, "/vcs");
+export function readVcs(sessionId: string, signal?: AbortSignal): Promise<VcsInfo | undefined> {
+  return readOpencode<VcsInfo>(sessionId, "/vcs", undefined, signal);
 }
 
 export type ReviewDiff = {

@@ -16,7 +16,6 @@ import {
   readCapabilities,
   readCommands,
   readLsp,
-  readVcs,
   realWorkspace,
   readHead,
   revertSession,
@@ -61,6 +60,7 @@ import { skillDraft } from "./mcp-panel";
 import { useSessionComposer, SessionComposer } from "./session-composer";
 import { useSessionAsks } from "./session-asks";
 import { useSlashCommands } from "./slash-commands";
+import { useSessionVcs } from "./use-session-vcs";
 import { useSessionView } from "./session-view";
 import { SessionRail } from "./session-rail";
 import { useDevProcesses } from "./dev-processes";
@@ -191,17 +191,7 @@ export function SessionDetail(props: {
     (id) => readCapabilities(id).catch(() => undefined),
   );
   const opencode = () => caps()?.extension === "opencode";
-  // Live machine state, not part of the record: it shows only while the
-  // session's OpenCode backend is connected, and follows a checkout made
-  // outside strata once the window comes back. One read feeds the header
-  // chip and the rail's branch option; a second copy in the rail was the
-  // same endpoint asked twice per session open. This resource must sit
-  // below `opencode`: createResource evaluates its source eagerly, so a
-  // forward reference throws on mount.
-  const [vcs, { refetch: refetchVcs }] = createResource(
-    () => (opencode() ? props.id : undefined),
-    (id) => readVcs(id).catch(() => undefined),
-  );
+  const vcs = useSessionVcs(() => (opencode() ? props.id : undefined));
   // The rail's background panel and the composer's pill read the same list; the
   // pill must keep working while the rail is closed.
   const dev = useDevProcesses(() => props.id, opencode);
@@ -314,7 +304,7 @@ export function SessionDetail(props: {
     options: () => settled(options),
     replayPos,
     refreshView: (full) => refreshView(full),
-    branch: () => settled(vcs)?.branch ?? undefined,
+    branch: () => vcs()?.branch ?? undefined,
     sessionActivity: () =>
       relatedSessions().map((row) => ({ id: row.summary.session_id, busy: row.busy === true })),
     // A child session is driven by its parent — nothing can be sent into it.
@@ -611,7 +601,6 @@ export function SessionDetail(props: {
     })();
     const onConns = () => {
       refetchOptions();
-      refetchVcs();
       refetchCaps();
       refetchCommands();
     };
@@ -621,8 +610,6 @@ export function SessionDetail(props: {
       void tools.reloadSkills();
     };
     window.addEventListener("strata-skills-changed", onSkills);
-    const onFocus = () => refetchVcs();
-    window.addEventListener("focus", onFocus);
     const poll = setInterval(() => {
       if (replayPos() !== null) return;
       // This is the fallback for a dropped stream message, not the main path —
@@ -801,7 +788,6 @@ export function SessionDetail(props: {
       es?.close();
       window.removeEventListener("strata-connections", onConns);
       window.removeEventListener("strata-skills-changed", onSkills);
-      window.removeEventListener("focus", onFocus);
     });
   });
 
@@ -949,7 +935,7 @@ export function SessionDetail(props: {
                 view={v()}
                 remote={sessionRemote()}
                 sessions={relatedSessions()}
-                branch={settled(vcs)?.branch ?? undefined}
+                branch={vcs()?.branch ?? undefined}
                 opencode={opencode()}
                 search={search}
                 tools={tools}
@@ -1084,7 +1070,7 @@ export function SessionDetail(props: {
                         <div class="flex flex-1 items-center justify-center pb-[10vh]">
                           <SessionEmpty
                             workspace={v().workspace}
-                            branch={settled(vcs)?.branch}
+                            branch={vcs()?.branch}
                             hints={{
                               mention: opencode(),
                               command: Array.isArray(slashCommands()),
@@ -1243,7 +1229,7 @@ export function SessionDetail(props: {
             }}
             onCite={composer.citeLine}
             dev={dev}
-            vcs={() => settled(vcs)}
+            vcs={vcs}
           />
         )}
       </Show>

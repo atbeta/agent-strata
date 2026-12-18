@@ -1,6 +1,9 @@
+import { isAbsolute } from "node:path";
+import { isLoopback } from "./connections";
 import type { BackendExtension } from "./driver";
 import { apiCredential, apiProviders, oauthStart, providerId, ProviderAuthError, safeProviderError } from "./provider-auth";
 import { PTY_ID, TerminalError, ptyInfo, ptyShells, type PtyInfo } from "./terminal";
+import { currentBranch } from "./worktree";
 
 /** Read-only OpenCode endpoints the desktop may reach through strata. */
 export const OPENCODE_EXTENSION_PATHS: ReadonlySet<string> = new Set([
@@ -475,9 +478,19 @@ export function opencodeExtension(opts: {
         redirect: "error",
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
       });
-      if (opts.apiVersion !== "v2" || !res.ok) return res;
+      if (!res.ok) return res;
+      // OpenCode caches the branch until its watcher sees HEAD change. A
+      // disabled watcher can leave every session in the checkout stale.
+      // Only inspect a local session's own directory, never a query path.
+      const branch = path === "/vcs" && directory && isAbsolute(directory) && isLoopback(opts.baseUrl)
+        ? await currentBranch(directory).catch(() => undefined)
+        : undefined;
+      if (opts.apiVersion !== "v2" && branch === undefined) return res;
       const body = unwrap(await res.json().catch(() => undefined));
       const shaped = path === "/vcs" ? v2Vcs(body) : path === "/mcp" ? v2Mcp(body) : path === "/skill" ? v2Skills(body) : body;
+      if (branch !== undefined && shaped && typeof shaped === "object") {
+        return Response.json({ ...shaped, branch });
+      }
       return Response.json(shaped, { status: res.status, statusText: res.statusText, headers: res.headers });
     },
   };
