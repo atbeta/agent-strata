@@ -127,18 +127,27 @@ export function useRunStatus(deps: {
    * the projection still says the session is busy, and a view in flight says
    * nothing about either.
    */
-  const idleSeen = new Set<string>();
+  let idleId: string | undefined;
+  let watchedId: string | undefined;
   createEffect(() => {
     const id = deps.id();
+    // Switching sessions consumes any idle observation: a run that begins while
+    // this pane is on another session was not seen to start, so returning to
+    // it must not stamp "now" as its start.
+    if (id !== watchedId) {
+      watchedId = id;
+      idleId = undefined;
+    }
     const v = own();
     if (!v || deps.loading()) return;
     const running = deps.generating() || v.busy === true;
     if (!running) {
-      idleSeen.add(id);
+      idleId = id;
       clearRunStart(id);
       return;
     }
-    if (idleSeen.has(id) && runStartOf(id) === undefined) noteRunStart(id);
+    if (idleId === id && runStartOf(id) === undefined) noteRunStart(id);
+    idleId = undefined;
   });
 
   /** The working turn's own rows, so the per-second memo never walks the transcript. */

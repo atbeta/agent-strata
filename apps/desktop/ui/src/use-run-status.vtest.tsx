@@ -308,6 +308,37 @@ test("a cold open into a run already going has no clock of its own", () => {
   p.dispose();
 });
 
+test("an idle observation from before a session switch does not stamp a returning run", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  saveRunStatusMode("silent");
+  const [id, setId] = createSignal("a");
+  const [view, setView] = createSignal<SessionView | undefined>(viewOf({ session_id: "a", busy: false }));
+  const [generating, setGenerating] = createSignal(false);
+  const loading = () => false;
+  const marks = () => ({ queued: new Set<string>() });
+  let dispose!: () => void;
+  createRoot((d) => {
+    useRunStatus({ id, view, loading, generating, marks });
+    dispose = d;
+  });
+  // This pane sees A idle, then leaves for B.
+  batch(() => {
+    setId("b");
+    setView(viewOf({ session_id: "b", busy: false }));
+  });
+  // A starts a new run while the pane is away; returning mid-run must not
+  // invent a fresh start for it.
+  vi.setSystemTime(NOW + 10_000);
+  batch(() => {
+    setId("a");
+    setView(viewOf({ session_id: "a", busy: true }));
+    setGenerating(true);
+  });
+  expect(runStartOf("a")).toBeUndefined();
+  dispose();
+});
+
 test("a run that ends while the pane is away drops its start so a later run is not blamed for it", () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
