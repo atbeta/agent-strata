@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { ComposerToolbar, type ComposerActionGroup } from "./composer-toolbar";
 import { setLocale, t } from "./i18n";
@@ -14,14 +15,14 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function mount(groups: ComposerActionGroup[]) {
+function mount(groups: ComposerActionGroup[] | (() => ComposerActionGroup[]), generating = false) {
   host = document.body.appendChild(document.createElement("div"));
   dispose = render(
     () => (
       <ComposerToolbar
-        actionGroups={groups}
+        actionGroups={typeof groups === "function" ? groups() : groups}
         context={() => <span />}
-        generating={false}
+        generating={generating}
         stopping={false}
         canSend={false}
         onSend={() => {}}
@@ -112,6 +113,35 @@ test("arrow keys cross section boundaries and Enter activates the focused action
   } finally {
     scroll.mockRestore();
   }
+});
+
+test("stream updates keep the pressed action mounted and use its latest handler", async () => {
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const [frame, setFrame] = createSignal(0);
+  const select = vi.fn();
+  mount(() => {
+    const current = frame();
+    return [{
+      id: "add",
+      label: "Add",
+      items: [
+        { id: "attach", label: "Attach", icon: "attach", onSelect: () => {} },
+        { id: "mention", label: "Mention", icon: "files", onSelect: () => select(current) },
+        { id: "shell", label: "Shell", icon: "terminal", onSelect: () => {} },
+      ],
+    }];
+  }, true);
+  await openMenu();
+  const mention = () => document.querySelector<HTMLButtonElement>('[data-action="mention"]')!;
+  const pressed = mention();
+  pressed.focus();
+  pressed.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  setFrame(1);
+  setFrame(2);
+  expect(mention()).toBe(pressed);
+  expect(document.activeElement).toBe(pressed);
+  pressed.click();
+  expect(select).toHaveBeenCalledExactlyOnceWith(2);
 });
 
 test("a composer without available actions has no empty plus menu", () => {

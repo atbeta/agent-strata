@@ -1,4 +1,4 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Icon, type Name as IconName } from "./icons";
@@ -49,10 +49,11 @@ export function ComposerToolbar(props: {
   onStop: () => void;
 }) {
   const gear = () => props.agent !== undefined || props.effort !== undefined;
+  const groups = createMemo(() => props.actionGroups?.filter((group) => group.items.length > 0) ?? []);
   return (
     <div class="composer-toolbar flex items-center gap-1.5 px-2.5 pb-2.5">
-      <Show when={props.actionGroups?.some((group) => group.items.length > 0)}>
-        <ComposerActionMenu groups={props.actionGroups ?? []} anchor={props.actionAnchor} />
+      <Show when={groups().length > 0}>
+        <ComposerActionMenu groups={groups()} anchor={props.actionAnchor} />
       </Show>
       {props.permission?.()}
       {props.goal?.()}
@@ -203,32 +204,40 @@ function ComposerActionMenu(props: { groups: ComposerActionGroup[]; anchor?: () 
         }}
       >
         <div role="menu" aria-label={t("composer.actions")}>
-          <For each={props.groups}>
-            {(group) => (
-              <Show when={group.items.length > 0}>
-                <div class="px-2 pb-1 pt-1.5 text-2xs font-medium text-muted-foreground">{group.label}</div>
-                <For each={group.items}>
-                  {(action) => (
-                    <Button
-                      type="button"
-                      variant="quiet"
-                      role="menuitem"
-                      class="h-auto w-full justify-start gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-normal text-foreground hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:ring-0"
-                      data-action={action.id}
-                      onClick={() => choose(action)}
-                    >
-                      <Icon name={action.icon} class="size-3.5 shrink-0 text-muted-foreground" />
-                      <span class="shrink-0">{action.label}</span>
-                      <Show when={action.detail}>
-                        <span class="ml-auto min-w-0 truncate pl-2 text-right text-2xs text-muted-foreground">
-                          {action.detail}
-                        </span>
-                      </Show>
-                    </Button>
-                  )}
-                </For>
-              </Show>
-            )}
+          {/* Streaming rebuilds both arrays. Key both levels by id so the
+              pressed button survives until click and runs its latest handler. */}
+          <For each={props.groups.map((group) => group.id)}>
+            {(_, groupIndex) => {
+              const group = () => props.groups[groupIndex()]!;
+              return (
+                <>
+                  <div class="px-2 pb-1 pt-1.5 text-2xs font-medium text-muted-foreground">{group().label}</div>
+                  <For each={group().items.map((item) => item.id)}>
+                    {(id, itemIndex) => {
+                      const action = () => group().items[itemIndex()]!;
+                      return (
+                        <Button
+                          type="button"
+                          variant="quiet"
+                          role="menuitem"
+                          class="h-auto w-full justify-start gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-normal text-foreground hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:ring-0"
+                          data-action={id}
+                          onClick={() => choose(action())}
+                        >
+                          <Icon name={action().icon} class="size-3.5 shrink-0 text-muted-foreground" />
+                          <span class="shrink-0">{action().label}</span>
+                          <Show when={action().detail}>
+                            <span class="ml-auto min-w-0 truncate pl-2 text-right text-2xs text-muted-foreground">
+                              {action().detail}
+                            </span>
+                          </Show>
+                        </Button>
+                      );
+                    }}
+                  </For>
+                </>
+              );
+            }}
           </For>
         </div>
       </PopoverContent>

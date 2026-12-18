@@ -1668,7 +1668,7 @@ export function SessionComposer(props: {
       ? t("pane.composer.target", { title: displayTitle(props.title) ?? t("session.untitled") })
       : t("composer.placeholder.message"));
   const actionGroups = (): ComposerActionGroup[] => {
-    const groups: ComposerActionGroup[] = [
+    return [
       {
         id: "add",
         label: t("composer.actions.add"),
@@ -1769,7 +1769,6 @@ export function SessionComposer(props: {
         ],
       },
     ];
-    return groups.filter((group) => group.items.length > 0);
   };
   return (
     <>
