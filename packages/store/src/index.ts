@@ -462,6 +462,11 @@ export function openStore(path: string | ":memory:"): Store {
   if (!sessionColumns.some((c) => c.name === "parent_session_id")) {
     db.exec("ALTER TABLE sessions ADD COLUMN parent_session_id TEXT");
   }
+  // Recursive descendant lookups (`GET /sessions/:id/descendants`) join on
+  // parent_session_id at every depth; indexing only children keeps it small.
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS sessions_parent ON sessions(parent_session_id) WHERE parent_session_id IS NOT NULL",
+  );
   // Each origin in the order it was first seen, kept apart from the sessions:
   // read off the sessions, the order moved whenever a server's earliest one
   // was deleted, and with it every server's colour.

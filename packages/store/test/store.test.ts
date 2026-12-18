@@ -1063,6 +1063,28 @@ describe("store.query", () => {
     expect(s.listSessions({ descendantsOf: "child" }).map((x) => x.session_id)).toEqual(["grandchild"]);
     expect(s.listSessions({ descendantsOf: "other" })).toEqual([]);
     s.close();
+
+    const dir = mkdtempSync(join(tmpdir(), "strata-parent-idx-"));
+    try {
+      const path = join(dir, "events.db");
+      openStore(path).close();
+      const raw = new Database(path);
+      const plan = raw
+        .query(
+          `EXPLAIN QUERY PLAN
+           WITH RECURSIVE descendants(session_id) AS (
+             SELECT session_id FROM sessions WHERE parent_session_id=?
+             UNION
+             SELECT s.session_id FROM sessions s JOIN descendants d ON s.parent_session_id=d.session_id
+           )
+           SELECT session_id FROM sessions WHERE session_id IN (SELECT session_id FROM descendants)`,
+        )
+        .all("root") as { detail: string }[];
+      raw.close();
+      expect(plan.some((row) => row.detail.includes("sessions_parent"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("left-out origins are dropped before the limit; sessions with no origin stay", () => {
