@@ -22,6 +22,8 @@ import {
   toAttachment,
   triggerAt,
   COMPOSER_MAX_HEIGHT,
+  composerCap,
+  composerPaste,
   composerResize,
   composerValueWrite,
 } from "./composer-input";
@@ -464,6 +466,25 @@ describe("composer field while typing", () => {
     expect(composerResize({ scrollHeight: 400, clientHeight: COMPOSER_MAX_HEIGHT, textShrunk: false, singleLine: false })).toEqual({
       action: "keep",
     });
+  });
+
+  test("the cap is the textarea's computed max-height, with a fallback when it cannot be read", () => {
+    expect(composerCap("387px")).toBe(387);
+    expect(composerCap("none")).toBe(COMPOSER_MAX_HEIGHT);
+    expect(composerCap("")).toBe(COMPOSER_MAX_HEIGHT);
+    expect(composerResize({ scrollHeight: 900, clientHeight: 76, textShrunk: false, singleLine: false, cap: 387 })).toEqual({
+      action: "grow",
+      height: 387,
+    });
+  });
+
+  test("a paste at the end drops its trailing newlines; elsewhere it is left alone", () => {
+    expect(composerPaste("one\ntwo\n", true)).toBe("one\ntwo");
+    expect(composerPaste("one\r\ntwo\r\n\n", true)).toBe("one\r\ntwo");
+    expect(composerPaste("one\ntwo", true)).toBeUndefined();
+    expect(composerPaste("one\ntwo\n", false)).toBeUndefined();
+    expect(composerPaste("\n\n", true)).toBeUndefined();
+    expect(composerPaste("", true)).toBeUndefined();
   });
 
   test("backspace on one line stays put, and a shorter wrapped draft is remeasured", () => {

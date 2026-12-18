@@ -64,7 +64,8 @@ import {
 import { alreadyLanded, newMessageId, retryMessageId } from "./message-id";
 import {
   attachmentProblem,
-  COMPOSER_MAX_HEIGHT,
+  composerCap,
+  composerPaste,
   composerResize,
   composerValueWrite,
   commandOf,
@@ -307,12 +308,14 @@ export function useSessionComposer(args: {
     seenChars = el.value.length;
     const singleLine =
       singleLineHeight > 0 && !el.value.includes("\n") && el.clientHeight <= singleLineHeight + 1;
+    const cap = composerCap(getComputedStyle(el).maxHeight);
     const decision = composerResize({
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight,
       textShrunk,
       widthGrew,
       singleLine,
+      cap,
     });
     if (decision.action === "keep") {
       if (!el.value.includes("\n") && !el.style.height && el.clientHeight > 0) singleLineHeight = el.clientHeight;
@@ -320,12 +323,20 @@ export function useSessionComposer(args: {
     }
     if (decision.action === "grow") {
       el.style.height = `${decision.height}px`;
-      return;
+    } else {
+      el.style.height = "auto";
+      singleLineHeight = el.clientHeight;
+      el.style.height = `${Math.min(el.scrollHeight, cap)}px`;
     }
-    el.style.height = "auto";
-    singleLineHeight = el.clientHeight;
-    const next = Math.min(el.scrollHeight, COMPOSER_MAX_HEIGHT);
-    el.style.height = `${next}px`;
+    // A taller box keeps its old scroll offset, and WebKit's own reveal of the
+    // caret after the input event still measures the shorter box: the caret
+    // the reader is typing at ends up below the fold. Follow it once now and
+    // once after that reveal.
+    const followCaret = () => {
+      if (el.selectionEnd === el.value.length && el.scrollHeight > el.clientHeight + 1) el.scrollTop = el.scrollHeight;
+    };
+    followCaret();
+    requestAnimationFrame(followCaret);
   };
 
   const menuItems = () => (menuList().kind === trigger()?.kind ? menuList().items : []);
@@ -1933,7 +1944,7 @@ export function SessionComposer(props: {
           </Show>
           <textarea
             ref={c().bindDraft}
-            class="block max-h-56 w-full resize-none bg-transparent px-4 py-3 font-sans text-base leading-relaxed text-foreground caret-primary placeholder:text-muted-foreground focus:outline-none"
+            class="block max-h-[max(13.75rem,min(45vh,32rem))] min-h-[4.75rem] w-full resize-none bg-transparent px-4 py-3 font-sans text-base leading-relaxed text-foreground caret-primary placeholder:text-muted-foreground focus:outline-none"
             rows={1}
             readOnly={ro() !== undefined}
             placeholder={placeholder()}
@@ -1956,6 +1967,16 @@ export function SessionComposer(props: {
               if (c().canAttach() && e.clipboardData?.files.length && !e.clipboardData.getData("text/plain")) {
                 e.preventDefault();
                 void c().addFiles(e.clipboardData.files);
+                return;
+              }
+              const el = e.currentTarget;
+              const text = composerPaste(e.clipboardData?.getData("text/plain") ?? "", el.selectionEnd === el.value.length);
+              if (text === undefined || el.readOnly) return;
+              e.preventDefault();
+              // execCommand keeps the paste on the undo stack and fires the input event.
+              if (!document.execCommand("insertText", false, text)) {
+                el.setRangeText(text, el.selectionStart, el.selectionEnd, "end");
+                el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: text }));
               }
             }}
             onKeyDown={c().onKeyDown}

@@ -358,8 +358,32 @@ export function stepAgent(agents: readonly string[], current: string, step: 1 | 
   return j >= 0 && j < agents.length ? agents[j] : undefined;
 }
 
-/** The composer box stops growing here, the same cap the field already used. */
+/**
+ * The composer box stops growing here when its CSS cap cannot be read. The
+ * real cap is the textarea's `max-height`, which follows the window.
+ */
 export const COMPOSER_MAX_HEIGHT = 220;
+
+/** The textarea's own `max-height`, so the stylesheet is the one place the cap is set. */
+export function composerCap(maxHeight: string): number {
+  const px = Number.parseFloat(maxHeight);
+  return Number.isFinite(px) && px > 0 ? px : COMPOSER_MAX_HEIGHT;
+}
+
+/**
+ * Text to insert instead of a plain-text paste, or undefined to let the paste through.
+ *
+ * Lines copied from an editor or a terminal end with a newline. Pasted at the
+ * end of the draft, that newline puts the caret on an empty last line, and the
+ * box scrolled to the caret shows nothing but that empty line, as if the paste
+ * had not landed. In the middle of a draft the newline separates the paste from
+ * what follows, so it stays.
+ */
+export function composerPaste(text: string, atEnd: boolean): string | undefined {
+  if (!atEnd || !/[\r\n]$/.test(text)) return undefined;
+  const trimmed = text.replace(/[\r\n]+$/, "");
+  return trimmed.trim() ? trimmed : undefined;
+}
 
 /**
  * How typing and changes in available width affect the composer height.
