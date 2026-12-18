@@ -86,6 +86,7 @@ ACP 记录的是工具种类，不是工具名（§2），所以按工具名给 
 工具行链接（仅 OpenCode）留作可选增强（任务 T9）。
 
 ### D8 · 策略升级不需要迁移
+- **2026-12-19 修订**：写工具改为 `allow` 下限，与 terminal、memory、`dev_start` 一致——读者的全局「默认允许」和会话自动放行直接生效，默认策略为询问时照常询问，显式 deny 仍优先。原先的 `ask` 下限让全局默认允许也拦不住审批，等于脱离了统一权限管理。
 - 审批里点「始终允许」会写入**确切工具名**的规则（[permission-requests.ts:290](../../../packages/service/src/permission-requests.ts#L290) `rememberAlways(ask.tool)`），不会覆盖新加的 `sessions_create` / `sessions_send`。
 - 手写的 `sessions_*`、`*` 或 `plugin_id: sessions` 放行规则，会按 `floorDecision` 的显式优先规则覆盖默认的 `ask`（[policy/src/index.ts:578](../../../packages/policy/src/index.ts#L578)）。这视为用户本意，在更新说明里点明。
 - 用测试锁住这两种行为（任务 T2）。
@@ -101,8 +102,8 @@ ACP 记录的是工具种类，不是工具名（§2），所以按工具名给 
 | --- | --- | --- |
 | `sessions_list` | 原有参数，外加 `created_by?: "current"` | allow / read |
 | `sessions_search`、`sessions_read` | 不变 | allow / read |
-| `sessions_create` | `title?: string`、`prompt?: string` | **ask / write** |
-| `sessions_send` | `session_id: string`、`message: string` | **ask / write** |
+| `sessions_create` | `title?: string`、`prompt?: string` | **allow / write**（下限，跟随读者策略） |
+| `sessions_send` | `session_id: string`、`message: string` | **allow / write**（下限，跟随读者策略） |
 | `sessions_status` | `session_ids: string[]`（1–20 个） | allow / read |
 
 ### `sessions_create`

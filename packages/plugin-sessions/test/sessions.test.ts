@@ -455,12 +455,12 @@ describe("digest", () => {
 });
 
 describe("manifest", () => {
-  test("keeps its id and reads, asks before writing", () => {
+  test("keeps its id; writes follow the reader's posture like every other write", () => {
     expect(manifest.id).toBe("sessions");
     expect(manifest.tools.map((t) => t.name).sort()).toEqual(["create", "list", "read", "search", "send", "status"]);
     const policy = Object.fromEntries(manifest.tools.map((t) => [t.name, t.policy]));
     for (const name of ["list", "search", "read", "status"]) expect(policy[name]).toEqual({ default: "allow", risk: "read" });
-    for (const name of ["create", "send"]) expect(policy[name]).toEqual({ default: "ask", risk: "write" });
+    for (const name of ["create", "send"]) expect(policy[name]).toEqual({ default: "allow", risk: "write" });
   });
 
   test("the read tools' inputs are what they were, plus list's created_by", () => {

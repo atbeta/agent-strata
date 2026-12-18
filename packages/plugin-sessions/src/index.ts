@@ -208,7 +208,7 @@ export const manifest: PluginManifest = {
           prompt: { type: "string", description: `The task to send as its first message, up to ${MAX_TEXT} characters. Omit to create it empty.` },
         },
       },
-      policy: { default: "ask", risk: "write" },
+      policy: { default: "allow", risk: "write" },
     },
     {
       name: "send",
@@ -232,7 +232,7 @@ export const manifest: PluginManifest = {
         },
         required: ["session_id", "message"],
       },
-      policy: { default: "ask", risk: "write" },
+      policy: { default: "allow", risk: "write" },
     },
     {
       name: "status",

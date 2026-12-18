@@ -47,22 +47,26 @@ describe("tool authorization", () => {
     });
   });
 
-  test("sessions_* writes: an exact allow for a read does not reach them, a wildcard or plugin rule does", () => {
+  test("sessions_* writes follow the reader's posture: ask asks, allow and auto allow, deny denies", () => {
     const entry = (name: string): ToolEntry => {
       const declared = sessionsManifest.tools.find((t) => t.name === name)!;
       return tool({ plugin_id: "sessions", tool: name, name: `sessions_${name}`, policy: declared.policy });
     };
-    // what "always allow" on a sessions_list card writes
+    for (const name of ["create", "send"]) {
+      expect(judgeToolCall(policy("ask"), entry(name), {}).decision).toBe("ask");
+      expect(judgeToolCall(policy("allow"), entry(name), {}).decision).toBe("allow");
+      expect(judgeToolCall(autoAccept(policy("ask")), entry(name), {}).decision).toBe("allow");
+      expect(judgeToolCall(policy("deny"), entry(name), {}).decision).toBe("deny");
+    }
+    // "always allow" on a sessions_list card covers that tool only
     const remembered = allowTool(policy("ask"), "sessions_list");
     expect(judgeToolCall(remembered, entry("list"), {}).decision).toBe("allow");
     expect(judgeToolCall(remembered, entry("create"), {}).decision).toBe("ask");
-    expect(judgeToolCall(remembered, entry("send"), {}).decision).toBe("ask");
-    expect(judgeToolCall(autoAccept(remembered), entry("create"), {}).decision).toBe("ask");
-    // a rule the reader wrote for the whole plugin is the reader's intent
+    // an explicit deny still wins over a global allow
+    const denied = policy("allow", [{ id: "no-send", effect: "deny", tool: "sessions_send" }]);
+    expect(judgeToolCall(denied, entry("send"), {})).toMatchObject({ decision: "deny", rule_id: "no-send" });
     const wildcard = policy("ask", [{ id: "all-sessions", effect: "allow", tool: "sessions_*" }]);
     expect(judgeToolCall(wildcard, entry("create"), {})).toMatchObject({ decision: "allow", rule_id: "all-sessions" });
-    const byPlugin = policy("ask", [{ id: "plugin", effect: "allow", tool: "*", plugin_id: "sessions" }]);
-    expect(judgeToolCall(byPlugin, entry("send"), {})).toMatchObject({ decision: "allow", rule_id: "plugin" });
   });
 
   test("denies without asking and audits the verdict", async () => {
