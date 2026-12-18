@@ -105,6 +105,31 @@ test("auto-approval only answers pending requests from this session and its chil
   expect(replies).toEqual(["root", "child"]);
 });
 
+test.each([
+  ["allow", "header.posture.allow.short"],
+  ["deny", "header.posture.deny.short"],
+] as const)("a global %s posture keeps the shield, names it, and leads to the setting", async (posture, label) => {
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/permissions") || url.endsWith("/questions")) return Response.json({ pending: [] });
+    return Response.json({ mode: "inherit", posture });
+  });
+  window.location.hash = "#/session/root";
+  dispose = render(() => {
+    const [view] = createResource(async (): Promise<SessionView | undefined> => undefined);
+    return <>{useSessionAsks({ id: "root", sessions: [] }, view, vi.fn()).autoAcceptToggle()}</>;
+  }, document.body);
+  const badge = await vi.waitFor(() => {
+    const found = document.querySelector<HTMLButtonElement>(`button[data-posture='${posture}']`);
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  expect(badge.textContent).toBe(t(label));
+  expect(badge.hasAttribute("aria-pressed")).toBe(false);
+  badge.click();
+  expect(window.location.hash).toBe("#/settings/permission");
+});
+
 test("a failed reply stays editable and can be retried without exposing the response", async () => {
   setLocale("zh");
   const done = vi.fn();

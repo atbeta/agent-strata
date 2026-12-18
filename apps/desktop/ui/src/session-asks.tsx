@@ -91,9 +91,16 @@ export function useSessionAsks(
   /**
    * The switch is the temporary form of "don't ask", and only while the saved
    * posture is still "ask". Allow already means that, and deny cannot be
-   * opened from here — showing a switch in either case asks the reader to
-   * press something that will not change what they think it changes.
+   * opened from here — so under either the shield stops being a switch and
+   * becomes a standing label that leads to the setting that decides it. A
+   * hidden shield made a global allow invisible, and a reader who set it once
+   * forgot it was on.
    */
+  const fixedPosture = (): "allow" | "deny" | undefined => {
+    const read = autoAccept();
+    if (!read || read.mode === "unknown" || read.posture === "ask") return undefined;
+    return read.posture;
+  };
   const showAutoAccept = () => {
     const read = autoAccept();
     if (!read) return false;
@@ -190,7 +197,35 @@ export function useSessionAsks(
    * state worth interrupting the reader for. Unlit when it is off, because off
    * is the ordinary case and should not compete with the send button.
    */
+  /** Under a fixed posture the shield names it and leads to where it is set. */
+  const postureBadge = (posture: "allow" | "deny") => (
+    <Tip label={t(posture === "allow" ? "header.posture.allow" : "header.posture.deny")}>
+      <Button
+        type="button"
+        size="sm"
+        variant="icon"
+        aria-label={t(posture === "allow" ? "header.posture.allow.short" : "header.posture.deny.short")}
+        data-posture={posture}
+        class={`composer-permission-toggle h-[var(--control-icon-md)] shrink-0 gap-1 px-1.5 text-2xs transition-colors ${
+          posture === "allow" ? "text-event-permission hover:text-event-permission" : "text-destructive hover:text-destructive"
+        }`}
+        onClick={() => (window.location.hash = "#/settings/permission")}
+      >
+        <Icon name="shield" class="size-4" />
+        <span class="composer-permission-label">
+          {t(posture === "allow" ? "header.posture.allow.short" : "header.posture.deny.short")}
+        </span>
+      </Button>
+    </Tip>
+  );
+
   const autoAcceptToggle = () => (
+    <Show when={fixedPosture()} fallback={sessionSwitch()}>
+      {(posture) => postureBadge(posture())}
+    </Show>
+  );
+
+  const sessionSwitch = () => (
     <Show when={showAutoAccept()}>
       <Tip
         label={
