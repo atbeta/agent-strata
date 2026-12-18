@@ -1661,7 +1661,7 @@ function ActivityRun(props: {
   );
   const disclosure = useDisclosure();
   const [chosen, setChosen] = createSignal(props.runId === undefined ? undefined : disclosure.get(props.runId));
-  const open = () => !many() || (chosen() ?? (!settled() || (props.live === true && props.tail)));
+  const open = () => !many() || (chosen() ?? (!quiet() || (props.live === true && props.tail)));
   const toggle = () => {
     const next = !open();
     if (props.runId !== undefined) disclosure.set(props.runId, next);

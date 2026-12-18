@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import type { Turn } from "./api";
 import { setLocale } from "./i18n";
@@ -123,5 +124,40 @@ test("searching a folded thought opens its activity run in the mounted transcrip
     vi.useRealTimers();
     dispose();
     pane.remove();
+  }
+});
+
+test("an activity run with an attention-needing child stays expanded until the child settles", () => {
+  setLocale("en");
+  const base = quietStepsTurn();
+  const turn: Turn = {
+    ...base,
+    tool_calls: base.tool_calls.map((call, i) =>
+      i === 2 ? { ...call, tool: "task", child_session_id: "child-1" } : call,
+    ),
+  };
+  const [busy, setBusy] = createSignal(true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(
+    () => (
+      <TurnBlock
+        turn={turn}
+        part={whole(turn, "grouped")}
+        childOf={(id) => (id === "child-1" ? { title: "Subtask", status: busy() ? "active" : "completed", busy: busy() } : undefined)}
+      />
+    ),
+    host,
+  );
+  try {
+    const header = host.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    expect(host.querySelectorAll("[data-call-id]").length).toBe(8);
+
+    setBusy(false);
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector("[data-call-id]")).toBeNull();
+  } finally {
+    dispose();
+    host.remove();
   }
 });

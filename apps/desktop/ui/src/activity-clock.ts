@@ -111,23 +111,41 @@ function storeOf(sessionId: string): Store {
  * next tick of a run in progress.
  */
 function prune(now: number): void {
-  if (stores.size <= MAX_SESSIONS) return;
   const cutoff = now - FORGET_AFTER_MS;
-  for (const [id, store] of stores) {
-    if (store.last && store.last.at < cutoff) stores.delete(id);
-  }
-  while (stores.size > MAX_SESSIONS) {
-    let oldestId: string | undefined;
-    let oldestAt = Infinity;
+  if (stores.size > MAX_SESSIONS) {
     for (const [id, store] of stores) {
-      const at = store.last?.at ?? 0;
-      if (at < oldestAt) {
-        oldestAt = at;
-        oldestId = id;
-      }
+      if (store.last && store.last.at < cutoff) stores.delete(id);
     }
-    if (oldestId === undefined) break;
-    stores.delete(oldestId);
+    while (stores.size > MAX_SESSIONS) {
+      let oldestId: string | undefined;
+      let oldestAt = Infinity;
+      for (const [id, store] of stores) {
+        const at = store.last?.at ?? 0;
+        if (at < oldestAt) {
+          oldestAt = at;
+          oldestId = id;
+        }
+      }
+      if (oldestId === undefined) break;
+      stores.delete(oldestId);
+    }
+  }
+  if (runStarts.size > MAX_SESSIONS) {
+    for (const [id, at] of runStarts) {
+      if (at < cutoff) runStarts.delete(id);
+    }
+    while (runStarts.size > MAX_SESSIONS) {
+      let oldestId: string | undefined;
+      let oldestAt = Infinity;
+      for (const [id, at] of runStarts) {
+        if (at < oldestAt) {
+          oldestAt = at;
+          oldestId = id;
+        }
+      }
+      if (oldestId === undefined) break;
+      runStarts.delete(oldestId);
+    }
   }
 }
 
@@ -146,7 +164,7 @@ function prune(now: number): void {
  * keep a stalled session looking alive.
  */
 export function noteFrame(
-  evt: { session_id?: string; type?: string } | undefined,
+  evt: { session_id?: string; type?: string; data?: unknown } | undefined,
   now: number = Date.now(),
 ): void {
   const bucket = Math.floor(now / 1000);
@@ -157,6 +175,19 @@ export function noteFrame(
     const store = storeOf(id);
     // A clock that steps backwards must not make silence look shorter than it was.
     store.write({ at: Math.max(now, store.last?.at ?? 0), type }, bucket);
+    // A run that finishes while the reader is on another session must drop its
+    // remembered start so a later run in that session never inherits the old clock.
+    const state =
+      typeof evt?.data === "object" && evt.data !== null
+        ? (evt.data as { state?: unknown }).state
+        : undefined;
+    if (
+      type === "session.ended" ||
+      type === "session.error" ||
+      (type === "session.status" && state === "idle")
+    ) {
+      runStarts.delete(id);
+    }
   }
   if (bucket !== untrack(frameBucket)) setFrameBucket(bucket);
   prune(now);

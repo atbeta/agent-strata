@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { batch, createRoot, createSignal, type Accessor } from "solid-js";
 import { useRunStatus } from "./use-run-status";
-import { noteFrame, resetActivityClock } from "./activity-clock";
+import { noteFrame, resetActivityClock, runStartOf } from "./activity-clock";
 import { saveRunStatusMode } from "./run-status-pref";
 import type { SessionView } from "./api";
 import type { RunStatus } from "./run-phase";
@@ -306,4 +306,25 @@ test("a cold open into a run already going has no clock of its own", () => {
   expect(phase?.kind).toBe("awaiting");
   expect(phase?.quietMs).toBeUndefined();
   p.dispose();
+});
+
+test("a run that ends while the pane is away drops its start so a later run is not blamed for it", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  saveRunStatusMode("silent");
+  const first = paneWatchingRunStart();
+  expect(runStartOf("a")).toBe(NOW);
+  first.dispose();
+  // The first run finishes in the background while another session is open.
+  vi.setSystemTime(NOW + 10_000);
+  noteFrame({ session_id: "a", type: "session.status", data: { state: "idle" } }, NOW + 10_000);
+  expect(runStartOf("a")).toBeUndefined();
+  // Five minutes later, a new run starts without this pane watching it begin.
+  vi.setSystemTime(NOW + 5 * 60_000);
+  noteFrame({ session_id: "a", type: "session.status", data: { state: "busy" } }, NOW + 5 * 60_000);
+  const back = pane();
+  vi.advanceTimersByTime(1_000);
+  expect(back.status()?.phase.kind).toBe("awaiting");
+  expect(back.status()?.phase.quietMs).toBeUndefined();
+  back.dispose();
 });

@@ -667,9 +667,16 @@ export function SessionDetail(props: {
           window.dispatchEvent(new CustomEvent("strata-stream-event", { detail: evt }));
         }
         const fromRoute = evt.session_id === props.id;
+        // Skip high-frequency streaming/progress/dev frames so a busy child
+        // does not flood `/descendants` or starve pending ask/status refreshes.
+        const ephemeral =
+          isDevEvent(evt.type) ||
+          evt.type === "tool.progress" ||
+          (evt.type === "turn.assistant" && evt.data?.partial === true);
         if (
           evt.session_id &&
           !fromRoute &&
+          !ephemeral &&
           (childIds().has(evt.session_id) ||
             evt.type === "session.started" ||
             evt.type === "session.updated" ||

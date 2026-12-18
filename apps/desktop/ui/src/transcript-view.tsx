@@ -206,9 +206,11 @@ export function TranscriptView(props: {
           const modeKey = replay ? `${key}:replay` : key;
           const modeOf = (turn: Turn) =>
             turnMode(modeKey, turn.turn_id, () =>
-              props.turnLive?.(turn) === true || turn.assistant.some((m) => m.partial)
-                ? "plain"
-                : "grouped",
+              untrack(() =>
+                props.turnLive?.(turn) === true || turn.assistant.some((m) => m.partial)
+                  ? "plain"
+                  : "grouped",
+              ),
             );
           const entries = createMemo<PromptEntry[]>((prev) => promptEntries(props.turns, prev));
           const showNav = () => props.nav && entries().length >= 2;
