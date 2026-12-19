@@ -21,6 +21,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { TextFieldInput } from "@/components/ui/text-field";
 import { Picker } from "@/components/ui/picker";
+import { POLICY_PRESETS, nextRuleId, type PolicyPreset } from "./policy-presets";
 import { Card, Group, Row, Segmented } from "./settings-blocks";
 
 // editing model: `when` is a Record in CASF but easier to edit as flat rows
@@ -49,22 +50,26 @@ const parseScalar = (v: string): string | number | boolean => {
   }
 };
 
+function ruleToDraft(r: PolicyRule): RuleDraft {
+  return {
+    id: r.id,
+    effect: r.effect,
+    tool: r.tool,
+    reason: r.reason ?? "",
+    conds: Object.entries(r.when ?? {}).flatMap(([path, c]) =>
+      (Object.entries(c) as [CondRow["op"], unknown][]).map(([op, v]) => ({
+        path,
+        op,
+        value: typeof v === "string" ? v : JSON.stringify(v),
+      })),
+    ),
+  };
+}
+
 function fromPolicy(p: Policy): Draft {
   return {
     default: p.default,
-    rules: p.rules.map((r) => ({
-      id: r.id,
-      effect: r.effect,
-      tool: r.tool,
-      reason: r.reason ?? "",
-      conds: Object.entries(r.when ?? {}).flatMap(([path, c]) =>
-        (Object.entries(c) as [CondRow["op"], unknown][]).map(([op, v]) => ({
-          path,
-          op,
-          value: typeof v === "string" ? v : JSON.stringify(v),
-        })),
-      ),
-    })),
+    rules: p.rules.map(ruleToDraft),
   };
 }
 
@@ -105,20 +110,41 @@ const EFFECT_LABEL: Record<PolicyRule["effect"], MessageKey> = {
   ask: "policy.rule.effect.ask",
 };
 
+const EFFECT_BADGE: Record<PolicyRule["effect"], string> = {
+  allow: "bg-status-active/15 text-status-active",
+  deny: "bg-destructive/15 text-destructive",
+  ask: "bg-event-permission/15 text-event-permission",
+};
+
+const EFFECT_DOT: Record<PolicyRule["effect"], string> = {
+  allow: "bg-status-active",
+  deny: "bg-destructive",
+  ask: "bg-event-permission",
+};
+
 const DECISION_CLS: Record<PolicyDecision["decision"], string> = {
   allow: "text-status-active",
   deny: "text-destructive",
   ask: "text-event-permission",
 };
 
-/** Every field in the policy editor holds a command, a path or a pattern, so
- *  they are dense and set in the mono face. The rule's reason is the exception
- *  — it is a sentence, and it does not say `mono`. */
+const OP_GLYPH: Record<CondRow["op"], string> = {
+  glob: ":",
+  matches: "~",
+  equals: "=",
+};
 
 const fieldPicker =
-  "h-8 max-w-none rounded-md border border-border bg-transparent px-2 font-sans text-xs text-foreground hover:bg-transparent";
+  "h-8 max-w-none rounded-md border border-border bg-background px-2 font-sans text-xs text-foreground hover:bg-secondary/40";
 
-function RuleCard(props: { index: number; draft: Draft; setDraft: (fn: (d: Draft) => void) => void; remove: () => void }) {
+function RuleItem(props: {
+  index: number;
+  draft: Draft;
+  expanded: boolean;
+  onToggle: () => void;
+  setDraft: (fn: (d: Draft) => void) => void;
+  remove: () => void;
+}) {
   const rule = () => props.draft.rules[props.index]!;
   const setRule = (fn: (r: RuleDraft) => void) =>
     props.setDraft((d) => {
@@ -132,123 +158,189 @@ function RuleCard(props: { index: number; draft: Draft; setDraft: (fn: (d: Draft
         ? "text-status-active"
         : "text-event-permission";
 
+  const validConds = () => rule().conds.filter((c) => c.path.trim() || c.value.trim());
+
   return (
-    // No chrome of its own: it is one cell in the policy card's divide-y, and
-    // the hairlines between its parts are the card's language too.
-    <div>
-      <div class="flex items-center gap-2 py-2">
-        <Picker
-          label={t(EFFECT_LABEL[rule().effect])}
-          value={rule().effect}
-          class={`${fieldPicker} ${effectCls()}`}
-          options={(Object.keys(EFFECT_LABEL) as RuleDraft["effect"][]).map((fx) => ({
-            value: fx,
-            label: t(EFFECT_LABEL[fx]),
-          }))}
-          onChange={(value) => setRule((r) => (r.effect = value as RuleDraft["effect"]))}
-        />
-        <TextFieldInput
-          size="sm"
-          mono
-          class="flex-1"
-          aria-label={t("policy.field.tool")}
-          placeholder="bash"
-          title={t("policy.field.toolHint")}
-          value={rule().tool}
-          onInput={(e) => setRule((r) => (r.tool = e.currentTarget.value))}
-        />
+    <div class="group/rule">
+      {/* Compact single-row summary: high density at rest, click to expand */}
+      <div class="flex items-center gap-2 px-3 py-2 transition-colors hover:bg-secondary/35">
         <Button
           type="button"
-          size="xs"
           variant="quiet"
-          class="shrink-0 hover:bg-destructive/10 hover:text-destructive"
+          aria-expanded={props.expanded}
+          class="h-auto min-w-0 flex-1 justify-start gap-2.5 px-1 py-0.5 text-left font-normal hover:bg-transparent"
+          onClick={props.onToggle}
+        >
+          <span
+            class={`w-10 shrink-0 rounded-sm py-0.5 text-center text-[11px] font-medium leading-none ${EFFECT_BADGE[rule().effect]}`}
+          >
+            {t(EFFECT_LABEL[rule().effect])}
+          </span>
+          <span class="min-w-0 flex-1">
+            <span class="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span
+                class={`truncate font-mono text-xs font-medium ${
+                  rule().tool.trim() ? "text-foreground" : "text-faint-foreground italic"
+                }`}
+              >
+                {rule().tool.trim() || t("policy.rule.untitled")}
+              </span>
+              <For each={validConds().slice(0, 2)}>
+                {(cond) => (
+                  <code class="max-w-56 truncate rounded-sm border border-border/80 bg-secondary/50 px-1.5 py-px font-mono text-[11px] text-muted-foreground">
+                    {cond.path || "*"}
+                    {OP_GLYPH[cond.op]}
+                    {cond.value}
+                  </code>
+                )}
+              </For>
+              <Show when={validConds().length > 2}>
+                <span class="font-mono text-[11px] text-faint-foreground">+{validConds().length - 2}</span>
+              </Show>
+            </span>
+            <Show when={rule().reason.trim() || rule().id.trim()}>
+              <span class="mt-0.5 block truncate text-2xs leading-4 text-faint-foreground">
+                {rule().reason.trim() || rule().id.trim()}
+              </span>
+            </Show>
+          </span>
+          <Icon
+            name="chevron"
+            class={`size-3.5 shrink-0 text-faint-foreground transition-transform ${
+              props.expanded ? "rotate-180 text-foreground" : "-rotate-90"
+            }`}
+          />
+        </Button>
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="icon"
+          class="shrink-0 text-faint-foreground hover:bg-destructive/10 hover:text-destructive"
+          aria-label={t("policy.action.remove")}
           onClick={props.remove}
         >
-          {t("policy.action.remove")}
+          <Icon name="x" class="size-3.5" />
         </Button>
       </div>
 
-      <div class="grid grid-cols-[4.75rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 border-t border-border py-2.5">
-        <span class="text-2xs text-muted-foreground">{t("policy.field.ruleId")}</span>
-        <TextFieldInput
-          size="sm"
-          mono
-          aria-label={t("policy.field.ruleId")}
-          value={rule().id}
-          onInput={(e) => setRule((r) => (r.id = e.currentTarget.value))}
-        />
-        <span class="text-2xs text-muted-foreground">{t("policy.field.reason")}</span>
-        <TextFieldInput
-          size="sm"
-          placeholder={t("policy.field.reasonPlaceholder")}
-          value={rule().reason}
-          onInput={(e) => setRule((r) => (r.reason = e.currentTarget.value))}
-        />
-      </div>
+      {/* Inline expanded editor */}
+      <Show when={props.expanded}>
+        <div class="mx-3 mb-3 space-y-2.5 rounded-md border border-border bg-secondary/20 p-3">
+          <div class="flex items-center gap-2">
+            <Picker
+              label={t(EFFECT_LABEL[rule().effect])}
+              value={rule().effect}
+              class={`${fieldPicker} w-20 shrink-0 ${effectCls()}`}
+              options={(Object.keys(EFFECT_LABEL) as RuleDraft["effect"][]).map((fx) => ({
+                value: fx,
+                label: t(EFFECT_LABEL[fx]),
+              }))}
+              onChange={(value) => setRule((r) => (r.effect = value as RuleDraft["effect"]))}
+            />
+            <TextFieldInput
+              size="sm"
+              mono
+              class="flex-1 bg-background"
+              aria-label={t("policy.field.tool")}
+              placeholder="bash"
+              title={t("policy.field.toolHint")}
+              value={rule().tool}
+              onInput={(e) => setRule((r) => (r.tool = e.currentTarget.value))}
+            />
+          </div>
 
-      <div class="border-t border-border py-2.5">
-        <div class="flex items-baseline justify-between gap-3">
-          <span class="text-2xs text-muted-foreground">
-            {t("policy.conditions.title")}
-            <span class="ml-2 text-faint-foreground">{t("policy.conditions.hint")}</span>
-          </span>
-          <Button
-            type="button"
-            size="xs"
-            variant="quiet"
-            class="shrink-0"
-            onClick={() => setRule((r) => r.conds.push({ path: "", op: "glob", value: "" }))}
-          >
-            {t("policy.conditions.add")}
-          </Button>
-        </div>
-        <div class={rule().conds.length ? "mt-2 space-y-1.5" : ""}>
-          <For each={rule().conds}>
-            {(c, ci) => (
-              <div class="flex items-center gap-1.5">
-                <TextFieldInput
-                  size="sm"
-                  mono
-                  class="w-36"
-                  aria-label={t("policy.conditions.title")}
-                  placeholder="command"
-                  value={c.path}
-                  onInput={(e) => setRule((r) => (r.conds[ci()]!.path = e.currentTarget.value))}
-                />
-                <Picker
-                  label={t("policy.conditions.title")}
-                  value={c.op}
-                  class={`${fieldPicker} w-[5.5rem]`}
-                  options={[
-                    { value: "glob", label: "glob" },
-                    { value: "matches", label: "regex" },
-                    { value: "equals", label: "equals" },
-                  ]}
-                  onChange={(value) => setRule((r) => (r.conds[ci()]!.op = value as CondRow["op"]))}
-                />
-                <TextFieldInput
-                  size="sm"
-                  mono
-                  class="flex-1"
-                  placeholder={c.op === "equals" ? "true" : c.op === "matches" ? "\\brm\\b" : "*.env"}
-                  value={c.value}
-                  onInput={(e) => setRule((r) => (r.conds[ci()]!.value = e.currentTarget.value))}
-                />
-                <Button
-                  type="button"
-                  size="icon-sm"
-                  variant="quiet"
-                  class="shrink-0 hover:bg-destructive/10 hover:text-destructive"
-                  aria-label={t("policy.action.remove")}
-                  onClick={() => setRule((r) => r.conds.splice(ci(), 1))}
-                >
-                  ✕
-                </Button>
+          <div class="grid gap-2.5 @min-[560px]/main:grid-cols-2">
+            <label class="flex flex-col gap-1">
+              <span class="text-2xs text-muted-foreground">{t("policy.field.ruleId")}</span>
+              <TextFieldInput
+                size="sm"
+                mono
+                class="bg-background"
+                aria-label={t("policy.field.ruleId")}
+                value={rule().id}
+                onInput={(e) => setRule((r) => (r.id = e.currentTarget.value))}
+              />
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="text-2xs text-muted-foreground">{t("policy.field.reason")}</span>
+              <TextFieldInput
+                size="sm"
+                class="bg-background"
+                placeholder={t("policy.field.reasonPlaceholder")}
+                value={rule().reason}
+                onInput={(e) => setRule((r) => (r.reason = e.currentTarget.value))}
+              />
+            </label>
+          </div>
+
+          <div class="border-t border-border/70 pt-2.5">
+            <div class="flex items-center justify-between gap-3">
+              <span class="text-2xs text-muted-foreground">
+                {t("policy.conditions.title")}
+                <span class="ml-2 text-faint-foreground">{t("policy.conditions.hint")}</span>
+              </span>
+              <Button
+                type="button"
+                size="xs"
+                variant="quiet"
+                class="shrink-0"
+                onClick={() => setRule((r) => r.conds.push({ path: "", op: "glob", value: "" }))}
+              >
+                <Icon name="plus" class="size-3" />
+                {t("policy.conditions.add")}
+              </Button>
+            </div>
+            <Show when={rule().conds.length > 0}>
+              <div class="mt-2 space-y-1.5">
+                <For each={rule().conds}>
+                  {(c, ci) => (
+                    <div class="flex items-center gap-1.5">
+                      <TextFieldInput
+                        size="sm"
+                        mono
+                        class="w-32 bg-background"
+                        aria-label={t("policy.conditions.title")}
+                        placeholder="command"
+                        value={c.path}
+                        onInput={(e) => setRule((r) => (r.conds[ci()]!.path = e.currentTarget.value))}
+                      />
+                      <Picker
+                        label={t("policy.conditions.title")}
+                        value={c.op}
+                        class={`${fieldPicker} w-[5.25rem]`}
+                        options={[
+                          { value: "glob", label: "glob" },
+                          { value: "matches", label: "regex" },
+                          { value: "equals", label: "equals" },
+                        ]}
+                        onChange={(value) => setRule((r) => (r.conds[ci()]!.op = value as CondRow["op"]))}
+                      />
+                      <TextFieldInput
+                        size="sm"
+                        mono
+                        class="min-w-0 flex-1 bg-background"
+                        placeholder={c.op === "equals" ? "true" : c.op === "matches" ? "\\brm\\b" : "*.env"}
+                        value={c.value}
+                        onInput={(e) => setRule((r) => (r.conds[ci()]!.value = e.currentTarget.value))}
+                      />
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="icon"
+                        class="shrink-0 text-faint-foreground hover:bg-destructive/10 hover:text-destructive"
+                        aria-label={t("policy.action.remove")}
+                        onClick={() => setRule((r) => r.conds.splice(ci(), 1))}
+                      >
+                        <Icon name="x" class="size-3.5" />
+                      </Button>
+                    </div>
+                  )}
+                </For>
               </div>
-            )}
-          </For>
+            </Show>
+          </div>
         </div>
-      </div>
+      </Show>
     </div>
   );
 }
@@ -257,6 +349,7 @@ export function PolicyEditor() {
   const [saved, { refetch }] = createResource(() => getJson<PolicyResponse>("/policy"));
   const [draft, setDraftRaw] = createStore<Draft>({ default: "ask", rules: [] });
   const setDraft = (fn: (d: Draft) => void) => setDraftRaw(produce(fn));
+  const [expandedIndex, setExpandedIndex] = createSignal<number | null>(null);
   const [err, setErr] = fadeSignal("");
   const [notice, setNotice] = fadeSignal("");
   const [fileNotice, setFileNotice] = fadeSignal("");
@@ -275,22 +368,51 @@ export function PolicyEditor() {
     return JSON.stringify(draft) !== JSON.stringify(baseline);
   });
   const postureHint = (): MessageKey => `policy.posture.${draft.default}.hint`;
+  const activeRuleIds = createMemo(() => new Set(draft.rules.map((rule) => rule.id.trim())));
 
   createEffect(() => {
     if (saved.error) return;
     const policy = settled(saved)?.policy;
-    if (policy) setDraftRaw(fromPolicy(policy));
+    if (policy) {
+      setDraftRaw(fromPolicy(policy));
+      setExpandedIndex(null);
+    }
   });
 
   const addRule = () => {
     setErr("");
     setNotice("");
-    setDraft((d) => d.rules.push({ id: "", effect: "allow", tool: "", reason: "", conds: [] }));
+    const id = nextRuleId(draft.rules.map((r) => r.id));
+    const nextIndex = draft.rules.length;
+    setDraft((d) => d.rules.push({ id, effect: "allow", tool: "", reason: "", conds: [] }));
+    setExpandedIndex(nextIndex);
+  };
+
+  const togglePreset = (preset: PolicyPreset) => {
+    setErr("");
+    setNotice("");
+    const existing = draft.rules.findIndex((r) => r.id.trim() === preset.id);
+    if (existing >= 0) {
+      setDraft((d) => d.rules.splice(existing, 1));
+      setExpandedIndex((current) =>
+        current === null ? null : current === existing ? null : current > existing ? current - 1 : current,
+      );
+      return;
+    }
+    setDraft((d) => d.rules.push(ruleToDraft(preset.rule)));
+  };
+
+  const removeRule = (index: number) => {
+    setDraft((d) => d.rules.splice(index, 1));
+    setExpandedIndex((current) =>
+      current === null ? null : current === index ? null : current > index ? current - 1 : current,
+    );
   };
 
   const reset = () => {
     const policy = settled(saved)?.policy;
     setDraftRaw(policy ? fromPolicy(policy) : { default: "ask", rules: [] });
+    setExpandedIndex(null);
     setErr("");
     setNotice("");
   };
@@ -318,6 +440,7 @@ export function PolicyEditor() {
       await clearPolicy();
       await refetch();
       setDraftRaw({ default: "ask", rules: [] });
+      setExpandedIndex(null);
       if (!saved.error) setNotice("policy.notice.cleared");
     } catch (e) {
       setErr(explain(e, "error.policyReset"));
@@ -398,16 +521,14 @@ export function PolicyEditor() {
           </Button>
         }
       >
-        <Card>
+        <Card class="px-0">
           <Show
             when={draft.rules.length > 0}
             fallback={
-              /* No action here: the group's own header carries 「添加规则」
-                 right above, and two identical buttons a hand's width apart
-                 read as two different things. */
               <EmptyState
                 icon="shield"
-                class="py-10"
+                layout="inline"
+                class="px-4 py-5"
                 title={t("policy.rules.emptyTitle")}
                 description={t("policy.rules.empty")}
               />
@@ -415,18 +536,64 @@ export function PolicyEditor() {
           >
             <For each={draft.rules}>
               {(_r, i) => (
-                <div class="py-2.5">
-                  <RuleCard
-                    index={i()}
-                    draft={draft}
-                    setDraft={setDraft}
-                    remove={() => setDraft((d) => d.rules.splice(i(), 1))}
-                  />
-                </div>
+                <RuleItem
+                  index={i()}
+                  draft={draft}
+                  expanded={expandedIndex() === i()}
+                  onToggle={() => setExpandedIndex((current) => (current === i() ? null : i()))}
+                  setDraft={setDraft}
+                  remove={() => removeRule(i())}
+                />
               )}
             </For>
           </Show>
         </Card>
+
+        <div class="mt-3 surface-card rounded-lg border border-border bg-card p-3.5">
+          <div class="flex items-baseline justify-between gap-2">
+            <span class="text-xs font-medium text-foreground">{t("policy.presets.title")}</span>
+            <span class="text-2xs text-faint-foreground">{t("policy.presets.hint")}</span>
+          </div>
+          <div class="mt-2.5 grid gap-1.5 @min-[560px]/main:grid-cols-2">
+            <For each={POLICY_PRESETS}>
+              {(preset) => {
+                const on = () => activeRuleIds().has(preset.id);
+                return (
+                  <Button
+                    type="button"
+                    variant="quiet"
+                    aria-pressed={on()}
+                    class={`h-auto w-full items-center justify-between gap-2.5 rounded-md border px-2.5 py-2 text-left whitespace-normal transition-colors ${
+                      on()
+                        ? "border-primary/40 bg-primary/8 hover:bg-primary/12"
+                        : "border-border bg-background/50 hover:bg-secondary/50"
+                    }`}
+                    onClick={() => togglePreset(preset)}
+                  >
+                    <span class="flex min-w-0 flex-1 items-start gap-2">
+                      <span
+                        class={`mt-1.5 size-1.5 shrink-0 rounded-full ${EFFECT_DOT[preset.rule.effect]}`}
+                        aria-hidden="true"
+                      />
+                      <span class="min-w-0 flex-1">
+                        <span class="block truncate text-xs font-medium text-foreground">
+                          {t(preset.titleKey)}
+                        </span>
+                        <span class="mt-0.5 block truncate text-2xs leading-4 text-muted-foreground">
+                          {t(preset.descKey)}
+                        </span>
+                      </span>
+                    </span>
+                    <Icon
+                      name={on() ? "check" : "plus"}
+                      class={`size-3.5 shrink-0 ${on() ? "text-primary" : "text-faint-foreground"}`}
+                    />
+                  </Button>
+                );
+              }}
+            </For>
+          </div>
+        </div>
       </Group>
 
       <Show when={err() || notice()}>

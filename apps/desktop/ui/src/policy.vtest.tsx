@@ -110,8 +110,14 @@ test("clearing asks first and only then deletes the server policy", async () => 
   };
   const { host, seen } = mount(initial);
   await vi.waitFor(() => {
-    expect([...host.querySelectorAll("input")].some((input) => input.value === "allow-ls")).toBe(true);
+    expect(host.textContent).toContain("allow-ls");
+    expect(host.textContent).toContain("command:ls *");
   });
+  // Existing rules start collapsed into compact rows; clicking expands the inline editor.
+  expect(host.querySelector("input[placeholder='bash']")).toBeNull();
+  button(host, "allow-ls").click();
+  expect([...host.querySelectorAll("input")].some((input) => input.value === "allow-ls")).toBe(true);
+
   button(host, "高级设置").click();
   button(host, "清空规则").click();
   const dialog = await vi.waitFor(() => {
@@ -124,6 +130,28 @@ test("clearing asks first and only then deletes the server policy", async () => 
   confirm!.click();
   await vi.waitFor(() => expect(host.textContent).toContain("规则已清空，已恢复为「逐项确认」。"));
   expect(seen.some((entry) => entry.method === "DELETE")).toBe(true);
+  expect(host.textContent).toContain("暂无自定义规则");
+});
+
+test("quick presets toggle curated rules in and out of the draft", async () => {
+  setLocale("zh");
+  const { host, seen } = mount();
+  await vi.waitFor(() => expect(host.textContent).toContain("常用预置"));
+  const presetBtn = button(host, "禁止 rm -rf 删除");
+  presetBtn.click();
+  expect(host.textContent).toContain("1 条规则");
+  expect(host.textContent).toContain("有未保存的更改");
+  expect(presetBtn.getAttribute("aria-pressed")).toBe("true");
+
+  button(host, "保存策略").click();
+  await vi.waitFor(() => expect(seen.some((entry) => entry.method === "PUT")).toBe(true));
+  const savedBody = seen.find((entry) => entry.method === "PUT")?.body as Policy;
+  expect(savedBody.rules).toHaveLength(1);
+  expect(savedBody.rules[0]!.id).toBe("preset:deny-rm-rf");
+  expect(savedBody.rules[0]!.effect).toBe("deny");
+
+  // Clicking the active preset again removes it cleanly.
+  button(host, "禁止 rm -rf 删除").click();
   expect(host.textContent).toContain("暂无自定义规则");
 });
 
