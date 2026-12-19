@@ -304,9 +304,11 @@ export function readTextExpression(
   if (${JSON.stringify(format)} === "html") {
     const clone = root.cloneNode(true);
     clone.querySelectorAll("script,style,noscript,template").forEach((node) => node.remove());
-    clone.querySelectorAll("input").forEach((input) => {
+    const scrubPassword = (input) => {
       if ((input.getAttribute("type") || "").toLowerCase() === "password") input.removeAttribute("value");
-    });
+    };
+    if (clone.tagName && clone.tagName.toLowerCase() === "input") scrubPassword(clone);
+    clone.querySelectorAll("input").forEach(scrubPassword);
     if (clone.removeAttribute) clone.removeAttribute("data-strata-ref");
     clone.querySelectorAll("[data-strata-ref]").forEach((node) => node.removeAttribute("data-strata-ref"));
     text = clone.outerHTML || "";
@@ -316,7 +318,7 @@ export function readTextExpression(
   }
   const offset = ${JSON.stringify(offset)};
   const max = ${JSON.stringify(maxChars)};
-  return { ok: true, url: location.href, title: document.title, contentType: document.contentType, total: text.length, offset, text: text.slice(offset, offset + max) };
+  return { ok: true, doc: found.doc, url: location.href, title: document.title, contentType: document.contentType, total: text.length, offset, text: text.slice(offset, offset + max) };
 })()`;
 }
 

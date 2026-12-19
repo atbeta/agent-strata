@@ -531,6 +531,18 @@ async function main(): Promise<void> {
     const located = await callTool("snapshot_page", { page, locators: true });
     check(located.output.includes('getByRole("button", { name: "Click me", exact: true })'), "the snapshot suggests a role locator", located.output);
     check(located.output.includes('getByPlaceholder("Your name", { exact: true })') && located.output.includes("css=#name"), "the snapshot suggests placeholder and CSS locators", located.output);
+    const goRef = located.output.match(/\[(e\d+)\][^\n]*Click me/)?.[1];
+    check(!!goRef, "snapshot gave a ref for Click me", located.output);
+    if (goRef) {
+      const refText = await callTool("read_text", { page, ref: goRef });
+      check(!refText.is_error && refText.output.includes("Click me"), "read_text accepts a snapshot ref", refText);
+      const refEval = await callTool("evaluate_script", { page, ref: goRef, expression: "(el) => el.id // trailing comment" });
+      check(!refEval.is_error && refEval.output.endsWith("\ngo"), "evaluate_script accepts a snapshot ref and trailing comments", refEval);
+      const instantClick = await callTool("click_element", { page, ref: goRef, timeout_ms: 0 });
+      check(!instantClick.is_error, "click_element with timeout_ms=0 succeeds on a ready element", instantClick);
+    }
+    const passHtml = await callTool("read_text", { page, selector: "#pass", format: "html" });
+    check(!passHtml.is_error && !passHtml.output.includes("topsecret"), "read_text html scrubs password value even when targeting the input directly", passHtml);
     const bySelector = await callTool("fill_element", { page, selector: "#name", text: "Grace" });
     check(!bySelector.is_error && (await cdp.evaluate('document.getElementById("name").value').catch(() => "")) !== undefined, "fill_element accepts a CSS selector", bySelector);
 
@@ -588,6 +600,11 @@ async function main(): Promise<void> {
     await callTool("unroute", { page, id: "all" });
     const plain = await callTool("evaluate_script", { page, expression: "fetch('/echo').then((r) => r.text())" });
     check(plain.output.endsWith("\nnone"), "after unroute the request is untouched", plain.output);
+    await callTool("route", { page, url: "*/echo", body: "once-only", times: 1 });
+    const firstEcho = await callTool("evaluate_script", { page, expression: "fetch('/echo').then((r) => r.text())" });
+    check(!firstEcho.is_error && firstEcho.output.endsWith("\nonce-only"), "a times=1 route fulfills its first matching request", firstEcho);
+    const secondEcho = await callTool("evaluate_script", { page, expression: "fetch('/echo').then((r) => r.text())" });
+    check(!secondEcho.is_error && secondEcho.output.endsWith("\nnone"), "a times=1 route retires after its single hit", secondEcho);
 
     // Auto-wait: a button that appears late under an overlay that lifts later.
     await callTool("navigate_page", { page, url: `${origin}/delayed` });

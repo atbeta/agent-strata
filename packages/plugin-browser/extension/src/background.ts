@@ -687,6 +687,7 @@ function friendlyAttachError(reason: string): string {
 async function detachTab(tabId: number): Promise<void> {
   const runtime = runtimes.get(tabId);
   runtimes.delete(tabId);
+  runtime?.traceDone?.(undefined);
   if (!runtime?.attached) return;
   try {
     await chrome.debugger.detach({ tabId });
@@ -910,8 +911,10 @@ chrome.debugger.onDetach.addListener((source, reason) => {
   if (typeof tabId !== "number") return;
   // We delete the runtime before detaching on purpose, so a detach we asked
   // for is not reported as something Chrome did to the reader.
-  if (!runtimes.has(tabId)) return;
+  const runtime = runtimes.get(tabId);
+  if (!runtime) return;
   runtimes.delete(tabId);
+  runtime.traceDone?.(undefined);
   const grant = grants.get(tabId);
   if (!grant) return;
   const raw: string = reason;
@@ -1194,6 +1197,7 @@ async function onRequestPaused(tabId: number, runtime: TabRuntime, data: Record<
   const url = typeof request.url === "string" ? request.url : "";
   // The newest route wins, as in Playwright.
   const route = [...runtime.routes].reverse().find((entry) => entry.regex.test(url));
+  let resync = false;
   try {
     if (!route) {
       await cdp(tabId, "Fetch.continueRequest", { requestId });
@@ -1202,7 +1206,7 @@ async function onRequestPaused(tabId: number, runtime: TabRuntime, data: Record<
     route.hits += 1;
     if (route.times !== undefined && route.hits >= route.times) {
       runtime.routes = runtime.routes.filter((entry) => entry !== route);
-      void syncFetch(tabId, runtime).catch(() => {});
+      resync = true;
     }
     if (route.action === "abort") {
       await cdp(tabId, "Fetch.failRequest", { requestId, errorReason: route.errorReason ?? "Failed" });
@@ -1224,6 +1228,10 @@ async function onRequestPaused(tabId: number, runtime: TabRuntime, data: Record<
     }
   } catch {
     await cdp(tabId, "Fetch.continueRequest", { requestId }).catch(() => {});
+  } finally {
+    // Re-sync Fetch only after this paused request is answered; Fetch.disable
+    // racing with fulfill/fail would cancel the mock and let the request through.
+    if (resync) void syncFetch(tabId, runtime).catch(() => {});
   }
 }
 
@@ -1300,9 +1308,9 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
           "ref" in target
             ? `document.querySelector('[data-strata-ref="${target.ref}"]')`
             : `document.querySelector(${JSON.stringify(target.selector)})`;
-        source = `(${expression})(${element})`;
+        source = `(\n${expression}\n)(${element})`;
       } else if (fnLike) {
-        source = `(${expression})()`;
+        source = `(\n${expression}\n)()`;
       }
       // REPL mode awaits top-level `await`, but a completion value that is
       // itself a promise comes back unsettled: settle it by handle.
@@ -1379,20 +1387,26 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
     case "page.click": {
       const runtime = await requireAttached(tabId);
       const target = targetFrom(params, true)!;
+      const budget = waitBudget(params);
       // Two reads 60 ms apart must agree before the click: an element still
       // animating into place would take the click at its old position.
+      // With timeout_ms = 0 the caller explicitly opted out of waiting.
       let previous: Found | undefined;
-      const box = await untilReady(tabId, runtime, target, () => boxExpression(target), waitBudget(params), signal, async (found) => {
-        const same =
-          previous !== undefined &&
-          Math.abs(Number(found.x) - Number(previous.x)) < 1 &&
-          Math.abs(Number(found.y) - Number(previous.y)) < 1 &&
-          Math.abs(Number(found.w) - Number(previous.w)) < 1 &&
-          Math.abs(Number(found.h) - Number(previous.h)) < 1;
-        previous = found;
-        if (!same) await sleep(60);
-        return same;
-      });
+      const settle =
+        budget > 0
+          ? async (found: Found) => {
+              const same =
+                previous !== undefined &&
+                Math.abs(Number(found.x) - Number(previous.x)) < 1 &&
+                Math.abs(Number(found.y) - Number(previous.y)) < 1 &&
+                Math.abs(Number(found.w) - Number(previous.w)) < 1 &&
+                Math.abs(Number(found.h) - Number(previous.h)) < 1;
+              previous = found;
+              if (!same) await sleep(60);
+              return same;
+            }
+          : undefined;
+      const box = await untilReady(tabId, runtime, target, () => boxExpression(target), budget, signal, settle);
       const before = typeof box.doc === "string" ? box.doc : "";
       const x = typeof box.x === "number" ? box.x : 0;
       const y = typeof box.y === "number" ? box.y : 0;
@@ -1520,13 +1534,20 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const runtime = await requireAttached(tabId);
       if (!runtime.tracing) throw new PageError("NOT_TRACING", "no trace is recording on this page; start one first");
       const startedAt = runtime.tracing.startedAt;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const stream = new Promise<string | undefined>((resolve) => {
         runtime.traceDone = resolve;
-        setTimeout(() => resolve(undefined), 30_000);
+        timer = setTimeout(() => resolve(undefined), 30_000);
       });
-      await cdp(tabId, "Tracing.end");
-      const handle = await stream;
-      runtime.tracing = undefined;
+      let handle: string | undefined;
+      try {
+        await cdp(tabId, "Tracing.end");
+        handle = await stream;
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        runtime.traceDone = undefined;
+        runtime.tracing = undefined;
+      }
       if (!handle) throw new PageError("TRACE_FAILED", "Chrome did not hand back the trace");
       return { handle, startedAt, durationMs: Date.now() - startedAt };
     }
