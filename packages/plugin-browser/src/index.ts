@@ -98,7 +98,7 @@ export const manifest: PluginManifest = {
     {
       name: "tabs",
       description:
-        "List the Chrome pages available to Agent Strata: page id, title, URL and status. In handoff mode only tabs the reader handed over appear; in shared mode every normal tab does. Pages are shared by every allowed session; this session's current page is marked.",
+        "List the Chrome pages available to Agent: page id, title, URL and status. In handoff mode only tabs the reader handed over appear; in shared mode every normal tab does. Pages are shared by every allowed session; this session's current page is marked.",
       input: { type: "object", properties: {}, additionalProperties: false },
       policy: { default: "allow", risk: "read" },
       timeout_ms: 30_000,
@@ -295,7 +295,7 @@ export const manifest: PluginManifest = {
     {
       name: "open",
       description:
-        "Open an http(s) URL in a new background tab. The tab is under Strata's control before it loads, so browser_network and browser_console_messages include the first document and every resource it pulled in. The new page is shared with every allowed session. A small blue dot on the Strata toolbar icon marks the controlled tab. Use this when the page should not disturb the reader's own tab. localhost and 127.0.0.1 work.",
+        "Open an http(s) URL in a new background tab. The tab is under Agent's control before it loads, so browser_network and browser_console_messages include the first document and every resource it pulled in. The new page is shared with every allowed session. A small blue dot on the extension toolbar icon marks the controlled tab. Use this when the page should not disturb the reader's own tab. localhost and 127.0.0.1 work.",
       input: {
         type: "object",
         properties: { url: { type: "string", description: "An http(s) URL." } },
@@ -489,7 +489,7 @@ export const manifest: PluginManifest = {
     {
       name: "network",
       description:
-        "List recent network requests of an authorized page: method, URL without its query string, status, duration and resource type. Pass seq (the #number shown in the list) to inspect one request instead: full URL with query string, request and response headers as Chrome recorded them (may include Cookie, Authorization, Set-Cookie — treat as sensitive), request body and response body (text capped by max_chars; binary bodies are reported as bytes and not shown). Recording starts when Strata attaches: browser_open pages are covered from their first request; for a page the reader handed over, browser_navigate_page with action reload captures its load. limit is 1–100 (default 30); failed_only=true returns only failed requests and 4xx/5xx responses.",
+        "List recent network requests of an authorized page: method, URL without its query string, status, duration and resource type. Pass seq (the #number shown in the list) to inspect one request instead: full URL with query string, request and response headers as Chrome recorded them (may include Cookie, Authorization, Set-Cookie — treat as sensitive), request body and response body (text capped by max_chars; binary bodies are reported as bytes and not shown). Full recording starts when Agent attaches: browser_open pages are covered from their first request; for a page that was already open, earlier page-load requests appear as performance-timing summaries (no headers/bodies), and browser_navigate_page with action reload captures full details. limit is 1–100 (default 30); failed_only=true returns only failed requests and 4xx/5xx responses.",
       input: {
         type: "object",
         properties: {

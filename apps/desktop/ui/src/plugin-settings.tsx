@@ -15,6 +15,7 @@ import { num, t, type MessageKey } from "./i18n";
 import { Icon } from "./icons";
 import {
   pluginDisplayDescription,
+  pluginDisplayGuide,
   pluginDisplayIcon,
   pluginDisplayName,
   pluginDisplaySummary,
@@ -49,7 +50,7 @@ const STATE_TONES: Record<PluginSummary["state"], string> = {
 };
 
 const UNDO_MS = 10_000;
-type DetailTab = "settings" | "capabilities" | "about";
+type DetailTab = "settings" | "guide" | "capabilities" | "about";
 
 export function PluginSettings(props: {
   pluginId?: string;
@@ -435,6 +436,7 @@ export function PluginSettings(props: {
                         <DetailTabs
                           value={detailTab()}
                           settings={hasSettings(plugin())}
+                          guide={pluginDisplayGuide(plugin().id).length > 0}
                           onChange={setDetailTab}
                         />
 
@@ -557,6 +559,38 @@ export function PluginSettings(props: {
                             </Show>
                           </Show>
 
+                          <Show when={detailTab() === "guide"}>
+                            <div class="flex flex-col gap-3">
+                              <For each={pluginDisplayGuide(plugin().id)}>
+                                {(section) => (
+                                  <section class="surface-card rounded-lg border border-border bg-card p-4">
+                                    <div class="flex items-start gap-3">
+                                      <span class="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary/70 text-muted-foreground">
+                                        <Icon name={section.icon} class="size-3.5" />
+                                      </span>
+                                      <div class="min-w-0 flex-1">
+                                        <h4 class="text-sm font-medium text-foreground">{section.title}</h4>
+                                        <p class="mt-1 text-xs leading-5 text-muted-foreground">{section.body}</p>
+                                        <Show when={section.items && section.items.length > 0}>
+                                          <ul class="mt-2.5 flex flex-col gap-1.5 text-2xs leading-5 text-muted-foreground">
+                                            <For each={section.items}>
+                                              {(item) => (
+                                                <li class="flex items-start gap-2">
+                                                  <span class="mt-2 size-1 shrink-0 rounded-full bg-muted-foreground/60" aria-hidden="true" />
+                                                  <span>{item}</span>
+                                                </li>
+                                              )}
+                                            </For>
+                                          </ul>
+                                        </Show>
+                                      </div>
+                                    </div>
+                                  </section>
+                                )}
+                              </For>
+                            </div>
+                          </Show>
+
                           <Show when={detailTab() === "capabilities"}>
                             <dl class="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-4 gap-y-4 surface-card rounded-lg border border-border bg-card p-4 text-xs">
                               <dt class="text-muted-foreground">{t("settings.plugins.tools")}</dt>
@@ -637,10 +671,12 @@ export function PluginSettings(props: {
 function DetailTabs(props: {
   value: DetailTab;
   settings: boolean;
+  guide: boolean;
   onChange: (tab: DetailTab) => void;
 }) {
   const options = (): { id: DetailTab; label: string }[] => [
     ...(props.settings ? [{ id: "settings" as const, label: t("settings.plugins.settings") }] : []),
+    ...(props.guide ? [{ id: "guide" as const, label: t("settings.plugins.guide") }] : []),
     { id: "capabilities", label: t("settings.plugins.capabilities") },
     { id: "about", label: t("settings.plugins.about") },
   ];

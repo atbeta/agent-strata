@@ -90,6 +90,8 @@ export function useMcpTools(args: {
   const loads = createRequestOwner();
   const actions = createRequestOwner();
   const authRequests = createRequestOwner();
+  let lastMcpJson = "";
+  let lastSkillsJson = "";
 
   const loadTools = async (report: boolean): Promise<boolean> => {
     const sessionId = args.sessionId();
@@ -99,8 +101,17 @@ export function useMcpTools(args: {
       // list still lands.
       const [mcp, skillList] = await Promise.all([readMcp(sessionId), readSkills(sessionId).catch(() => undefined)]);
       if (!loads.isCurrent(token)) return false;
-      setMcpServers(Object.entries(mcp ?? {}).sort(([a], [b]) => a.localeCompare(b)));
-      setSkills(skillList);
+      const sortedMcp = Object.entries(mcp ?? {}).sort(([a], [b]) => a.localeCompare(b));
+      const mcpJson = JSON.stringify(sortedMcp);
+      if (mcpJson !== lastMcpJson) {
+        lastMcpJson = mcpJson;
+        setMcpServers(sortedMcp);
+      }
+      const skillsJson = JSON.stringify(skillList ?? null);
+      if (skillsJson !== lastSkillsJson) {
+        lastSkillsJson = skillsJson;
+        setSkills(skillList);
+      }
       return true;
     } catch (err) {
       if (report && loads.isCurrent(token)) args.onError(explain(err, "error.mcpLoad"));
@@ -116,6 +127,8 @@ export function useMcpTools(args: {
     authRequests.invalidate();
     mcpAuthWait?.abort();
     mcpAuthWait = undefined;
+    lastMcpJson = "";
+    lastSkillsJson = "";
     setToolsReady(false);
     setMcpServers([]);
     setSkills(undefined);

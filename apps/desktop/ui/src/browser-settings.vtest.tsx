@@ -230,7 +230,7 @@ test("releasing a page calls the plugin and the page leaves the list", async () 
   await vi.waitFor(() =>
     expect(api.seen.some((entry) => entry.method === "DELETE" && entry.url.includes("/grants/p_ab12cd"))).toBe(true),
   );
-  await vi.waitFor(() => expect(host.textContent).toContain("还没有交给 Agent Strata 的页面"));
+  await vi.waitFor(() => expect(host.textContent).toContain("还没有交给 Agent 的页面"));
 });
 
 test("a disabled plugin does not fetch", async () => {
@@ -247,11 +247,51 @@ test("a disabled plugin does not fetch", async () => {
   expect(seen).toEqual([]);
 });
 
-test("the bundled-extension install guide is visible and explains the desktop-only folder", async () => {
-  const { host } = await mount(initialState());
-  await vi.waitFor(() => expect(host.textContent).toContain("安装 Chrome 扩展"));
-  const text = host.textContent ?? "";
+test("the bundled-extension install guide is open when unpaired and collapsed once connected", async () => {
+  const unconnected = await mount(
+    initialState({ paired: false, connected: false, clients: [], grants: [], tabs: [] }),
+  );
+  await vi.waitFor(() => expect(unconnected.host.textContent).toContain("安装 Chrome 扩展"));
+  expect(unconnected.host.querySelector("details")?.open).toBe(true);
+  const text = unconnected.host.textContent ?? "";
   expect(text).toContain("chrome://extensions");
   expect(text).toContain("加载已解压的扩展程序");
   expect(text).toContain("扩展目录只在桌面应用中可用");
+  dispose?.();
+  dispose = undefined;
+
+  const connected = await mount(initialState({ connected: true }));
+  await vi.waitFor(() => expect(connected.host.textContent).toContain("Chrome 扩展已连接"));
+  expect(connected.host.querySelector("details")?.open).toBe(false);
+});
+
+test("expanding the install guide survives 2-second polling and unchanged list rows stay mounted", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const { host, api } = await mount(initialState({ connected: true }));
+    await vi.waitFor(() => expect(host.textContent).toContain("Chrome 扩展已连接"));
+
+    const details = host.querySelector("details")!;
+    const summary = details.querySelector("summary")!;
+    const clientRow = host.querySelector("li")!;
+    expect(details.open).toBe(false);
+
+    summary.click();
+    expect(details.open).toBe(true);
+
+    // Advance through several 2s poll cycles with identical state.
+    const beforePolls = api.seen.length;
+    vi.advanceTimersByTime(4_100);
+    await vi.waitFor(() => expect(api.seen.length).toBeGreaterThanOrEqual(beforePolls + 2));
+    expect(details.open).toBe(true);
+    expect(host.querySelector("li")).toBe(clientRow);
+
+    // Even when a real state update arrives on a later poll, the user's expanded state stays put.
+    api.set({ ...api.state(), accessMode: "shared" });
+    vi.advanceTimersByTime(2_100);
+    await vi.waitFor(() => expect(host.textContent).toContain("共享模式已开启"));
+    expect(details.open).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });

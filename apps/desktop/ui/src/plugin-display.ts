@@ -107,6 +107,66 @@ export function pluginSettingTitle(id: string, setting: string, fallback: string
   return key ? t(key) : fallback;
 }
 
+/** One structured section in a plugin's Guide tab. */
+export interface PluginGuideSection {
+  icon: Name;
+  title: string;
+  body: string;
+  items?: string[];
+}
+
+const GUIDE_SPECS: Record<
+  string,
+  { icon: Name; title: MessageKey; body: MessageKey; items?: MessageKey[] }[]
+> = {
+  browser: [
+    {
+      icon: "plug",
+      title: "plugin.browser.guide.howTitle",
+      body: "plugin.browser.guide.howBody",
+    },
+    {
+      icon: "sliders",
+      title: "plugin.browser.guide.modesTitle",
+      body: "plugin.browser.guide.modesBody",
+      items: [
+        "plugin.browser.guide.modeStrictItem",
+        "plugin.browser.guide.modeSharedItem",
+      ],
+    },
+    {
+      icon: "globe",
+      title: "plugin.browser.guide.controlsTitle",
+      body: "plugin.browser.guide.controlsBody",
+      items: [
+        "plugin.browser.guide.controlMenuItem",
+        "plugin.browser.guide.controlBadgeItem",
+        "plugin.browser.guide.controlStopItem",
+      ],
+    },
+    {
+      icon: "shield",
+      title: "plugin.browser.guide.privacyTitle",
+      body: "plugin.browser.guide.privacyBody",
+      items: [
+        "plugin.browser.guide.privacyPasswordItem",
+        "plugin.browser.guide.privacyNetworkItem",
+      ],
+    },
+  ],
+};
+
+export function pluginDisplayGuide(id: string): PluginGuideSection[] {
+  const specs = GUIDE_SPECS[id];
+  if (!specs) return [];
+  return specs.map((spec) => ({
+    icon: spec.icon,
+    title: t(spec.title),
+    body: t(spec.body),
+    ...(spec.items ? { items: spec.items.map((key) => t(key)) } : {}),
+  }));
+}
+
 /** One of a setting's values, in the app's words where it has them. */
 export function pluginSettingValueLabel(id: string, setting: string, value: string): string {
   const key = SETTING_VALUE_KEYS[`${id}.${setting}.${value}`];

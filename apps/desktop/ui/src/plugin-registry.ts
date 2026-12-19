@@ -136,11 +136,27 @@ export async function refreshPlugins(): Promise<void> {
       });
     }
   }
+  // Reuse unchanged PluginSummary object references so `<For>` lists in
+  // settings keep their DOM nodes (and open `<details>` disclosures) intact.
+  const prevById = new Map(allPlugins().map((plugin) => [plugin.id, plugin]));
+  let summariesChanged = list.length !== allPlugins().length;
+  const stableList = list.map((plugin, index) => {
+    const prev = prevById.get(plugin.id);
+    if (prev && JSON.stringify(prev) === JSON.stringify(plugin)) {
+      if (allPlugins()[index] !== prev) summariesChanged = true;
+      return prev;
+    }
+    summariesChanged = true;
+    return plugin;
+  });
+
   setRenderers(nextRenderers);
   setPanels(nextPanels);
   setBackgrounds(nextBackgrounds);
-  setPlugins(list.filter((p) => p.state === "running"));
-  setAllPlugins(list);
+  if (summariesChanged) {
+    setPlugins(stableList.filter((p) => p.state === "running"));
+    setAllPlugins(stableList);
+  }
   setLoaded(true);
   setReadFailed(false);
   setVersion((n) => n + 1);

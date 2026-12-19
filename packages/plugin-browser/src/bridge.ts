@@ -70,6 +70,8 @@ export interface BrowserGrant {
   reason?: string;
   /** The tab shows Chrome's error page for `url` (failed load or empty HTTP error). */
   errorPage?: boolean;
+  /** Raw Chrome detach reason when status is "blocked"; distinguishes user cancel/DevTools from error-page detach. */
+  detachCode?: string;
 }
 
 export interface BrowserBridgeOptions {
@@ -778,7 +780,7 @@ export class BrowserBridge {
       this.rejectAndClose(
         conn,
         "unsupported_protocol",
-        `This Strata build speaks browser protocol ${BROWSER_PROTOCOL}; the extension sent ${String(frame.protocol)}. Update the extension.`,
+        `This Agent build speaks browser protocol ${BROWSER_PROTOCOL}; the extension sent ${String(frame.protocol)}. Update the extension.`,
       );
       return;
     }
@@ -800,7 +802,7 @@ export class BrowserBridge {
       credential = this.store.byToken(frame.token);
       if (credential && credential.extensionId !== conn.extensionId) credential = undefined;
       if (!credential) {
-        this.rejectAndClose(conn, "unauthorized", "This Chrome extension is not paired with Strata (or the pairing was revoked)");
+        this.rejectAndClose(conn, "unauthorized", "This Chrome extension is not paired with Agent (or the pairing was revoked)");
         return;
       }
     } else if (typeof frame.code === "string") {
@@ -823,7 +825,7 @@ export class BrowserBridge {
       };
       this.store.add(credential);
     } else {
-      this.rejectAndClose(conn, "unauthorized", "This Chrome extension is not paired with Strata");
+      this.rejectAndClose(conn, "unauthorized", "This Chrome extension is not paired with Agent");
       return;
     }
 
@@ -900,7 +902,7 @@ export class BrowserBridge {
     const welcome = {
       t: "welcome",
       protocol: BROWSER_PROTOCOL,
-      name: "Strata",
+      name: "Agent",
       ...(issuedToken ? { token: issuedToken } : {}),
       clientId,
     };
@@ -939,7 +941,7 @@ export class BrowserBridge {
       if (error?.code === "UNKNOWN_METHOD") {
         pending.reject(
           new BrowserError(
-            `The Strata Handoff extension is older than this Strata and does not know ${pending.method}. Reload it in chrome://extensions (Strata writes the current build there on start).`,
+            `The Agent Handoff extension is older than this build and does not know ${pending.method}. Reload it in chrome://extensions (the desktop app writes the current build there on start).`,
             "extension_outdated",
             409,
           ),
@@ -1089,11 +1091,17 @@ export class BrowserBridge {
       const grant = this.grantForTab(clientId, tabId);
       if (!grant) return;
       const why = typeof event.reason === "string" && event.reason ? event.reason : "Chrome detached the debugger";
+      const code = event.type === "detached" && typeof (event as { code?: unknown }).code === "string"
+        ? (event as { code: string }).code
+        : event.type === "attach-failed"
+          ? "attach_failed"
+          : undefined;
       grant.status = "blocked";
+      grant.detachCode = code;
       grant.reason =
         event.type === "detached"
-          ? `Chrome stopped debugging this page (${why}). Click "Retry" in Strata → Settings → Plugins → Browser, or grant the page again.`
-          : `Strata could not attach to this page: ${why}. Close DevTools on this tab or check the page, then click "Retry" in Strata → Settings → Plugins → Browser.`;
+          ? `Chrome stopped debugging this page (${why}). Click "Retry" in Settings → Plugins → Browser, or grant the page again.`
+          : `Agent could not attach to this page: ${why}. Close DevTools on this tab or check the page, then click "Retry" in Settings → Plugins → Browser.`;
       this.pushState(clientId);
     }
   }
@@ -1157,7 +1165,7 @@ export class BrowserBridge {
     const conn = this.byClient.get(grant.clientId);
     if (!conn || !conn.welcomed) {
       throw new BrowserError(
-        "Chrome is not connected. Open Chrome with the Strata extension, or check Settings → Plugins → Browser.",
+        "Chrome is not connected. Open Chrome with the Agent Handoff extension, or check Settings → Plugins → Browser.",
         "not_connected",
         503,
       );
@@ -1308,7 +1316,7 @@ export class BrowserBridge {
     }
     if (all.length === 0) {
       throw new BrowserError(
-        "No Chrome page is authorized yet. The reader hands one over with the Strata Handoff extension (Chrome right-click → “Hand to Agent Strata”, or the settings page).",
+        "No Chrome page is authorized yet. The reader hands one over with the Agent Handoff extension (Chrome right-click → “Hand to Agent”, or the settings page).",
         "no_page",
         404,
       );
@@ -1323,7 +1331,7 @@ export class BrowserBridge {
   private requireActive(grant: BrowserGrant): void {
     if (grant.status !== "active") {
       throw new BrowserError(
-        grant.reason || "The page is paused; ask the reader to confirm it in Strata → Settings → Plugins → Browser.",
+        grant.reason || "The page is paused; ask the reader to confirm it in Settings → Plugins → Browser.",
         grant.status === "blocked" ? "blocked" : "paused",
         409,
       );
@@ -1339,9 +1347,9 @@ export class BrowserBridge {
       const versions = [...new Set(clients.map((conn) => conn.extensionVersion ?? "unknown"))].join(", ");
       lines.push(`Chrome extension: connected (${clients.length} connection${clients.length === 1 ? "" : "s"}, v${versions}).`);
     } else if (paired > 0) {
-      lines.push("Chrome extension: paired but not connected. Open Chrome with the Strata Handoff extension, or re-pair in Strata → Settings → Plugins → Browser.");
+      lines.push("Chrome extension: paired but not connected. Open Chrome with the Agent Handoff extension, or re-pair in Settings → Plugins → Browser.");
     } else {
-      lines.push("Chrome extension: not paired. Ask the reader to pair it in Strata → Settings → Plugins → Browser.");
+      lines.push("Chrome extension: not paired. Ask the reader to pair it in Settings → Plugins → Browser.");
     }
     lines.push(
       this.store.accessMode() === "shared"
@@ -1350,7 +1358,7 @@ export class BrowserBridge {
     );
     const currentId = this.activePage.get(sessionId);
     if (all.length === 0) {
-      lines.push("No Chrome page is authorized. The reader hands one over in Chrome or in Strata → Settings → Plugins → Browser.");
+      lines.push("No Chrome page is authorized. The reader hands one over in Chrome or in Settings → Plugins → Browser.");
     } else {
       lines.push(`Authorized pages, shared by every session (${all.length}):`);
       for (const grant of all) {
@@ -1369,7 +1377,7 @@ export class BrowserBridge {
     if (all.length === 0) {
       return {
         output:
-          "No Chrome page is authorized yet. The reader hands one over with the Strata Handoff extension (Chrome right-click → “Hand to Agent Strata”, or the settings page).",
+          "No Chrome page is authorized yet. The reader hands one over with the Agent Handoff extension (Chrome right-click → “Hand to Agent”, or the settings page).",
       };
     }
     const currentId = this.activePage.get(sessionId);
@@ -1614,7 +1622,7 @@ export class BrowserBridge {
     const minor = match ? Number(match[2]) : -1;
     if (major > minimum[0] || (major === minimum[0] && minor >= minimum[1])) return;
     throw new BrowserError(
-      `${what} needs the current Strata Handoff extension (v${minimum[0]}.${minimum[1]} or newer). Reload it in chrome://extensions (Strata writes the current build there on start), then try again.`,
+      `${what} needs the current Agent Handoff extension (v${minimum[0]}.${minimum[1]} or newer). Reload it in chrome://extensions (the desktop app writes the current build there on start), then try again.`,
       "extension_outdated",
       409,
     );
@@ -1682,7 +1690,7 @@ export class BrowserBridge {
     const conns = [...this.byClient.values()].filter((conn) => conn.welcomed);
     if (conns.length === 0) {
       throw new BrowserError(
-        "Chrome is not connected. Open Chrome with the Strata extension, or check Settings → Plugins → Browser.",
+        "Chrome is not connected. Open Chrome with the Agent Handoff extension, or check Settings → Plugins → Browser.",
         "not_connected",
         503,
       );
@@ -1695,7 +1703,14 @@ export class BrowserBridge {
     const conn = this.pickConnection();
     // No Chrome tab group: its label took a chip's worth of the tab strip.
     // The extension shows a small badge dot for a controlled tab instead.
-    const result = await this.ask<{ tabId?: number; url?: string; title?: string; status?: number }>(
+    const result = await this.ask<{
+      tabId?: number;
+      url?: string;
+      title?: string;
+      status?: number;
+      errorText?: string;
+      errorPage?: boolean;
+    }>(
       conn,
       "page.open",
       { url: input.url },
@@ -1714,11 +1729,13 @@ export class BrowserBridge {
     // close a tab this session opened.
     const existing = this.grantForTab(clientId, tabId);
     const title = typeof result?.title === "string" ? result.title : (existing?.title ?? "");
+    const errorPage = result?.errorPage === true;
     let grant: BrowserGrant;
     if (existing) {
       Object.assign(existing, { origin, url: finalUrl, title, createdBy: "agent", lastUsedAt: now, status: "active" });
       existing.reason = undefined;
-      existing.errorPage = false;
+      existing.detachCode = undefined;
+      existing.errorPage = errorPage;
       this.excludedTabs.get(clientId)?.delete(tabId);
       grant = existing;
     } else {
@@ -1733,6 +1750,7 @@ export class BrowserBridge {
         createdAt: now,
         lastUsedAt: now,
         status: "active",
+        ...(errorPage ? { errorPage: true } : {}),
       };
       this.grants.set(grant.id, grant);
     }
@@ -1741,16 +1759,34 @@ export class BrowserBridge {
     tabs?.set(tabId, { tabId, url: finalUrl, title: grant.title });
     this.pushState(clientId);
     const status = typeof result?.status === "number" ? ` · HTTP ${result.status}` : "";
-    return {
-      output: `Opened ${finalUrl} as page ${grant.id} (${grant.title || "untitled"})${status}.\nIt is shared with every allowed session; its requests and console were recorded from the first byte. Use browser_snapshot_page or browser_read_text with page ${grant.id} (or no page from this session) to read it.`,
-    };
+    const lines = [`Opened ${finalUrl} as page ${grant.id} (${grant.title || "untitled"})${status}.`];
+    if (result?.errorText || errorPage) {
+      const http = typeof result?.status === "number";
+      const cause = result?.errorText ? ` (${result.errorText})` : "";
+      lines.push(
+        http
+          ? `Chrome shows its own error page${cause}: the server answered ${result.status} with no body. Page ${grant.id} is still usable — read it, reload, or navigate elsewhere.`
+          : `Chrome could not load it${cause} and shows its error page. Page ${grant.id} is still usable — reload, navigate elsewhere, or close it.`,
+      );
+    } else {
+      lines.push(
+        `It is shared with every allowed session; its requests and console were recorded from the first byte. Use browser_snapshot_page or browser_read_text with page ${grant.id} (or no page from this session) to read it.`,
+      );
+    }
+    return { output: lines.join("\n") };
   }
 
   private async navigateTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
-    // A paused page — off the web, or on Chrome's error page — is exactly
-    // the page that needs a way out. Only a blocked one (no debugger) is not.
-    if (grant.status === "blocked") this.requireActive(grant);
+    // A paused page — or one whose debugger Chrome dropped on an error page —
+    // can recover by navigating away. Still refuse when the reader canceled
+    // Chrome's debugging prompt or DevTools holds the tab.
+    if (
+      grant.status === "blocked" &&
+      (grant.detachCode === "canceled_by_user" || grant.detachCode === "replaced_with_devtools")
+    ) {
+      this.requireActive(grant);
+    }
     const action = ["back", "forward", "reload"].includes(String(input.action)) ? String(input.action) : "goto";
     const params: Record<string, unknown> = { action };
     if (action === "goto") {
@@ -1758,7 +1794,14 @@ export class BrowserBridge {
       params.url = input.url;
     }
     if (action === "reload" && input.ignore_cache === true) params.ignore_cache = true;
-    const result = await this.sendToGrant<{ url?: string; arrived?: boolean; status?: number; errorText?: string }>(
+    const result = await this.sendToGrant<{
+      url?: string;
+      arrived?: boolean;
+      status?: number;
+      errorText?: string;
+      errorPage?: boolean;
+      reattached?: boolean;
+    }>(
       grant,
       "page.navigate",
       params,
@@ -1766,6 +1809,18 @@ export class BrowserBridge {
     );
     this.touch(grant);
     const where = (typeof result?.url === "string" && result.url) || grant.url || String(input.url ?? "");
+    const nextOrigin = isHttpUrl(where) ? originOf(where) : undefined;
+    if (grant.status === "blocked" && result?.reattached === true && nextOrigin) {
+      grant.status = "active";
+      grant.reason = undefined;
+      grant.detachCode = undefined;
+      grant.url = where;
+      grant.origin = nextOrigin;
+      grant.errorPage = result?.errorPage === true;
+      this.pushState(grant.clientId);
+    } else if (result?.errorPage !== undefined) {
+      grant.errorPage = result.errorPage === true;
+    }
     const verb = action === "goto" ? "navigated to" : action === "reload" ? "reloaded" : `went ${action} to`;
     const status = typeof result?.status === "number" ? ` (HTTP ${result.status})` : "";
     const lines = [`Page ${grant.id}: ${verb} ${where}${status}.`];
@@ -2114,21 +2169,43 @@ export class BrowserBridge {
       limit: intIn(input.limit, 30, 1, 100),
       failed_only: input.failed_only === true,
     };
-    const result = await this.sendToGrant<{ entries?: unknown }>(grant, "page.network", params, signal);
+    const result = await this.sendToGrant<{ entries?: unknown; preAttach?: unknown }>(grant, "page.network", params, signal);
     this.touch(grant);
     const entries = Array.isArray(result?.entries) ? result.entries : [];
-    if (entries.length === 0) return { output: `Page ${grant.id}: no network requests recorded since it was granted.` };
-    const lines = entries.map((raw) => {
-      const entry = isObject(raw) ? raw : {};
-      const seq = typeof entry.seq === "number" ? entry.seq : 0;
-      const method = textIn(entry.method, "GET", 10);
-      const url = redactUrl(textIn(entry.url, "", 2000));
-      const status = typeof entry.status === "number" ? String(entry.status) : typeof entry.failed === "string" ? `failed: ${entry.failed}` : "pending";
-      const duration = typeof entry.durationMs === "number" ? `, ${Math.round(entry.durationMs)} ms` : "";
-      const type = typeof entry.type === "string" ? ` [${entry.type}]` : "";
-      return `#${seq} ${method} ${url} → ${status}${duration}${type}`;
-    });
-    return { output: `Network for page ${grant.id} (${entries.length}):\n${lines.join("\n")}` };
+    const preAttach = Array.isArray(result?.preAttach) ? result.preAttach : [];
+    if (entries.length === 0 && preAttach.length === 0) {
+      return {
+        output: `Page ${grant.id}: no network requests recorded since Agent attached to this tab. To capture the full page load with headers and bodies, call browser_navigate_page with action "reload".`,
+      };
+    }
+    const sections: string[] = [];
+    if (entries.length > 0) {
+      const lines = entries.map((raw) => {
+        const entry = isObject(raw) ? raw : {};
+        const seq = typeof entry.seq === "number" ? entry.seq : 0;
+        const method = textIn(entry.method, "GET", 10);
+        const url = redactUrl(textIn(entry.url, "", 2000));
+        const status = typeof entry.status === "number" ? String(entry.status) : typeof entry.failed === "string" ? `failed: ${entry.failed}` : "pending";
+        const duration = typeof entry.durationMs === "number" ? `, ${Math.round(entry.durationMs)} ms` : "";
+        const type = typeof entry.type === "string" ? ` [${entry.type}]` : "";
+        return `#${seq} ${method} ${url} → ${status}${duration}${type}`;
+      });
+      sections.push(`Network for page ${grant.id} (${entries.length}):\n${lines.join("\n")}`);
+    }
+    if (preAttach.length > 0) {
+      const preLines = preAttach.map((raw) => {
+        const entry = isObject(raw) ? raw : {};
+        const url = redactUrl(textIn(entry.url, "", 2000));
+        const status = typeof entry.status === "number" ? ` → ${entry.status}` : "";
+        const duration = typeof entry.durationMs === "number" ? `, ${Math.round(entry.durationMs)} ms` : "";
+        const type = typeof entry.type === "string" ? ` [${entry.type}]` : "";
+        return `${url}${status}${duration}${type}`;
+      });
+      sections.push(
+        `Loaded before Agent attached (${preAttach.length}, performance timing only — headers and bodies require browser_navigate_page with action "reload"):\n${preLines.join("\n")}`,
+      );
+    }
+    return { output: sections.join("\n\n") };
   }
 
   private headerLines(title: string, headers: unknown): string[] {

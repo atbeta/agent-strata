@@ -199,3 +199,26 @@ test("enabling a plugin names the backends its tools and guards do not reach", a
   setUnreached(["192.168.5.101:14198"]);
   await vi.waitFor(() => expect(host.textContent).toContain("192.168.5.101:14198 不支持插件"));
 });
+
+test("plugins with structured documentation expose a Guide tab beside Settings", async () => {
+  setLocale("zh");
+  const browser: PluginSummary = {
+    id: "browser",
+    name: "Chrome browser",
+    version: "1.3.0",
+    description: "Connect Chrome.",
+    icon: "globe",
+    state: "disabled",
+    provides: ["tools"],
+    tools: [],
+    resources: [],
+    ui: { settings: { component: "browser" }, toolRenderers: {} },
+  };
+  const { host } = mount("browser", [browser, sessions]);
+  await vi.waitFor(() => expect(host.querySelector("[data-plugin-detail='browser']")).toBeTruthy());
+  const guide = [...host.querySelectorAll("button")].find((button) => button.textContent === "使用指南");
+  expect(guide).toBeTruthy();
+  guide!.click();
+  expect(host.textContent).toContain("工作原理");
+  expect(host.textContent).toContain("数据与隐私边界");
+});

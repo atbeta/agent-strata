@@ -1,47 +1,48 @@
-Strata Handoff — Chrome extension bundled with Agent Strata
-==========================================================
+Agent Handoff — Chrome extension bundled with the Agent desktop app
+===================================================================
 
-This folder is maintained by Agent Strata. Do not edit it by hand.
+This folder is maintained by the desktop app. Do not edit it by hand.
 
-Install (internal / developer mode)
+How to install in Chrome
 1. Open chrome://extensions in Chrome.
 2. Turn on "Developer mode" (top right).
 3. Click "Load unpacked" and choose this folder.
-4. In Agent Strata: Settings → Plugins → Chrome browser. Enable the plugin and
-   generate a one-time pairing code.
-5. Click the Strata Handoff icon in Chrome's toolbar, keep the address
-   127.0.0.1:7700 (or your service address), paste the pairing code, press Pair.
+4. In the desktop app: Settings → Plugins → Chrome browser. Enable the plugin
+   and generate a one-time pairing code.
+5. Click the Agent Handoff icon in Chrome's toolbar, keep the address
+   127.0.0.1:7700, paste the code, and click Pair.
 
-After an Agent Strata update
-The app refreshes this folder. Go to chrome://extensions and click the reload
-button on Strata Handoff so Chrome reads the new files.
+After an app update
+The desktop app refreshes this folder. Return to chrome://extensions and click
+the Reload button on Agent Handoff so Chrome reads the new files.
 
-Chrome Web Store
-The Chrome Web Store listing is planned for a later release. For now this
-unpacked install is the supported path; when a store listing arrives the same
-settings page will show a one-click install link and developer mode will no
-longer be needed.
+To share a tab
+- Right-click the page and choose "Hand to Agent", or
+- Click the Agent Handoff icon and press "Hand over this tab".
+You can stop one page or stop everything at any time from the same popup;
+your open tabs stay open.
 
-------------------------------------------------------------
+---
 
-Strata Handoff — 随 Agent Strata 安装的 Chrome 扩展
+Agent Handoff — 随桌面应用内置安装的 Chrome 扩展
+================================================
 
-这个目录由 Agent Strata 维护，请不要手动修改。
+这个目录由桌面应用维护，请不要手动修改。
 
-安装（内部分发 / 开发者模式）
-1. 在 Chrome 打开 chrome://extensions。
+在 Chrome 里安装
+1. 在 Chrome 地址栏打开 chrome://extensions。
 2. 打开右上角的「开发者模式」。
-3. 点「加载已解压的扩展程序」，选择本目录。
-4. 在 Agent Strata 打开「设置 → 插件 → Chrome 浏览器」，启用插件并生成
+3. 点击「加载已解压的扩展程序」，选择这个目录。
+4. 在桌面应用打开「设置 → 插件 → Chrome 浏览器」，启用插件并生成
    一次性配对码。
-5. 点 Chrome 工具栏里的 Strata Handoff 图标，保留服务地址 127.0.0.1:7700
-   （或你的服务地址），填入配对码并点「配对」。
+5. 点 Chrome 工具栏里的 Agent Handoff 图标，保留服务地址 127.0.0.1:7700，
+   粘贴配对码并点击配对。
 
-Agent Strata 更新之后
-应用会刷新这个目录。请回到 chrome://extensions，在 Strata Handoff 上点一次
+应用更新之后
+应用会刷新这个目录。请回到 chrome://extensions，在 Agent Handoff 上点一次
 「重新加载」，让 Chrome 读取新文件。
 
-Chrome 应用商店
-Chrome 应用商店版本计划在后续发版提供。目前支持的安装方式是这里的
-「加载已解压」；以后有商店条目时，同一设置页会出现一键安装入口，不再需要
-开发者模式。
+如何交出标签页
+- 在网页里右键选择「交给 Agent」，或
+- 点工具栏里的扩展图标，点击「授权当前标签页」。
+随时可以在扩展弹窗里停止单个页面或「全部停止」，已打开的标签页不会被关闭。

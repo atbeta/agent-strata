@@ -151,7 +151,7 @@ export type ExtensionEvent =
   | { type: "tabs"; tabs: TabInfo[] }
   | { type: "navigated"; tabId: number; url: string; title?: string; errorPage?: boolean }
   | { type: "closed"; tabId: number }
-  | { type: "detached"; tabId: number; reason: string }
+  | { type: "detached"; tabId: number; reason: string; code?: string }
   | { type: "attach-failed"; tabId: number; reason: string }
   | { type: "cancel"; id: string };
 

@@ -161,6 +161,8 @@ let inbox: Promise<void> = Promise.resolve();
 let grants = new Map<number, WireGrant>();
 let legacyGroupsCleaned = false;
 let tabs = new Map<number, TabInfo>();
+/** Last http(s) URL a granted tab was loading before Chrome showed chrome-error://. */
+const errorPageUrls = new Map<number, string>();
 const runtimes = new Map<number, TabRuntime>();
 const attaching = new Map<number, Promise<void>>();
 /**
@@ -324,7 +326,7 @@ function normalizeServerAddress(input: unknown): string {
   const host = url.hostname.toLowerCase();
   const loopback = host === "localhost" || host === "::1" || host === "[::1]" || host.startsWith("127.");
   if (!loopback) {
-    throw new Error(t("只能连接本机 Strata（127.0.0.1 / localhost）。", "Strata's Chrome bridge only listens on this machine (127.0.0.1 or localhost)."));
+    throw new Error(t("只能连接本机 Agent 服务（127.0.0.1 / localhost）。", "The Chrome bridge only listens on this machine (127.0.0.1 or localhost)."));
   }
   const port = url.port ? Number(url.port) : 7700;
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(t("端口无效。", "Invalid port."));
@@ -356,10 +358,10 @@ async function updateBadge(): Promise<void> {
     await chrome.action.setBadgeBackgroundColor({ color: "#d97706" });
     await chrome.action.setTitle({
       title: connected
-        ? t("Strata：已连接", "Strata: connected")
+        ? t("Agent：已连接", "Agent: connected")
         : token
-          ? t("Strata：正在重连…", "Strata: reconnecting…")
-          : t("Strata：尚未配对", "Strata: not paired"),
+          ? t("Agent：正在重连…", "Agent: reconnecting…")
+          : t("Agent：尚未配对", "Agent: not paired"),
     });
     const tabs = await chrome.tabs.query({});
     if (generation !== badgeGeneration) return;
@@ -437,7 +439,7 @@ function closeSocket(): void {
       current.close();
     } catch {}
   }
-  clearPending(new Error("Not connected to Strata"));
+  clearPending(new Error("Not connected to Agent"));
   void clearGrantsAfterDisconnect();
   updateBadge();
 }
@@ -445,6 +447,7 @@ function closeSocket(): void {
 async function clearGrantsAfterDisconnect(): Promise<void> {
   grants.clear();
   tabs = new Map();
+  errorPageUrls.clear();
   await detachAll();
 }
 
@@ -486,7 +489,7 @@ function connect(): void {
     if (helloTimer !== undefined) clearTimeout(helloTimer);
     helloTimer = setTimeout(() => {
       if (socket !== ws || connected) return;
-      lastError = t("连接 Strata 超时。请确认桌面端正在运行。", "Strata did not answer in time. Check that the desktop app is running.");
+      lastError = t("连接 Agent 超时。请确认桌面端正在运行。", "Agent did not answer in time. Check that the desktop app is running.");
       try {
         ws.close();
       } catch {}
@@ -508,7 +511,7 @@ function connect(): void {
 
   ws.onerror = () => {
     if (socket !== ws) return;
-    lastError = t("连接 Strata 失败。请确认桌面端正在运行。", "Could not reach Strata. Check that the desktop app is running.");
+    lastError = t("连接 Agent 失败。请确认桌面端正在运行。", "Could not reach Agent. Check that the desktop app is running.");
   };
 
   ws.onclose = () => {
@@ -527,7 +530,7 @@ function connect(): void {
     if (helloTimer !== undefined) clearTimeout(helloTimer);
     helloTimer = undefined;
     stopPing();
-    clearPending(new Error("Strata disconnected"));
+    clearPending(new Error("Agent disconnected"));
     void clearGrantsAfterDisconnect();
     updateBadge();
     scheduleReconnect();
@@ -561,7 +564,7 @@ async function onFrame(frame: BridgeFrame): Promise<void> {
       return;
     }
     case "reject": {
-      lastError = frame.message || "Strata refused the connection";
+      lastError = frame.message || "Agent refused the connection";
       if (frame.code === "unauthorized" || frame.code === "pairing_code") {
         pendingCode = undefined;
         if (token) {
@@ -587,7 +590,7 @@ async function onFrame(frame: BridgeFrame): Promise<void> {
       pendingRequests.delete(frame.id);
       clearTimeout(pending.timer);
       if (frame.ok) pending.resolve(frame.value);
-      else pending.reject(new Error(frame.error?.message || "Strata refused the request"));
+      else pending.reject(new Error(frame.error?.message || "Agent refused the request"));
       return;
     }
     case "event": {
@@ -605,13 +608,13 @@ async function onFrame(frame: BridgeFrame): Promise<void> {
 function requestBridge<T = unknown>(method: string, params: Record<string, unknown>, timeoutMs = 15_000): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (!socket || socket.readyState !== WebSocket.OPEN || !connected) {
-      reject(new Error(t("尚未连接 Strata。", "Strata is not connected.")));
+      reject(new Error(t("尚未连接 Agent。", "Agent is not connected.")));
       return;
     }
     const id = `u${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
     const timer = setTimeout(() => {
       pendingRequests.delete(id);
-      reject(new Error(t("Strata 没有及时回应。", "Strata did not answer in time.")));
+      reject(new Error(t("Agent 没有及时回应。", "Agent did not answer in time.")));
     }, timeoutMs);
     pendingRequests.set(id, { resolve: (value) => resolve(value as T), reject, timer });
     const frame: RequestFrame = { t: "req", id, method, params };
@@ -777,11 +780,23 @@ async function queryTabs(): Promise<TabInfo[]> {
   const out: TabInfo[] = [];
   for (const tab of found) {
     if (tab.incognito || typeof tab.id !== "number") continue;
-    if (!tab.url || !isHttpUrl(tab.url)) continue;
+    let url = tab.url;
+    if (!url || !isHttpUrl(url)) {
+      // A granted tab sitting on Chrome's own error page (`chrome-error://`)
+      // is still the reader's tab and can recover via navigation; keep its
+      // last http(s) URL so shared-mode sync does not drop the grant.
+      if (url?.startsWith("chrome-error://") && grants.has(tab.id)) {
+        const fallback = errorPageUrls.get(tab.id) ?? grants.get(tab.id)?.url;
+        if (fallback && isHttpUrl(fallback)) url = fallback;
+        else continue;
+      } else {
+        continue;
+      }
+    }
     out.push({
       tabId: tab.id,
       title: tab.title ?? "",
-      url: tab.url,
+      url,
       ...(typeof tab.windowId === "number" ? { windowId: tab.windowId } : {}),
     });
   }
@@ -868,8 +883,17 @@ function forgetNetworkExtras(runtime: TabRuntime): void {
  * a navigation, not a page that left the web.
  */
 function onMainFrameNavigated(tabId: number, committed: string, unreachableUrl?: string): void {
-  const errorPage = committed.startsWith("chrome-error://") && !!unreachableUrl && isHttpUrl(unreachableUrl);
-  const url = errorPage ? unreachableUrl! : committed;
+  const fallbackUrl = errorPageUrls.get(tabId) ?? grants.get(tabId)?.url ?? tabs.get(tabId)?.url;
+  const errorTarget =
+    unreachableUrl && isHttpUrl(unreachableUrl)
+      ? unreachableUrl
+      : fallbackUrl && isHttpUrl(fallbackUrl)
+        ? fallbackUrl
+        : undefined;
+  const errorPage = committed.startsWith("chrome-error://") && !!errorTarget;
+  const url = errorPage ? errorTarget! : committed;
+  if (errorPage) errorPageUrls.set(tabId, url);
+  else errorPageUrls.delete(tabId);
   const runtime = runtimes.get(tabId);
   if (runtime) runtime.refDoc = undefined;
   void (async () => {
@@ -1069,7 +1093,7 @@ chrome.debugger.onDetach.addListener((source, reason) => {
         : raw === "canceled_by_user"
           ? t("用户取消了 Chrome 的调试提示", "the user canceled Chrome's debugging prompt")
           : raw;
-  sendEvent({ type: "detached", tabId, reason: readable });
+  sendEvent({ type: "detached", tabId, reason: readable, code: raw });
 });
 
 // ---------------------------------------------------------------------------
@@ -1080,11 +1104,13 @@ chrome.debugger.onDetach.addListener((source, reason) => {
  * The grant a command may run under. A paused page (it left the web) can
  * still be navigated back — that is the way out, so it must stay open.
  */
-function needGrant(tabId: number, allowPaused = false): WireGrant {
+function needGrant(tabId: number, allowPaused = false, allowBlocked = false): WireGrant {
   const grant = grants.get(tabId);
-  if (!grant) throw new PageError("NO_GRANT", t("这个页面没有授权给 Strata。", "Strata has no grant for this page."));
+  if (!grant) throw new PageError("NO_GRANT", t("这个页面没有授权给 Agent。", "Agent has no grant for this page."));
   if (isLocallyStopped(grant)) throw new PageError("STOPPED", t("用户已停止这个页面的自动化。", "The reader stopped automation for this page."));
-  if (grant.status === "active" || (allowPaused && grant.status === "paused")) return grant;
+  if (grant.status === "active" || (allowPaused && grant.status === "paused") || (allowBlocked && grant.status === "blocked")) {
+    return grant;
+  }
   throw new PageError("PAUSED", grant.reason ?? t("这个页面已暂停。", "This page is paused."));
 }
 
@@ -1930,7 +1956,12 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
           ...(entry.durationMs !== undefined ? { durationMs: entry.durationMs } : {}),
           ...(entry.failed !== undefined ? { failed: entry.failed } : {}),
         }));
-      return { entries };
+      const hasDocument = runtime.networkEntries.some((entry) => entry.type === "Document");
+      const preAttach = hasDocument ? [] : await readPreAttachTiming(tabId, failedOnly, limit);
+      return {
+        entries,
+        ...(preAttach.length > 0 ? { preAttach } : {}),
+      };
     }
     case "page.network.request": {
       const runtime = await requireAttached(tabId);
@@ -2019,6 +2050,65 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
   }
 }
 
+interface PreAttachNetworkEntry {
+  url: string;
+  type: string;
+  status?: number;
+  durationMs?: number;
+  transferSize?: number;
+}
+
+/**
+ * Best-effort summary of requests the page loaded before Strata attached.
+ *
+ * Uses the standard Performance Timing API inside the already-authorized page,
+ * requiring zero extra Chrome permissions. Headers and bodies are unavailable
+ * here; callers that need them can reload the page.
+ */
+async function readPreAttachTiming(
+  tabId: number,
+  failedOnly: boolean,
+  limit: number,
+): Promise<PreAttachNetworkEntry[]> {
+  try {
+    const raw = await evaluate(
+      tabId,
+      `(() => {
+        const out = [];
+        const add = (entry, fallbackType) => {
+          const url = typeof entry.name === "string" ? entry.name : "";
+          if (!/^https?:\\/\\//i.test(url)) return;
+          const status = typeof entry.responseStatus === "number" && entry.responseStatus > 0 ? entry.responseStatus : undefined;
+          const durationMs = typeof entry.duration === "number" && Number.isFinite(entry.duration) ? Math.round(entry.duration) : undefined;
+          const transferSize = typeof entry.transferSize === "number" && entry.transferSize > 0 ? entry.transferSize : undefined;
+          const type = (typeof entry.initiatorType === "string" && entry.initiatorType) || fallbackType;
+          out.push({ url, type, status, durationMs, transferSize });
+        };
+        for (const e of performance.getEntriesByType("navigation")) add(e, "document");
+        for (const e of performance.getEntriesByType("resource")) add(e, "other");
+        return out;
+      })()`,
+    );
+    if (!Array.isArray(raw)) return [];
+    const entries: PreAttachNetworkEntry[] = [];
+    for (const item of raw) {
+      if (!isObject(item) || typeof item.url !== "string" || !isHttpUrl(item.url)) continue;
+      const status = typeof item.status === "number" ? item.status : undefined;
+      if (failedOnly && (status === undefined || status < 400)) continue;
+      entries.push({
+        url: item.url,
+        type: typeof item.type === "string" ? item.type : "other",
+        ...(status !== undefined ? { status } : {}),
+        ...(typeof item.durationMs === "number" ? { durationMs: item.durationMs } : {}),
+        ...(typeof item.transferSize === "number" ? { transferSize: item.transferSize } : {}),
+      });
+    }
+    return entries.slice(-limit);
+  } catch {
+    return [];
+  }
+}
+
 /** Resolve a target without side effects: evaluate only needs it to exist. */
 function focusFreeProbe(target: Target): string {
   return readTextExpression(target, "text", 0, 100);
@@ -2027,13 +2117,12 @@ function focusFreeProbe(target: Target): string {
 /**
  * Go somewhere: a URL, back, forward, or a reload.
  *
- * A paused page is allowed here (that is how a page that left the web, or
- * landed on Chrome's error page, comes back). Without a debugger — Chrome
- * may have let go on an error page — the tabs API moves the tab instead and
- * the debugger is attached again once it lands.
+ * A paused page (or one whose debugger Chrome dropped on an error page) is
+ * allowed here — that is how it comes back. Without a debugger the tabs API
+ * moves the tab instead and the debugger is attached again once it lands.
  */
 async function pageNavigate(tabId: number, params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
-  needGrant(tabId, true);
+  needGrant(tabId, true, true);
   const action = params.action === "back" || params.action === "forward" || params.action === "reload" ? params.action : "goto";
   const url = typeof params.url === "string" ? params.url : "";
   if (action === "goto" && !isHttpUrl(url)) throw new PageError("BAD_URL", "url must be http(s)");
@@ -2045,14 +2134,28 @@ async function pageNavigate(tabId: number, params: Record<string, unknown>, sign
     else await chrome.tabs.reload(tabId, { bypassCache: params.ignore_cache === true });
     await sleep(150);
     await waitForTabComplete(tabId, 15_000, signal);
-    await attachTab(tabId);
+    await attachDebugger(tabId, () => grants.has(tabId));
     runtime = runtimes.get(tabId);
     let current = url;
+    let errorPage = false;
     try {
       const tab = await chrome.tabs.get(tabId);
-      if (tab.url) current = tab.url;
+      if (tab.url) {
+        if (tab.url.startsWith("chrome-error://")) {
+          errorPage = true;
+          current = errorPageUrls.get(tabId) ?? current;
+        } else {
+          current = tab.url;
+          errorPageUrls.delete(tabId);
+        }
+      }
     } catch {}
-    return { url: current, arrived: true, reattached: !!runtime?.attached };
+    return {
+      url: current,
+      arrived: true,
+      reattached: !!runtime?.attached,
+      ...(errorPage ? { errorPage: true } : {}),
+    };
   }
   runtime.lastDocument = undefined;
   const gate = waitForNav(tabId, 10_000, signal);
@@ -2075,9 +2178,17 @@ async function pageNavigate(tabId: number, params: Record<string, unknown>, sign
   const arrived = await gate;
   if (arrived) await waitForTabComplete(tabId, 8000, signal);
   let current = url;
+  let errorPage = errorPageUrls.has(tabId);
   try {
     const tab = await chrome.tabs.get(tabId);
-    if (tab.url) current = tab.url;
+    if (tab.url) {
+      if (tab.url.startsWith("chrome-error://")) {
+        errorPage = true;
+        current = errorPageUrls.get(tabId) ?? current;
+      } else {
+        current = tab.url;
+      }
+    }
   } catch {}
   const document = runtimes.get(tabId)?.lastDocument;
   return {
@@ -2085,6 +2196,7 @@ async function pageNavigate(tabId: number, params: Record<string, unknown>, sign
     arrived,
     ...(document ? { status: document.status } : {}),
     ...(errorText ? { errorText } : {}),
+    ...(errorPage ? { errorPage: true } : {}),
   };
 }
 
@@ -2093,7 +2205,10 @@ async function pageNavigate(tabId: number, params: Record<string, unknown>, sign
  * first document's requests and console output are recorded from the start,
  * which an attach after the load could never see.
  */
-async function pageOpen(params: Record<string, unknown>, signal: AbortSignal): Promise<{ tabId: number; url: string; title: string; status?: number }> {
+async function pageOpen(
+  params: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<{ tabId: number; url: string; title: string; status?: number; errorText?: string; errorPage?: boolean }> {
   const url = typeof params.url === "string" ? params.url : "";
   if (!isHttpUrl(url)) throw new PageError("BAD_URL", "url must be http(s)");
   const created = await chrome.tabs.create({ url: "about:blank", active: false });
@@ -2108,9 +2223,11 @@ async function pageOpen(params: Record<string, unknown>, signal: AbortSignal): P
   }, 20_000);
   await attachDebugger(tabId, () => opening.has(tabId) || grants.has(tabId));
   const runtime = runtimes.get(tabId);
+  let errorText: string | undefined;
   if (runtime?.attached) {
     const gate = waitForNav(tabId, 12_000, signal);
-    await cdp(tabId, "Page.navigate", { url }).catch(() => undefined);
+    const nav = await cdp(tabId, "Page.navigate", { url }).catch(() => undefined);
+    if (typeof nav?.errorText === "string" && nav.errorText) errorText = nav.errorText;
     await gate;
   } else {
     await chrome.tabs.update(tabId, { url });
@@ -2125,15 +2242,25 @@ async function pageOpen(params: Record<string, unknown>, signal: AbortSignal): P
   try {
     final = await chrome.tabs.get(tabId);
   } catch {}
+  const errorPage = Boolean(final.url?.startsWith("chrome-error://")) || errorPageUrls.has(tabId);
+  const finalUrl = final.url && isHttpUrl(final.url) ? final.url : (errorPageUrls.get(tabId) ?? url);
+  if (errorPage && isHttpUrl(finalUrl)) errorPageUrls.set(tabId, finalUrl);
   const document = runtimes.get(tabId)?.lastDocument;
-  return { tabId, url: final.url ?? url, title: final.title ?? "", ...(document ? { status: document.status } : {}) };
+  return {
+    tabId,
+    url: finalUrl,
+    title: final.title ?? "",
+    ...(document ? { status: document.status } : {}),
+    ...(errorText ? { errorText } : {}),
+    ...(errorPage ? { errorPage: true } : {}),
+  };
 }
 
 async function pageClose(params: Record<string, unknown>): Promise<{ ok: boolean }> {
   const tabId = typeof params.tabId === "number" ? params.tabId : -1;
   if (tabId <= 0) throw new PageError("BAD_REQUEST", "tabId is required");
   const grant = grants.get(tabId);
-  if (!grant) throw new PageError("NO_GRANT", "Strata has no grant for this page.");
+  if (!grant) throw new PageError("NO_GRANT", "Agent has no grant for this page.");
   if (isLocallyStopped(grant)) throw new PageError("STOPPED", "The reader stopped automation for this page.");
   try {
     await chrome.tabs.remove(tabId);
@@ -2298,6 +2425,7 @@ chrome.tabs.onUpdated.addListener(() => scheduleTabs());
 chrome.tabs.onActivated.addListener(() => scheduleTabs());
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabs.delete(tabId);
+  errorPageUrls.delete(tabId);
   const runtime = runtimes.get(tabId);
   if (runtime) {
     runtimes.delete(tabId);
@@ -2315,15 +2443,15 @@ function setupMenus(): void {
   void (async () => {
     try {
       await chrome.contextMenus.removeAll();
-      chrome.contextMenus.create({ id: "strata-grant", title: t("交给 Agent Strata", "Hand to Agent Strata"), contexts: ["page"] });
+      chrome.contextMenus.create({ id: "strata-grant", title: t("交给 Agent", "Hand to Agent"), contexts: ["page"] });
       chrome.contextMenus.create({
         id: "strata-stop-tab",
-        title: t("Agent Strata：停止并释放此页面", "Agent Strata: stop & release this page"),
+        title: t("Agent：停止并释放此页面", "Agent: stop & release this page"),
         contexts: ["page"],
       });
       chrome.contextMenus.create({
         id: "strata-stop-all",
-        title: t("Agent Strata：全部停止", "Agent Strata: stop all automation"),
+        title: t("Agent：全部停止", "Agent: stop all automation"),
         contexts: ["page"],
       });
     } catch {}

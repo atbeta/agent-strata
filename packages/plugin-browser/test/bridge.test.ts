@@ -365,7 +365,7 @@ test("new click options are refused for an extension older than 1.2", async () =
   expect(invalid.output).toContain('button must be "left", "right" or "middle"');
   const oldDetail = await bridge.callTool("network", { page: grant.id, seq: 1 }, "ses_old");
   expect(oldDetail.isError).toBe(true);
-  expect(oldDetail.output).toContain("network request detail needs the current Strata Handoff extension");
+  expect(oldDetail.output).toContain("network request detail needs the current Agent Handoff extension");
 });
 
 test("a paused grant on a non-web tab survives reconnect when the tab still exists", async () => {
@@ -429,4 +429,100 @@ test("a paused grant on a non-web tab survives reconnect when the tab still exis
   // Tab 2 is gone; tab 1 still exists on a non-web page and stays paused.
   expect(lastState(resumed.socket).grants.map((grant) => grant.tabId)).toEqual([1]);
   expect((lastState(resumed.socket).grants[0] as { status?: string } | undefined)?.status).toBe("paused");
+});
+
+test("navigate_page recovers a page detached on an error page, but still refuses user-canceled detach", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_recover", "bs_recover");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "event",
+      event: { type: "tabs", tabs: [{ tabId: 7, title: "Docs", url: "https://docs.example/" }] },
+    }),
+  );
+  const pageId = (lastState(socket).grants[0] as { id: string }).id;
+
+  // Non-user detach (e.g. Chrome dropped the debugger on an error page) can recover via navigate_page.
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "event",
+      event: { type: "detached", tabId: 7, reason: "target_crashed", code: "target_crashed" },
+    }),
+  );
+  expect((lastState(socket).grants[0] as { status?: string }).status).toBe("blocked");
+
+  const navPromise = bridge.callTool("navigate_page", { page: pageId, url: "https://docs.example/ok" }, "ses_1");
+  await Bun.sleep(5);
+  const navReq = [...framesOf(socket)]
+    .reverse()
+    .find((frame) => frame.t === "req" && frame.method === "page.navigate") as { id: string } | undefined;
+  expect(navReq).toBeTruthy();
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "res",
+      id: navReq!.id,
+      ok: true,
+      value: { url: "https://docs.example/ok", arrived: true, reattached: true },
+    }),
+  );
+  const recovered = await navPromise;
+  expect(recovered.isError).toBeUndefined();
+  expect(recovered.output).toContain("https://docs.example/ok");
+  expect((lastState(socket).grants[0] as { status?: string }).status).toBe("active");
+
+  // User canceling Chrome's debugging prompt stays blocked even for navigate_page.
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "event",
+      event: { type: "detached", tabId: 7, reason: "canceled by user", code: "canceled_by_user" },
+    }),
+  );
+  const refused = await bridge.callTool("navigate_page", { page: pageId, url: "https://docs.example/again" }, "ses_1");
+  expect(refused.isError).toBe(true);
+  expect(refused.output).toMatch(/stopped debugging|canceled/i);
+});
+
+test("browser_network surfaces redacted pre-attach timing summaries before reload", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_net", "bs_net");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "event",
+      event: { type: "tabs", tabs: [{ tabId: 9, title: "App", url: "https://app.example/dashboard" }] },
+    }),
+  );
+  const pageId = (lastState(socket).grants[0] as { id: string }).id;
+
+  const netPromise = bridge.callTool("network", { page: pageId }, "ses_1");
+  await Bun.sleep(5);
+  const netReq = [...framesOf(socket)]
+    .reverse()
+    .find((frame) => frame.t === "req" && frame.method === "page.network") as { id: string } | undefined;
+  expect(netReq).toBeTruthy();
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "res",
+      id: netReq!.id,
+      ok: true,
+      value: {
+        entries: [],
+        preAttach: [
+          { url: "https://app.example/dashboard?token=secret", type: "document", status: 200, durationMs: 42 },
+          { url: "https://app.example/api/user?key=123", type: "fetch", status: 404, durationMs: 18 },
+        ],
+      },
+    }),
+  );
+  const reply = await netPromise;
+  expect(reply.output).toContain("Loaded before Agent attached");
+  expect(reply.output).toContain("https://app.example/dashboard → 200, 42 ms [document]");
+  expect(reply.output).toContain("https://app.example/api/user → 404, 18 ms [fetch]");
+  expect(reply.output).not.toContain("secret");
+  expect(reply.output).not.toContain("key=123");
 });

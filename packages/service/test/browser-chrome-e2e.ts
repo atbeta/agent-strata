@@ -400,7 +400,7 @@ async function main(): Promise<void> {
         if (target.type !== "service_worker" || !target.url.startsWith("chrome-extension://") || !target.webSocketDebuggerUrl) continue;
         try {
           const found = await identify(target);
-          if (found.name === "Strata Handoff") {
+          if (found.name === "Agent Handoff") {
             worker = target;
             sw = found.sw;
             break;
@@ -412,7 +412,7 @@ async function main(): Promise<void> {
     }
     if (!worker || !sw) {
       throw new Error(
-        "the Strata Handoff extension did not load. Recent branded Chrome ignores --load-extension; point CHROME_PATH at Chrome for Testing or Chromium.",
+        "the Agent Handoff extension did not load. Recent branded Chrome ignores --load-extension; point CHROME_PATH at Chrome for Testing or Chromium.",
       );
     }
     const extensionId = worker.url.split("/")[2]!;

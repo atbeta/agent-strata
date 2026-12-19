@@ -91,12 +91,12 @@ mod tests {
         let manifest = fs::read_to_string(dir.join("manifest.json")).expect("manifest");
         assert!(manifest.contains("\"manifest_version\": 3"));
         assert!(manifest.contains("\"debugger\""));
-        assert!(manifest.contains("Strata Handoff"));
+        assert!(manifest.contains("Agent Handoff"));
 
         // A file that was edited or truncated is put back on the next start.
         fs::write(dir.join("popup.html"), b"broken").expect("damage the copy");
         install(&data).expect("reinstall");
-        assert!(fs::read_to_string(dir.join("popup.html")).expect("popup").contains("Strata Handoff"));
+        assert!(fs::read_to_string(dir.join("popup.html")).expect("popup").contains("Agent Handoff"));
 
         let _ = fs::remove_dir_all(&data);
     }
