@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -11,8 +12,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import {
+  branchFromHead,
   canonical,
   toplevel,
   worktreeAdd,
@@ -61,6 +63,48 @@ describe("toplevel", () => {
     const repo = makeRepo();
     expect(await toplevel(repo)).toBeTruthy();
     expect(await toplevel(tempDir())).toBeUndefined();
+  });
+});
+
+describe("branchFromHead", () => {
+  const checkout = (head: string): string => {
+    const dir = tempDir();
+    mkdirSync(join(dir, ".git"), { recursive: true });
+    writeFileSync(join(dir, ".git", "HEAD"), head);
+    return dir;
+  };
+
+  test("reads the branch from a nested directory without starting git", () => {
+    const repo = checkout("ref: refs/heads/feature/login\r\n");
+    expect(branchFromHead(repo)).toBe("feature/login");
+    const nested = join(repo, "packages", "app");
+    mkdirSync(nested, { recursive: true });
+    expect(branchFromHead(nested)).toBe("feature/login");
+  });
+
+  test("a detached HEAD is null, distinct from an unknown layout", () => {
+    expect(branchFromHead(checkout("0123456789abcdef0123456789abcdef01234567\n"))).toBeNull();
+  });
+
+  test("follows a linked worktree's .git file, relative or absolute", () => {
+    const gitDir = join(tempDir(), "gitdir");
+    mkdirSync(gitDir, { recursive: true });
+    writeFileSync(join(gitDir, "HEAD"), "ref: refs/heads/linked\n");
+    const rel = tempDir();
+    writeFileSync(join(rel, ".git"), `gitdir: ${relative(rel, gitDir)}\n`);
+    expect(branchFromHead(rel)).toBe("linked");
+    const abs = tempDir();
+    writeFileSync(join(abs, ".git"), `gitdir: ${gitDir}\n`);
+    expect(branchFromHead(abs)).toBe("linked");
+  });
+
+  test("unreadable or unfamiliar layouts stay unknown so the caller falls back to git", () => {
+    expect(branchFromHead(tempDir())).toBeUndefined();
+    const missingHead = tempDir();
+    mkdirSync(join(missingHead, ".git"));
+    expect(branchFromHead(missingHead)).toBeUndefined();
+    expect(branchFromHead(checkout("not a branch or an object id\n"))).toBeUndefined();
+    expect(branchFromHead(join(checkout("ref: refs/heads/main\n"), "gone"))).toBeUndefined();
   });
 });
 

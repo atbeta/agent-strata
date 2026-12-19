@@ -31,12 +31,15 @@ test("a checkout updates without a focus event and a transient error keeps the l
   const { vcs } = mount();
   await vi.advanceTimersByTimeAsync(0);
   expect(vcs()?.branch).toBe("main");
-  await vi.advanceTimersByTimeAsync(3_000);
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(readVcs).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
   expect(vcs()?.branch).toBe("main");
-  await vi.advanceTimersByTimeAsync(3_000);
+  expect(readVcs).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(15_000);
   expect(vcs()?.branch).toBe("feature");
   dispose();
-  await vi.advanceTimersByTimeAsync(3_000);
+  await vi.advanceTimersByTimeAsync(15_000);
   expect(readVcs).toHaveBeenCalledTimes(3);
 });
 
@@ -47,11 +50,11 @@ test("hidden windows pause polling and a late checkout cannot cross sessions", a
     .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
     .mockResolvedValue({ branch: "other" });
   const { vcs, select } = mount();
-  await vi.advanceTimersByTimeAsync(3_000);
+  await vi.advanceTimersByTimeAsync(15_000);
   expect(readVcs).not.toHaveBeenCalled();
   hidden.mockReturnValue(false);
   document.dispatchEvent(new Event("visibilitychange"));
-  await vi.advanceTimersByTimeAsync(3_000);
+  await vi.advanceTimersByTimeAsync(15_000);
   expect(readVcs).toHaveBeenCalledTimes(1);
   select("b");
   await vi.advanceTimersByTimeAsync(0);
@@ -62,6 +65,6 @@ test("hidden windows pause polling and a late checkout cannot cross sessions", a
   select(undefined);
   expect(vcs()).toBeUndefined();
   window.dispatchEvent(new Event("focus"));
-  await vi.advanceTimersByTimeAsync(3_000);
+  await vi.advanceTimersByTimeAsync(15_000);
   expect(readVcs).toHaveBeenCalledTimes(2);
 });

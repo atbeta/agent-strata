@@ -128,8 +128,82 @@ export async function toplevel(dir: string): Promise<string | undefined> {
   }
 }
 
-/** A detached HEAD has no branch. A failed git read rejects instead. */
+/**
+ * The branch a checkout's HEAD file names, read without starting git.
+ *
+ * Returns the branch name, `null` for a detached HEAD (HEAD was read and is
+ * an object id), or `undefined` when this shortcut cannot tell — no readable
+ * `.git`, an unreadable or malformed HEAD, or a layout it does not
+ * understand. The two failure answers must stay distinct: replacing a cached
+ * branch on `null` is right (the checkout really is detached), while
+ * replacing it on `undefined` would turn "could not read" into "no branch".
+ *
+ * Walks up from `dir` like git does. `.git` is a directory in an ordinary
+ * checkout, and a file saying `gitdir: <path>` in a linked worktree or a
+ * submodule; that path may be relative to the directory holding `.git`.
+ */
+export function branchFromHead(dir: string): string | null | undefined {
+  let probe = resolve(dir);
+  try {
+    if (!statSync(probe).isDirectory()) return undefined;
+  } catch {
+    return undefined;
+  }
+  let gitDir: string | undefined;
+  for (;;) {
+    const entry = join(probe, ".git");
+    let info;
+    try {
+      info = statSync(entry);
+    } catch {
+      info = undefined;
+    }
+    if (info?.isDirectory()) {
+      gitDir = entry;
+      break;
+    }
+    if (info?.isFile()) {
+      let text: string;
+      try {
+        text = readFileSync(entry, "utf8");
+      } catch {
+        break;
+      }
+      const match = /^gitdir:[ \t]*(.*?)[ \t]*\r?$/m.exec(text);
+      const pointed = match?.[1] ?? "";
+      if (!pointed) break;
+      gitDir = isAbsolute(pointed) ? pointed : resolve(probe, pointed);
+      break;
+    }
+    const parent = dirname(probe);
+    if (parent === probe) break;
+    probe = parent;
+  }
+  if (!gitDir) return undefined;
+  let head: string;
+  try {
+    head = readFileSync(join(gitDir, "HEAD"), "utf8");
+  } catch {
+    return undefined;
+  }
+  const line = head.split(/\r?\n/, 1)[0]!.trim();
+  if (!line) return undefined;
+  const ref = /^ref:[ \t]*(.+)$/.exec(line);
+  if (!ref) return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(line) ? null : undefined;
+  const name = ref[1]!.trim();
+  const prefix = "refs/heads/";
+  return name.startsWith(prefix) ? name.slice(prefix.length) : null;
+}
+
+/**
+ * The checked-out branch, or null when HEAD is detached.
+ *
+ * The HEAD file answers the common case without a process; anything this
+ * shortcut cannot read falls back to git, whose failure still rejects.
+ */
 export async function currentBranch(dir: string): Promise<string | null> {
+  const fromHead = branchFromHead(dir);
+  if (fromHead !== undefined) return fromHead;
   return (await git(["-C", dir, "branch", "--show-current"])) || null;
 }
 

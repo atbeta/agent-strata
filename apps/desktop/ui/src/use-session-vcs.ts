@@ -29,7 +29,12 @@ export function useSessionVcs(session: () => string | undefined) {
     // A checkout in the embedded terminal or an agent tool changes neither
     // window focus nor necessarily the session's event sequence.
     void refresh();
-    const timer = setInterval(refresh, 3_000);
+    // A branch only changes when someone checks out; every poll asks the
+    // service for `/vcs`, and a local session reads the checkout's HEAD there.
+    // Window focus, reconnect and session switches still refresh at once;
+    // fifteen seconds is the quiet fallback for a checkout made inside an
+    // embedded terminal that never moves focus.
+    const timer = setInterval(refresh, 15_000);
     window.addEventListener("focus", refresh);
     window.addEventListener("strata-connections", refresh);
     document.addEventListener("visibilitychange", refresh);
