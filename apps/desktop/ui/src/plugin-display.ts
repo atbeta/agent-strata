@@ -154,6 +154,22 @@ const GUIDE_SPECS: Record<
       ],
     },
   ],
+  worktree: [
+    {
+      icon: "branch",
+      title: "plugin.worktree.guide.whenTitle",
+      body: "plugin.worktree.guide.whenBody",
+      items: [
+        "plugin.worktree.guide.whenParallelItem",
+        "plugin.worktree.guide.whenCurrentItem",
+      ],
+    },
+    {
+      icon: "folder",
+      title: "plugin.worktree.guide.manageTitle",
+      body: "plugin.worktree.guide.manageBody",
+    },
+  ],
 };
 
 export function pluginDisplayGuide(id: string): PluginGuideSection[] {

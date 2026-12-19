@@ -4,6 +4,7 @@ import { BackgroundImageSettings } from "./background-image-settings";
 import { BrowserSettings } from "./browser-settings";
 import { t } from "./i18n";
 import { MemorySettings } from "./memory-settings";
+import { WorktreeSettings } from "./worktree-settings";
 
 export interface PluginSettingsComponentProps {
   disabled: boolean;
@@ -17,6 +18,7 @@ const COMPONENTS: Record<string, Component<PluginSettingsComponentProps>> = {
     <BrowserSettings disabled={props.disabled} onEnable={props.onEnable} onChanged={props.onChanged} />
   ),
   memory: (props) => <MemorySettings disabled={props.disabled} onEnable={props.onEnable} />,
+  worktree: () => <WorktreeSettings />,
 };
 
 export function PluginSettingsComponent(props: PluginSettingsComponentProps & { name: string }) {

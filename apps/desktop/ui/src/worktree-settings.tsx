@@ -5,7 +5,7 @@ import { explain } from "./errors";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { readWorktreeRoot, setWorktreeRoot } from "./maintenance-api";
-import { Card, Group, Row, Segmented } from "./settings-blocks";
+import { Card, Row, Segmented } from "./settings-blocks";
 import { inDesktopShell } from "./shell";
 
 async function chooseDirectory(title: string): Promise<string | null> {
@@ -77,76 +77,75 @@ export function WorktreeSettings() {
   };
 
   return (
-    <Group label={t("worktree.settings.title")} hint={t("worktree.settings.hint")}>
-      <Card>
-        <Row
-          label={t("worktree.settings.location")}
-          note={
-            <Show when={feedback()}>
-              {(result) => (
-                <p class={`mt-1.5 flex items-center gap-1.5 text-2xs ${result().ok ? "text-muted-foreground" : "text-destructive"}`}>
-                  <Icon name={result().ok ? "check" : "alert"} class="size-3 shrink-0" />
-                  {result().text}
-                </p>
-              )}
-            </Show>
-          }
-        >
-          <Segmented
-            label={t("worktree.settings.location")}
-            value={custom() ? "custom" : "default"}
-            options={[
-              { id: "default", label: t("worktree.settings.default") },
-              { id: "custom", label: t("worktree.settings.custom") },
-            ]}
-            onChange={(mode) => choose(mode as "default" | "custom")}
-          />
-        </Row>
-        <div class="px-4 py-3">
-          <div class="flex items-center gap-3 rounded-md border border-border bg-secondary/30 px-3 py-2.5">
-            <Icon name="folder" class="size-4 shrink-0 text-muted-foreground" />
-            <div class="min-w-0 flex-1">
-              <p class="text-2xs text-muted-foreground">
-                {custom() ? t("worktree.settings.current") : t("worktree.settings.defaultPath")}
+    <Card>
+      <Row
+        label={t("worktree.settings.location")}
+        hint={t("worktree.settings.hint")}
+        note={
+          <Show when={feedback()}>
+            {(result) => (
+              <p class={`mt-1.5 flex items-center gap-1.5 text-2xs ${result().ok ? "text-muted-foreground" : "text-destructive"}`}>
+                <Icon name={result().ok ? "check" : "alert"} class="size-3 shrink-0" />
+                {result().text}
               </p>
-              <code class="block truncate font-mono text-xs text-foreground" title={shownPath()}>
-                {shownPath()}
-              </code>
-            </div>
-            <Show when={custom() && inDesktopShell()}>
-              <Button type="button" size="xs" variant="outline" disabled={busy()} onClick={() => void pick()}>
-                {busy() ? t("worktree.settings.saving") : t("worktree.settings.change")}
-              </Button>
-            </Show>
+            )}
+          </Show>
+        }
+      >
+        <Segmented
+          label={t("worktree.settings.location")}
+          value={custom() ? "custom" : "default"}
+          options={[
+            { id: "default", label: t("worktree.settings.default") },
+            { id: "custom", label: t("worktree.settings.custom") },
+          ]}
+          onChange={(mode) => choose(mode as "default" | "custom")}
+        />
+      </Row>
+      <div class="py-3">
+        <div class="flex items-center gap-3 rounded-md border border-border bg-secondary/30 px-3 py-2.5">
+          <Icon name="folder" class="size-4 shrink-0 text-muted-foreground" />
+          <div class="min-w-0 flex-1">
+            <p class="text-2xs text-muted-foreground">
+              {custom() ? t("worktree.settings.current") : t("worktree.settings.defaultPath")}
+            </p>
+            <code class="block truncate font-mono text-xs text-foreground" title={shownPath()}>
+              {shownPath()}
+            </code>
           </div>
-          <Show when={custom() && !inDesktopShell()}>
-            <div class="mt-2 flex items-center gap-2">
-              <TextFieldInput
-                size="sm"
-                class="min-w-0 flex-1 font-mono text-2xs"
-                spellcheck={false}
-                value={draft() ?? configured()}
-                disabled={busy()}
-                aria-label={t("worktree.settings.custom")}
-                onInput={(event) => setDraft(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
-                  event.preventDefault();
-                  void save((draft() ?? "").trim());
-                }}
-              />
-              <Button
-                type="button"
-                size="sm"
-                disabled={busy()}
-                onClick={() => void save((draft() ?? "").trim())}
-              >
-                {busy() ? t("worktree.settings.saving") : t("worktree.settings.save")}
-              </Button>
-            </div>
+          <Show when={custom() && inDesktopShell()}>
+            <Button type="button" size="xs" variant="outline" disabled={busy()} onClick={() => void pick()}>
+              {busy() ? t("worktree.settings.saving") : t("worktree.settings.change")}
+            </Button>
           </Show>
         </div>
-      </Card>
-    </Group>
+        <Show when={custom() && !inDesktopShell()}>
+          <div class="mt-2 flex items-center gap-2">
+            <TextFieldInput
+              size="sm"
+              class="min-w-0 flex-1 font-mono text-2xs"
+              spellcheck={false}
+              value={draft() ?? configured()}
+              disabled={busy()}
+              aria-label={t("worktree.settings.custom")}
+              onInput={(event) => setDraft(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                void save((draft() ?? "").trim());
+              }}
+            />
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy()}
+              onClick={() => void save((draft() ?? "").trim())}
+            >
+              {busy() ? t("worktree.settings.saving") : t("worktree.settings.save")}
+            </Button>
+          </div>
+        </Show>
+      </div>
+    </Card>
   );
 }

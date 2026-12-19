@@ -17,7 +17,7 @@
 - The shell reaps whatever holds port 7700 before it starts, then reports `port 7700 is in use by another program` when the old service has not let go yet. That message during a relaunch is the cleanup talking, not the new instance failing.
 
 ## Settings sections (`apps/desktop/ui/src/settings-sections.ts`)
-- A section's `id` is not its meaning: `notifications` is labelled 「会话与通知」/「Sessions & notifications」 and already hosts the 「会话」 group (thinking toggle, notify switches) plus `SoundSettings`. Judge where a setting belongs by the label and what the section actually contains, never by the id or the icon — a worktree-folder setting sitting there is deliberate, not a misplacement.
+- A section's `id` is not its meaning: `notifications` is labelled 「会话与通知」/「Sessions & notifications」 and hosts the 「会话」 group (thinking toggle, notify switches) plus `SoundSettings`. Judge where a setting belongs by the label and what the section actually contains, never by the id or the icon. The worktree-folder setting lives inside the `worktree` plugin's Settings tab (`plugin-settings-registry.tsx`).
 
 ## Package boundaries
 - Import workspace packages by name (`@agent-strata/*`), never by path. A specifier containing `packages/` fails `no-restricted-imports`; a relative hop into another package's directory fails `scripts/check-boundaries.ts` (runs inside `bun run lint`).

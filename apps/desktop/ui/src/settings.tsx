@@ -59,7 +59,6 @@ import { ProviderSettings } from "./providers";
 import { MaintenanceSettings } from "./maintenance";
 import { PluginSettings } from "./plugin-settings";
 import { SkillSettings } from "./skill-settings";
-import { WorktreeSettings } from "./worktree-settings";
 import { SETTINGS_SECTIONS, settingsSection } from "./settings-sections";
 import { handleRovingKey } from "./roving-key";
 import { ShapePicker } from "./shape-picker";
@@ -636,7 +635,6 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
       </Show>
 
       <Show when={section() === "notifications"}>
-        <WorktreeSettings />
         <NotificationSettings />
       </Show>
 

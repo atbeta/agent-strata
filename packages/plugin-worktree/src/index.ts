@@ -24,6 +24,7 @@ export const manifest: PluginManifest = {
   description: "Create an isolated Git worktree and delegate an explicit task to a session there.",
   summary: "Delegate work to an isolated Git worktree",
   icon: "branch",
+  ui: { settings: { component: "worktree" }, toolRenderers: {} },
   entry: { kind: "builtin" },
   provides: ["tools"],
   permissions: {},
