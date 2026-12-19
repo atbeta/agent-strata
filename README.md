@@ -176,15 +176,30 @@ A background window notifies when a session finishes, and when it stops for a pe
 
 Pushing a `v*` tag is the release. GitHub Actions first runs the original
 check (typecheck, package tests, desktop UI tests), then builds the
-Windows NSIS installer and the macOS dmg, and attaches them to that tag's
-GitHub release. The tag has to be either `v<version>` or
-`v<version>-branded`, matching `apps/desktop/src-tauri/tauri.conf.json`
-(`v0.1.0` or `v0.1.0-branded` for `0.1.0`). Nothing else runs this build.
+Windows NSIS installer and the signed, notarized macOS dmg in parallel, and
+attaches both to that tag's GitHub release. The tag has to be either
+`v<version>` or `v<version>-branded`, matching
+`apps/desktop/src-tauri/tauri.conf.json` (`v0.1.0` or `v0.1.0-branded` for
+`0.1.0`). Nothing else runs this build.
 A `-branded` tag builds under the `branded` environment, whose variables carry
-a custom brand; without them the build is the upstream one.
-The macOS artifact is unsigned. A `-branded` tag on this repository is still a
-public GitHub release. An internal build stays internal when its own pipeline
-keeps the artifacts and does not push that tag here.
+a custom brand; without them the build is the upstream one. A `-branded` tag
+on this repository is still a public GitHub release. An internal build stays
+internal when its own pipeline keeps the artifacts and does not push that tag
+here.
+
+The macOS job signs the `.app` with a Developer ID, notarizes and staples it,
+then builds the dmg and notarizes and staples that too (the same pipeline as
+lector). It reads these secrets from the repository or the `release` /
+`branded` environment: `APPLE_CERTIFICATE` (base64 of the Developer ID
+Application `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
+`APPLE_ID`, `APPLE_PASSWORD` (an app-specific password), `APPLE_TEAM_ID`. A
+missing secret fails the macOS job rather than shipping an unsigned dmg.
+
+Setting the repository (or `release` / `branded` environment) variable
+`STRATA_SKIP_MACOS` to `1` (`true`, `yes`, `on` also work) builds Windows
+only: the macOS job does not run, so the Apple secrets are not needed and the
+release carries just the NSIS installer. A brand that ships only the Windows
+installer sets this.
 
 ```sh
 git tag v0.1.0

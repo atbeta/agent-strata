@@ -3,6 +3,12 @@ name: Desktop Release
 # A version tag is a release. Pushing v0.1.0 builds the installers for
 # Windows (NSIS) and macOS (dmg) and attaches them to that tag's GitHub
 # release.
+#
+# The two platforms are separate jobs: the macOS app is signed with a
+# Developer ID and notarized (the same shape as lector's build-macos.yml),
+# which the Windows job does not need and should not wait for. A repository or
+# environment variable `STRATA_SKIP_MACOS=1` builds Windows only — for a brand
+# that ships only the Windows installer and has no Apple credentials.
 on:
   push:
     tags:
@@ -19,19 +25,38 @@ jobs:
     with:
       only_check: true
 
-  build:
+  # Which platforms this release builds. Its own job because environment
+  # variables resolve per job: the `environment` below is the same one the
+  # build jobs use, so setting STRATA_SKIP_MACOS on the `release`/`branded`
+  # environment or as a repository variable reaches all of them.
+  plan:
     needs: ci
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            bundles: nsis
-            artifact: Windows installer
-          - os: macos-latest
-            bundles: dmg
-            artifact: macOS bundle
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ endsWith(github.ref_name, '-branded') && 'branded' || 'release' }}
+    outputs:
+      macos: ${{ steps.targets.outputs.macos }}
+    steps:
+      - name: Which platforms this release builds
+        id: targets
+        env:
+          STRATA_SKIP_MACOS: ${{ vars.STRATA_SKIP_MACOS }}
+        run: |
+          skip=$(printf '%s' "$STRATA_SKIP_MACOS" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+          case "$skip" in
+            1|true|yes|on)
+              echo "macos=false" >> "$GITHUB_OUTPUT"
+              echo "STRATA_SKIP_MACOS=$STRATA_SKIP_MACOS -> Windows only, macOS job skipped"
+              ;;
+            *)
+              echo "macos=true" >> "$GITHUB_OUTPUT"
+              echo "STRATA_SKIP_MACOS='${STRATA_SKIP_MACOS}' -> Windows and macOS"
+              ;;
+          esac
+
+  windows:
+    needs: [ci, plan]
+    runs-on: windows-latest
     # A tag suffixed `-branded` builds under the `branded` environment, whose
     # variables carry a custom brand; anything else runs under `release`, an
     # empty environment where repository variables still flow through.
@@ -158,8 +183,304 @@ jobs:
         with:
           projectPath: apps/desktop/src-tauri
           tauriScript: bunx --bun tauri
-          args: --bundles ${{ matrix.bundles }} ${{ steps.brand.outputs.config }}
+          args: --bundles nsis ${{ steps.brand.outputs.config }}
           tagName: ${{ github.ref_name }}
           releaseName: ${{ steps.brand.outputs.name }} v__VERSION__
-          releaseBody: ${{ matrix.artifact }} for ${{ steps.brand.outputs.name }} v__VERSION__.
+          releaseBody: ${{ needs.plan.outputs.macos == 'true' && format('Windows installer and macOS dmg for {0} v__VERSION__.', steps.brand.outputs.name) || format('Windows installer for {0} v__VERSION__.', steps.brand.outputs.name) }}
           uploadUpdaterJson: false
+
+  macos:
+    needs: [ci, plan]
+    # Skipped when STRATA_SKIP_MACOS says Windows only (see `plan`).
+    if: needs.plan.outputs.macos == 'true'
+    # Pinned to macOS 15 (arm64): on the macos-26-arm64 image, `codesign
+    # --timestamp` on a large binary hung for 15+ minutes (reproduced twice on
+    # lector); the same step signed in 33s on macOS 15. `macos-latest` is the
+    # newer image. Revisit when upstream fixes it.
+    runs-on: macos-15
+    # Backstop beyond the per-step timeouts: notarization must never sit in
+    # "in progress" until GitHub's 6-hour limit.
+    timeout-minutes: 75
+    environment:
+      name: ${{ endsWith(github.ref_name, '-branded') && 'branded' || 'release' }}
+    # Same brand mapping as the windows job; see the comment there.
+    env:
+      STRATA_BRAND: ${{ vars.STRATA_BRAND }}
+      STRATA_BRAND_NAME: ${{ vars.STRATA_BRAND_NAME }}
+      STRATA_BRAND_IDENTIFIER: ${{ vars.STRATA_BRAND_IDENTIFIER }}
+      STRATA_BRAND_DATA_DIR: ${{ vars.STRATA_BRAND_DATA_DIR }}
+      STRATA_BRAND_SOURCE_URL: ${{ vars.STRATA_BRAND_SOURCE_URL }}
+      STRATA_BRAND_SOURCE_LABEL: ${{ vars.STRATA_BRAND_SOURCE_LABEL }}
+      STRATA_BRAND_SOURCE_TITLE: ${{ vars.STRATA_BRAND_SOURCE_TITLE }}
+      STRATA_BRAND_SOURCE_HINT: ${{ vars.STRATA_BRAND_SOURCE_HINT }}
+      STRATA_BRAND_SOURCE_LABEL_ZH: ${{ vars.STRATA_BRAND_SOURCE_LABEL_ZH }}
+      STRATA_BRAND_SOURCE_LABEL_EN: ${{ vars.STRATA_BRAND_SOURCE_LABEL_EN }}
+      STRATA_BRAND_SOURCE_TITLE_ZH: ${{ vars.STRATA_BRAND_SOURCE_TITLE_ZH }}
+      STRATA_BRAND_SOURCE_TITLE_EN: ${{ vars.STRATA_BRAND_SOURCE_TITLE_EN }}
+      STRATA_BRAND_SOURCE_HINT_ZH: ${{ vars.STRATA_BRAND_SOURCE_HINT_ZH }}
+      STRATA_BRAND_SOURCE_HINT_EN: ${{ vars.STRATA_BRAND_SOURCE_HINT_EN }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
+          targets: aarch64-apple-darwin
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile
+
+      - name: The tag must name the app version
+        shell: pwsh
+        run: |
+          $conf = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -ne "v$conf" -and $tag -ne "v$conf-branded") { throw "tag $tag does not match tauri.conf.json version $conf (expected v$conf or v$conf-branded)" }
+
+      - name: Resolve the brand
+        id: brand
+        shell: bash
+        run: |
+          bun run brand
+          name=$(bun run brand --print | bun -e 'const b = JSON.parse(await Bun.stdin.text()); process.stdout.write(b.brand.productName)')
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_NAME" == *-branded ]]; then
+            custom=$(bun run brand --print | bun -e 'const b = JSON.parse(await Bun.stdin.text()); process.stdout.write(String(b.custom))')
+            if [ "$custom" != "true" ]; then
+              echo "::error::tag $GITHUB_REF_NAME asks for a branded build, but no brand resolved — set the STRATA_BRAND_* variables on the 'branded' environment"
+              exit 1
+            fi
+          fi
+          if [ -f apps/desktop/src-tauri/brand.overlay.json ]; then
+            echo "config=--config $GITHUB_WORKSPACE/apps/desktop/src-tauri/brand.overlay.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "config=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the Chrome extension
+        run: bun run extension
+
+      - name: Compile the service sidecar
+        run: bun run sidecar:force
+
+      - name: Import Developer ID certificate
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="build.keychain"
+          # Tolerate newlines/whitespace in the secret: a base64 text pasted
+          # with line breaks used to fail decoding.
+          printf '%s' "$APPLE_CERTIFICATE" | tr -d '[:space:]' | base64 --decode > /tmp/cert.p12
+          if [ ! -s /tmp/cert.p12 ]; then
+            echo "::error::APPLE_CERTIFICATE is missing or not a valid base64 .p12. Set the Apple signing secrets (APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID), or set STRATA_SKIP_MACOS=1 to build Windows only." >&2
+            exit 1
+          fi
+          security create-keychain -p "temp" "$KEYCHAIN"
+          security default-keychain -s "$KEYCHAIN"
+          security unlock-keychain -p "temp" "$KEYCHAIN"
+          security import /tmp/cert.p12 -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          # codesign must be in the partition list too: with only
+          # apple-tool,apple some images stall on a keychain prompt that has no
+          # window to click.
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "temp" "$KEYCHAIN"
+          rm -f /tmp/cert.p12
+
+      # Tauri only packages the .app. Signing, notarization and the dmg are done
+      # by hand below: with missing credentials Tauri's own notarization only
+      # warns, and that cannot be the gate.
+      - name: Build unsigned .app
+        working-directory: apps/desktop/src-tauri
+        run: bunx --bun tauri build --target aarch64-apple-darwin --bundles app --no-sign ${{ steps.brand.outputs.config }}
+
+      # codesign --timestamp connects to Apple's time-stamp service for every
+      # file it signs and has no timeout of its own: when the service is
+      # unreachable, codesign waits forever. Probe it so the log names the
+      # reason.
+      - name: Time-stamp service reachable
+        run: |
+          set -euo pipefail
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 http://timestamp.apple.com/ts01 || true)
+          echo "http://timestamp.apple.com/ts01 -> ${code:-000}"
+          if [ "${code:-000}" = "000" ]; then
+            echo "::error::time-stamp service is unreachable; codesign --timestamp would hang" >&2
+            exit 1
+          fi
+
+      - name: Developer ID sign
+        timeout-minutes: 15
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          APP="apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/${{ steps.brand.outputs.name }}.app"
+          if [ ! -d "$APP" ]; then
+            echo "cannot find $APP" >&2
+            ls -R apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos 2>/dev/null || true
+            exit 1
+          fi
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          APP_ENT="apps/desktop/src-tauri/entitlements.plist"
+          SIDECAR_ENT="apps/desktop/src-tauri/sidecar-entitlements.plist"
+          xattr -cr "$APP" || true
+
+          # inside-out: nested frameworks, then the other Mach-O executables in
+          # Contents/MacOS (the Bun-compiled sidecar, which needs the JS-engine
+          # entitlements), then the main binary, then the bundle.
+          if [ -d "$APP/Contents/Frameworks" ]; then
+            while IFS= read -r file; do
+              if file "$file" | grep -q Mach-O; then
+                echo "sign ${file#$APP/}"
+                codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$file"
+              fi
+            done < <(find -d "$APP/Contents/Frameworks" -type f ! -type l)
+          fi
+
+          MAIN_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Contents/Info.plist")
+          MAIN="$APP/Contents/MacOS/$MAIN_NAME"
+          test -x "$MAIN" || { echo "main executable not found: $MAIN" >&2; ls -la "$APP/Contents/MacOS"; exit 1; }
+          for file in "$APP/Contents/MacOS"/*; do
+            [ -f "$file" ] || continue
+            [ "$file" = "$MAIN" ] && continue
+            if file "$file" | grep -q Mach-O; then
+              echo "sign ${file#$APP/} (sidecar entitlements)"
+              codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" \
+                --entitlements "$SIDECAR_ENT" "$file"
+            fi
+          done
+          echo "main=${MAIN#$APP/}"
+          codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" \
+            --entitlements "$APP_ENT" "$MAIN"
+          codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" \
+            --entitlements "$APP_ENT" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          # An ad-hoc signature also passes verify; make sure a real Developer
+          # ID made it in (notarization would reject anything else anyway).
+          SIGN_INFO=$(codesign -dv --verbose=4 "$APP" 2>&1 || true)
+          printf '%s\n' "$SIGN_INFO" | grep -q "Authority=Developer ID Application" \
+            || { echo "::error::signed with an identity other than Developer ID Application" >&2; echo "$SIGN_INFO" >&2; exit 1; }
+
+      - name: Notarize + staple .app
+        timeout-minutes: 30
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          STAGE=dist-mac
+          mkdir -p "$STAGE"
+          ditto -c -k --keepParent "$APP" "$STAGE/app.zip"
+          xcrun notarytool submit "$STAGE/app.zip" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD" --wait \
+            2>&1 | tee /tmp/notary.out
+          SUBMISSION_ID=$(grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' /tmp/notary.out | head -1 || true)
+          STATUS=$(grep -iE 'status: (accepted|invalid|in progress)' /tmp/notary.out | tail -1 | sed 's/.*status: //I' | tr '[:upper:]' '[:lower:]' || true)
+          echo "notary status: ${STATUS} (id: ${SUBMISSION_ID})"
+          if [ "$STATUS" != "accepted" ]; then
+            if [ -n "$SUBMISSION_ID" ]; then
+              echo "=== notarytool log (rejection reason) ==="
+              xcrun notarytool log "$SUBMISSION_ID" \
+                --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD" || true
+            fi
+            exit 1
+          fi
+          # staple/validate talk to Apple's ticket service (api.apple-cloudkit.com)
+          # right after acceptance; that step sometimes fails with a transient
+          # network error even though notarization succeeded, so retry rather
+          # than fail a good build.
+          retry() {
+            local n=0
+            until "$@"; do
+              n=$((n + 1))
+              if [ "$n" -ge 5 ]; then
+                echo "failed after $n attempts: $*" >&2
+                return 1
+              fi
+              echo "attempt $n failed ($*); retrying in 15s"
+              sleep 15
+            done
+          }
+          retry xcrun stapler staple "$APP"
+          retry xcrun stapler validate "$APP"
+          spctl --assess --type execute --verbose=4 "$APP" \
+            || echo "spctl failed in CI (intermittent); stapler validate passed"
+
+      - name: Build + notarize DMG
+        timeout-minutes: 30
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          STAGE=dist-mac
+          NAME="${{ steps.brand.outputs.name }}"
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
+          # Tauri's dmg naming put a dot where the product name had a space
+          # ("Agent.Strata_0.52.0_aarch64.dmg"); keep the asset name releases
+          # have always carried.
+          BASE="${NAME// /.}"
+          DMG="$STAGE/${BASE}_${VERSION}_aarch64.dmg"
+          bash scripts/make-macos-dmg.sh "$APP" "$DMG" "$NAME"
+          xcrun notarytool submit "$DMG" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD" --wait \
+            2>&1 | tee /tmp/notary-dmg.out
+          STATUS=$(grep -iE 'status: (accepted|invalid|in progress)' /tmp/notary-dmg.out | tail -1 | sed 's/.*status: //I' | tr '[:upper:]' '[:lower:]' || true)
+          echo "dmg notary status: ${STATUS}"
+          if [ "$STATUS" != "accepted" ]; then
+            SUBMISSION_ID=$(grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' /tmp/notary-dmg.out | head -1 || true)
+            if [ -n "$SUBMISSION_ID" ]; then
+              echo "=== notarytool log (rejection reason) ==="
+              xcrun notarytool log "$SUBMISSION_ID" \
+                --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD" || true
+            fi
+            exit 1
+          fi
+          retry() {
+            local n=0
+            until "$@"; do
+              n=$((n + 1))
+              if [ "$n" -ge 5 ]; then
+                echo "failed after $n attempts: $*" >&2
+                return 1
+              fi
+              echo "attempt $n failed ($*); retrying in 15s"
+              sleep 15
+            done
+          }
+          retry xcrun stapler staple "$DMG"
+          # A dmg has no code signature of its own (hdiutil output), so
+          # spctl primary-signature would reject it; Gatekeeper checks the
+          # notarization ticket, which is what stapler validate verifies.
+          retry xcrun stapler validate "$DMG"
+          rm -f "$STAGE/app.zip"
+          echo "DMG=$DMG" >> "$GITHUB_ENV"
+          ls -l "$STAGE"
+
+      - name: Attach to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # The Windows job's tauri-action creates the release; wait for it
+          # (the build there can finish either side of this job).
+          for i in $(seq 1 120); do
+            gh release view "$TAG" >/dev/null 2>&1 && break
+            sleep 10
+          done
+          gh release view "$TAG" >/dev/null 2>&1 || { echo "Release $TAG not found — the Windows job did not create it" >&2; exit 1; }
+          gh release upload "$TAG" "$DMG" --clobber
