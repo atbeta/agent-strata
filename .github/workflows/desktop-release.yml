@@ -289,6 +289,12 @@ jobs:
             exit 1
           fi
           security create-keychain -p "temp" "$KEYCHAIN"
+          # A fresh keychain locks itself after 5 minutes (lock-on-sleep
+          # timeout=300s). The app build takes longer than that, and then
+          # codesign waits forever for a keychain-unlock prompt nobody can
+          # answer — v0.53.0 hung in "Developer ID sign" exactly this way
+          # (built 6m06s after import). Keep it unlocked for the whole job.
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
           security default-keychain -s "$KEYCHAIN"
           security unlock-keychain -p "temp" "$KEYCHAIN"
           security import /tmp/cert.p12 -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
@@ -325,6 +331,9 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           set -euo pipefail
+          # Unlock again right before signing, in case the keychain was
+          # locked by something during the build.
+          security unlock-keychain -p "temp" build.keychain
           APP="apps/desktop/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/${{ steps.brand.outputs.name }}.app"
           if [ ! -d "$APP" ]; then
             echo "cannot find $APP" >&2
