@@ -31,6 +31,7 @@ export type Name =
   | "trash"
 
   | "spark"
+  | "scroll-text"
   | "gear"
   | "more"
   | "terminal"
@@ -436,6 +437,17 @@ function glyphFor(name: Name, cls: string | undefined): JSX.Element {
     return (
       <Glyph class={cls} box="0 0 24 24" weight="2.25">
         <path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" />
+      </Glyph>
+    );
+  // Lucide `scroll-text` (24 grid, verbatim): reusable instruction scrolls for
+  // skills, matching OpenCode's own mark rather than a generic spark.
+  if (name === "scroll-text")
+    return (
+      <Glyph class={cls} box="0 0 24 24" weight="2.25">
+        <path d="M15 12h-5" />
+        <path d="M15 8h-5" />
+        <path d="M19 17V5a2 2 0 0 0-2-2H4" />
+        <path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3" />
       </Glyph>
     );
   /**

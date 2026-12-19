@@ -53,30 +53,27 @@ describe("the side panel is opened from the header, not from a strip on the edge
     expect(headerFile).toContain('<Icon name="panel-right" />');
   });
 
-  test("tools stays a wide-width button, replay and export live in More", () => {
+  test("secondary controls stay direct when space allows and fold into More only when compact", () => {
     const header = headerFile.slice(headerFile.indexOf("<header"), headerFile.indexOf("</header>"));
     expect(headerFile).toContain("downloadExport(");
-    expect(header).not.toContain("onClick={exportSession}");
-    expect(headerFile).toContain("onSelect={exportSession}");
+    expect(header).toContain("onClick={exportSession}");
+    expect(header).toContain("onSelect={exportSession}");
     expect(headerFile).not.toContain('t("header.newSchedule")');
     expect(headerFile).not.toContain("onCreateSchedule");
-    expect(header).not.toContain('aria-label={t("header.export")}');
-    // Replay has no header button at any width — it is menu-only.
-    expect(header).not.toContain("onClick={props.onToggleTrace}");
+    expect(header).toContain("onClick={props.onToggleTrace}");
     expect(header).toContain("onSelect={props.onToggleTrace}");
-    // Tools is a direct button (its panel anchors to it) at wide widths, and
-    // joins the menu only when the header is compact.
-    expect(header).toContain("onClick={props.tools.toggleTools}");
-    expect(header).toContain("onSelect={props.tools.toggleTools}");
-    expect(header).toContain("props.opencode && compact()");
-    expect(header).toContain("props.terminalAvailable && compact()");
+    // MCP and skills are separate triggers at wide widths and fold into More
+    // together with terminal, replay, and export when compact.
+    expect(header).toContain("onClick={props.tools.toggleMcpPanel}");
+    expect(header).toContain("onSelect={props.tools.toggleMcpPanel}");
+    expect(header).toContain("onClick={props.tools.toggleSkillsPanel}");
+    expect(header).toContain("onSelect={props.tools.toggleSkillsPanel}");
+    expect(header).toContain("<Show when={!compact()}>");
+    expect(header).toContain("<Show when={compact()}>");
     // The menu is portaled out of the header's container, so width
-    // conditionals inside it cannot be container queries — they never match
-    // there, and the menu row drew beside the button it duplicates. The
-    // measured `compact()` signal is the only source for them.
-    expect(headerFile).not.toContain('@min-[720px]:hidden"');
+    // conditionals use the measured `compact()` signal rather than container
+    // queries that never match inside the portal.
     expect(headerFile).toContain("new ResizeObserver(measure)");
-    expect(header.match(/@max-\[720px\]:hidden/g)).toHaveLength(1);
     expect(header).toContain("header.more");
     expect(header).toContain("<DropdownMenu");
   });

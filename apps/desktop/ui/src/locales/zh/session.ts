@@ -122,7 +122,6 @@ export default {
   "header.path.tip": "复制项目路径：{path}",
   "header.copyBranch": "复制分支",
   "header.branch.tip": "复制 Git 分支名：{branch}",
-  "header.tools": "MCP 与技能",
   "header.autoAccept": "本会话临时自动授权",
   "header.autoAccept.short": "自动授权",
   "header.autoAccept.on": "本会话及子会话已启用默认允许。自定义规则仍有效，重启服务后恢复默认策略。",
@@ -188,6 +187,8 @@ export default {
   // Skills installed for this backend. A row drops /name into the composer.
   "skill.title": "技能",
   "skill.empty": "没有技能",
+  "skill.search": "筛选技能",
+  "skill.noMatches": "没有匹配的技能",
 
   // The replay / trace toggle, which is one control with two labels.
   "trace.replay": "回放",
@@ -354,7 +355,8 @@ export default {
   "composer.actions.goal_edit": "查看或修改当前目标",
   "composer.actions.schedules": "定时任务",
   "composer.actions.schedules_hint": "创建或查看定时任务",
-  "composer.actions.tools_hint": "管理连接与可用技能",
+  "composer.actions.mcp_hint": "管理 MCP 服务器与连接",
+  "composer.actions.skills_hint": "浏览并插入可用技能",
   "composer.actions.compact": "压缩上下文",
   "composer.actions.export": "导出会话记录",
   "composer.details": "会话详情",

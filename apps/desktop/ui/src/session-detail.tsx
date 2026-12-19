@@ -56,7 +56,7 @@ import { PeerSessionTranscript } from "./peer-transcript";
 import { LoadingTranscript } from "./content-sashes";
 import { useSessionSearch, SearchPanel } from "./session-search";
 import { searchTarget } from "./search-target";
-import { useMcpTools, McpToolsPanel } from "./session-tools";
+import { useMcpTools, McpPanel, SkillsPanel } from "./session-tools";
 import { skillDraft } from "./mcp-panel";
 import { useSessionComposer, SessionComposer } from "./session-composer";
 import { useSessionAsks } from "./session-asks";
@@ -338,7 +338,7 @@ export function SessionDetail(props: {
     sessionId: () => props.id,
     view: () => displayed(),
     jumpToHit: (hit, query) => list?.jumpToHit(hit, query),
-    onOpen: () => tools.setToolsOpen(false),
+    onOpen: () => tools.closePanels(),
   });
   tools = useMcpTools({
     sessionId: () => props.id,
@@ -352,29 +352,33 @@ export function SessionDetail(props: {
     const target = searchTarget();
     if (target?.sessionId !== props.id) return;
     search.closeSearch();
-    tools.setToolsOpen(false);
+    tools.closePanels();
     deselectTrace();
   });
 
   /**
-   * The two anchored panels put themselves away when the press lands elsewhere.
+   * The anchored panels put themselves away when the press lands elsewhere.
    *
-   * Both are anchored to the header and hold work in progress — a half-typed
-   * query, a connect button — so leaving them up was deliberate, but so was
-   * having to find the same trigger again to close them. Each names its own
-   * trigger and its own body: forget the trigger and the press that dismisses
-   * and the press that reopens both arrive, and the button reads as stuck.
+   * Each is anchored to the header and holds work in progress — a half-typed
+   * query, a connect button, a skill filter — so each names its own trigger and
+   * its own body: forget the trigger and the press that dismisses and the press
+   * that reopens both arrive, and the button reads as stuck.
    */
   let searchPanelEl: HTMLDivElement | undefined;
   let searchTriggerEl: HTMLButtonElement | undefined;
-  let toolsPanelEl: HTMLDivElement | undefined;
-  let toolsTriggerEl: HTMLButtonElement | undefined;
+  let mcpPanelEl: HTMLDivElement | undefined;
+  let mcpTriggerEl: HTMLButtonElement | undefined;
+  let skillsPanelEl: HTMLDivElement | undefined;
+  let skillsTriggerEl: HTMLButtonElement | undefined;
   let moreTriggerEl: HTMLButtonElement | undefined;
   let panelTriggerEl: HTMLButtonElement | undefined;
-  const visibleToolsTrigger = () =>
-    toolsTriggerEl?.getClientRects().length ? toolsTriggerEl : moreTriggerEl;
+  const visibleMcpTrigger = () =>
+    mcpTriggerEl?.isConnected && mcpTriggerEl.getClientRects().length ? mcpTriggerEl : moreTriggerEl;
+  const visibleSkillsTrigger = () =>
+    skillsTriggerEl?.isConnected && skillsTriggerEl.getClientRects().length ? skillsTriggerEl : moreTriggerEl;
   useDismiss(search.searchOpen, search.closeSearch, () => searchPanelEl, () => searchTriggerEl);
-  useDismiss(tools.toolsOpen, tools.closeTools, () => toolsPanelEl, visibleToolsTrigger);
+  useDismiss(tools.mcpOpen, tools.closePanels, () => mcpPanelEl, visibleMcpTrigger);
+  useDismiss(tools.skillsOpen, tools.closePanels, () => skillsPanelEl, visibleSkillsTrigger);
 
   /**
    * The prompt has been handed over but the agent has not produced a thing
@@ -536,7 +540,7 @@ export function SessionDetail(props: {
       resetAsks();
       composer.resetFor(id);
       search.closeSearch();
-      tools.setToolsOpen(false);
+      tools.closePanels();
       activeSessionId = id;
     } catch (err) {
       // The pane is now showing one session's chrome over another's content,
@@ -957,7 +961,8 @@ export function SessionDetail(props: {
                 onToggleZoom={() => panes.toggleZoom(paneWorkspace().focusedPaneId)}
                 onError={composer.setSendErr}
                 bindSearchTrigger={(el) => (searchTriggerEl = el)}
-                bindToolsTrigger={(el) => (toolsTriggerEl = el)}
+                bindMcpTrigger={(el) => (mcpTriggerEl = el)}
+                bindSkillsTrigger={(el) => (skillsTriggerEl = el)}
                 bindMoreTrigger={(el) => (moreTriggerEl = el)}
                 bindPanelTrigger={(el) => (panelTriggerEl = el)}
               />
@@ -969,13 +974,20 @@ export function SessionDetail(props: {
                 <SearchPanel search={search} bindPanel={(el) => (searchPanelEl = el)} />
               </Show>
 
-              <Show when={tools.toolsOpen()}>
-                <McpToolsPanel
+              <Show when={tools.mcpOpen()}>
+                <McpPanel
                   tools={tools}
                   lsp={lspServers}
-                  bindPanel={(el) => (toolsPanelEl = el)}
+                  bindPanel={(el) => (mcpPanelEl = el)}
+                />
+              </Show>
+
+              <Show when={tools.skillsOpen()}>
+                <SkillsPanel
+                  tools={tools}
+                  bindPanel={(el) => (skillsPanelEl = el)}
                   onSkill={(name) => {
-                    tools.setToolsOpen(false);
+                    tools.closePanels();
                     composer.setDraft((d) => skillDraft(d, name));
                     composer.focusDraft();
                   }}
@@ -1185,7 +1197,8 @@ export function SessionDetail(props: {
                           }
                         : undefined
                     }
-                    onOpenTools={opencode() ? tools.toggleTools : undefined}
+                    onOpenMcp={opencode() ? tools.toggleMcpPanel : undefined}
+                    onOpenSkills={opencode() && tools.skills() !== undefined ? tools.toggleSkillsPanel : undefined}
                     terminals={
                       terminalEnabled()
                         ? {

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, on, onCleanup, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, For, Show } from "solid-js";
 import {
   addMcp,
   beginMcpLogin,
@@ -79,7 +79,9 @@ export function useMcpTools(args: {
   onOpen?: () => void;
   onError: (message: string) => void;
 }) {
-  const [toolsOpen, setToolsOpen] = createSignal(false);
+  const [activePanel, setActivePanel] = createSignal<"mcp" | "skills">();
+  const mcpOpen = () => activePanel() === "mcp";
+  const skillsOpen = () => activePanel() === "skills";
   const [toolsReady, setToolsReady] = createSignal(false);
   const [mcpServers, setMcpServers] = createSignal<[string, McpServerStatus][]>([]);
   /** Undefined while the backend cannot say: old OpenCode without the route. */
@@ -140,17 +142,32 @@ export function useMcpTools(args: {
     setMcpCode("");
   }, { defer: true }));
 
-  const toggleTools = () => {
-    if (toolsOpen()) {
-      setToolsOpen(false);
-      setMcpAddOpen(false);
+  const closePanels = () => {
+    setActivePanel(undefined);
+    setMcpAddOpen(false);
+  };
+
+  const toggleMcpPanel = () => {
+    if (mcpOpen()) {
+      closePanels();
       return;
     }
     args.onOpen?.();
     setMcpNote(undefined);
     if (mcpServers().length === 0) setToolsReady(false);
-    setToolsOpen(true);
+    setActivePanel("mcp");
     void loadTools(true);
+  };
+
+  const toggleSkillsPanel = () => {
+    if (skillsOpen()) {
+      closePanels();
+      return;
+    }
+    args.onOpen?.();
+    setMcpAddOpen(false);
+    setActivePanel("skills");
+    void loadTools(false);
   };
 
   createEffect(() => {
@@ -187,7 +204,7 @@ export function useMcpTools(args: {
   // The popover has no refresh control. While it is open, a server can finish
   // connecting after the fetch that opened it, so the same list is read again.
   createEffect(() => {
-    if (!args.enabled() || !toolsOpen()) return;
+    if (!args.enabled() || !mcpOpen()) return;
     const timer = setInterval(() => {
       if (mcpBusy() || mcpAdding()) return;
       void loadTools(false);
@@ -290,13 +307,11 @@ export function useMcpTools(args: {
   };
 
   return {
-    toolsOpen,
-    setToolsOpen,
-    closeTools: () => {
-      setToolsOpen(false);
-      setMcpAddOpen(false);
-    },
-    toggleTools,
+    mcpOpen,
+    skillsOpen,
+    closePanels,
+    toggleMcpPanel,
+    toggleSkillsPanel,
     attention: () => mcpAttention(mcpServers().map(([, server]) => server.status)),
     mcpServers,
     skills,
@@ -326,14 +341,12 @@ export function useMcpTools(args: {
   };
 }
 
-export function McpToolsPanel(props: {
+export function McpPanel(props: {
   tools: ReturnType<typeof useMcpTools>;
   /** the body counts as inside itself, so a dismiss elsewhere leaves it be */
   bindPanel: (el: HTMLDivElement | undefined) => void;
   /** LSP health used to sit in the status bar; it reads here with the servers now */
   lsp?: () => LspServer[] | undefined;
-  /** picking a skill drops `/name ` into the composer; the caller owns the draft */
-  onSkill?: (name: string) => void;
 }) {
   const m = () => props.tools;
   const showForm = () => mcpShowAddForm(m().toolsReady(), m().mcpServers().length, m().mcpAddOpen());
@@ -341,8 +354,6 @@ export function McpToolsPanel(props: {
   let addForm: HTMLFormElement | undefined;
   createEffect(() => {
     if (!m().mcpAddOpen()) return;
-    // The skills list sits under the form, so pinning the scroller's bottom
-    // lands past the inputs. Reveal the form itself after the row has laid out.
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         addForm?.scrollIntoView({ block: "nearest" });
@@ -358,6 +369,11 @@ export function McpToolsPanel(props: {
         <h2 class="flex items-center gap-1.5 px-1.5 text-2xs font-medium text-muted-foreground">
           <Icon name="mcp" class="size-4 shrink-0" />
           <span>{t("mcp.title")}</span>
+          <Show when={m().mcpServers().length > 0}>
+            <span class="ml-auto font-mono text-2xs tabular-nums text-faint-foreground">
+              {m().mcpServers().length}
+            </span>
+          </Show>
         </h2>
         <Show when={mcpShowLoading(m().toolsReady(), m().mcpServers().length)}>
           <p class="mt-1.5 px-1.5 text-xs text-muted-foreground">{t("mcp.loading")}</p>
@@ -565,17 +581,77 @@ export function McpToolsPanel(props: {
             </div>
           </form>
         </Show>
-        <Show when={m().skills() !== undefined}>
-          <h2 class="mt-2 flex items-center gap-1.5 border-t border-border px-1.5 pt-2.5 text-2xs font-medium text-muted-foreground">
-            <Icon name="spark" class="size-3.5 shrink-0" />
-            <span>{t("skill.title")}</span>
-          </h2>
+      </div>
+      <Show when={props.lsp?.() !== undefined}>
+        <div
+          class={`border-t border-border px-3.5 py-2 text-2xs ${
+            props.lsp!()!.some((s) => s.status === "error") ? "text-destructive" : "text-muted-foreground"
+          }`}
+        >
+          {props.lsp!()!.some((s) => s.status === "error")
+            ? t("status.lspErr", { n: props.lsp!()!.filter((s) => s.status === "error").length })
+            : t("status.lsp", { n: props.lsp!()!.length })}
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+export function SkillsPanel(props: {
+  tools: ReturnType<typeof useMcpTools>;
+  /** the body counts as inside itself, so a dismiss elsewhere leaves it be */
+  bindPanel: (el: HTMLDivElement | undefined) => void;
+  /** picking a skill drops `/name ` into the composer; the caller owns the draft */
+  onSkill?: (name: string) => void;
+}) {
+  const [query, setQuery] = createSignal("");
+  const all = () => props.tools.skills() ?? [];
+  const filtered = createMemo(() => {
+    const needle = query().trim().toLocaleLowerCase();
+    if (!needle) return all();
+    return all().filter((skill) =>
+      `${skill.name}\n${skill.description ?? ""}`.toLocaleLowerCase().includes(needle),
+    );
+  });
+
+  return (
+    <div
+      ref={props.bindPanel}
+      class="surface-popover absolute right-4 top-11 z-30 w-80 max-w-[calc(100%-2rem)] overflow-hidden rounded-lg bg-popover"
+    >
+      <div class="px-3.5 pb-2 pt-2.5">
+        <h2 class="flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
+          <Icon name="scroll-text" class="size-3.5 shrink-0" />
+          <span>{t("skill.title")}</span>
+          <Show when={all().length > 0}>
+            <span class="ml-auto font-mono text-2xs tabular-nums text-faint-foreground">
+              {all().length}
+            </span>
+          </Show>
+        </h2>
+        <Show when={all().length > 0}>
+          <TextFieldInput
+            size="xs"
+            type="search"
+            value={query()}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+            placeholder={t("skill.search")}
+            aria-label={t("skill.search")}
+            class="mt-2"
+          />
+        </Show>
+      </div>
+      <div class="max-h-72 overflow-y-auto px-2 pb-2.5">
+        <Show
+          when={all().length > 0}
+          fallback={<p class="px-1.5 py-1 text-xs text-muted-foreground">{t("skill.empty")}</p>}
+        >
           <Show
-            when={m().skills()!.length > 0}
-            fallback={<p class="mt-1.5 px-1.5 text-xs text-muted-foreground">{t("skill.empty")}</p>}
+            when={filtered().length > 0}
+            fallback={<p class="px-1.5 py-1 text-xs text-muted-foreground">{t("skill.noMatches")}</p>}
           >
-            <ul class="mt-1">
-              <For each={m().skills()!}>
+            <ul>
+              <For each={filtered()}>
                 {(skill) => (
                   <li>
                     <Tip label={skill.location} class="w-full">
@@ -595,17 +671,6 @@ export function McpToolsPanel(props: {
           </Show>
         </Show>
       </div>
-      <Show when={props.lsp?.() !== undefined}>
-        <div
-          class={`border-t border-border px-3.5 py-2 text-2xs ${
-            props.lsp!()!.some((s) => s.status === "error") ? "text-destructive" : "text-muted-foreground"
-          }`}
-        >
-          {props.lsp!()!.some((s) => s.status === "error")
-            ? t("status.lspErr", { n: props.lsp!()!.filter((s) => s.status === "error").length })
-            : t("status.lsp", { n: props.lsp!()!.length })}
-        </div>
-      </Show>
     </div>
   );
 }

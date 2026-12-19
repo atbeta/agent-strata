@@ -74,6 +74,13 @@ function PanelToggle(props: {
 type Bind = (el: HTMLButtonElement | undefined) => void;
 
 /**
+ * Below this header content-box width, secondary actions fold into the More
+ * menu so the title keeps breathing room. Above it, every control sits directly
+ * in the row and the More button is omitted completely.
+ */
+export const HEADER_COMPACT_PX = 560;
+
+/**
  * The loaded session's header row: where the reader is, and the session's own
  * controls.
  *
@@ -103,7 +110,8 @@ export function SessionHeader(props: {
   onToggleZoom: () => void;
   onError: (message: string) => void;
   bindSearchTrigger: Bind;
-  bindToolsTrigger: Bind;
+  bindMcpTrigger: Bind;
+  bindSkillsTrigger: Bind;
   bindMoreTrigger: Bind;
   bindPanelTrigger: Bind;
 }) {
@@ -114,27 +122,18 @@ export function SessionHeader(props: {
   const [copied, setCopied] = createSignal<"path" | "branch">();
   let copyToken = 0;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
-  /**
-   * Below this width the terminal and tools buttons fold into the More menu.
-   * The header is the `@container` those buttons' `@max-[720px]` rules measure,
-   * so measuring the header itself answers the same question the stylesheet
-   * does — and it has to be measured, not styled: the menu's content is
-   * portaled out of the container, where a container query never matches,
-   * which left the menu's own entries visible at every width beside the
-   * buttons they duplicate.
-   */
   const [compact, setCompact] = createSignal(false);
+  const hasSkills = () => props.opencode && props.tools.skills() !== undefined;
   let headerEl: HTMLElement | undefined;
   onMount(() => {
     if (!headerEl) return;
-    // Content-box, not clientWidth: a container query measures the content
-    // box, and the header's own padding would otherwise open a gap in which
-    // the buttons are hidden but the menu entries are too.
+    // Measure the header's content box so the single `compact()` signal drives
+    // both the direct buttons and the portaled More menu without disagreement.
     const measure = () => {
       const style = getComputedStyle(headerEl!);
       const inline =
-        headerEl!.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-      setCompact(inline < 720);
+        headerEl!.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+      setCompact(inline < HEADER_COMPACT_PX);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -272,7 +271,7 @@ export function SessionHeader(props: {
             <Icon name="search" />
           </PanelToggle>
         </Tip>
-        <span class="flex items-center gap-0.5 @max-[720px]:hidden">
+        <Show when={!compact()}>
           <Show when={props.terminalAvailable}>
             <Tip label={props.terminalOn ? t("terminal.hide") : t("terminal.show")}>
               <PanelToggle
@@ -286,71 +285,113 @@ export function SessionHeader(props: {
             </Tip>
           </Show>
           <Show when={props.opencode}>
-            <Tip label={t("header.tools")}>
+            <Tip label={t("mcp.title")}>
               <PanelToggle
-                label={t("header.tools")}
-                on={props.tools.toolsOpen()}
-                pressed={props.tools.toolsOpen()}
-                onClick={props.tools.toggleTools}
-                bindRef={props.bindToolsTrigger}
+                label={t("mcp.title")}
+                on={props.tools.mcpOpen()}
+                pressed={props.tools.mcpOpen()}
+                onClick={props.tools.toggleMcpPanel}
+                bindRef={props.bindMcpTrigger}
               >
                 <span class="relative inline-flex">
-                  <Icon name="plug" />
+                  <Icon name="mcp" />
                   <McpAttentionMark tone={props.tools.attention()} />
                 </span>
               </PanelToggle>
             </Tip>
           </Show>
-        </span>
+          <Show when={hasSkills()}>
+            <Tip label={t("skill.title")}>
+              <PanelToggle
+                label={t("skill.title")}
+                on={props.tools.skillsOpen()}
+                pressed={props.tools.skillsOpen()}
+                onClick={props.tools.toggleSkillsPanel}
+                bindRef={props.bindSkillsTrigger}
+              >
+                <Icon name="scroll-text" />
+              </PanelToggle>
+            </Tip>
+          </Show>
+          <Tip label={props.traceOn ? t("trace.live") : t("trace.replay")}>
+            <PanelToggle
+              label={props.traceOn ? t("trace.live") : t("trace.replay")}
+              on={props.traceOn}
+              pressed={props.traceOn}
+              onClick={props.onToggleTrace}
+            >
+              <Icon name="replay" />
+            </PanelToggle>
+          </Tip>
+          <Tip label={t("header.export")}>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="icon"
+              aria-label={t("header.export")}
+              onClick={exportSession}
+            >
+              <Icon name="export" />
+            </Button>
+          </Tip>
+        </Show>
         <LayoutSwitcher
           workspace={props.workspace}
           onPreset={props.onPreset}
           onSplit={props.onSplit}
           onToggleZoom={props.onToggleZoom}
         />
-        <DropdownMenu placement="bottom-end">
-          <DropdownMenuTrigger
-            ref={(el: HTMLButtonElement) => props.bindMoreTrigger(el)}
-            variant="icon"
-            size="icon-sm"
-            class={`relative ${toggleClasses(props.traceOn || (compact() && (props.tools.toolsOpen() || props.terminalOn)))}`}
-            aria-label={t("header.more")}
-          >
-            <Icon name="more" class="size-4" />
-            {/* The More button only stands in for the tools button when that
-                button is folded into this menu; otherwise the mark belongs on
-                the tools button alone instead of lighting up both. */}
-            <McpAttentionMark tone={compact() && props.opencode ? props.tools.attention() : undefined} />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent class="min-w-48">
-            <Show when={props.terminalAvailable && compact()}>
-              <DropdownMenuItem onSelect={props.onToggleTerminal}>
-                <Icon name="terminal" class="size-3.5 text-muted-foreground" />
-                <span class="flex-1">{props.terminalOn ? t("terminal.hide") : t("terminal.show")}</span>
-                <Show when={props.terminalOn}><Icon name="check" class="size-3.5" /></Show>
+        <Show when={compact()}>
+          <DropdownMenu placement="bottom-end">
+            <DropdownMenuTrigger
+              ref={(el: HTMLButtonElement) => props.bindMoreTrigger(el)}
+              variant="icon"
+              size="icon-sm"
+              class={`relative ${toggleClasses(
+                props.traceOn || props.terminalOn || props.tools.mcpOpen() || props.tools.skillsOpen(),
+              )}`}
+              aria-label={t("header.more")}
+            >
+              <Icon name="more" class="size-4" />
+              <McpAttentionMark tone={props.opencode ? props.tools.attention() : undefined} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent class="min-w-48">
+              <Show when={props.terminalAvailable}>
+                <DropdownMenuItem onSelect={props.onToggleTerminal}>
+                  <Icon name="terminal" class="size-3.5 text-muted-foreground" />
+                  <span class="flex-1">{props.terminalOn ? t("terminal.hide") : t("terminal.show")}</span>
+                  <Show when={props.terminalOn}><Icon name="check" class="size-3.5" /></Show>
+                </DropdownMenuItem>
+              </Show>
+              <Show when={props.opencode}>
+                <DropdownMenuItem onSelect={props.tools.toggleMcpPanel}>
+                  <span class="relative inline-flex">
+                    <Icon name="mcp" class="size-3.5 text-muted-foreground" />
+                    <McpAttentionMark tone={props.tools.attention()} />
+                  </span>
+                  <span class="flex-1">{t("mcp.title")}</span>
+                  <Show when={props.tools.mcpOpen()}><Icon name="check" class="size-3.5" /></Show>
+                </DropdownMenuItem>
+              </Show>
+              <Show when={hasSkills()}>
+                <DropdownMenuItem onSelect={props.tools.toggleSkillsPanel}>
+                  <Icon name="scroll-text" class="size-3.5 text-muted-foreground" />
+                  <span class="flex-1">{t("skill.title")}</span>
+                  <Show when={props.tools.skillsOpen()}><Icon name="check" class="size-3.5" /></Show>
+                </DropdownMenuItem>
+              </Show>
+              <DropdownMenuItem onSelect={props.onToggleTrace}>
+                <Icon name="replay" class="size-3.5 text-muted-foreground" />
+                <span class="flex-1">{props.traceOn ? t("trace.live") : t("trace.replay")}</span>
+                <Show when={props.traceOn}><Icon name="check" class="size-3.5" /></Show>
               </DropdownMenuItem>
-            </Show>
-            <DropdownMenuItem onSelect={props.onToggleTrace}>
-              <Icon name="replay" class="size-3.5 text-muted-foreground" />
-              <span class="flex-1">{props.traceOn ? t("trace.live") : t("trace.replay")}</span>
-              <Show when={props.traceOn}><Icon name="check" class="size-3.5" /></Show>
-            </DropdownMenuItem>
-            <Show when={props.opencode && compact()}>
-              <DropdownMenuItem onSelect={props.tools.toggleTools}>
-                <span class="relative inline-flex">
-                  <Icon name="plug" class="size-3.5 text-muted-foreground" />
-                  <McpAttentionMark tone={props.tools.attention()} />
-                </span>
-                <span class="flex-1">{t("header.tools")}</span>
-                <Show when={props.tools.toolsOpen()}><Icon name="check" class="size-3.5" /></Show>
+              <DropdownMenuItem onSelect={exportSession}>
+                <Icon name="export" class="size-3.5 text-muted-foreground" />
+                <span class="flex-1">{t("header.export")}</span>
               </DropdownMenuItem>
-            </Show>
-            <DropdownMenuItem onSelect={exportSession}>
-              <Icon name="export" class="size-3.5 text-muted-foreground" />
-              <span class="flex-1">{t("header.export")}</span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </Show>
         <Tip label={t(props.panelVisible ? "panel.hide" : "panel.show")}>
           <PanelToggle
             label={t(props.panelVisible ? "panel.hide" : "panel.show")}

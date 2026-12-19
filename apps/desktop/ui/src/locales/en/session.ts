@@ -122,7 +122,6 @@ export default {
   "header.path.tip": "Copy project path: {path}",
   "header.copyBranch": "Copy branch",
   "header.branch.tip": "Copy Git branch name: {branch}",
-  "header.tools": "MCP and skills",
   "header.autoAccept": "Temporary auto-approval for this session",
   "header.autoAccept.short": "Auto-approve",
   "header.autoAccept.on": "Auto-approval is on for this session and its subsessions. Custom rules still apply. Restarting the service restores the default policy.",
@@ -188,6 +187,8 @@ export default {
   // Skills installed for this backend. A row drops /name into the composer.
   "skill.title": "Skills",
   "skill.empty": "No skills",
+  "skill.search": "Filter skills",
+  "skill.noMatches": "No matching skills",
 
   // The replay / trace toggle, which is one control with two labels.
   "trace.replay": "Replay",
@@ -353,7 +354,8 @@ export default {
   "composer.actions.goal_edit": "View or edit the current goal",
   "composer.actions.schedules": "Scheduled tasks",
   "composer.actions.schedules_hint": "Create or view scheduled tasks",
-  "composer.actions.tools_hint": "Manage connections and available skills",
+  "composer.actions.mcp_hint": "Manage MCP servers and connections",
+  "composer.actions.skills_hint": "Browse and insert available skills",
   "composer.actions.compact": "Compact context",
   "composer.actions.export": "Export transcript",
   "composer.details": "Session details",

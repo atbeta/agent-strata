@@ -33,20 +33,25 @@ describe("the header row", () => {
     // Without the trigger in the inside-set, the press that dismisses and the
     // press that reopens both arrive and the button reads as stuck.
     const src = detail();
-    const search = src.slice(src.indexOf("useDismiss(search.searchOpen"), src.indexOf("useDismiss(tools.toolsOpen"));
-    const tools = src.slice(src.indexOf("useDismiss(tools.toolsOpen"), src.indexOf("useDismiss(tools.toolsOpen") + 300);
+    const search = src.slice(src.indexOf("useDismiss(search.searchOpen"), src.indexOf("useDismiss(tools.mcpOpen"));
+    const mcp = src.slice(src.indexOf("useDismiss(tools.mcpOpen"), src.indexOf("useDismiss(tools.skillsOpen"));
+    const skills = src.slice(src.indexOf("useDismiss(tools.skillsOpen"), src.indexOf("useDismiss(tools.skillsOpen") + 200);
     expect(search).toContain("searchPanelEl");
     expect(search).toContain("searchTriggerEl");
-    expect(tools).toContain("toolsPanelEl");
-    expect(tools).toContain("visibleToolsTrigger");
-    expect(src).toContain("toolsTriggerEl?.getClientRects().length");
+    expect(mcp).toContain("mcpPanelEl");
+    expect(mcp).toContain("visibleMcpTrigger");
+    expect(skills).toContain("skillsPanelEl");
+    expect(skills).toContain("visibleSkillsTrigger");
+    expect(src).toContain("mcpTriggerEl?.isConnected && mcpTriggerEl.getClientRects().length");
+    expect(src).toContain("skillsTriggerEl?.isConnected && skillsTriggerEl.getClientRects().length");
   });
 
-  test("both panels register their body so a press inside it is not a dismiss", () => {
+  test("anchored panels register their body so a press inside it is not a dismiss", () => {
     const src = detail();
     expect(src).toContain("<SearchPanel search={search} bindPanel={(el) => (searchPanelEl = el)} />");
     expect(src).toContain("tools={tools}");
-    expect(src).toContain("bindPanel={(el) => (toolsPanelEl = el)}");
+    expect(src).toContain("bindPanel={(el) => (mcpPanelEl = el)}");
+    expect(src).toContain("bindPanel={(el) => (skillsPanelEl = el)}");
   });
 
   test("the shield is the one toggle whose open state is not just a panel", () => {

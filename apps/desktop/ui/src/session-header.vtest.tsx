@@ -1,9 +1,9 @@
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { render } from "solid-js/web";
 import { SessionHeader } from "./session-header";
+import { SkillsPanel, type useMcpTools } from "./session-tools";
 import { setLocale, t } from "./i18n";
 import type { SessionView } from "./api";
-import type { useMcpTools } from "./session-tools";
 
 let dispose: (() => void) | undefined;
 
@@ -22,13 +22,16 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function mount(attention: "error" | undefined) {
+function mount(opts: { attention?: "error" | "pending"; width?: number; skills?: { name: string; description: string; location: string }[] } = {}) {
   const host = document.body.appendChild(document.createElement("div"));
-  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1000);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(opts.width ?? 1000);
   const tools = {
-    toolsOpen: () => false,
-    toggleTools() {},
-    attention: () => attention,
+    mcpOpen: () => false,
+    skillsOpen: () => false,
+    toggleMcpPanel() {},
+    toggleSkillsPanel() {},
+    skills: () => opts.skills,
+    attention: () => opts.attention,
   } as unknown as ReturnType<typeof useMcpTools>;
   const search = {
     searchOpen: () => false,
@@ -68,7 +71,8 @@ function mount(attention: "error" | undefined) {
         onToggleZoom={() => {}}
         onError={() => {}}
         bindSearchTrigger={() => {}}
-        bindToolsTrigger={() => {}}
+        bindMcpTrigger={() => {}}
+        bindSkillsTrigger={() => {}}
         bindMoreTrigger={() => {}}
         bindPanelTrigger={() => {}}
       />
@@ -78,11 +82,69 @@ function mount(attention: "error" | undefined) {
   return host;
 }
 
-test("the More button does not repeat the tools button's attention mark in the wide header", () => {
+test("wide header shows MCP, skills, replay, and export directly with no More button", () => {
   setLocale("en");
-  const host = mount("error");
-  const tools = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("header.tools")}"]`);
+  const host = mount({
+    attention: "error",
+    width: 1000,
+    skills: [{ name: "review", description: "Code review", location: "/tmp/review" }],
+  });
+  const mcp = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("mcp.title")}"]`);
+  const skills = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("skill.title")}"]`);
+  const replay = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("trace.replay")}"]`);
+  const exp = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("header.export")}"]`);
   const more = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("header.more")}"]`);
-  expect(tools?.querySelector("span.absolute")).not.toBeNull();
-  expect(more?.querySelector("span.absolute")).toBeNull();
+  expect(mcp?.querySelector("span.absolute")).not.toBeNull();
+  expect(skills).not.toBeNull();
+  expect(replay).not.toBeNull();
+  expect(exp).not.toBeNull();
+  expect(more).toBeNull();
+});
+
+test("compact header folds secondary controls into More and carries the MCP attention mark there", () => {
+  setLocale("en");
+  const host = mount({
+    attention: "error",
+    width: 480,
+    skills: [{ name: "review", description: "Code review", location: "/tmp/review" }],
+  });
+  expect(host.querySelector(`button[aria-label="${t("mcp.title")}"]`)).toBeNull();
+  expect(host.querySelector(`button[aria-label="${t("skill.title")}"]`)).toBeNull();
+  expect(host.querySelector(`button[aria-label="${t("trace.replay")}"]`)).toBeNull();
+  expect(host.querySelector(`button[aria-label="${t("header.export")}"]`)).toBeNull();
+  const more = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("header.more")}"]`);
+  expect(more).not.toBeNull();
+  expect(more?.querySelector("span.absolute")).not.toBeNull();
+});
+
+test("SkillsPanel filters by query and invokes onSkill when a skill row is clicked", () => {
+  setLocale("en");
+  const host = document.body.appendChild(document.createElement("div"));
+  const picked: string[] = [];
+  const tools = {
+    skills: () => [
+      { name: "review", description: "Code review", location: "/skills/review" },
+      { name: "deploy", description: "Release to prod", location: "/skills/deploy" },
+    ],
+  } as unknown as ReturnType<typeof useMcpTools>;
+  dispose = render(
+    () => (
+      <SkillsPanel
+        tools={tools}
+        bindPanel={() => {}}
+        onSkill={(name) => picked.push(name)}
+      />
+    ),
+    host,
+  );
+  const input = host.querySelector<HTMLInputElement>(`input[aria-label="${t("skill.search")}"]`)!;
+  expect(input).not.toBeNull();
+  expect(host.querySelectorAll("li").length).toBe(2);
+
+  input.value = "prod";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  expect(host.querySelectorAll("li").length).toBe(1);
+
+  host.querySelector<HTMLButtonElement>("li button")!.click();
+  expect(picked).toEqual(["deploy"]);
 });

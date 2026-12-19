@@ -365,7 +365,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
           when={connections().length > 0}
           fallback={
             <EmptyState
-              icon="spark"
+              icon="scroll-text"
               layout="inline"
               title={t("skills.noConnections")}
               description={t("skills.noConnectionsHint", { section: t("settings.section.backends") })}
@@ -462,7 +462,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
             when={!listing.error || currentListing()}
             fallback={
               <EmptyState
-                icon="spark"
+                icon="scroll-text"
                 tone="danger"
                 layout="inline"
                 title={t("skills.loadFailed")}
@@ -545,7 +545,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
                     </For>
                     <Show when={filtered().length === 0}>
                       <EmptyState
-                        icon="spark"
+                        icon="scroll-text"
                         title={t(query().trim() || scopeFilter() !== "all" ? "skills.noMatches" : "skills.empty")}
                         description={t(
                           query().trim() || scopeFilter() !== "all"
@@ -581,7 +581,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
                           keyed
                           fallback={
                             <EmptyState
-                              icon="spark"
+                              icon="scroll-text"
                               layout="inline"
                               title={t("skills.notFound")}
                               description={t("skills.notFoundHint")}

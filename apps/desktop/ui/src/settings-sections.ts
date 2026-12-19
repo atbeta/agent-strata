@@ -13,7 +13,7 @@ export const SETTINGS_SECTIONS = [
   { id: "notifications", label: "settings.section.notifications", icon: "bell" },
   { id: "backends", label: "settings.section.backends", icon: "server" },
   { id: "models", label: "settings.section.models", icon: "cube" },
-  { id: "skills", label: "settings.section.skills", icon: "spark" },
+  { id: "skills", label: "settings.section.skills", icon: "scroll-text" },
   { id: "plugins", label: "settings.section.plugins", icon: "plug" },
   { id: "permission", label: "settings.section.permission", icon: "shield" },
   { id: "maintenance", label: "settings.section.maintenance", icon: "wrench" },

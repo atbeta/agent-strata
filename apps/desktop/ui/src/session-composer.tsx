@@ -1655,8 +1655,10 @@ export function SessionComposer(props: {
   background?: BackgroundSummary;
   /** This session's schedules and the lightweight schedule editor. */
   schedules?: ScheduleSummary;
-  /** Opens the existing MCP servers and skills panel. */
-  onOpenTools?: () => void;
+  /** Opens the MCP servers panel. */
+  onOpenMcp?: () => void;
+  /** Opens the skills panel. */
+  onOpenSkills?: () => void;
   /** Interactive terminals someone started, even while the rail is closed. */
   terminals?: TerminalSummary;
 }) {
@@ -1744,13 +1746,22 @@ export function SessionComposer(props: {
                 onSelect: props.schedules.open,
               } satisfies ComposerAction]
             : []),
-          ...(props.onOpenTools
+          ...(props.onOpenMcp
             ? [{
-                id: "tools",
-                label: t("header.tools"),
-                detail: t("composer.actions.tools_hint"),
-                icon: "plug",
-                onSelect: props.onOpenTools,
+                id: "mcp",
+                label: t("mcp.title"),
+                detail: t("composer.actions.mcp_hint"),
+                icon: "mcp",
+                onSelect: props.onOpenMcp,
+              } satisfies ComposerAction]
+            : []),
+          ...(props.onOpenSkills
+            ? [{
+                id: "skills",
+                label: t("skill.title"),
+                detail: t("composer.actions.skills_hint"),
+                icon: "scroll-text",
+                onSelect: props.onOpenSkills,
               } satisfies ComposerAction]
             : []),
         ],
