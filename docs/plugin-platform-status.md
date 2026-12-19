@@ -233,6 +233,12 @@ bun test packages && bun run test:ui
 - **弹窗策略**：`click_element` / `fill_element` / `press_key` 增加可选的 `dialog: { action: "accept"|"dismiss", prompt_text? }`，一次性作用于该动作期间打开的原生 JS 对话框（`confirm`/`prompt` 等），动作输出回报 `type/message/accepted/prompt_text`。没有传 `dialog` 时仍沿用默认自动取消并回报；prompt 只有 accept 时传 `promptText`。
 - 工具数 22 → 24（新增 `hover_element`、`drag_element`），扩展版本 1.2.0；`browser-chrome-e2e.ts` 覆盖双击、右键、modifiers、hover 浮层、鼠标拖拽与 HTML5 拖拽、confirm 接受/取消与 prompt 文本。本轮不含文件上传与拖文件（见后续计划）。
 
+**1.3：网络单请求详情 + 快照补可点击元素（2026-12-19）**
+
+- **`browser_network` 单请求详情**：传 `seq`（列表里的 `#编号`）只看一条请求，返回完整 URL（含 query）、请求头/响应头（按 Chrome 记录的字段原样返回，可能含 `Cookie`/`Authorization`/`Set-Cookie`，已在工具说明标注敏感）、请求体与响应体。响应体按 `max_chars`（默认 20000，≤100000）截断并标出总字符数；二进制响应只报字节数不返回内容；Chrome 已丢弃 body 时返回 `unavailable` 原因。扩展经 `Network.getResponseBody` 惰性取 body，`requestWillBeSentExtraInfo`/`responseReceivedExtraInfo` 补全原始头部（Cookie 等），请求体在事件时留存（单条上限 32KB），列表模式输出不变。旧扩展（<1.3）调详情会得到 `extension_outdated`。
+- **快照覆盖非语义可点击元素**：`snapshot_page` 仍在原生控件/ARIA 角色之外，额外收录可见且带文本（或 aria-label）的 `cursor: pointer` 元素与 JS 属性 `el.onclick` 元素（如无 role 的 div/li 导航项），占同一 `max_elements` 上限、同一套 ref 与 locator 生成，可直接 `click_element`。会跳过已在 ref 内的后代、包含 ref 的包裹容器和超长文本块（>240 字符），避免整页指针样式吞成一个巨型控件；纯事件委托且无 pointer/onclick 痕迹的 div 仍只能用 selector/evaluate_script。
+- 未新增工具（工具数仍 24），扩展/插件版本 1.3.0；真机 e2e 新增：`/api` 详情（头、body、完整 URL）、POST 请求头与请求体、无 role 的 `cursor:pointer` 导航 div 与 `el.onclick` div 均拿到 ref 并点击生效。
+
 **已记录的已知小问题（不阻塞使用）**
 
 - ~~首次 click 偶尔“报告 clicked 但没生效”~~（1.1 已修）：原因是 `scroll-behavior: smooth` 页面上 `scrollIntoView` 还没停，坐标是旧的。现在滚动用 `behavior: "instant"`，并且点击前要求两次相隔 60ms 读到的方框一致（见下方 auto-wait）。

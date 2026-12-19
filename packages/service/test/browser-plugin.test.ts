@@ -384,6 +384,25 @@ describe("browser plugin over the service", () => {
     browser!.handlers.set("page.network", () => ({
       entries: [{ seq: 1, method: "GET", url: "https://example.com/api?token=x", status: 200, durationMs: 12, type: "fetch" }],
     }));
+    browser!.handlers.set("page.network.request", (params) => {
+      seen.push({ method: "network.request", ...params });
+      return {
+        seq: 1,
+        method: "POST",
+        url: "https://example.com/api?token=x",
+        status: 200,
+        statusText: "OK",
+        type: "Fetch",
+        mimeType: "application/json",
+        durationMs: 12,
+        requestHeaders: { "Content-Type": "application/json", Cookie: "sid=secret" },
+        responseHeaders: { "Content-Type": "application/json" },
+        requestBody: '{"name":"Ada"}',
+        responseBody: '{"ok":true}',
+        responseBodyTotalChars: 11,
+        responseBodyEncoding: "text",
+      };
+    });
 
     const snap = await callTool("snapshot_page", { page: pageA, max_elements: 50 });
     expect(snap.is_error).toBeFalsy();
@@ -420,6 +439,21 @@ describe("browser plugin over the service", () => {
     expect(networkReply.output).toContain("GET https://example.com/api");
     expect(networkReply.output).not.toContain("token=x");
     expect(networkReply.output).toContain("200");
+    const networkDetail = await callTool("network", { seq: 1, max_chars: 500 });
+    expect(networkDetail.is_error).toBeFalsy();
+    expect(networkDetail.output).toContain("request #1");
+    expect(networkDetail.output).toContain("https://example.com/api?token=x");
+    expect(networkDetail.output).toContain("Request headers (2):");
+    expect(networkDetail.output).toContain("Cookie: sid=secret");
+    expect(networkDetail.output).toContain('Request body (14 chars):');
+    expect(networkDetail.output).toContain('{"name":"Ada"}');
+    expect(networkDetail.output).toContain("Response headers (1):");
+    expect(networkDetail.output).toContain("Response body (11 chars):");
+    expect(networkDetail.output).toContain('{"ok":true}');
+    expect(seen.find((entry) => entry.method === "network.request")).toMatchObject({ seq: 1, max_chars: 500 });
+    const badSeq = await callTool("network", { seq: 0 });
+    expect(badSeq.is_error).toBe(true);
+    expect(badSeq.output).toContain("seq must be");
 
     // The page is shared. Choosing it once makes it this session's current
     // page: later calls can omit page (the "which tab am I using" mechanism).

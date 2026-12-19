@@ -2095,6 +2095,21 @@ export class BrowserBridge {
   private async networkTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
+    if (input.seq !== undefined) {
+      if (typeof input.seq !== "number" || !Number.isInteger(input.seq) || input.seq < 1) {
+        throw new BrowserError("seq must be the positive #number of a request from browser_network", "bad_seq", 400);
+      }
+      this.requireExtensionFor(grant, [1, 3], "network request detail");
+      const maxChars = intIn(input.max_chars, 20_000, 100, 100_000);
+      const detail = await this.sendToGrant<Record<string, unknown>>(
+        grant,
+        "page.network.request",
+        { seq: input.seq, max_chars: maxChars },
+        signal,
+      );
+      this.touch(grant);
+      return { output: this.formatNetworkRequest(grant, detail, maxChars) };
+    }
     const params = {
       limit: intIn(input.limit, 30, 1, 100),
       failed_only: input.failed_only === true,
@@ -2114,6 +2129,66 @@ export class BrowserBridge {
       return `#${seq} ${method} ${url} → ${status}${duration}${type}`;
     });
     return { output: `Network for page ${grant.id} (${entries.length}):\n${lines.join("\n")}` };
+  }
+
+  private headerLines(title: string, headers: unknown): string[] {
+    if (!isObject(headers)) return [];
+    const entries = Object.entries(headers)
+      .filter(([name, value]) => typeof name === "string" && typeof value === "string")
+      .sort(([a], [b]) => a.localeCompare(b));
+    if (entries.length === 0) return [];
+    const lines = [`${title} (${entries.length}):`];
+    const shown = entries.slice(0, 40);
+    for (const [name, value] of shown) {
+      lines.push(`  ${textIn(name, "?", 200)}: ${textIn(String(value), "", 1000).replace(/\r?\n/g, " ")}`);
+    }
+    if (entries.length > shown.length) lines.push(`  … ${entries.length - shown.length} more`);
+    return lines;
+  }
+
+  private formatNetworkRequest(grant: BrowserGrant, value: unknown, maxChars: number): string {
+    if (!isObject(value)) throw new BrowserError("Chrome returned no network detail", "bad_network", 502);
+    const seq = typeof value.seq === "number" ? value.seq : 0;
+    const method = textIn(value.method, "GET", 10);
+    const url = textIn(value.url, "", 2000);
+    const status =
+      typeof value.status === "number"
+        ? String(value.status)
+        : typeof value.failed === "string"
+          ? `failed: ${value.failed}`
+          : "pending";
+    const statusText = typeof value.statusText === "string" && value.statusText ? ` ${value.statusText}` : "";
+    const duration = typeof value.durationMs === "number" ? ` · ${Math.round(value.durationMs)} ms` : "";
+    const type = typeof value.type === "string" ? ` [${value.type}]` : "";
+    const mime = typeof value.mimeType === "string" && value.mimeType ? ` · ${value.mimeType}` : "";
+    const lines = [`Page ${grant.id}: request #${seq}`, `${method} ${url} → ${status}${statusText}${duration}${type}${mime}`];
+    lines.push(...this.headerLines("Request headers", value.requestHeaders));
+    if (typeof value.requestBody === "string") {
+      const body = textIn(value.requestBody, "", maxChars);
+      const truncated = value.requestBodyTruncated === true;
+      if (body.length === 0) lines.push("Request body: empty");
+      else {
+        lines.push(`Request body (${value.requestBody.length} chars${truncated ? ", truncated" : ""}):`, body);
+      }
+    } else if (value.requestBodyUnavailable === true) {
+      lines.push("Request body: unavailable (Chrome no longer holds it)");
+    }
+    lines.push(...this.headerLines("Response headers", value.responseHeaders));
+    if (typeof value.responseBody === "string") {
+      const body = textIn(value.responseBody, "", maxChars);
+      const total = typeof value.responseBodyTotalChars === "number" ? value.responseBodyTotalChars : body.length;
+      if (body.length === 0) lines.push("Response body: empty");
+      else {
+        const truncated = value.responseBodyTruncated === true;
+        lines.push(`Response body (${total} chars${truncated ? `, showing first ${body.length}` : ""}):`, body);
+      }
+    } else if (value.responseBodyEncoding === "base64") {
+      const bytes = typeof value.responseBodyBytes === "number" ? `, ${value.responseBodyBytes} bytes` : "";
+      lines.push(`Response body: binary${bytes} (not shown)`);
+    } else if (typeof value.responseBodyError === "string" && value.responseBodyError) {
+      lines.push(`Response body: unavailable (${textIn(value.responseBodyError, "", 300)})`);
+    }
+    return lines.join("\n");
   }
 
   private releaseTool(input: Record<string, unknown>, sessionId: string): ToolCallResult {

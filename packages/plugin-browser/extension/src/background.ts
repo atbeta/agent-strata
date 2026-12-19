@@ -69,10 +69,17 @@ interface NetworkEntry {
   method: string;
   url: string;
   status?: number;
+  statusText?: string;
   type?: string;
+  mimeType?: string;
   startedAt: number;
   durationMs?: number;
   failed?: string;
+  requestHeaders?: Record<string, string>;
+  responseHeaders?: Record<string, string>;
+  postData?: string;
+  postDataTruncated?: boolean;
+  hasPostData?: boolean;
 }
 
 interface Route {
@@ -102,6 +109,8 @@ interface TabRuntime {
   consoleSeq: number;
   networkEntries: NetworkEntry[];
   networkSeq: number;
+  /** Header sets Chrome reports separately (cookies, raw headers) by requestId. */
+  networkExtras: Map<string, { request?: Record<string, string>; response?: Record<string, string> }>;
   mainFrameId?: string;
   /** The main document's HTTP status from the last navigation. */
   lastDocument?: { url: string; status: number };
@@ -231,6 +240,7 @@ function runtimeFor(tabId: number): TabRuntime {
       consoleSeq: 0,
       networkEntries: [],
       networkSeq: 0,
+      networkExtras: new Map(),
       routes: [],
       routeSeq: 0,
     };
@@ -823,6 +833,34 @@ function findNetwork(runtime: TabRuntime, requestId: string): NetworkEntry | und
   return undefined;
 }
 
+/** Request bodies kept in memory for the detail view are bounded per request. */
+const NETWORK_BODY_STORE_LIMIT = 32 * 1024;
+
+function headerRecord(value: unknown): Record<string, string> | undefined {
+  if (!isObject(value)) return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [name, raw] of Object.entries(value)) {
+    if (!name || typeof raw !== "string") continue;
+    out[name] = raw;
+    if (++count >= 200) break;
+  }
+  return count > 0 ? out : undefined;
+}
+
+function forgetNetworkExtras(runtime: TabRuntime): void {
+  if (runtime.networkExtras.size <= 300) return;
+  const live = new Set(runtime.networkEntries.map((entry) => entry.requestId));
+  for (const id of runtime.networkExtras.keys()) {
+    if (!live.has(id)) runtime.networkExtras.delete(id);
+  }
+  while (runtime.networkExtras.size > 300) {
+    const oldest = runtime.networkExtras.keys().next().value;
+    if (oldest === undefined) break;
+    runtime.networkExtras.delete(oldest);
+  }
+}
+
 /**
  * A main-frame commit. Chrome's own error page (`chrome-error://`, after a
  * failed load or an HTTP error with no body) is reported under the URL it
@@ -940,15 +978,37 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     const request = isObject(data.request) ? data.request : {};
     if (!id || typeof request.url !== "string") return;
     const seq = ++runtime.networkSeq;
-    runtime.networkEntries.push({
+    const entry: NetworkEntry = {
       seq,
       requestId: id,
       method: typeof request.method === "string" ? request.method : "GET",
       url: request.url,
       type: typeof data.type === "string" ? data.type : "other",
       startedAt: Date.now(),
-    });
+    };
+    const headers = headerRecord(request.headers);
+    if (headers) entry.requestHeaders = headers;
+    if (typeof request.postData === "string" && request.postData.length > 0) {
+      entry.postData =
+        request.postData.length > NETWORK_BODY_STORE_LIMIT
+          ? request.postData.slice(0, NETWORK_BODY_STORE_LIMIT)
+          : request.postData;
+      if (request.postData.length > NETWORK_BODY_STORE_LIMIT) entry.postDataTruncated = true;
+    }
+    if (request.hasPostData === true) entry.hasPostData = true;
+    runtime.networkEntries.push(entry);
     if (runtime.networkEntries.length > 250) runtime.networkEntries.shift();
+    return;
+  }
+  if (method === "Network.requestWillBeSentExtraInfo" || method === "Network.responseReceivedExtraInfo") {
+    const id = typeof data.requestId === "string" ? data.requestId : "";
+    const headers = headerRecord(data.headers);
+    if (!id || !headers) return;
+    const extra = runtime.networkExtras.get(id) ?? {};
+    if (method === "Network.requestWillBeSentExtraInfo") extra.request = headers;
+    else extra.response = headers;
+    runtime.networkExtras.set(id, extra);
+    forgetNetworkExtras(runtime);
     return;
   }
   if (method === "Network.responseReceived") {
@@ -956,6 +1016,12 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     const entry = id ? findNetwork(runtime, id) : undefined;
     const response = isObject(data.response) ? data.response : {};
     if (entry && typeof response.status === "number") entry.status = response.status;
+    if (entry && typeof response.statusText === "string") entry.statusText = response.statusText;
+    if (entry && typeof response.mimeType === "string") entry.mimeType = response.mimeType;
+    if (entry) {
+      const headers = headerRecord(response.headers);
+      if (headers) entry.responseHeaders = headers;
+    }
     if (
       data.type === "Document" &&
       typeof response.status === "number" &&
@@ -1865,6 +1931,86 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
           ...(entry.failed !== undefined ? { failed: entry.failed } : {}),
         }));
       return { entries };
+    }
+    case "page.network.request": {
+      const runtime = await requireAttached(tabId);
+      const seq = typeof params.seq === "number" && Number.isFinite(params.seq) ? Math.floor(params.seq) : -1;
+      const entry = runtime.networkEntries.find((item) => item.seq === seq);
+      if (!entry) {
+        throw new PageError("NOT_FOUND", `request #${seq} is not in the recent list (the last 250 requests are kept)`);
+      }
+      const cap = Math.min(100_000, Math.max(100, typeof params.max_chars === "number" ? Math.floor(params.max_chars) : 20_000));
+      const extra = runtime.networkExtras.get(entry.requestId);
+      const requestHeaders = { ...entry.requestHeaders, ...extra?.request };
+      const responseHeaders = { ...entry.responseHeaders, ...extra?.response };
+      let requestBody = entry.postData;
+      let requestBodyTruncated = entry.postDataTruncated === true;
+      let requestBodyUnavailable = false;
+      if (requestBody === undefined && entry.hasPostData === true) {
+        try {
+          const payload = await cdp(tabId, "Network.getRequestPostData", { requestId: entry.requestId });
+          if (typeof payload.postData === "string") {
+            const raw = payload.postData;
+            requestBody =
+              raw.length > NETWORK_BODY_STORE_LIMIT ? raw.slice(0, NETWORK_BODY_STORE_LIMIT) : raw;
+            if (raw.length > NETWORK_BODY_STORE_LIMIT) requestBodyTruncated = true;
+          } else {
+            requestBodyUnavailable = true;
+          }
+        } catch {
+          requestBodyUnavailable = true;
+        }
+      }
+      let responseBody: string | undefined;
+      let responseBodyEncoding: "text" | "base64" | undefined;
+      let responseBodyTotalChars: number | undefined;
+      let responseBodyBytes: number | undefined;
+      let responseBodyTruncated = false;
+      let responseBodyError: string | undefined;
+      if (entry.failed === undefined) {
+        try {
+          const payload = await cdp(tabId, "Network.getResponseBody", { requestId: entry.requestId });
+          const raw = typeof payload.body === "string" ? payload.body : "";
+          if (payload.base64Encoded === true) {
+            const padding = raw.endsWith("==") ? 2 : raw.endsWith("=") ? 1 : 0;
+            responseBodyEncoding = "base64";
+            responseBodyBytes = Math.max(0, Math.floor((raw.length * 3) / 4) - padding);
+          } else {
+            responseBodyEncoding = "text";
+            responseBodyTotalChars = raw.length;
+            if (raw.length > cap) {
+              responseBody = raw.slice(0, cap);
+              responseBodyTruncated = true;
+            } else {
+              responseBody = raw;
+            }
+          }
+        } catch (error) {
+          responseBodyError = chromeError(error).slice(0, 300);
+        }
+      }
+      return {
+        seq: entry.seq,
+        method: entry.method,
+        url: entry.url,
+        ...(entry.status !== undefined ? { status: entry.status } : {}),
+        ...(entry.statusText ? { statusText: entry.statusText } : {}),
+        ...(entry.type !== undefined ? { type: entry.type } : {}),
+        ...(entry.mimeType ? { mimeType: entry.mimeType } : {}),
+        ...(entry.durationMs !== undefined ? { durationMs: entry.durationMs } : {}),
+        ...(entry.failed !== undefined ? { failed: entry.failed } : {}),
+        requestHeaders,
+        responseHeaders,
+        ...(requestBody !== undefined ? { requestBody } : {}),
+        ...(requestBodyTruncated ? { requestBodyTruncated: true } : {}),
+        ...(requestBodyUnavailable ? { requestBodyUnavailable: true } : {}),
+        ...(responseBody !== undefined ? { responseBody } : {}),
+        ...(responseBodyEncoding !== undefined ? { responseBodyEncoding } : {}),
+        ...(responseBodyTotalChars !== undefined ? { responseBodyTotalChars } : {}),
+        ...(responseBodyBytes !== undefined ? { responseBodyBytes } : {}),
+        ...(responseBodyTruncated ? { responseBodyTruncated: true } : {}),
+        ...(responseBodyError ? { responseBodyError } : {}),
+      };
     }
     case "page.release":
       return { ok: true };

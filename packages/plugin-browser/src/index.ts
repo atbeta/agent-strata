@@ -43,7 +43,7 @@ const dialog = {
 export const manifest: PluginManifest = {
   id: "browser",
   name: "Chrome browser",
-  version: "1.2.0",
+  version: "1.3.0",
   description:
     "Work with tabs in the reader's own Chrome — every normal tab in shared mode, or the tabs the reader hands over in handoff mode: read page structure, click, type, navigate, screenshot, and inspect console or network output. Off until the reader enables it and pairs the Chrome extension.",
   summary: "Use tabs in the reader's Chrome",
@@ -106,7 +106,7 @@ export const manifest: PluginManifest = {
     {
       name: "snapshot_page",
       description:
-        "Read a page's interactive elements (not its text — use browser_read_text for that). Each gets a short ref (e1, e2…) for browser_click_element, browser_fill_element and browser_press_key. Refs belong to one document: take a fresh snapshot after a refresh, navigation or page change. Password values are never returned. Pages are shared by every allowed session; page is optional when this session has a current page.",
+        "Read a page's interactive elements (not its text — use browser_read_text for that). Each gets a short ref (e1, e2…) for browser_click_element, browser_fill_element and browser_press_key. Besides native controls and ARIA roles it also picks up non-semantic elements that style themselves as clickable (cursor: pointer) or carry an onclick handler, such as a custom div/li navigation bar; elements with neither still need a CSS selector or evaluate_script. Refs belong to one document: take a fresh snapshot after a refresh, navigation or page change. Password values are never returned. Pages are shared by every allowed session; page is optional when this session has a current page.",
       input: {
         type: "object",
         properties: {
@@ -489,13 +489,24 @@ export const manifest: PluginManifest = {
     {
       name: "network",
       description:
-        "List recent network requests of an authorized page: method, URL without its query string, status, duration and resource type. No headers or bodies are exposed. Recording starts when Strata attaches: browser_open pages are covered from their first request; for a page the reader handed over, browser_navigate_page with action reload captures its load. limit is 1–100 (default 30); failed_only=true returns only failed requests and 4xx/5xx responses.",
+        "List recent network requests of an authorized page: method, URL without its query string, status, duration and resource type. Pass seq (the #number shown in the list) to inspect one request instead: full URL with query string, request and response headers as Chrome recorded them (may include Cookie, Authorization, Set-Cookie — treat as sensitive), request body and response body (text capped by max_chars; binary bodies are reported as bytes and not shown). Recording starts when Strata attaches: browser_open pages are covered from their first request; for a page the reader handed over, browser_navigate_page with action reload captures its load. limit is 1–100 (default 30); failed_only=true returns only failed requests and 4xx/5xx responses.",
       input: {
         type: "object",
         properties: {
           page,
           limit: { type: "integer", minimum: 1, maximum: 100 },
           failed_only: { type: "boolean" },
+          seq: {
+            type: "integer",
+            minimum: 1,
+            description: "Show one request's full detail instead of the list: #number from the list, full URL, headers, request and response bodies.",
+          },
+          max_chars: {
+            type: "integer",
+            minimum: 100,
+            maximum: 100000,
+            description: "With seq: how much of the request/response body text to return (default 20000).",
+          },
         },
         additionalProperties: false,
       },

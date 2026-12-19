@@ -184,6 +184,7 @@ export type PageMethod =
   | "page.screenshot"
   | "page.console"
   | "page.network"
+  | "page.network.request"
   | "page.resize"
   | "page.route"
   | "page.unroute"

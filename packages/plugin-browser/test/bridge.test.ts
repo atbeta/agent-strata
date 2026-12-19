@@ -363,6 +363,9 @@ test("new click options are refused for an extension older than 1.2", async () =
   const invalid = await bridge.callTool("click_element", { page: grant.id, ref: "e1", button: "primary" }, "ses_old");
   expect(invalid.isError).toBe(true);
   expect(invalid.output).toContain('button must be "left", "right" or "middle"');
+  const oldDetail = await bridge.callTool("network", { page: grant.id, seq: 1 }, "ses_old");
+  expect(oldDetail.isError).toBe(true);
+  expect(oldDetail.output).toContain("network request detail needs the current Strata Handoff extension");
 });
 
 test("a paused grant on a non-web tab survives reconnect when the tab still exists", async () => {

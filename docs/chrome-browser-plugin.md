@@ -117,7 +117,7 @@ Bridge 复用现有 service 端口的插件 WS 升级路径，不另开端口。
 | `browser_snapshot_page`、`browser_wait_for` | 返回受限长度的页面结构、可交互元素引用和等待结果，过滤密码及敏感输入值 |
 | `browser_click_element`、`browser_fill_element`、`browser_press_key`、`browser_scroll_page` | 限已授权的可操作页面。拒绝过期引用，动作后重新核对页面状态 |
 | `browser_open`、`browser_navigate_page` | 只允许普通 HTTP(S) 页面。校验目标地址，导航后更新 grant.origin |
-| `browser_take_screenshot`、`browser_console_messages`、`browser_network` | 按需授权。截图可能包含私人内容。网络诊断默认只返回方法、脱敏路径、状态和耗时 |
+| `browser_take_screenshot`、`browser_console_messages`、`browser_network` | 按需授权。截图可能包含私人内容。网络列表默认只返回方法、脱敏路径、状态和耗时；传 `seq` 取单请求详情时返回完整 URL（含 query）、请求/响应头与 body（可能含 Cookie 等敏感值，工具说明已标注，body 按 `max_chars` 截断、二进制只报字节数） |
 | `browser_release`、`browser_close` | 可释放本会话持有的页面。关闭仅限该会话创建的页面，用户原有页面始终保留 |
 
 首版排除任意 JavaScript 执行、原始 CDP 命令、凭据读取、文件上传、隐身窗口和浏览器内部页面。

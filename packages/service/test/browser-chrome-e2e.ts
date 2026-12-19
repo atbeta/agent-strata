@@ -203,6 +203,8 @@ async function main(): Promise<void> {
     #drag-source, #drop-target, #h5-source, #h5-target {
       display: inline-block; width: 120px; height: 60px; margin: 12px; background: #cde; vertical-align: top;
     }
+    .nav-item { padding: 6px; }
+    #nav-one { cursor: pointer; }
   </style></head><body>
     <h1>Interactions</h1>
     <button id="dbl" ondblclick="document.getElementById('dbl-out').textContent='dbl-fired'">Double</button>
@@ -218,6 +220,11 @@ async function main(): Promise<void> {
     <div id="dialog-out"></div>
     <button id="prompt-btn" onclick="document.getElementById('prompt-out').textContent = prompt('Name?', 'default') || 'empty'">Prompt</button>
     <div id="prompt-out"></div>
+    <div id="div-nav">
+      <div id="nav-one" class="nav-item">Section One</div>
+      <div id="nav-two" class="nav-item">Section Two</div>
+    </div>
+    <div id="nav-out"></div>
     <script>
       let pressed = false;
       document.getElementById("drag-source").addEventListener("mousedown", () => { pressed = true; });
@@ -233,6 +240,12 @@ async function main(): Promise<void> {
       h5s.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", "x"); window.__h5 = "dragstart"; });
       h5t.addEventListener("dragover", (e) => { e.preventDefault(); });
       h5t.addEventListener("drop", (e) => { e.preventDefault(); document.getElementById("h5-out").textContent = "h5-dropped"; });
+      document.getElementById("nav-one").addEventListener("click", () => {
+        document.getElementById("nav-out").textContent = "nav-one-clicked";
+      });
+      document.getElementById("nav-two").onclick = () => {
+        document.getElementById("nav-out").textContent = "nav-two-clicked";
+      };
     </script></body></html>`;
   const site = Bun.serve({
     port: 0,
@@ -484,6 +497,42 @@ async function main(): Promise<void> {
 
     const network = await callTool("network", { limit: 20 });
     check(network.output.includes("/api") && /200/.test(network.output), "browser_network sees the fetch summary", network.output);
+    const apiSeq = Number(/^#(\d+) [A-Z]+ .*\/api\b/m.exec(network.output)?.[1] ?? 0);
+    check(apiSeq > 0, "the network summary carries the request number (#seq)", network.output);
+    if (apiSeq > 0) {
+      const detail = await until(
+        "the /api request detail",
+        () => callTool("network", { seq: apiSeq, max_chars: 500 }),
+        (reply) => !reply.is_error && reply.output.includes('{"ok":true}'),
+      );
+      check(
+        /Request headers \(\d+\):/.test(detail.output) && /Response headers \(\d+\):/.test(detail.output),
+        "network detail lists request and response headers",
+        detail.output,
+      );
+      check(/Response body \(11 chars/.test(detail.output), "network detail shows the response body size", detail.output);
+      check(detail.output.includes('GET http://127.0.0.1:') && detail.output.includes("/api → 200"), "network detail shows the full request line", detail.output);
+    }
+    await callTool("evaluate_script", {
+      expression: `fetch("/echo", { method: "POST", headers: { "x-strata-test": "detail-body", "content-type": "text/plain" }, body: "e2e-request-body" }).then((r) => r.text())`,
+    });
+    const echoList = await until(
+      "the POST /echo in the network list",
+      () => callTool("network", { limit: 20 }),
+      (reply) => reply.output.includes("/echo"),
+    );
+    const echoSeq = Number(/^#(\d+) [A-Z]+ .*\/echo\b/m.exec(echoList.output)?.[1] ?? 0);
+    check(echoSeq > 0, "the POST request has a number in the list", echoList.output);
+    if (echoSeq > 0) {
+      const echoDetail = await until(
+        "the POST detail",
+        () => callTool("network", { seq: echoSeq, max_chars: 500 }),
+        (reply) => !reply.is_error && reply.output.includes("e2e-request-body"),
+      );
+      check(/x-strata-test: detail-body/i.test(echoDetail.output), "network detail includes a request header", echoDetail.output);
+      check(echoDetail.output.includes("e2e-request-body"), "network detail includes the request body", echoDetail.output);
+      check(/Response headers \(\d+\):/.test(echoDetail.output), "network detail lists response headers for the POST", echoDetail.output);
+    }
 
     // A reload is a new document: the old element references must fail.
     await cdp.send("Page.enable");
@@ -662,6 +711,27 @@ async function main(): Promise<void> {
 
     // Interactions: hover, click variants, drag, dialogs.
     await callTool("navigate_page", { page, url: `${origin}/interactions` });
+    const navSnap = await callTool("snapshot_page", { page });
+    const navRefOf = (name: string): string | undefined => {
+      const line = navSnap.output.split("\n").find((row) => row.includes("] generic ") && row.includes(`"${name}"`));
+      return line?.match(/^\[(e\d+)\]/)?.[1];
+    };
+    const navOneRef = navRefOf("Section One");
+    const navTwoRef = navRefOf("Section Two");
+    check(!!navOneRef, "snapshot gives a ref to a cursor:pointer div without a role", navSnap.output);
+    check(!!navTwoRef, "snapshot gives a ref to a div carrying a JS onclick property", navSnap.output);
+    if (navOneRef) {
+      const navOneClick = await callTool("click_element", { page, ref: navOneRef });
+      check(!navOneClick.is_error, "click_element accepts the non-semantic nav ref", navOneClick);
+      const navOneWait = await callTool("wait_for", { page, text: "nav-one-clicked", timeout_ms: 1500 });
+      check(navOneWait.output.includes("Condition met"), "the div nav item's click listener ran", navOneWait.output);
+    }
+    if (navTwoRef) {
+      const navTwoClick = await callTool("click_element", { page, ref: navTwoRef });
+      check(!navTwoClick.is_error, "click_element accepts the onclick-property div ref", navTwoClick);
+      const navTwoWait = await callTool("wait_for", { page, text: "nav-two-clicked", timeout_ms: 1500 });
+      check(navTwoWait.output.includes("Condition met"), "the onclick-property div nav item ran", navTwoWait.output);
+    }
     const tipHidden = await callTool("wait_for", { page, selector: "#hover-tip", state: "hidden", timeout_ms: 1000 });
     check(tipHidden.output.includes("Condition met"), "the hover tooltip starts hidden", tipHidden.output);
     const hovered = await callTool("hover_element", { page, selector: "#hover-wrap", dwell_ms: 150 });

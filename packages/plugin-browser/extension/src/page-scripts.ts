@@ -111,11 +111,7 @@ export function snapshotExpression(maxElements: number, locators = false): strin
     return true;
   };
   const elements = [];
-  let found = 0;
-  for (const el of document.querySelectorAll(SELECTOR)) {
-    if (!visible(el)) continue;
-    found += 1;
-    if (elements.length >= MAX) continue;
+  const push = (el) => {
     const ref = "e" + (elements.length + 1);
     el.setAttribute(REF, ref);
     const tag = el.tagName.toLowerCase();
@@ -134,6 +130,44 @@ export function snapshotExpression(maxElements: number, locators = false): strin
     if (disabled) row.disabled = true;
     if (tag === "input" && (type === "checkbox" || type === "radio") && el.checked === true) row.checked = true;
     elements.push(row);
+  };
+  let found = 0;
+  for (const el of document.querySelectorAll(SELECTOR)) {
+    if (!visible(el)) continue;
+    found += 1;
+    if (elements.length >= MAX) continue;
+    push(el);
+  }
+  const primaryShown = elements.length;
+  // Custom controls often have no role, no <button>, no href — just a div
+  // or li with a click handler and cursor: pointer. Without a ref the model
+  // can only reach them through evaluate_script or a hand-written selector,
+  // so also pick up visible elements that style themselves as clickable or
+  // carry a JS onclick property (the attribute form is in SELECTOR already).
+  // Skip anything inside an existing ref and wrappers that contain one, and
+  // reject huge text blocks (a page-wide pointer cursor must not swallow its
+  // navigation into one giant "control").
+  let extraTruncated = 0;
+  if (elements.length < MAX) {
+    for (const el of document.querySelectorAll("body *")) {
+      if (el.closest("[" + REF + "]")) continue;
+      const labelled = el.getAttribute("aria-label") !== null || el.getAttribute("aria-labelledby") !== null;
+      if (!labelled) {
+        const text = (el.textContent || "").trim();
+        if (!text || text.length > 400) continue;
+      }
+      if (typeof el.onclick !== "function" && getComputedStyle(el).cursor !== "pointer") continue;
+      if (!visible(el)) continue;
+      if (el.querySelector("[" + REF + "]")) continue;
+      const ownText = (el.innerText || el.textContent || "").trim();
+      if (ownText.length > 240) continue;
+      if (!named(el)[0]) continue;
+      if (elements.length >= MAX) {
+        extraTruncated = 1;
+        break;
+      }
+      push(el);
+    }
   }
   if (LOCATORS) {
     const seen = new Map();
@@ -147,7 +181,13 @@ export function snapshotExpression(maxElements: number, locators = false): strin
       if (rows.length > 1) rows.forEach((row, i) => { row.locator = locator + ".nth(" + i + ")"; });
     }
   }
-  return { url: location.href, title: document.title, doc, elements, truncated: Math.max(0, found - elements.length) };
+  return {
+    url: location.href,
+    title: document.title,
+    doc,
+    elements,
+    truncated: Math.max(0, found - primaryShown) + extraTruncated,
+  };
 })()`;
 }
 
