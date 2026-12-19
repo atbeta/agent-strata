@@ -257,4 +257,25 @@ describe("opencode extension", () => {
     expect(bodies).toContainEqual({ key: "secret" });
     expect(bodies).toContainEqual({ credentialID: "cred_1" });
   });
+
+  test("reloadPlugins calls location/reload on v2 and global/dispose on v1", async () => {
+    const calls: { method: string; path: string }[] = [];
+    const mockFetch = (status = 204): typeof fetch =>
+      (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+        calls.push({ method: init?.method ?? "GET", path: `${url.pathname}${url.search}` });
+        return new Response(status === 204 ? null : "true", { status });
+      }) as typeof fetch;
+
+    await opencodeExtension({ baseUrl: "http://fake", apiVersion: "v2", fetch: mockFetch(204) }).reloadPlugins?.();
+    await opencodeExtension({ baseUrl: "http://fake", apiVersion: "v1", fetch: mockFetch(200) }).reloadPlugins?.();
+    expect(calls).toEqual([
+      { method: "POST", path: "/api/location/reload" },
+      { method: "POST", path: "/global/dispose" },
+    ]);
+
+    await expect(
+      opencodeExtension({ baseUrl: "http://fake", apiVersion: "v2", fetch: mockFetch(500) }).reloadPlugins?.(),
+    ).rejects.toThrow(/reload failed \(500\)/);
+  });
 });

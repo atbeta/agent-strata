@@ -883,11 +883,35 @@ export function startService(opts: ServiceOpts = {}): RunningService {
         const ids = (await res.json()) as unknown;
         if (!Array.isArray(ids)) return;
         const names = new Set(plugins.toolTable().map((entry) => entry.name));
+        if (names.size === 0) return;
         pluginProbes.set(driver.id, ids.some((id) => typeof id === "string" && names.has(id)));
       } catch {
         // An inconclusive probe says nothing; the locality inference below stands in.
       }
     })();
+  };
+  const shouldReloadPlugins = (conn: BackendDriver): boolean => {
+    if (conn.backend !== "opencode" || !conn.extension?.reloadPlugins) return false;
+    const probed = pluginProbes.get(conn.id);
+    if (probed !== undefined) return probed;
+    return machineTier(conn.backend, conn.baseUrl) === "local";
+  };
+  const reloadPluginBackends = async (): Promise<void> => {
+    const targets = [...conns.values()].filter(shouldReloadPlugins);
+    if (targets.length === 0) return;
+    await Promise.all(
+      targets.map(async (conn) => {
+        try {
+          await conn.extension!.reloadPlugins!();
+          probePluginTools(conn);
+        } catch (error) {
+          console.warn(
+            `opencode plugin reload failed on ${conn.id}:`,
+            error instanceof Error ? error.message : String(error),
+          );
+        }
+      }),
+    );
   };
   const inflightConnects = new Map<string, Promise<{ id: string; indexed: number }>>();
   const dismissedEmbedded = new Map<string, string>();
@@ -1274,6 +1298,8 @@ export function startService(opts: ServiceOpts = {}): RunningService {
       directoryOf,
       json,
       onChanged: (listener) => plugins.onChange(listener),
+      ready: pluginsReady,
+      onToolsChanged: reloadPluginBackends,
     });
     if (pluginHit) return pluginHit;
 

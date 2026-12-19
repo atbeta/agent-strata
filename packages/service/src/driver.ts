@@ -158,6 +158,11 @@ export interface BackendExtension {
    * with no instances has nothing to say here.
    */
   dispose?(directory: string): Promise<void>;
+  /**
+   * Rebuild the backend's loaded plugin/tool state so newly enabled or
+   * disabled Strata plugins take effect without restarting the app.
+   */
+  reloadPlugins?(): Promise<void>;
 }
 
 export interface SyncGuard {

@@ -298,6 +298,7 @@ async function contribute(ctx, sessionID) {
 export default {
   id: "strata",
   async setup(ctx) {
+    contributed.clear()
     const tools = await toolTable()
     if (ctx.tool && typeof ctx.tool.transform === "function") {
       try {

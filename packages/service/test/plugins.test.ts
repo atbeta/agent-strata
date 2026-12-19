@@ -943,3 +943,193 @@ describe("one broken plugin does not take the table with it", () => {
     await host.stopAll();
   });
 });
+
+describe("tool-table reload hooks and boot readiness", () => {
+  test("GET /plugins/tools waits for initial plugin boot and lifecycle notifies only when tools change", async () => {
+    const { PluginHost } = await import("../src/plugins/host");
+    const { pluginRoute } = await import("../src/plugins/routes");
+    const dataDir = mkdtempSync(join(tmpdir(), "strata-reload-route-"));
+    const host = new PluginHost({
+      dataDir,
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      workspaceOf: () => undefined,
+      resolveSession: (id) => id,
+    });
+    const tool = (name: string) => ({ name, description: name, input: { type: "object", properties: {} } });
+    host.register({
+      manifest: {
+        id: "with-tools",
+        name: "With tools",
+        version: "1.0.0",
+        default: "disabled",
+        entry: { kind: "builtin" },
+        provides: ["tools"],
+        permissions: {},
+        tools: [tool("ping")],
+        resources: [],
+      },
+      create: () => ({
+        async initialize() {},
+        listTools: () => [tool("ping")],
+        async callTool() {
+          return { output: "pong" };
+        },
+        async shutdown() {},
+      }),
+    });
+    host.register({
+      manifest: {
+        id: "ui-only",
+        name: "UI only",
+        version: "1.0.0",
+        default: "disabled",
+        entry: { kind: "builtin" },
+        provides: ["panel"],
+        permissions: {},
+        tools: [],
+        resources: [],
+      },
+      create: () => ({
+        async initialize() {},
+        listTools: () => [],
+        async callTool() {
+          return { output: "" };
+        },
+        async shutdown() {},
+      }),
+    });
+
+    let releaseBoot!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      releaseBoot = resolve;
+    });
+    let reloads = 0;
+    const send = (path: string, init?: RequestInit) => {
+      const req = new Request(`http://127.0.0.1${path}`, init);
+      return pluginRoute(req, new URL(req.url), {
+        host,
+        resolveSession: (id) => id,
+        authorize: async () => ({ allow: true }),
+        directoryOf: () => undefined,
+        json: (data, status = 200) => Response.json(data, { status }),
+        onChanged: (listener) => host.onChange(listener),
+        ready,
+        onToolsChanged: () => {
+          reloads += 1;
+        },
+      });
+    };
+
+    // GET /plugins/tools waits for `ready` before snapshotting the table.
+    let answered = false;
+    const pendingTable = send("/plugins/tools").then(async (res) => {
+      answered = true;
+      return res;
+    });
+    await Bun.sleep(20);
+    expect(answered).toBe(false);
+    releaseBoot();
+    const initial = await pendingTable;
+    expect(initial?.status).toBe(200);
+    expect(await initial?.json()).toEqual({ tools: [] });
+
+    // Enabling a tool-less plugin does not trigger a backend reload.
+    const uiOn = await send("/plugins/ui-only/lifecycle", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "enable" }),
+    });
+    expect(uiOn?.status).toBe(200);
+    expect(reloads).toBe(0);
+
+    // Enabling, restarting, and disabling a tool plugin each trigger a reload.
+    const toolsOn = await send("/plugins/with-tools/lifecycle", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "enable" }),
+    });
+    expect(toolsOn?.status).toBe(200);
+    expect(reloads).toBe(1);
+
+    const toolsRestart = await send("/plugins/with-tools/lifecycle", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "restart" }),
+    });
+    expect(toolsRestart?.status).toBe(200);
+    expect(reloads).toBe(2);
+
+    const toolsOff = await send("/plugins/with-tools/lifecycle", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "disable" }),
+    });
+    expect(toolsOff?.status).toBe(200);
+    expect(reloads).toBe(3);
+
+    await host.stopAll();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  test("enabling browser reloads a connected local OpenCode v2 backend", async () => {
+    let reloads = 0;
+    const mockOpencode = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === "/api/event") {
+          const stream = new ReadableStream({
+            start(ctrl) {
+              ctrl.enqueue(`data: ${JSON.stringify({ type: "server.connected" })}\n\n`);
+            },
+          });
+          return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+        }
+        if (url.pathname === "/api/plugin") {
+          return Response.json({
+            location: { directory: "/tmp" },
+            data: [{ id: "strata", source: { type: "local", path: "/tmp/strata-shim-v2.ts" }, state: { status: "active" } }],
+          });
+        }
+        if (url.pathname === "/api/location/reload" && req.method === "POST") {
+          reloads += 1;
+          return new Response(null, { status: 204 });
+        }
+        if (url.pathname === "/api/session") return Response.json({ data: [] });
+        if (url.pathname === "/api/project") return Response.json({ data: [] });
+        if (url.pathname === "/api/session/active") return Response.json({ data: {} });
+        if (url.pathname === "/api/permission/request") return Response.json({ data: [] });
+        if (url.pathname === "/api/question/request") return new Response(null, { status: 404 });
+        return Response.json({ data: [] });
+      },
+    });
+    const dir = mkdtempSync(join(tmpdir(), "strata-browser-reload-"));
+    const service = startService({ db: ":memory:", port: 0, desktopDir: dir });
+    const url = `http://127.0.0.1:${service.port}`;
+    try {
+      const conn = await fetch(`${url}/connect`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ baseUrl: `http://127.0.0.1:${mockOpencode.port}`, apiVersion: "v2" }),
+      });
+      expect(conn.status).toBe(200);
+      expect(reloads).toBe(0);
+
+      const enabled = await fetch(`${url}/plugins/browser/lifecycle`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "enable" }),
+      });
+      expect(enabled.status).toBe(200);
+      expect(reloads).toBe(1);
+
+      const tools = (await (await fetch(`${url}/plugins/tools`)).json()) as { tools: { name: string }[] };
+      expect(tools.tools.some((t) => t.name === "browser_status")).toBe(true);
+    } finally {
+      service.stop();
+      mockOpencode.stop(true);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+});

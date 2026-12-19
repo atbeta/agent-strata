@@ -180,9 +180,10 @@ export function opencodeExtension(opts: {
     // v2 selects the workspace with `location[directory]`. The v1 `directory`
     // query is ignored, and a read would land in the server's own root.
     if (directory) q.set(opts.apiVersion === "v2" ? "location[directory]" : "directory", directory);
+    const qs = q.toString();
     const ticket = path.endsWith("/connect-token");
     const timeout = AbortSignal.timeout(signal ? 300_000 : TIMEOUT_MS);
-    return doFetch(`${base}${path}?${q}`, {
+    return doFetch(`${base}${path}${qs ? `?${qs}` : ""}`, {
       method,
       headers: {
         ...headers,
@@ -276,6 +277,16 @@ export function opencodeExtension(opts: {
     // at the moment the folder is actually going away.
     dispose: async (directory) => {
       await read(await send("POST", "/instance/dispose", directory));
+    },
+    // Enabling or disabling a plugin updates GET /plugins/tools immediately,
+    // but OpenCode only fetches that table when its plugin shim initializes.
+    // v2 rebuilds every loaded location via POST /api/location/reload (204);
+    // v1 disposes loaded instances via POST /global/dispose so the next
+    // request/session re-runs the shim with the fresh table.
+    reloadPlugins: async () => {
+      const path = opts.apiVersion === "v2" ? "/location/reload" : "/global/dispose";
+      const res = await send("POST", path, undefined);
+      if (!res.ok) throw new Error(`opencode reload failed (${res.status})`);
     },
     terminal: {
       shells: async (directory) =>

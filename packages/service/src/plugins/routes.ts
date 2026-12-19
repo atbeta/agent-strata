@@ -41,6 +41,16 @@ export interface PluginRouteDeps {
   json: (data: unknown, status?: number) => Response;
   /** Query token whitelist must already be applied by the caller. */
   onChanged: (listener: () => void) => () => void;
+  /** Initial plugin boot promise; GET /plugins/tools waits for it so a fast backend never sees a half-loaded table. */
+  ready?: Promise<void>;
+  /** Called after lifecycle/settings mutations that change the exposed tool table (or restart a tool plugin). */
+  onToolsChanged?: () => Promise<void> | void;
+}
+
+function toolSignature(host: PluginHost): string {
+  return JSON.stringify(
+    host.toolTable().map((entry) => [entry.plugin_id, entry.tool, entry.name, entry.description, entry.input]),
+  );
 }
 
 /**
@@ -87,6 +97,9 @@ export async function pluginRoute(
   }
 
   if (path === "/plugins/tools" && req.method === "GET") {
+    // Wait for initial plugin boot so a backend that starts alongside the
+    // service never snapshots an incomplete tool table.
+    if (deps.ready) await deps.ready;
     // Session-free by design: an adapter registers this table before any
     // session exists, and a table that changed per session could not be
     // registered there at all. `session` is accepted and ignored so an older
@@ -105,12 +118,18 @@ export async function pluginRoute(
     if (action !== "enable" && action !== "disable" && action !== "restart") {
       return json({ error: 'action must be "enable", "disable" or "restart"' }, 400);
     }
-    if (!host.get(id)) return json({ error: "no such plugin" }, 404);
+    const record = host.get(id);
+    if (!record) return json({ error: "no such plugin" }, 404);
     const started = Date.now();
+    const before = toolSignature(host);
     try {
       if (action === "enable") await host.enable(id);
       else if (action === "disable") await host.disable(id);
       else await host.restart(id);
+      const after = toolSignature(host);
+      if (before !== after || (action === "restart" && record.manifest.tools.length > 0)) {
+        await deps.onToolsChanged?.();
+      }
       return json({ ok: true, action, plugin: host.get(id)?.state, ms: Date.now() - started });
     } catch (e) {
       return json({ error: e instanceof Error ? e.message : String(e) }, 400);
@@ -131,8 +150,10 @@ export async function pluginRoute(
       return json({ error: "values must be an object" }, 400);
     }
     if (!host.get(id)) return json({ error: "no such plugin" }, 404);
+    const before = toolSignature(host);
     try {
       await host.setSettings(id, values as Record<string, unknown>);
+      if (before !== toolSignature(host)) await deps.onToolsChanged?.();
       return json({ ok: true, plugin: host.get(id)?.state });
     } catch (e) {
       return json({ error: e instanceof Error ? e.message : String(e) }, 400);
