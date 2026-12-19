@@ -120,13 +120,13 @@ describe("quiet visual consistency", () => {
     expect(row).toContain("tabIndex={0}");
   });
 
-  test("content preferences cover prose and mono, and the footer keeps addresses on demand", () => {
+  test("content preferences scale prose and code as a ladder, and the footer keeps addresses on demand", () => {
     const settings = read("settings.tsx");
     expect(settings).toContain('hint={t("settings.font.size.hint")}');
     expect(settings).not.toContain('{ id: "", label: t("settings.font.system") },\n                ...CONTENT_SIZES');
-    expect(read("theme.css")).toContain(
-      "html[data-content-size] :is(.md, .md code, .font-mono, .user-message-text)",
-    );
+    const theme = read("theme.css");
+    expect(theme).toContain("html[data-content-size] :is(.md, .user-message-text)");
+    expect(theme).toContain("html[data-content-size] :is(.md code, .md pre code, .code-content)");
 
     const footer = read("use-connections.tsx");
     expect(footer).toContain('<Tip label={endpointHost(conn.baseUrl)}');

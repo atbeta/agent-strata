@@ -13,7 +13,7 @@ import { parsePatch } from "./patch";
 export function DiffBlock(props: { patch: string }) {
   const rows = () => parsePatch(props.patch);
   return (
-    <pre class="w-max py-1 font-mono text-2xs leading-relaxed">
+    <pre class="code-content w-max py-1 font-mono text-2xs leading-relaxed">
       <code>
         <For each={rows()}>
           {(row) => (

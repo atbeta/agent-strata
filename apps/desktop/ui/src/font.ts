@@ -1,9 +1,9 @@
 export const FONT_KEY = "strata.fonts";
 
-export const CONTENT_SIZES = ["12", "13", "14", "15", "16"] as const;
+export const CONTENT_SIZES = ["sm", "lg", "xl"] as const;
 export type ContentSize = (typeof CONTENT_SIZES)[number];
 
-export const CODE_LEADINGS = ["compact", "normal", "relaxed"] as const;
+export const CODE_LEADINGS = ["compact", "relaxed"] as const;
 export type CodeLeading = (typeof CODE_LEADINGS)[number];
 
 export type FontChoice = {
@@ -32,19 +32,24 @@ const BUNDLED_FONTS = new Set<string>([BUNDLED_MONO_FONT, "OpenMono Nerd"]);
 const SANS_FALLBACK = 'ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
 const MONO_FALLBACK = '"OpenMono Nerd", ui-monospace, "SF Mono", Menlo, "Cascadia Code", Consolas, "PingFang SC", "Microsoft YaHei", monospace';
 
-const SIZE_PX: Record<ContentSize, string> = {
-  "12": "12px",
-  "13": "13px",
-  "14": "14px",
-  "15": "15px",
-  "16": "16px",
+const SIZE_SPEC: Record<ContentSize, { prose: string; code: string; terminal: number }> = {
+  sm: { prose: "14px", code: "12px", terminal: 12 },
+  lg: { prose: "16px", code: "14px", terminal: 14 },
+  xl: { prose: "17px", code: "15px", terminal: 15 },
 };
 
 const LEADING: Record<CodeLeading, string> = {
   compact: "1.35",
-  normal: "1.5",
   relaxed: "1.7",
 };
+
+/** Resolve the xterm font size from the active content-size tier (default 13px). */
+export function terminalFontSize(size?: string): number {
+  if (size === "sm") return SIZE_SPEC.sm.terminal;
+  if (size === "lg") return SIZE_SPEC.lg.terminal;
+  if (size === "xl") return SIZE_SPEC.xl.terminal;
+  return 13;
+}
 
 /** A family name that can sit inside a CSS `font-family` list. */
 export function sanitizeFamily(raw: string): string {
@@ -97,25 +102,34 @@ export function isInstalled(family: string): boolean {
   }, family);
 }
 
-function isSize(value: unknown): value is ContentSize {
-  return typeof value === "string" && (CONTENT_SIZES as readonly string[]).includes(value);
+function normalizeSize(value: unknown): ContentSize | "" {
+  if (typeof value !== "string") return "";
+  if ((CONTENT_SIZES as readonly string[]).includes(value)) return value as ContentSize;
+  // Migrate stored numeric sizes from earlier builds onto the semantic ladder.
+  if (value === "12" || value === "13") return "sm";
+  if (value === "16") return "lg";
+  return "";
 }
 
-function isLeading(value: unknown): value is CodeLeading {
-  return typeof value === "string" && (CODE_LEADINGS as readonly string[]).includes(value);
+function normalizeLeading(value: unknown): CodeLeading | "" {
+  if (typeof value !== "string") return "";
+  if ((CODE_LEADINGS as readonly string[]).includes(value)) return value as CodeLeading;
+  return "";
 }
 
 export function parseFonts(raw: string | null): FontChoice {
   if (!raw) return { ...DEFAULT_FONTS };
   try {
-    const parsed = JSON.parse(raw) as Partial<FontChoice>;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ...DEFAULT_FONTS };
+    const obj = parsed as Partial<FontChoice>;
     return {
-      ui: sanitizeFamily(typeof parsed.ui === "string" ? parsed.ui : ""),
-      code: sanitizeFamily(typeof parsed.code === "string" ? parsed.code : ""),
-      terminal: sanitizeFamily(typeof parsed.terminal === "string" ? parsed.terminal : ""),
-      size: isSize(parsed.size) ? parsed.size : "",
-      leading: isLeading(parsed.leading) ? parsed.leading : "",
-      ligatures: parsed.ligatures !== false,
+      ui: sanitizeFamily(typeof obj.ui === "string" ? obj.ui : ""),
+      code: sanitizeFamily(typeof obj.code === "string" ? obj.code : ""),
+      terminal: sanitizeFamily(typeof obj.terminal === "string" ? obj.terminal : ""),
+      size: normalizeSize(obj.size),
+      leading: normalizeLeading(obj.leading),
+      ligatures: obj.ligatures !== false,
     };
   } catch {
     return { ...DEFAULT_FONTS };
@@ -142,16 +156,21 @@ export function applyFonts(choice: FontChoice) {
   if (terminal) root.style.setProperty("--font-terminal", fontStack(terminal, MONO_FALLBACK));
   else root.style.removeProperty("--font-terminal");
 
-  if (choice.size) {
-    root.dataset.contentSize = choice.size;
-    root.style.setProperty("--content-size", SIZE_PX[choice.size]);
+  const sizeKey = normalizeSize(choice.size);
+  if (sizeKey) {
+    const spec = SIZE_SPEC[sizeKey];
+    root.dataset.contentSize = sizeKey;
+    root.style.setProperty("--content-size", spec.prose);
+    root.style.setProperty("--code-size", spec.code);
   } else {
     delete root.dataset.contentSize;
     root.style.removeProperty("--content-size");
+    root.style.removeProperty("--code-size");
   }
-  if (choice.leading) {
-    root.dataset.codeLeading = choice.leading;
-    root.style.setProperty("--code-leading", LEADING[choice.leading]);
+  const leadingKey = normalizeLeading(choice.leading);
+  if (leadingKey) {
+    root.dataset.codeLeading = leadingKey;
+    root.style.setProperty("--code-leading", LEADING[leadingKey]);
   } else {
     delete root.dataset.codeLeading;
     root.style.removeProperty("--code-leading");

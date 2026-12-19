@@ -29,6 +29,7 @@ import {
   shellChoices,
   shouldWarnFallback,
 } from "./terminal-shell";
+import { terminalFontSize } from "./font";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { Tip } from "@/tip";
@@ -448,9 +449,7 @@ function termFont(): string {
 }
 
 function contentSize(): number {
-  const raw = document.documentElement.dataset.contentSize;
-  const n = raw ? Number(raw) : 13;
-  return Number.isFinite(n) && n >= 12 && n <= 16 ? n : 13;
+  return terminalFontSize(document.documentElement.dataset.contentSize);
 }
 
 function termTheme(): { background: string; foreground: string; cursor: string; selectionBackground: string } {

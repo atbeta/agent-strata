@@ -72,7 +72,7 @@
         root.style.backgroundColor = themes[theme][mode];
         try {
           var fonts = JSON.parse(localStorage.getItem("strata.fonts") || "null");
-          if (!fonts) return;
+          if (!fonts || typeof fonts !== "object" || Array.isArray(fonts)) return;
           function family(v) {
             if (typeof v !== "string") return "";
             v = v.replace(/["'\\;{}<>]/g, "").trim();
@@ -85,13 +85,24 @@
           var monoFallback = '"OpenMono Nerd", ui-monospace, "SF Mono", Menlo, "Cascadia Code", "Cascadia Mono", Consolas, "PingFang SC", "Microsoft YaHei", "Noto Sans Mono CJK SC", monospace';
           if (sans) root.style.setProperty("--font-sans", '"' + sans + '", ' + sansFallback);
           if (mono) root.style.setProperty("--font-mono", '"' + mono + '", ' + monoFallback);
-          var sizes = { "12": "12px", "13": "13px", "14": "14px", "15": "15px", "16": "16px" };
-          if (sizes[fonts.size]) {
-            root.dataset.contentSize = fonts.size;
-            root.style.setProperty("--content-size", sizes[fonts.size]);
+          var sizes = {
+            sm: { prose: "14px", code: "12px" },
+            lg: { prose: "16px", code: "14px" },
+            xl: { prose: "17px", code: "15px" }
+          };
+          var sizeKey =
+            fonts.size === "12" || fonts.size === "13"
+              ? "sm"
+              : fonts.size === "16"
+                ? "lg"
+                : fonts.size;
+          if (Object.prototype.hasOwnProperty.call(sizes, sizeKey)) {
+            root.dataset.contentSize = sizeKey;
+            root.style.setProperty("--content-size", sizes[sizeKey].prose);
+            root.style.setProperty("--code-size", sizes[sizeKey].code);
           }
-          var leads = { compact: "1.35", normal: "1.5", relaxed: "1.7" };
-          if (leads[fonts.leading]) {
+          var leads = { compact: "1.35", relaxed: "1.7" };
+          if (Object.prototype.hasOwnProperty.call(leads, fonts.leading)) {
             root.dataset.codeLeading = fonts.leading;
             root.style.setProperty("--code-leading", leads[fonts.leading]);
           }

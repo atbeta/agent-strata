@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { BUNDLED_MONO_FONT, fontIsAvailable, fontStack, isInstalled, parseFonts, sanitizeFamily } from "./font";
+import { BUNDLED_MONO_FONT, fontIsAvailable, fontStack, isInstalled, parseFonts, sanitizeFamily, terminalFontSize } from "./font";
 
 const read = (file: string) => readFileSync(join(import.meta.dir, file), "utf8");
 
@@ -70,14 +70,14 @@ describe("a stored font choice", () => {
     expect(parseFonts(JSON.stringify({ size: "99", leading: "huge" })).size).toBe("");
   });
 
-  test("keeps a complete choice", () => {
+  test("keeps a complete choice and migrates legacy numeric sizes", () => {
     expect(
       parseFonts(
         JSON.stringify({
           ui: "Segoe UI",
           code: "Sarasa Gothic SC",
           terminal: "Consolas",
-          size: "14",
+          size: "lg",
           leading: "relaxed",
           ligatures: false,
         }),
@@ -86,10 +86,23 @@ describe("a stored font choice", () => {
       ui: "Segoe UI",
       code: "Sarasa Gothic SC",
       terminal: "Consolas",
-      size: "14",
+      size: "lg",
       leading: "relaxed",
       ligatures: false,
     });
+    expect(parseFonts(JSON.stringify({ size: "12" })).size).toBe("sm");
+    expect(parseFonts(JSON.stringify({ size: "13" })).size).toBe("sm");
+    expect(parseFonts(JSON.stringify({ size: "14" })).size).toBe("");
+    expect(parseFonts(JSON.stringify({ size: "15" })).size).toBe("");
+    expect(parseFonts(JSON.stringify({ size: "16" })).size).toBe("lg");
+    expect(parseFonts(JSON.stringify({ leading: "normal" })).leading).toBe("");
+    expect(parseFonts("null")).toEqual(parseFonts(null));
+    expect(parseFonts("[]")).toEqual(parseFonts(null));
+    expect(parseFonts(JSON.stringify({ size: "toString", leading: "constructor" }))).toEqual(parseFonts(null));
+    expect(terminalFontSize(undefined)).toBe(13);
+    expect(terminalFontSize("sm")).toBe(12);
+    expect(terminalFontSize("lg")).toBe(14);
+    expect(terminalFontSize("xl")).toBe(15);
   });
 });
 

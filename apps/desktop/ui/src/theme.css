@@ -4645,12 +4645,16 @@ textarea {
   }
 }
 
-/* A chosen content size covers the transcript and monospaced content, not the
-   application chrome. Unlayered so it beats per-element size utilities. */
-html[data-content-size] :is(.md, .md code, .font-mono, .user-message-text) {
+/* Content size shifts prose and code together as a ladder (prose always stays
+   2px above code) without touching chrome mono badges or paths. Unlayered so
+   it beats per-element size utilities. */
+html[data-content-size] :is(.md, .user-message-text) {
   font-size: var(--content-size);
 }
-html[data-code-leading] :is(.font-mono, .md pre code) {
+html[data-content-size] :is(.md code, .md pre code, .code-content) {
+  font-size: var(--code-size);
+}
+html[data-code-leading] :is(.md pre code, .code-content) {
   line-height: var(--code-leading);
 }
 /* Markdown code takes its face from `@apply font-mono` and never carries the

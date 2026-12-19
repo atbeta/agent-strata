@@ -804,7 +804,7 @@ describe("transcript reading details", () => {
   test("split assistant parts keep the same rhythm and user text follows content size", () => {
     expect(theme).toContain(".transcript-message .md + .md { @apply mt-3; }");
     expect(transcript).toContain('class="user-message-text whitespace-pre-wrap break-words"');
-    expect(theme).toContain(":is(.md, .md code, .font-mono, .user-message-text)");
+    expect(theme).toContain("html[data-content-size] :is(.md, .user-message-text)");
   });
 });
 

@@ -100,8 +100,9 @@ describe("visual details", () => {
 
   test("first paint applies the same content preferences and CJK font fallbacks", () => {
     const source = readFileSync(join(import.meta.dir, "../index.html"), "utf8");
-    expect(source).toContain("root.dataset.contentSize = fonts.size");
-    expect(source).toContain('root.style.setProperty("--content-size", sizes[fonts.size])');
+    expect(source).toContain("root.dataset.contentSize = sizeKey");
+    expect(source).toContain('root.style.setProperty("--content-size", sizes[sizeKey].prose)');
+    expect(source).toContain('root.style.setProperty("--code-size", sizes[sizeKey].code)');
     expect(source).toContain("root.dataset.codeLeading = fonts.leading");
     expect(source).toContain('root.style.setProperty("--code-leading", leads[fonts.leading])');
     expect(source).toContain('root.dataset.codeLigatures = "off"');

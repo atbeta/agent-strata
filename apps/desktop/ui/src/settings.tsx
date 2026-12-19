@@ -31,10 +31,10 @@ import { contentW, setContentWidth } from "./session-chrome";
 import { CONTENT_W_DEFAULT, CONTENT_W_MAX, CONTENT_W_MIN } from "./content-width";
 import {
   BUNDLED_MONO_FONT,
-  CONTENT_SIZES,
   isInstalled,
   readFonts,
   saveFonts,
+  type CodeLeading,
   type ContentSize,
   type FontChoice,
 } from "./font";
@@ -51,7 +51,7 @@ import { RowButton } from "@/components/ui/row-button";
 import { Switch } from "@/components/ui/switch";
 import { TextFieldInput } from "@/components/ui/text-field";
 import { RangeField } from "@/components/ui/range-field";
-import { Card, Group, PillGroup, Row, Segmented, pickerTrigger } from "./settings-blocks";
+import { Card, Group, Row, Segmented, pickerTrigger } from "./settings-blocks";
 import { BackendSettings } from "./backend-settings";
 import type { ConnectionsCtl } from "./use-connections";
 import { connectionName } from "./connection-name";
@@ -572,7 +572,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
             <span class="text-2xs text-muted-foreground">{t("settings.font.ui")}</span>
             <span class="truncate text-sm">{t("settings.font.sample")}</span>
             <span class="text-2xs text-muted-foreground">{t("settings.font.code")}</span>
-            <pre class="overflow-x-auto font-mono text-xs whitespace-pre">{PREVIEW_CODE}</pre>
+            <pre class="code-content overflow-x-auto font-mono text-xs whitespace-pre">{PREVIEW_CODE}</pre>
           </div>
 
           <Row label={t("settings.font.ui")}>
@@ -610,33 +610,29 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
           </Row>
 
           <Row label={t("settings.font.size")} hint={t("settings.font.size.hint")}>
-            <PillGroup
+            <Segmented
               label={t("settings.font.size")}
               value={fonts().size}
               options={[
-                { id: "", label: t("settings.font.default") },
-                ...CONTENT_SIZES.map((size: ContentSize) => ({ id: size, label: size })),
+                { id: "sm", label: t("settings.font.size.sm") },
+                { id: "", label: t("settings.font.size.normal") },
+                { id: "lg", label: t("settings.font.size.lg") },
+                { id: "xl", label: t("settings.font.size.xl") },
               ]}
               onChange={(size) => patchFonts({ size: size as ContentSize | "" })}
             />
           </Row>
 
           <Row label={t("settings.font.leading")}>
-            <PillGroup
+            <Segmented
               label={t("settings.font.leading")}
               value={fonts().leading}
-              options={(["", "compact", "normal", "relaxed"] as const).map((option) => ({
-                id: option,
-                label:
-                  option === ""
-                    ? t("settings.font.default")
-                    : t(`settings.font.leading.${option}`),
-              }))}
-              onChange={(leading) =>
-                patchFonts({
-                  leading: leading as "" | "compact" | "normal" | "relaxed",
-                })
-              }
+              options={[
+                { id: "compact", label: t("settings.font.leading.compact") },
+                { id: "", label: t("settings.font.leading.normal") },
+                { id: "relaxed", label: t("settings.font.leading.relaxed") },
+              ]}
+              onChange={(leading) => patchFonts({ leading: leading as CodeLeading | "" })}
             />
           </Row>
 
