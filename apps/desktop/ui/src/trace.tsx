@@ -3,9 +3,10 @@ import { fmtDuration, fmtUsd } from "./api";
 import { inDesktopShell } from "./shell";
 import { Md } from "./md";
 import { Tip } from "./tip";
-import { CopyButton, Payload } from "./payload";
+import { CopyButton, CodeTokens, Payload } from "./payload";
 import { num, stamp, t } from "./i18n";
 import { Icon } from "./icons";
+import { handleRovingKey } from "./roving-key";
 import { traceMaxOffset, tracePage, traceWindow } from "./trace-window";
 import {
   filterTrace,
@@ -211,17 +212,9 @@ export function TracePanel(props: {
   };
 
   return (
-    <div class="shrink-0 border-b border-border" onKeyDown={onKeyDown}>
-      {/* one slim toolbar: the numbers on the left, the controls on the right */}
-      <div class="flex h-9 items-center gap-2 border-b border-border px-4 select-none">
-        <span class="min-w-0 flex-1 truncate font-mono text-2xs tabular-nums text-muted-foreground">
-          {t("trace.summary", {
-            turns: num(summary().turns),
-            calls: num(summary().calls),
-            duration: fmtActive(summary().durationMs),
-            errors: num(summary().errors),
-          })}
-        </span>
+    <div class="shrink-0 border-b border-border bg-background" onKeyDown={onKeyDown}>
+      {/* Slim DevTools toolbar: mode + filter + quiet counts on left, search + list toggle on right */}
+      <div class="flex h-9 items-center gap-2 border-b border-border/80 px-3 select-none">
         <MiniTabs
           value={mode()}
           onChange={changeMode}
@@ -231,6 +224,7 @@ export function TracePanel(props: {
           ]}
           label={t("trace.mode")}
         />
+        <span class="h-3.5 w-px shrink-0 bg-border" aria-hidden="true" />
         <MiniTabs
           value={kind()}
           onChange={(id) => setKind(id as TraceFilter["kind"])}
@@ -241,10 +235,18 @@ export function TracePanel(props: {
           ]}
           label={t("trace.filter")}
         />
-        <span class="relative">
+        <span class="min-w-0 flex-1 truncate pl-1 font-mono text-2xs tabular-nums text-faint-foreground">
+          {t("trace.summary", {
+            turns: num(summary().turns),
+            calls: num(summary().calls),
+            duration: fmtActive(summary().durationMs),
+            errors: num(summary().errors),
+          })}
+        </span>
+        <span class="relative shrink-0">
           <Icon
             name="search"
-            class="pointer-events-none absolute top-1/2 left-1.5 h-3 w-3 -translate-y-1/2 text-muted-foreground"
+            class="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-faint-foreground"
           />
           <TextFieldInput
             type="search"
@@ -252,7 +254,7 @@ export function TracePanel(props: {
             value={query()}
             placeholder={t("trace.search.placeholder")}
             aria-label={t("trace.search.placeholder")}
-            class="h-6 w-32 pr-2 pl-6 text-2xs"
+            class="h-6 w-36 border-border/80 bg-secondary/30 pr-2 pl-6 text-2xs @min-[720px]/main:w-44"
             onInput={(e) => setQuery(e.currentTarget.value)}
           />
         </span>
@@ -263,7 +265,7 @@ export function TracePanel(props: {
             variant="icon"
             aria-pressed={listOpen()}
             aria-label={t("trace.list.toggle")}
-            class={listOpen() ? "bg-secondary text-foreground" : undefined}
+            class={listOpen() ? "bg-secondary/80 text-foreground" : undefined}
             onClick={toggleList}
           >
             <Icon name="list" class="size-3.5" />
@@ -455,30 +457,32 @@ function TraceStrip(props: {
   });
 
   return (
-    <div class="px-4 pt-2.5 pb-1.5">
-      <div class="flex gap-2">
-        <div class="w-8 shrink-0">
-          <div class="h-4" />
-          <div class="space-y-1.5">
+    <div class="px-3 pt-1.5 pb-1">
+      <div class="flex">
+        <div class="w-10 shrink-0 border-r border-border/50 pr-2 select-none">
+          <div class="h-3.5" />
+          <div class="divide-y divide-transparent">
             <For each={LANES}>
               {(lane) => (
-                <div class="flex h-5 items-center text-2xs leading-none text-muted-foreground">
+                <div class="flex h-5 items-center justify-end text-[11px] leading-none text-faint-foreground">
                   {t(lane.label as Parameters<typeof t>[0])}
                 </div>
               )}
             </For>
           </div>
-          <div class="h-4" />
+          <Show when={props.placed.ruler.length > 0}>
+            <div class="h-3.5" />
+          </Show>
         </div>
-        <div class="min-w-0 flex-1">
+        <div class="min-w-0 flex-1 pl-2">
           <div class="relative">
-            <div class="relative h-4 overflow-hidden">
+            <div class="relative h-3.5 overflow-hidden">
               <div class="absolute top-0 h-full will-change-transform" style={shift()}>
                 <For each={visibleTurns()}>
                   {(mark) => (
                     <Show when={mark.showLabel}>
                       <span
-                        class="absolute top-0 font-mono text-2xs whitespace-nowrap text-faint-foreground tabular-nums"
+                        class="absolute top-0 font-mono text-[10px] leading-none whitespace-nowrap text-faint-foreground/80 tabular-nums"
                         style={{ left: `${mark.x + 4}px` }}
                       >
                         {t("trace.turn", { turn: mark.turn })}
@@ -490,7 +494,7 @@ function TraceStrip(props: {
             </div>
             <div
               ref={setViewEl}
-              class="space-y-1.5 overflow-hidden"
+              class="divide-y divide-border/25 overflow-hidden"
               style={{ "container-type": "inline-size", "touch-action": "pan-y" }}
               onPointerDown={(e) => {
                 if (e.button !== 0 || !overflows()) return;
@@ -526,7 +530,7 @@ function TraceStrip(props: {
             >
               <For each={LANES}>
                 {(lane) => (
-                  <div class="relative h-5 rounded-sm bg-secondary/40">
+                  <div class="relative h-5">
                     <div class="absolute top-0 h-full will-change-transform" style={shift()}>
                       <For each={visible()[lane.id]}>
                         {(block) => {
@@ -536,16 +540,13 @@ function TraceStrip(props: {
                           const dim = () => props.dim(block.key);
                           const slot = () => slotFor(lane.id, box()?.track ?? 0);
                           const shape = () => traceMarkerShape(block);
-                          // A ring around a bar that runs the whole session is a
-                          // white stripe, and growing it makes the lane look
-                          // uneven. Selection is a soft halo in the bar's own
-                          // colour, the same height as the others.
-                          const glow = () => {
-                            if (!on()) return undefined;
-                            const color = toneVar(block);
-                            return `0 0 3px color-mix(in srgb, ${color} 80%, white), 0 0 8px 1px color-mix(in srgb, ${color} 55%, transparent)`;
-                          };
-                          const eventSize = () => Math.min(10, Math.max(6, slot().height));
+                          // Crisp 1px locator outline around the selected bar —
+                          // legible at 1x/2x without neon blur.
+                          const frame = () =>
+                            on()
+                              ? "0 0 0 1px var(--background), 0 0 0 2px var(--foreground)"
+                              : undefined;
+                          const eventSize = () => Math.min(9, Math.max(6, slot().height));
                           return (
                             <Tip
                               label={tooltip().text}
@@ -563,7 +564,7 @@ function TraceStrip(props: {
                                 } ${
                                   on()
                                     ? "z-10 opacity-100"
-                                    : `${dim() ? "opacity-15" : block.quiet ? "opacity-40" : "opacity-90"} hover:z-10 hover:opacity-100`
+                                    : `${dim() ? "opacity-15" : block.quiet ? "opacity-35" : "opacity-85"} hover:z-10 hover:opacity-100`
                                 }`}
                                 style={
                                   block.lane === "event"
@@ -579,14 +580,14 @@ function TraceStrip(props: {
                                           shape() === "triangle"
                                             ? "polygon(50% 0, 100% 100%, 0 100%)"
                                             : undefined,
-                                        "box-shadow": glow(),
+                                        "box-shadow": frame(),
                                       }
                                     : {
                                         left: `${box()?.left ?? 0}px`,
                                         width: `${box()?.width ?? 8}px`,
                                         top: `${slot().top}px`,
                                         height: `${slot().height}px`,
-                                        "box-shadow": glow(),
+                                        "box-shadow": frame(),
                                       }
                                 }
                                 aria-label={tooltip().text}
@@ -613,7 +614,7 @@ function TraceStrip(props: {
                   <For each={visibleTurns()}>
                     {(mark) => (
                       <div
-                        class="absolute top-0 h-full w-px bg-foreground/20"
+                        class="absolute top-0 h-full w-px bg-foreground/10"
                         style={{ left: `${mark.x}px` }}
                         aria-hidden="true"
                       />
@@ -628,7 +629,7 @@ function TraceStrip(props: {
                             role="note"
                             tabIndex={0}
                             data-trace-fold
-                            class="pointer-events-auto absolute top-0 h-full border-x border-dashed border-muted-foreground/60 bg-secondary/20 outline-none focus:bg-secondary/40"
+                            class="pointer-events-auto absolute top-0 h-full border-x border-dashed border-muted-foreground/45 bg-secondary/15 outline-none focus:bg-secondary/35"
                             style={{ left: `${fold.x}px`, width: "14px" }}
                             aria-label={label()}
                           />
@@ -641,7 +642,7 @@ function TraceStrip(props: {
             </div>
             {/* the ruler runs under the lanes in duration mode */}
             <Show when={props.placed.ruler.length > 0}>
-              <div class="relative h-4 overflow-hidden">
+              <div class="relative h-3.5 overflow-hidden">
                 <div class="absolute top-0 h-full will-change-transform" style={shift()}>
                   <For each={props.placed.ruler}>
                     {(r) => (
@@ -650,7 +651,7 @@ function TraceStrip(props: {
                         style={{ left: `${r.x}px` }}
                       >
                         <span class="h-1.5 w-px bg-border" />
-                        <span class="font-mono text-2xs whitespace-nowrap text-faint-foreground tabular-nums">
+                        <span class="font-mono text-[10px] leading-none whitespace-nowrap text-faint-foreground/80 tabular-nums">
                           {fmtRuler(r.ms)}
                         </span>
                       </div>
@@ -781,8 +782,8 @@ function TraceList(props: {
 
   return (
     <div
-      class="border-t border-border/60"
-      style={{ height: "min(36vh, 320px)" }}
+      class="border-t border-border/80"
+      style={{ height: "min(40vh, 360px)" }}
       role="listbox"
       aria-label={t("trace.view")}
     >
@@ -796,7 +797,7 @@ function TraceList(props: {
       >
         <div
           ref={(el) => (scrollEl = el)}
-          class="h-full overflow-y-auto overscroll-contain"
+          class="h-full overflow-y-auto overscroll-contain py-1"
           onScroll={(e) => setTop(e.currentTarget.scrollTop)}
         >
           <div style={{ position: "relative", height: `${props.rows.length * ROW_PX}px` }}>
@@ -805,16 +806,25 @@ function TraceList(props: {
                 const i = () => indexOf().get(block.key) ?? 0;
                 const on = () => props.selected === block.key;
                 const badge = () => LANE_BADGE[block.lane];
+                const title = () => displayTitle(block);
                 const preview = () => displayPreview(block);
                 const result = () => resultPreview(block);
                 const dur = () => Math.max(0, block.endTs - block.startTs);
+                const isPlaceholderAssistant = () => block.lane === "assistant" && block.preview === "reply";
+                const showTitle = () => block.lane === "tool" || block.lane === "event";
+                const showPreview = () => {
+                  const p = preview();
+                  if (!p) return false;
+                  if (showTitle() && p === title()) return false;
+                  return true;
+                };
                 return (
                   <button
                     type="button"
                     role="option"
                     aria-selected={on()}
-                    class={`absolute left-0 flex w-full items-center gap-2 px-2 text-left text-xs transition-colors ${
-                      on() ? "bg-secondary" : "hover:bg-secondary/70"
+                    class={`absolute left-0 flex w-full items-center gap-2 px-3 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring ${
+                      on() ? "bg-primary/12 text-foreground" : "hover:bg-secondary/50"
                     }`}
                     style={{
                       top: `${i() * ROW_PX}px`,
@@ -825,37 +835,57 @@ function TraceList(props: {
                     }}
                     onClick={() => props.onSelect(block)}
                   >
-                    <span class={`h-1.5 w-1.5 shrink-0 rounded-full ${block.tone}`} />
                     <span
-                      class={`shrink-0 rounded-sm px-1 py-px text-2xs leading-none ${badge().cls}`}
+                      class={`size-[5px] shrink-0 rounded-full ${block.tone} ${
+                        on() || block.status === "error" ? "opacity-100" : "opacity-75"
+                      }`}
+                    />
+                    <span
+                      class={`w-9 shrink-0 rounded-[3px] py-px text-center text-[11px] font-medium leading-[15px] ${badge().cls}`}
                     >
                       {t(badge().label as Parameters<typeof t>[0])}
                     </span>
-                    <span class="w-15 shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
-                      {turnStep(block)}
-                    </span>
                     <span class="min-w-0 flex-1 truncate">
-                      <Show when={block.lane !== "user"}>
-                        <span class="font-medium">{displayTitle(block)}</span>
-                      </Show>
-                      <Show when={preview()}>
+                      <Show when={showTitle()}>
                         <span
                           class={
                             block.lane === "tool"
-                              ? "font-mono text-muted-foreground"
-                              : "text-muted-foreground"
+                              ? "font-mono text-xs font-medium text-foreground"
+                              : "font-medium text-foreground"
                           }
                         >
-                          {" "}
+                          {title()}
+                        </span>
+                      </Show>
+                      <Show when={showPreview()}>
+                        <span
+                          class={
+                            block.lane === "tool"
+                              ? "ml-1.5 font-mono text-2xs text-muted-foreground/85"
+                              : isPlaceholderAssistant()
+                                ? "text-faint-foreground"
+                                : showTitle()
+                                  ? "ml-1.5 text-muted-foreground"
+                                  : "text-foreground/90"
+                          }
+                        >
                           {preview()}
                         </span>
                       </Show>
                       <Show when={result()}>
-                        <span class="text-muted-foreground"> → {result()}</span>
+                        <span class="ml-1.5 font-mono text-2xs text-faint-foreground/80">
+                          <span class="mr-1 opacity-60">→</span>
+                          {result()}
+                        </span>
                       </Show>
                     </span>
-                    <span class="shrink-0 font-mono text-2xs tabular-nums text-faint-foreground">
-                      {dur() > 0 ? fmtDuration(dur()) : ""}
+                    <span class="flex shrink-0 items-center gap-2 font-mono text-[11px] tabular-nums text-faint-foreground/75">
+                      <Show when={dur() > 0}>
+                        <span>{fmtDuration(dur())}</span>
+                      </Show>
+                      <Show when={turnStep(block)}>
+                        <span class="opacity-70">{turnStep(block)}</span>
+                      </Show>
                     </span>
                   </button>
                 );
@@ -875,17 +905,54 @@ function TraceList(props: {
 type Tab = "overview" | "input" | "result" | "time";
 
 /**
- * One labelled figure. The label must not wrap and the value must be allowed to
- * shrink: a long mono value in a narrow drawer pushes its label onto two
- * lines, which reads as a broken layout rather than as a long value.
+ * One labelled figure in the inspector drawer — compact, left-aligned two-column
+ * grid without horizontal bill-style rules between every row.
  */
-function Fact(props: { label: string; value: JSX.Element; class?: string }) {
+function Fact(props: { label: string; value: JSX.Element; mono?: boolean; class?: string }) {
   return (
-    <div class={`flex items-baseline justify-between gap-4 py-2 ${props.class ?? ""}`}>
-      <dt class="shrink-0 text-xs text-muted-foreground">{props.label}</dt>
-      <dd class="min-w-0 truncate text-right font-mono text-xs tabular-nums">{props.value}</dd>
+    <div class={`grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-3 py-1 ${props.class ?? ""}`}>
+      <dt class="truncate text-xs text-muted-foreground">{props.label}</dt>
+      <dd
+        class={`min-w-0 break-words text-xs text-foreground ${
+          props.mono !== false ? "font-mono tabular-nums" : ""
+        }`}
+      >
+        {props.value}
+      </dd>
     </div>
   );
+}
+
+/** Section header inside Overview that can jump straight to its dedicated tab. */
+function DrawerSectionHeading(props: { label: string; onOpen?: () => void }) {
+  return (
+    <Show
+      when={props.onOpen}
+      fallback={<h3 class="mb-1.5 text-xs font-medium text-muted-foreground">{props.label}</h3>}
+    >
+      <Button
+        type="button"
+        variant="quiet"
+        size="xs"
+        class="-ml-1.5 mb-1.5 h-6 gap-1 px-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+        onClick={() => props.onOpen!()}
+      >
+        <span>{props.label}</span>
+        <Icon name="chevron-right" class="size-3 opacity-70" />
+      </Button>
+    </Show>
+  );
+}
+
+function previewSource(value: unknown, maxChars = 600): { text: string; truncated: boolean } {
+  const raw =
+    typeof value === "string"
+      ? value
+      : value === undefined
+        ? ""
+        : JSON.stringify(value, null, 2);
+  if (raw.length <= maxChars) return { text: raw, truncated: false };
+  return { text: `${raw.slice(0, maxChars)}…`, truncated: true };
 }
 
 /** The token split, as rows. A single total hides the cache columns, which are
@@ -925,7 +992,7 @@ function EventFacts(props: { block: TraceBlock }) {
   const ev = () => (props.block.event ?? {}) as Record<string, unknown>;
   const s = (v: unknown) => (typeof v === "string" ? v : undefined);
   return (
-    <dl class="divide-y divide-border border-t border-border">
+    <dl class="mt-2 border-t border-border/60 pt-2">
       <Show when={props.block.kind === "compacted" || props.block.kind === "compacting"}>
         <Fact
           label={t("trace.field.trigger")}
@@ -1169,59 +1236,100 @@ export function TraceDrawer(props: {
     return [decisionText(p), p.by, p.rule_id ?? p.reason].filter(Boolean).join(" · ");
   };
 
+  const badge = () => LANE_BADGE[props.block.lane];
+  const tabButtons = new Map<Tab, HTMLButtonElement>();
+  const inputSnippet = () => (props.block.input !== undefined ? previewSource(props.block.input, 520) : undefined);
+  const resultSnippet = () => (props.block.result !== undefined ? previewSource(props.block.result, 700) : undefined);
+  const showHeaderTitle = () => props.block.lane === "tool" || props.block.lane === "event";
+
   return (
-    <aside class="flex w-[22rem] shrink-0 flex-col border-l border-border bg-card/30">
+    <aside class="flex w-[24rem] shrink-0 flex-col border-l border-border bg-background">
       <div
-        class="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3 select-none"
+        class="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3.5 select-none"
         data-tauri-drag-region={inDesktopShell() ? "" : undefined}
       >
-        <span class={`h-1.5 w-1.5 shrink-0 rounded-full ${props.block.tone}`} />
+        <span
+          class={`shrink-0 rounded-[3px] px-1.5 py-px text-[11px] font-medium leading-[15px] ${badge().cls}`}
+        >
+          {t(badge().label as Parameters<typeof t>[0])}
+        </span>
         <div class="flex min-w-0 flex-1 items-baseline gap-2">
-          <h2 class="min-w-0 truncate text-sm font-medium">{displayTitle(props.block)}</h2>
+          <Show when={showHeaderTitle()}>
+            <h2 class="min-w-0 truncate font-mono text-xs font-medium text-foreground">
+              {displayTitle(props.block)}
+            </h2>
+          </Show>
           <Show when={subtitle()}>
             <p class="shrink-0 truncate font-mono text-2xs text-muted-foreground tabular-nums">
               {subtitle()}
             </p>
           </Show>
         </div>
-        <span
-          class={`shrink-0 rounded-sm px-1.5 py-px text-2xs ${STATUS_PILL[props.block.status]}`}
-        >
-          {statusText(props.block)}
-        </span>
         <Tip label={t("trace.action.close")}>
           <Button
             type="button"
-            size="icon-sm"
+            size="icon-xs"
             variant="icon"
             aria-label={t("trace.action.close")}
             onClick={() => props.onClose()}
           >
-            ×
+            <Icon name="x" class="size-3.5" />
           </Button>
         </Tip>
       </div>
-      <MiniTabs
-        value={tab()}
-        onChange={(id) => setTab(id as Tab)}
-        options={tabs().map((item) => ({ id: item.id, label: item.label }))}
-        label={t("trace.view")}
-        class="gap-1 px-3 pt-3"
-      />
-      <div class="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-4">
+      <div
+        class="flex shrink-0 gap-4 border-b border-border px-3.5 select-none"
+        role="tablist"
+        aria-label={t("trace.view")}
+      >
+        <For each={tabs()}>
+          {(item, index) => {
+            onCleanup(() => tabButtons.delete(item.id));
+            return (
+              <Button
+                ref={(el) => tabButtons.set(item.id, el)}
+                type="button"
+                variant="quiet"
+                role="tab"
+                aria-selected={tab() === item.id}
+                tabIndex={tab() === item.id ? 0 : -1}
+                class={`-mb-px h-auto justify-start gap-0 rounded-none border-b-2 px-0.5 pt-1 pb-2 text-xs ${
+                  tab() === item.id
+                    ? "border-primary font-medium text-foreground"
+                    : "border-transparent font-normal text-muted-foreground hover:text-foreground"
+                }`}
+                onClick={() => setTab(item.id)}
+                onKeyDown={(event) => {
+                  const list = tabs();
+                  handleRovingKey(
+                    event,
+                    index(),
+                    list,
+                    (next) => setTab(next as Tab),
+                    list.map((entry) => tabButtons.get(entry.id)),
+                  );
+                }}
+              >
+                {item.label}
+              </Button>
+            );
+          }}
+        </For>
+      </div>
+      <div class="min-h-0 flex-1 overflow-y-auto px-3.5 pt-3 pb-5">
         <Show when={tab() === "overview"}>
-          {/* What kind of thing this is and where it sits, before any
-              backend-reported facts. */}
-          <dl class="divide-y divide-border border-t border-border">
+          {/* Clean borderless left-aligned metadata facts */}
+          <dl>
+            <Fact label={t("trace.field.level")} value={levelText()} mono={false} />
             <Fact
               label={t("trace.field.status")}
+              mono={false}
               value={
-                <span class={STATUS_PILL[props.block.status].split(" ")[1]}>
+                <span class={props.block.status === "ok" ? "text-foreground" : STATUS_PILL[props.block.status].split(" ")[1]}>
                   {statusText(props.block)}
                 </span>
               }
             />
-            <Fact label={t("trace.field.level")} value={levelText()} />
             <Show when={props.block.model}>
               <Fact label={t("info.model")} value={props.block.model!} />
             </Show>
@@ -1235,10 +1343,14 @@ export function TraceDrawer(props: {
               <Fact label={t("trace.field.finish")} value={props.block.stopReason!} />
             </Show>
             <Show when={props.block.errorText}>
-              <Fact label={t("trace.field.error")} value={props.block.errorText!} />
+              <Fact
+                label={t("trace.field.error")}
+                mono={false}
+                value={<span class="text-status-error">{props.block.errorText!}</span>}
+              />
             </Show>
             <Show when={props.block.permission && props.block.lane !== "event"}>
-              <Fact label={t("trace.field.permission")} value={permText()} />
+              <Fact label={t("trace.field.permission")} value={permText()} mono={false} />
             </Show>
             <Show when={props.block.usage}>
               <TokenFacts usage={props.block.usage!} />
@@ -1251,30 +1363,47 @@ export function TraceDrawer(props: {
             <EventFacts block={props.block} />
           </Show>
 
-          <Show when={props.block.preview}>
-            <div class="mt-3">
+          <Show when={props.block.preview && props.block.lane !== "tool"}>
+            <div class="mt-3.5 border-t border-border/60 pt-3">
               <Md text={displayPreview(props.block)} class="text-xs leading-[1.65]" />
             </div>
+          </Show>
+
+          {/* Inline parameter preview — click heading to inspect full payload */}
+          <Show when={inputSnippet()}>
+            {(snippet) => (
+              <section class="mt-3.5 border-t border-border/60 pt-3">
+                <DrawerSectionHeading
+                  label={t("trace.section.input")}
+                  onOpen={() => setTab("input")}
+                />
+                <pre class="max-h-44 overflow-auto whitespace-pre-wrap break-words rounded-md bg-code-surface/70 px-2.5 py-2 font-mono text-2xs leading-[1.55] text-foreground/85">
+                  <code>
+                    <CodeTokens source={snippet().text} label="json" />
+                  </code>
+                </pre>
+              </section>
+            )}
           </Show>
 
           {/* Thinking is collapsed behind the reply: it exists for the reader
               who asks "what was it doing", not for the one reading the answer. */}
           <Show when={props.block.thinking}>
-            <details class="group mt-4">
-              <summary class="flex cursor-pointer items-center gap-1.5 text-2xs font-medium text-muted-foreground select-none">
+            <details class="group mt-3.5 border-t border-border/60 pt-3">
+              <summary class="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground select-none hover:text-foreground">
                 <Icon
                   name="chevron-right"
                   class="h-3 w-3 transition-transform group-open:rotate-90"
                 />
                 {t("trace.field.thinking")}
                 <Show when={props.block.thinkingMs !== undefined}>
-                  <span class="font-mono tabular-nums">
+                  <span class="font-mono text-2xs text-faint-foreground tabular-nums">
                     {" "}
                     · {fmtDuration(props.block.thinkingMs!)}
                   </span>
                 </Show>
               </summary>
-              <div class="mt-1.5">
+              <div class="mt-2">
                 <Md
                   text={props.block.thinking!}
                   class="text-xs leading-[1.65] text-muted-foreground"
@@ -1284,18 +1413,16 @@ export function TraceDrawer(props: {
           </Show>
 
           <Show when={(props.block.files?.length ?? 0) > 0 && props.block.lane !== "event"}>
-            <section class="mt-4">
-              <h3 class="mb-1.5 text-2xs font-medium text-muted-foreground">
-                {t("trace.field.files")}
-              </h3>
-              <ul class="divide-y divide-border border-t border-border">
+            <section class="mt-3.5 border-t border-border/60 pt-3">
+              <DrawerSectionHeading label={t("trace.field.files")} />
+              <ul class="space-y-1">
                 <For each={props.block.files}>
                   {(f) => (
-                    <li class="flex items-baseline justify-between gap-3 py-1.5">
-                      <span class="min-w-0 truncate font-mono text-xs">{f.path}</span>
-                        <span class="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
-                          {f.change}
-                        </span>
+                    <li class="flex items-baseline justify-between gap-3 py-0.5">
+                      <span class="min-w-0 truncate font-mono text-2xs">{f.path}</span>
+                      <span class="shrink-0 font-mono text-2xs text-muted-foreground tabular-nums">
+                        {f.change}
+                      </span>
                     </li>
                   )}
                 </For>
@@ -1310,36 +1437,48 @@ export function TraceDrawer(props: {
               type="button"
               size="xs"
               variant="outline"
-              class="mt-4"
+              class="mt-3.5"
               onClick={() => props.onOpenChild!(props.block.childSessionId!)}
             >
               {t("trace.open.child")}
             </Button>
           </Show>
 
-          <Show when={props.block.result !== undefined}>
-            <section class="mt-4">
-              <h3 class="mb-1.5 text-2xs font-medium text-muted-foreground">
-                {t("trace.section.result")}
-              </h3>
-              <Payload value={props.block.result} maxHeight="max-h-48" />
-            </section>
+          {/* Inline result preview — click heading to inspect full output */}
+          <Show when={resultSnippet()}>
+            {(snippet) => (
+              <section class="mt-3.5 border-t border-border/60 pt-3">
+                <DrawerSectionHeading
+                  label={t("trace.section.result")}
+                  onOpen={() => setTab("result")}
+                />
+                <pre
+                  class={`max-h-52 overflow-auto whitespace-pre-wrap break-words rounded-md px-2.5 py-2 font-mono text-2xs leading-[1.55] ${
+                    props.block.status === "error"
+                      ? "bg-destructive/8 text-foreground/90"
+                      : "bg-code-surface/70 text-foreground/85"
+                  }`}
+                >
+                  <code>
+                    <CodeTokens source={snippet().text} />
+                  </code>
+                </pre>
+              </section>
+            )}
           </Show>
 
           {/* One row per model call inside this message. The message-level
               figures above are their sum; the steps say which call spent it
               and how each one ended. */}
           <Show when={props.block.steps?.length}>
-            <section class="mt-4">
-              <h3 class="mb-1.5 text-2xs font-medium text-muted-foreground">
-                {t("trace.section.steps")}
-              </h3>
-              <ul class="divide-y divide-border border-t border-border">
+            <section class="mt-3.5 border-t border-border/60 pt-3">
+              <DrawerSectionHeading label={t("trace.section.steps")} />
+              <ul class="space-y-1">
                 <For each={props.block.steps}>
                   {(step, i) => (
-                    <li class="flex items-baseline justify-between gap-3 py-1.5">
+                    <li class="flex items-baseline justify-between gap-3 py-0.5">
                       <span class="min-w-0 truncate text-xs">
-                        <span class="font-mono text-2xs text-muted-foreground tabular-nums">{i() + 1}</span>
+                        <span class="font-mono text-2xs text-faint-foreground tabular-nums">{i() + 1}</span>
                         {" · "}
                         {step.reason}
                       </span>
@@ -1354,6 +1493,24 @@ export function TraceDrawer(props: {
               </ul>
             </section>
           </Show>
+
+          {/* Inline compact timing summary at the bottom of Overview */}
+          <Show when={props.block.startTs > 0 || elapsed() !== undefined}>
+            <section class="mt-3.5 border-t border-border/60 pt-3">
+              <DrawerSectionHeading
+                label={t("trace.tab.time")}
+                onOpen={() => setTab("time")}
+              />
+              <dl>
+                <Show when={props.block.startTs > 0}>
+                  <Fact label={t("trace.field.started")} value={clock(props.block.startTs)} />
+                </Show>
+                <Show when={elapsed() !== undefined}>
+                  <Fact label={t("trace.field.elapsed")} value={fmtDuration(elapsed()!)} />
+                </Show>
+              </dl>
+            </section>
+          </Show>
         </Show>
         <Show when={tab() === "input"}>
           <Block label={t("trace.section.input")} value={props.block.input} />
@@ -1364,7 +1521,7 @@ export function TraceDrawer(props: {
         <Show when={tab() === "time"}>
           {/* Only the clock here. The model, the tokens and the price are facts
               about the message, not about when it ran, and they live in 概述. */}
-          <dl class="divide-y divide-border border-t border-border">
+          <dl>
             <Fact label={t("trace.field.started")} value={clock(props.block.startTs)} />
             <Fact label={t("trace.field.ended")} value={clock(props.block.endTs)} />
             <Show when={elapsed() !== undefined}>

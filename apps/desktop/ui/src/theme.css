@@ -3469,15 +3469,15 @@ html[data-density="relaxed"] {
      scrollbar-width/color stay for Chromium and Firefox: thin (8px), hidden
      at rest, revealed when the scrollable element is hovered — the same
      contract as opencode's JS thumb. */
+  /* Do not style *:active for scrollbar-color: CSS :active propagates up the
+     ancestor chain, so clicking any row or button inside a scrolling pane
+     flashes the container's scrollbar bright on mousedown and dim on mouseup. */
   * {
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
   }
   *:hover {
     scrollbar-color: var(--scrollbar) transparent;
-  }
-  *:active {
-    scrollbar-color: color-mix(in srgb, var(--ring) 45%, var(--scrollbar)) transparent;
   }
   /* Top strips are the window chrome. Do not set app-region on html/body:
      WebKit then ignores drag on every descendant, so the window cannot move.
