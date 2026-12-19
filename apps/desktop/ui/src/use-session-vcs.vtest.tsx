@@ -68,3 +68,34 @@ test("hidden windows pause polling and a late checkout cannot cross sessions", a
   await vi.advanceTimersByTimeAsync(15_000);
   expect(readVcs).toHaveBeenCalledTimes(2);
 });
+
+test("switching sessions in the same workspace keeps the branch chip steady", async () => {
+  vi.useFakeTimers();
+  let resolveSecond!: (value: { branch: string }) => void;
+  vi.mocked(readVcs)
+    .mockResolvedValueOnce({ branch: "main" })
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }))
+    .mockResolvedValueOnce({ branch: "dev" });
+  const [id, select] = createSignal<string | undefined>("a");
+  const [ws, setWs] = createSignal<string | undefined>("/repo/lector");
+  const vcs = createRoot((cleanup) => {
+    dispose = cleanup;
+    return useSessionVcs(id, ws);
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vcs()?.branch).toBe("main");
+
+  // Same workspace: keep showing "main" while the new session's read is in flight.
+  select("b");
+  expect(vcs()?.branch).toBe("main");
+  resolveSecond({ branch: "main" });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vcs()?.branch).toBe("main");
+
+  // Different workspace: clear immediately so the old repo's branch does not leak.
+  setWs("/repo/other");
+  select("c");
+  expect(vcs()).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vcs()?.branch).toBe("dev");
+});

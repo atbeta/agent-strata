@@ -460,8 +460,6 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
                 aria-controls="settings-panel"
                 tabIndex={section() === item.id ? 0 : -1}
                 class={`w-auto shrink-0 whitespace-nowrap px-2.5 py-1.5 @min-[880px]/main:w-full ${
-                  item.id === "backends" || item.id === "permission" ? "@min-[880px]/main:mt-3" : ""
-                } ${
                   section() === item.id
                     ? "font-medium bg-accent text-foreground hover:bg-accent"
                     : "font-normal text-muted-foreground hover:text-foreground"

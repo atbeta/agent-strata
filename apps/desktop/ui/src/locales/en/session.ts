@@ -346,7 +346,7 @@ export default {
   "composer.actions.add": "Add",
   "composer.actions.attach_hint": "Images, documents, or other files",
   "composer.actions.mention": "Mention a project file",
-  "composer.actions.commands": "Skills and commands",
+  "composer.actions.commands": "Commands",
   "composer.actions.shell": "Run a shell command",
   "composer.actions.session": "Session",
   "composer.actions.goal": "Goal",

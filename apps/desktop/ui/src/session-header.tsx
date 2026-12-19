@@ -123,7 +123,8 @@ export function SessionHeader(props: {
   let copyToken = 0;
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
   const [compact, setCompact] = createSignal(false);
-  const hasSkills = () => props.opencode && props.tools.skills() !== undefined;
+  const hasSkills = () =>
+    props.opencode && (props.tools.skillsAvailable ? props.tools.skillsAvailable() : props.tools.skills() !== undefined);
   let headerEl: HTMLElement | undefined;
   onMount(() => {
     if (!headerEl) return;

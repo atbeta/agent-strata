@@ -347,7 +347,7 @@ export default {
   "composer.actions.add": "添加",
   "composer.actions.attach_hint": "图片、文档或其他文件",
   "composer.actions.mention": "引用项目文件",
-  "composer.actions.commands": "技能与命令",
+  "composer.actions.commands": "命令",
   "composer.actions.shell": "运行 Shell 命令",
   "composer.actions.session": "会话",
   "composer.actions.goal": "目标",

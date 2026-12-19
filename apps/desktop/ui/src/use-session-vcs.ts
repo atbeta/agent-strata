@@ -1,16 +1,29 @@
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { readVcs, type VcsInfo } from "./api";
 
 /** One live checkout for the header, composer and review panel. */
-export function useSessionVcs(session: () => string | undefined) {
+export function useSessionVcs(
+  session: () => string | undefined,
+  workspace?: () => string | undefined,
+) {
   const sessionId = createMemo(session);
   const [vcs, setVcs] = createSignal<VcsInfo | undefined>(undefined, {
     equals: (a, b) => a?.branch === b?.branch && a?.default_branch === b?.default_branch,
   });
+  let lastWorkspace: string | undefined;
   createEffect(() => {
     const id = sessionId();
-    setVcs(undefined);
-    if (!id) return;
+    const ws = untrack(() => workspace?.());
+    if (!id) {
+      lastWorkspace = undefined;
+      setVcs(undefined);
+      return;
+    }
+    // Keep the branch chip steady when switching between two sessions in the
+    // same workspace; clear immediately when moving to a different workspace
+    // (or when workspace is unknown) so another repo's branch never leaks.
+    if (!ws || ws !== lastWorkspace) setVcs(undefined);
+    lastWorkspace = ws;
 
     const controller = new AbortController();
     let pending = false;
@@ -19,7 +32,10 @@ export function useSessionVcs(session: () => string | undefined) {
       pending = true;
       try {
         const next = await readVcs(id, controller.signal);
-        if (!controller.signal.aborted) setVcs(next);
+        if (!controller.signal.aborted) {
+          lastWorkspace = untrack(() => workspace?.()) ?? lastWorkspace;
+          setVcs(next);
+        }
       } catch {
         // Keep this session's last answer across a transient read failure.
       } finally {

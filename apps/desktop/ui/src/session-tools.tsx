@@ -86,6 +86,9 @@ export function useMcpTools(args: {
   const [mcpServers, setMcpServers] = createSignal<[string, McpServerStatus][]>([]);
   /** Undefined while the backend cannot say: old OpenCode without the route. */
   const [skills, setSkills] = createSignal<SkillInfo[] | undefined>();
+  /** Kept across session switches until the new session's read resolves so the
+   *  header Skills button does not vanish and shift adjacent icons on switch. */
+  const [skillsSupported, setSkillsSupported] = createSignal<boolean | undefined>();
   const [mcpBusy, setMcpBusy] = createSignal<string>();
   const [mcpNote, setMcpNote] = fadeSignal<{ name: string; text: string } | undefined>(undefined);
   const [mcpAddOpen, setMcpAddOpen] = createSignal(false);
@@ -114,6 +117,7 @@ export function useMcpTools(args: {
         lastSkillsJson = skillsJson;
         setSkills(skillList);
       }
+      setSkillsSupported(skillList !== undefined);
       return true;
     } catch (err) {
       if (report && loads.isCurrent(token)) args.onError(explain(err, "error.mcpLoad"));
@@ -315,6 +319,7 @@ export function useMcpTools(args: {
     attention: () => mcpAttention(mcpServers().map(([, server]) => server.status)),
     mcpServers,
     skills,
+    skillsAvailable: () => skillsSupported() === true,
     reloadSkills: () => loadTools(false),
     mcpBusy,
     mcpNote,

@@ -191,8 +191,15 @@ export function SessionDetail(props: {
     () => props.id,
     (id) => readCapabilities(id).catch(() => undefined),
   );
-  const opencode = () => caps()?.extension === "opencode";
-  const vcs = useSessionVcs(() => (opencode() ? props.id : undefined));
+  // Hold the previous session's capabilities while the next session's read is
+  // in flight so OpenCode-only header buttons (terminal, MCP, skills) do not
+  // disappear and shift the toolbar left/right on every session switch.
+  const stableCaps = () => (caps.loading ? caps.latest : caps());
+  const opencode = () => stableCaps()?.extension === "opencode";
+  const vcs = useSessionVcs(
+    () => (opencode() ? props.id : undefined),
+    () => displayed()?.workspace,
+  );
   // The rail's background panel and the composer's pill read the same list; the
   // pill must keep working while the rail is closed.
   const dev = useDevProcesses(() => props.id, opencode);
@@ -1198,7 +1205,7 @@ export function SessionDetail(props: {
                         : undefined
                     }
                     onOpenMcp={opencode() ? tools.toggleMcpPanel : undefined}
-                    onOpenSkills={opencode() && tools.skills() !== undefined ? tools.toggleSkillsPanel : undefined}
+                    onOpenSkills={opencode() && tools.skillsAvailable() ? tools.toggleSkillsPanel : undefined}
                     terminals={
                       terminalEnabled()
                         ? {
