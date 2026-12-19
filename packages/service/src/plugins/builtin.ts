@@ -46,7 +46,7 @@ import { manifest as sessionsManifest, createSessionsPlugin } from "@agent-strat
 import { manifest as worktreeManifest, createWorktreePlugin, type WorktreeDelegation } from "@agent-strata/plugin-worktree";
 import { manifest as terminalManifest, createTerminalPlugin } from "@agent-strata/plugin-terminal";
 import type { SessionView } from "@agent-strata/projector";
-import type { SearchHit, SessionSummary } from "@agent-strata/store";
+import type { SessionSearchOptions, SessionSearchPage, SessionSummary } from "@agent-strata/store";
 
 export interface BuiltinOptions {
   /** The service data directory; plugin state and per-plugin data live under it. */
@@ -82,10 +82,8 @@ export interface BuiltinOptions {
       rootsOnly?: boolean;
       exceptOrigins?: readonly string[];
     }): SessionSummary[];
-    search(
-      query: string,
-      opts: { workspace?: string; sessionId?: string; limit?: number },
-    ): SearchHit[];
+    searchSessions(query: string, opts: SessionSearchOptions): Promise<SessionSearchPage>;
+    indexState?(): { partial: boolean; syncing: boolean };
     view(sessionId: string): SessionView;
   };
   /** Acting on sessions on the user's behalf — the same paths the HTTP routes take. */

@@ -406,8 +406,12 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     },
     sessions: {
       list: (opts) => store.listSessions(opts),
-      search: (query, opts) =>
-        store.search(query, { session_id: opts.sessionId, workspace: opts.workspace, limit: opts.limit }),
+      searchSessions: (query, opts) =>
+        store.searchSessionsAsync(query, { ...opts, exceptOrigins: hiddenOrigins() }),
+      indexState: () => ({
+        partial: store.reindexing(),
+        syncing: activeSyncs.size > 0 || pendingSyncs.size > 0,
+      }),
       view: (sessionId) => sessionView(sessionId),
     },
     worktree: {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { ContentBlock } from "@agent-strata/schema";
 import type { PluginContext, StrataPlugin, ToolCallRequest } from "@agent-strata/plugin-sdk";
 import type { SessionView, ToolCallView, Turn } from "@agent-strata/projector";
-import type { SearchHit, SessionSummary } from "@agent-strata/store";
+import type { SessionSearchHit, SessionSearchOptions, SessionSearchResult, SessionSummary } from "@agent-strata/store";
 import { digest } from "../src/digest";
 import { createSessionsPlugin, manifest, type SessionsHost } from "../src/index";
 
@@ -62,7 +62,7 @@ function view(over: Partial<SessionView> = {}): SessionView {
 function host(over: Partial<SessionsHost> = {}): SessionsHost {
   return {
     list: () => [],
-    search: () => [],
+    searchSessions: async () => ({ sessions: [], more: false }),
     view: () => {
       throw new Error("no such session");
     },
@@ -136,112 +136,199 @@ describe("sessions_list", () => {
 });
 
 describe("sessions_search", () => {
-  const hit = (sessionId: string, ts: string, snippet: string): SearchHit =>
-    ({ event: { session_id: sessionId, ts } as SearchHit["event"], snippet });
-  /** A hit that carries the ids an event really has. */
-  const anchored = (
-    sessionId: string,
-    ts: string,
-    snippet: string,
-    data: Record<string, unknown>,
-  ): SearchHit =>
-    ({ event: { session_id: sessionId, ts, data } as unknown as SearchHit["event"], snippet });
+  const hit = (over: Partial<SessionSearchHit> = {}): SessionSearchHit => ({
+    event_id: "e1",
+    seq: 1,
+    ts: "2026-11-18T09:00:00Z",
+    type: "turn.user",
+    turn_id: "t1",
+    message_id: null,
+    call_id: null,
+    snippet: "the \u0001guard\u0002 fails",
+    ...over,
+  });
+  const result = (over: Partial<SessionSearchResult> = {}): SessionSearchResult => ({
+    summary: summary("opencode:s1", { title: "fix the thing" }),
+    archived: false,
+    title_match: null,
+    match_count: 1,
+    hits: [hit()],
+    hits_truncated: false,
+    ...over,
+  });
 
-  test("searches the workspace and labels hits with session titles", async () => {
+  test("searches sessions in the workspace and labels hits with titles, turns and cleaned snippets", async () => {
+    const seen: SessionSearchOptions[] = [];
     const p = await plugin(
       host({
-        list: () => [summary("opencode:s1", { title: "fix the thing" } as Partial<SessionSummary>)],
-        search: (q, opts) => {
-          expect(opts?.workspace).toBe(WS);
-          return [hit("opencode:s1", "2026-11-18T09:00:00Z", "the [guard] fails")];
+        searchSessions: async (_query, opts) => {
+          seen.push(opts);
+          return {
+            sessions: [
+              result({
+                hits: [hit({ type: "turn.user", turn_id: "t2", snippet: "the \u0001guard\u0002 fails" })],
+              }),
+            ],
+            more: false,
+          };
+        },
+        view: () => view({ session_id: "opencode:s1", turns: [turn("t1", "one", "first"), turn("t2", "two", "second")] }),
+      }),
+    );
+    const out = await p.callTool(req("search", { query: "guard fails" }));
+    expect(seen[0]).toMatchObject({ workspace: WS, kind: "all", includeArchived: false, limit: 10, offset: 0 });
+    expect(out.output).toContain('hits for "guard fails" in /repo:');
+    expect(out.output).toContain("opencode:s1 | fix the thing | 2026-11-18T10:00:00Z | 1 match");
+    expect(out.output).toContain("[user] turn 2 (from_turn=1) · 2026-11-18T09:00:00Z: the [guard] fails");
+  });
+
+  test("rejects an empty query and an unknown kind", async () => {
+    const p = await plugin(host());
+    expect((await p.callTool(req("search", { query: "   " }))).isError).toBe(true);
+    const bad = await p.callTool(req("search", { query: "x", kind: "nonsense" }));
+    expect(bad.isError).toBe(true);
+    expect(bad.output).toContain("kind must be");
+  });
+
+  test("forwards kind, archived, limit and cursor and reports title and archive matches", async () => {
+    const seen: SessionSearchOptions[] = [];
+    const p = await plugin(
+      host({
+        searchSessions: async (_query, opts) => {
+          seen.push(opts);
+          return {
+            sessions: [
+              result({
+                summary: summary("opencode:boxed", { title: "flux archived" }),
+                archived: true,
+                title_match: "exact",
+                match_count: 1,
+                hits: [],
+              }),
+            ],
+            more: true,
+          };
         },
       }),
     );
-    const out = await p.callTool(req("search", { query: "guard fails" }));
-    expect(out.output).toContain("opencode:s1 | fix the thing | 2026-11-18T09:00:00Z");
-    expect(out.output).toContain("the [guard] fails");
+    const out = await p.callTool(req("search", { query: "flux", kind: "title", archived: true, limit: 5, cursor: 10 }));
+    expect(seen[0]).toMatchObject({ workspace: WS, kind: "title", includeArchived: true, limit: 5, offset: 10 });
+    expect(out.output).toContain('hits for "flux" in /repo (title) (including archived) from 10:');
+    expect(out.output).toContain("opencode:boxed | flux archived | 2026-11-18T10:00:00Z | 1 match | title exact | archived");
+    expect(out.output).toContain("next_cursor: 11");
   });
 
-  test("rejects an empty query", async () => {
-    const p = await plugin(host());
-    const out = await p.callTool(req("search", { query: "   " }));
-    expect(out.isError).toBe(true);
-  });
-
-  test("a hit says which turn it is in, in both numberings", async () => {
-    // The transcript numbers its turns from one; `from_turn` from zero.
-    // A hit carrying only one of them made the reader do the arithmetic,
-    // and get it wrong a turn at a time.
-    const turns = [turn("t1", "one", "first"), turn("t2", "two", "second")];
+  test("message hits come first in the default view; tool hits appear only when nothing better matched or kind is tool", async () => {
     const p = await plugin(
       host({
-        list: () => [summary("opencode:s1", { title: "fix the thing" } as Partial<SessionSummary>)],
-        search: () => [
-          anchored("opencode:s1", "2026-11-18T09:00:00Z", "the [guard] fails", { turn_id: "t2" }),
-        ],
-        view: () => view({ session_id: "opencode:s1", turns }),
+        searchSessions: async (_query) => ({
+          sessions: [
+            result({
+              match_count: 3,
+              hits: [
+                hit({ type: "tool.result", turn_id: null, call_id: "c9", snippet: "guard tool noise" }),
+                hit({ type: "turn.user", snippet: "guard user answer" }),
+                hit({ type: "tool.call", snippet: "guard tool call" }),
+              ],
+            }),
+          ],
+          more: false,
+        }),
       }),
     );
-    const out = await p.callTool(req("search", { query: "guard fails" }));
-    expect(out.output).toContain("turn 2 (from_turn=1)");
+    const all = await p.callTool(req("search", { query: "guard" }));
+    expect(all.output).toContain("[user]");
+    expect(all.output).toContain("guard user answer");
+    expect(all.output).not.toContain("guard tool noise");
+    expect(all.output).toContain("more matches omitted here");
+
+    const onlyTools = await plugin(
+      host({
+        searchSessions: async () => ({
+          sessions: [result({ match_count: 1, hits: [hit({ type: "tool.result", snippet: "guard tool only" })] })],
+          more: false,
+        }),
+      }),
+    );
+    const toolSession = await onlyTools.callTool(req("search", { query: "guard" }));
+    expect(toolSession.output).toContain("[tool]");
+    expect(toolSession.output).toContain("guard tool only");
+
+    const tools = await plugin(
+      host({
+        searchSessions: async (_query, opts) => ({
+          sessions: [
+            result({
+              match_count: 1,
+              hits:
+                opts.kind === "tool"
+                  ? [hit({ type: "tool.result", turn_id: null, call_id: "c9", snippet: "guard tool noise" })]
+                  : [
+                      hit({ type: "tool.result", turn_id: null, call_id: "c9", snippet: "guard tool noise" }),
+                      hit({ type: "turn.user", snippet: "guard user answer" }),
+                    ],
+            }),
+          ],
+          more: false,
+        }),
+      }),
+    );
+    const explicit = await tools.callTool(req("search", { query: "guard", kind: "tool" }));
+    expect(explicit.output).toContain('hits for "guard" in /repo (tool):');
+    expect(explicit.output).toContain("[tool]");
+    expect(explicit.output).toContain("guard tool noise");
+    expect(explicit.output).not.toContain("guard user answer");
   });
 
-  test("a hit on tool output is traced back through the call that made it", async () => {
-    // A tool result carries no turn of its own; the projector binds it
-    // to one through the call that produced it.
+  test("a tool hit is traced back through its call to a turn", async () => {
     const calls = [toolCall({ call_id: "c9" })];
     const turns = [turn("t1", "one", "first", calls)];
     const p = await plugin(
       host({
-        list: () => [summary("opencode:s1", { title: "fix the thing" } as Partial<SessionSummary>)],
-        search: () => [
-          anchored("opencode:s1", "2026-11-18T09:00:00Z", "the [guard] fails", { call_id: "c9" }),
-        ],
+        searchSessions: async () => ({
+          sessions: [
+            result({
+              hits: [hit({ type: "tool.result", turn_id: null, call_id: "c9", snippet: "the [guard] fails" })],
+            }),
+          ],
+          more: false,
+        }),
         view: () => view({ session_id: "opencode:s1", turns }),
       }),
     );
     const out = await p.callTool(req("search", { query: "guard fails" }));
-    expect(out.output).toContain("turn 1 (from_turn=0)");
-  });
-
-  test("hits from one turn are one line", async () => {
-    // A query about a symbol often matches a dozen tool results inside
-    // the same turn, and a dozen lines that all say the same turn is a
-    // dozen lines of noise.
-    const p = await plugin(
-      host({
-        list: () => [summary("opencode:s1", { title: "fix the thing" } as Partial<SessionSummary>)],
-        search: () => [
-          anchored("opencode:s1", "2026-11-18T09:00:00Z", "first [guard] fails", { turn_id: "t1" }),
-          anchored("opencode:s1", "2026-11-18T09:00:01Z", "second [guard] fails", { turn_id: "t1" }),
-          anchored("opencode:s1", "2026-11-18T09:00:02Z", "elsewhere", { turn_id: "t2" }),
-        ],
-        view: () =>
-          view({ session_id: "opencode:s1", turns: [turn("t1", "a", "b"), turn("t2", "c", "d")] }),
-      }),
-    );
-    const out = await p.callTool(req("search", { query: "guard fails" }));
-    // Two hits in one turn fold into one line; another turn stands alone.
-    expect(out.output).toContain("turn 1 (from_turn=0) ×2");
-    expect(out.output).toContain("turn 2 (from_turn=1)");
-    expect(out.output).toContain("first [guard] fails");
-    expect(out.output).toContain("second [guard] fails");
+    expect(out.output).toContain("[tool] turn 1 (from_turn=0)");
   });
 
   test("a hit whose session cannot be read is still shown", async () => {
-    // The snippet is worth having even when the turn it came from is
-    // out of reach.
     const p = await plugin(
       host({
-        list: () => [summary("opencode:s1", { title: "fix the thing" } as Partial<SessionSummary>)],
-        search: () => [
-          anchored("opencode:s1", "2026-11-18T09:00:00Z", "the [guard] fails", { turn_id: "t9" }),
-        ],
+        searchSessions: async () => ({
+          sessions: [
+            result({
+              hits: [hit({ turn_id: "t9", snippet: "the [guard] fails" })],
+            }),
+          ],
+          more: false,
+        }),
       }),
     );
     const out = await p.callTool(req("search", { query: "guard fails" }));
     expect(out.output).toContain("the [guard] fails");
     expect(out.output).not.toContain("from_turn=");
+  });
+
+  test("notes a rebuilding index or running sync", async () => {
+    const p = await plugin(
+      host({
+        searchSessions: async () => ({ sessions: [], more: false }),
+        indexState: () => ({ partial: true, syncing: true }),
+      }),
+    );
+    const out = await p.callTool(req("search", { query: "guard" }));
+    expect(out.output).toContain("full-text index is rebuilding");
+    expect(out.output).toContain("a backend sync is running");
+    expect(out.output).toContain("(none)");
   });
 });
 
@@ -467,7 +554,7 @@ describe("manifest", () => {
     const props = (name: string) =>
       Object.keys((manifest.tools.find((t) => t.name === name)!.input as { properties: object }).properties).sort();
     expect(props("list")).toEqual(["created_by", "cursor", "limit", "roots_only"]);
-    expect(props("search")).toEqual(["cursor", "limit", "query"]);
+    expect(props("search")).toEqual(["archived", "cursor", "kind", "limit", "query"]);
     expect(props("read")).toEqual(
       ["context", "from_turn", "match", "max_chars", "max_turns", "query", "raw", "session_id"].sort(),
     );

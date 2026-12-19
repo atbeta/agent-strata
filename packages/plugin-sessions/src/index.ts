@@ -26,7 +26,13 @@ import type {
   ToolCallResult,
 } from "@agent-strata/plugin-sdk";
 import type { SessionView } from "@agent-strata/projector";
-import type { SearchHit, SessionSummary } from "@agent-strata/store";
+import type {
+  SessionSearchHit,
+  SessionSearchKind,
+  SessionSearchOptions,
+  SessionSearchPage,
+  SessionSummary,
+} from "@agent-strata/store";
 import { join } from "node:path";
 import { digest } from "./digest";
 import { LinksFile } from "./links";
@@ -42,7 +48,9 @@ export type { SessionsControl } from "./relay";
  */
 export interface SessionsHost {
   list(opts: { sessionId?: string; workspace?: string; limit?: number; rootsOnly?: boolean }): SessionSummary[];
-  search(query: string, opts: { workspace?: string; sessionId?: string; limit?: number }): SearchHit[];
+  searchSessions(query: string, opts: SessionSearchOptions): Promise<SessionSearchPage>;
+  /** Whether the full-text index / a backend sync is still catching up. */
+  indexState?(): { partial: boolean; syncing: boolean };
   view(sessionId: string): SessionView;
   /** The calling session's workspace; sessions_* only ever sees inside it. */
   workspaceOf(sessionId: string): string | undefined;
@@ -56,7 +64,7 @@ export interface SessionsHost {
 export const manifest: PluginManifest = {
   id: "sessions",
   name: "Session management",
-  version: "1.1.0",
+  version: "1.2.0",
   description:
     "Read other sessions in this workspace, start a separate session beside this one, and look in on the sessions it started.",
   summary: "Search earlier sessions and start new ones",
@@ -119,10 +127,16 @@ export const manifest: PluginManifest = {
     {
       name: "search",
       description: [
-        "Full-text search over the stored events of sessions in this workspace.",
-        "Returns matching snippets with the session and time each came from.",
-        "Use this to recall where something was decided or built, then",
-        "sessions_read to get the context around it.",
+        "Find sessions by title or transcript in this workspace, ranked by relevance:",
+        "exact/prefix/contains title matches first, then user and assistant messages,",
+        "then tool calls and output only when nothing better matched. Archived and",
+        "deleted sessions are hidden by default; pass archived: true to include",
+        "archived ones. Each session shows its match count and up to three most",
+        "relevant snippets with a turn anchor for sessions_read.",
+        "",
+        "Use kind: \"title\" to search titles only, \"message\" for user and assistant",
+        "messages only (the quietest search), or \"tool\" for tool calls and output.",
+        "Default \"all\" covers everything with the ranking above.",
         "",
         "A hit that belongs to a known turn says so: `turn 41 (from_turn=40)`",
         "is where to look, and `from_turn=40` is the value to pass to",
@@ -131,9 +145,15 @@ export const manifest: PluginManifest = {
       input: {
         type: "object",
         properties: {
-          query: { type: "string", description: "Words to search for; matched across titles, prompts, replies and tool output." },
-          limit: { type: "integer", description: "Hits to return, 1-50 (default 10)." },
-          cursor: { type: "integer", description: "Page offset from a previous `next_cursor`." },
+          query: { type: "string", description: "Words to search for; matched as phrases across titles, prompts, replies and (unless kind hides them) tool output." },
+          kind: {
+            type: "string",
+            enum: ["all", "title", "message", "tool"],
+            description: "What to search: all (default), title, message (user/assistant only), or tool (tool calls and output).",
+          },
+          limit: { type: "integer", description: "Sessions to return, 1-25 (default 10)." },
+          cursor: { type: "integer", description: "Session offset from a previous `next_cursor`." },
+          archived: { type: "boolean", description: "Include archived sessions; deleted sessions are never returned. Default false." },
         },
         required: ["query"],
       },
@@ -347,99 +367,120 @@ export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
     };
   };
 
-  const search = (req: ToolCallRequest): ToolCallResult => {
+  const SEARCH_PREVIEW_HITS = 3;
+
+  const searchTypeLabel = (type: string): string =>
+    type === "turn.user" ? "user" : type === "turn.assistant" ? "assistant" : type.startsWith("tool.") ? "tool" : type;
+
+  const cleanSnippet = (snippet: string): string =>
+    snippet.replace(/\u0001/g, "[").replace(/\u0002/g, "]").replace(/\s+/g, " ").trim();
+
+  interface TurnMaps {
+    turns: Map<string, number>;
+    calls: Map<string, number>;
+  }
+
+  const turnMapsFor = (sessionId: string, cache: Map<string, TurnMaps>): TurnMaps => {
+    let maps = cache.get(sessionId);
+    if (!maps) {
+      const turns = new Map<string, number>();
+      const calls = new Map<string, number>();
+      try {
+        host.view(sessionId).turns.forEach((turn, i) => {
+          turns.set(turn.turn_id, i);
+          for (const call of turn.tool_calls) calls.set(call.call_id, i);
+        });
+      } catch {
+        // A session that is gone answers like one that never matched: the
+        // hit is still worth showing, it just cannot be walked to.
+      }
+      maps = { turns, calls };
+      cache.set(sessionId, maps);
+    }
+    return maps;
+  };
+
+  /**
+   * Where a hit sits, as a turn the reader can walk to.
+   *
+   * A tool result carries no turn of its own — the projector binds it to
+   * one through the call that produced it — so a hit on tool output is
+   * traced back through that call, the way the desktop traces it.
+   * The transcript numbers turns from one; `from_turn` from zero.
+   */
+  const turnIndexOf = (sessionId: string, hit: SessionSearchHit, cache: Map<string, TurnMaps>): number | undefined => {
+    const maps = turnMapsFor(sessionId, cache);
+    let at = hit.turn_id !== null ? maps.turns.get(hit.turn_id) : undefined;
+    if (at === undefined && hit.call_id !== null) at = maps.calls.get(hit.call_id);
+    return at;
+  };
+
+  const search = async (req: ToolCallRequest): Promise<ToolCallResult> => {
     const scope = readScope(req);
     if (scope.error) return scope.error;
     const ws = scope.workspace;
     const query = typeof req.input.query === "string" ? req.input.query.trim() : "";
     if (!query) return err("query is required");
-    const limit = Math.min(Math.max(intOpt(req.input.limit) ?? 10, 1), 50);
-    const offset = Math.max(intOpt(req.input.cursor) ?? 0, 0);
-    const hits = host.search(query, { workspace: ws, limit: offset + limit + 1 });
-    const { shown, next } = pageOf(hits, offset, limit);
-    const titles = new Map(host.list({ workspace: ws, limit: 2000 }).map((row) => [row.session_id, row.title]));
-    const turns = turnOf(hits);
-    // Hits from one turn are one place to look, so they are one line.
-    // A query about a symbol often matches a dozen tool results inside
-    // the same turn, and a dozen lines that all say the same turn is a
-    // dozen lines of noise.
-    const groups: { hit: SearchHit; members: SearchHit[] }[] = [];
-    const byKey = new Map<string, { hit: SearchHit; members: SearchHit[] }>();
-    for (const hit of shown) {
-      const turn = turns.get(hit);
-      // Without a turn there is nothing to fold into: these stay apart.
-      const key = turn === undefined ? undefined : `${hit.event.session_id}#${turn}`;
-      const group = key === undefined ? undefined : byKey.get(key);
-      if (group) {
-        group.members.push(hit);
-        continue;
-      }
-      const fresh = { hit, members: [hit] };
-      groups.push(fresh);
-      if (key !== undefined) byKey.set(key, fresh);
+    const rawKind = req.input.kind;
+    if (rawKind !== undefined && rawKind !== "all" && rawKind !== "title" && rawKind !== "message" && rawKind !== "tool") {
+      return err("kind must be all, title, message or tool");
     }
-    const lines = groups.map(({ hit, members }) => {
-      const turn = turns.get(hit);
-      const anchor = turn === undefined ? "" : ` | turn ${turn + 1} (from_turn=${turn})`;
-      const many = members.length > 1 ? ` ×${members.length}` : "";
-      const head = `${hit.event.session_id} | ${titles.get(hit.event.session_id) ?? "(untitled)"} | ${hit.event.ts}${anchor}${many}`;
-      return [head, ...members.map((m) => `   ${m.snippet}`)].join("\n");
+    const kind: SessionSearchKind = rawKind ?? "all";
+    const limit = Math.min(Math.max(intOpt(req.input.limit) ?? 10, 1), 25);
+    const offset = Math.max(intOpt(req.input.cursor) ?? 0, 0);
+    const archived = req.input.archived === true;
+    const page = await host.searchSessions(query, {
+      workspace: ws,
+      kind,
+      includeArchived: archived,
+      limit,
+      offset,
+      signal: req.signal,
+    });
+    const state = host.indexState?.();
+    const notes = [
+      ...(state?.partial ? ["full-text index is rebuilding; results may be incomplete"] : []),
+      ...(state?.syncing ? ["a backend sync is running; results may be incomplete"] : []),
+    ];
+    const cache = new Map<string, TurnMaps>();
+    const lines: string[] = [];
+    page.sessions.forEach((result, index) => {
+      const s = result.summary;
+      const meta = [
+        `${offset + index + 1}. ${s.parent_session_id ? "↳ " : ""}${s.session_id} | ${s.title ?? "(untitled)"}`,
+        ...(ws === undefined && s.workspace ? [s.workspace] : []),
+        s.last_ts,
+        `${result.match_count} match${result.match_count === 1 ? "" : "es"}`,
+        ...(result.title_match ? [`title ${result.title_match}`] : []),
+        ...(result.archived ? ["archived"] : []),
+      ];
+      lines.push(meta.join(" | "));
+      const isTool = (hit: SessionSearchHit) => hit.type.startsWith("tool.");
+      // In the default "all" view, message hits are the answer; tool output
+      // is shown only when nothing better matched in this session. Ask for
+      // kind: "tool" to inspect tool hits on purpose.
+      const preferred =
+        kind === "all" && result.hits.some((hit) => !isTool(hit))
+          ? result.hits.filter((hit) => !isTool(hit))
+          : result.hits;
+      const picked = preferred.slice(0, SEARCH_PREVIEW_HITS);
+      for (const hit of picked) {
+        const turn = turnIndexOf(s.session_id, hit, cache);
+        const anchor = turn === undefined ? "" : `turn ${turn + 1} (from_turn=${turn}) · `;
+        lines.push(`   - [${searchTypeLabel(hit.type)}] ${anchor}${hit.ts}: ${cleanSnippet(hit.snippet)}`);
+      }
+      if (result.hits_truncated || result.hits.length > picked.length) {
+        lines.push("   … more matches omitted here — sessions_read with query and from_turn shows them");
+      }
     });
     return {
       output: [
-        `hits for "${query}" in ${ws ?? "every workspace"}:`,
+        `hits for "${query}" in ${ws ?? "every workspace"}${kind === "all" ? "" : ` (${kind})`}${archived ? " (including archived)" : ""}${offset > 0 ? ` from ${offset}` : ""}:`,
+        ...notes.map((note) => `note: ${note}`),
         ...(lines.length > 0 ? lines : ["(none)"]),
-        ...(next === null ? [] : [`next_cursor: ${next}`]),
+        ...(page.more ? [`next_cursor: ${offset + page.sessions.length}`] : []),
       ].join("\n"),
     };
-  };
-
-  /**
-   * Where each hit sits, as a turn the reader can walk to.
-   *
-   * A tool result carries no turn of its own — the projector binds it to
-   * one through the call that produced it — so a match on tool output is
-   * traced back through that call, the way the desktop traces it.
-   * Without this a reader has a snippet and no way to reach the turn it
-   * came from, which is the whole cost of reading a session by paging.
-   *
-   * The transcript numbers its turns from one; the parameter that asks
-   * for a turn numbers them from zero. So the anchor carries both, and
-   * the reader pastes the second one without arithmetic.
-   */
-  const turnOf = (hits: readonly SearchHit[]): Map<SearchHit, number> => {
-    const anchors = new Map<SearchHit, number>();
-    const bySession = new Map<string, { turns: Map<string, number>; calls: Map<string, number> }>();
-    for (const hit of hits) {
-      const sessionId = hit.event.session_id;
-      let maps = bySession.get(sessionId);
-      if (!maps) {
-        const turns = new Map<string, number>();
-        const calls = new Map<string, number>();
-        try {
-          host.view(sessionId).turns.forEach((turn, i) => {
-            turns.set(turn.turn_id, i);
-            for (const call of turn.tool_calls) calls.set(call.call_id, i);
-          });
-        } catch {
-          // A session that is gone answers like one that never matched:
-          // the hit is still worth showing, it just cannot be walked to.
-        }
-        maps = { turns, calls };
-        bySession.set(sessionId, maps);
-      }
-      // The ids are only on the events that have them, and a hit's
-      // event may carry no data at all — so this reads them defensively.
-      const data = hit.event.data as { turn_id?: unknown; call_id?: unknown } | undefined;
-      const turnId = typeof data?.turn_id === "string" ? data.turn_id : undefined;
-      const callId = typeof data?.call_id === "string" ? data.call_id : undefined;
-      let at: number | undefined;
-      if (turnId !== undefined) at = maps.turns.get(turnId);
-      if (at === undefined && callId !== undefined) at = maps.calls.get(callId);
-      if (at === undefined) continue;
-      anchors.set(hit, at);
-    }
-    return anchors;
   };
 
   const read = (req: ToolCallRequest): ToolCallResult => {
@@ -495,7 +536,7 @@ export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
         case "list":
           return list(req);
         case "search":
-          return search(req);
+          return await search(req);
         case "read":
           return read(req);
         case "create":

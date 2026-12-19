@@ -90,7 +90,7 @@ function hostOf(w: World): SessionsHost {
       }
       return [];
     },
-    search: () => [],
+    searchSessions: async () => ({ sessions: [], more: false }),
     view: (id) => {
       const v = w.views.get(id);
       if (!v) throw new Error("no events");

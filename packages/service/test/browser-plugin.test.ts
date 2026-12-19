@@ -665,7 +665,7 @@ describe("the browser session gate", () => {
     dataDir: "/tmp/unused",
     workspaceOf: () => undefined,
     workspaces: async () => [],
-    sessions: { list: () => [], search: () => [], view: () => ({}) },
+    sessions: { list: () => [], searchSessions: async () => ({ sessions: [], more: false }), view: () => ({}) },
     worktree: { delegate: async () => ({}) },
     sessionControl: { connections: () => [], connectionOf: () => undefined, create: async () => ({}), prompt: async () => {} },
   } as unknown as Parameters<typeof browserSessionBlocked>[0];

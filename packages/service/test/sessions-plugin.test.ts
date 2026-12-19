@@ -185,4 +185,89 @@ describe("sessions plugin over the service", () => {
       rmSync(desktop, { recursive: true, force: true });
     }
   }, 30_000);
+  test("sessions_search ranks titles and messages over tool noise and hides archived sessions", async () => {
+    const desktop = mkdtempSync(join(tmpdir(), "strata-sessions-search-"));
+    const policyFile = join(desktop, "policy.json");
+    writeFileSync(policyFile, JSON.stringify({ version: 1, default: "allow", rules: [] }));
+    const svc = startService({ db: ":memory:", port: 0, desktopDir: desktop, policyFile });
+    const base = `http://127.0.0.1:${svc.port}`;
+    const call = async (input: Record<string, unknown>) => {
+      const res = await fetch(`${base}/plugins/sessions/tools/search`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ session_id: "opencode:caller", input }),
+      });
+      return (await res.json()) as { output: string; is_error?: boolean };
+    };
+    try {
+      svc.store.append([
+        ev("opencode:caller", "session.started", { title: "caller", workspace: "/repo" }, "2026-01-01T00:00:00Z"),
+        ev("opencode:s-title", "session.started", { title: "detect_me", workspace: "/repo" }, "2026-01-02T00:00:00Z"),
+        ev("opencode:s-msg", "session.started", { title: "message session", workspace: "/repo" }, "2026-01-03T00:00:00Z"),
+        ev(
+          "opencode:s-msg",
+          "turn.user",
+          { turn_id: "t1", content: [{ type: "text", text: "find detect_me in the message" }] },
+          "2026-01-03T00:00:01Z",
+        ),
+        ev("opencode:s-tool", "session.started", { title: "tool session", workspace: "/repo" }, "2026-01-04T00:00:00Z"),
+        ev(
+          "opencode:s-tool",
+          "tool.call",
+          { turn_id: "t1", call_id: "c1", tool: "dev_start", input: { command: "echo detect_me" } },
+          "2026-01-04T00:00:01Z",
+        ),
+        ev(
+          "opencode:s-tool",
+          "tool.result",
+          { call_id: "c1", status: "ok", output: "detect_me in tool output" },
+          "2026-01-04T00:00:02Z",
+        ),
+        ev("opencode:s-arch", "session.started", { title: "detect_me archived", workspace: "/repo" }, "2026-01-05T00:00:00Z"),
+        ev("opencode:s-arch", "session.updated", { archived: true, workspace: "/repo" }, "2026-01-05T00:00:01Z"),
+      ]);
+
+      const all = await call({ query: "detect_me" });
+      expect(all.is_error).toBe(false);
+      expect(all.output).toContain('hits for "detect_me" in /repo:');
+      expect(all.output).toContain("opencode:s-title | detect_me |");
+      expect(all.output).toContain("title exact");
+      expect(all.output).toContain("opencode:s-msg");
+      expect(all.output).toContain("[user]");
+      expect(all.output).toContain("find [detect_me] in the message");
+      expect(all.output).toContain("opencode:s-tool");
+      expect(all.output).not.toContain("opencode:s-arch");
+
+      const archived = await call({ query: "detect_me", archived: true });
+      expect(archived.output).toContain("opencode:s-arch | detect_me archived |");
+      expect(archived.output).toMatch(/title (prefix|contains)/);
+      expect(archived.output).toContain("archived");
+
+      const messages = await call({ query: "detect_me", kind: "message" });
+      expect(messages.output).toContain("(message)");
+      expect(messages.output).toContain("opencode:s-msg");
+      expect(messages.output).not.toContain("opencode:s-title");
+      expect(messages.output).not.toContain("opencode:s-tool");
+
+      const titles = await call({ query: "detect_me", kind: "title" });
+      expect(titles.output).toContain("(title)");
+      expect(titles.output).toContain("opencode:s-title");
+      expect(titles.output).not.toContain("opencode:s-msg");
+
+      const tools = await call({ query: "detect_me", kind: "tool" });
+      expect(tools.output).toContain("(tool)");
+      expect(tools.output).toContain("opencode:s-tool");
+      expect(tools.output).toContain("[tool]");
+      expect(tools.output).not.toContain("opencode:s-msg");
+
+      const paged = await call({ query: "detect_me", limit: 1 });
+      expect(paged.output).toContain("opencode:s-title");
+      expect(paged.output).not.toContain("opencode:s-msg");
+      expect(paged.output).toContain("next_cursor: 1");
+    } finally {
+      svc.stop();
+      rmSync(desktop, { recursive: true, force: true });
+    }
+  }, 30_000);
+
 });
