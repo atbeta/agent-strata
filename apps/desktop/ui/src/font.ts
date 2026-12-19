@@ -25,8 +25,12 @@ export const DEFAULT_FONTS: FontChoice = {
   ligatures: true,
 };
 
-const SANS_FALLBACK = "ui-sans-serif, system-ui, sans-serif";
-const MONO_FALLBACK = 'ui-monospace, "SF Mono", Menlo, "Cascadia Code", monospace';
+export const BUNDLED_MONO_FONT = "OpenMono";
+
+const BUNDLED_FONTS = new Set<string>([BUNDLED_MONO_FONT, "OpenMono Nerd"]);
+
+const SANS_FALLBACK = 'ui-sans-serif, system-ui, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+const MONO_FALLBACK = '"OpenMono Nerd", ui-monospace, "SF Mono", Menlo, "Cascadia Code", Consolas, "PingFang SC", "Microsoft YaHei", monospace';
 
 const SIZE_PX: Record<ContentSize, string> = {
   "12": "12px",
@@ -79,6 +83,7 @@ let measured: CanvasRenderingContext2D | null | undefined;
 
 /** `true` when the answer cannot be known, so callers do not warn about a font that may be there. */
 export function isInstalled(family: string): boolean {
+  if (BUNDLED_FONTS.has(sanitizeFamily(family))) return true;
   if (typeof document === "undefined") return true;
   if (measured === undefined) {
     measured = document.createElement("canvas").getContext("2d");

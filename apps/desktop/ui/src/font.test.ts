@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { fontIsAvailable, fontStack, parseFonts, sanitizeFamily } from "./font";
+import { BUNDLED_MONO_FONT, fontIsAvailable, fontStack, isInstalled, parseFonts, sanitizeFamily } from "./font";
 
 const read = (file: string) => readFileSync(join(import.meta.dir, file), "utf8");
 
@@ -116,5 +116,19 @@ describe("ligatures off", () => {
     const at = settings.indexOf("const PREVIEW_CODE");
     const sample = settings.slice(at, settings.indexOf("`;", at));
     expect(sample).toContain(">=");
+  });
+});
+
+describe("bundled fonts", () => {
+  test("every @font-face asset referenced by theme.css exists on disk and Nerd is range-scoped", () => {
+    const theme = read("theme.css");
+    const urls = [...theme.matchAll(/url\("\.\/(fonts\/[^"]+)"\)/g)].map((m) => m[1]!);
+    expect(urls.length).toBeGreaterThanOrEqual(4);
+    for (const rel of urls) {
+      expect(existsSync(join(import.meta.dir, rel))).toBe(true);
+    }
+    const nerd = theme.slice(theme.indexOf('"OpenMono Nerd"'), theme.indexOf('"OpenMono Nerd"') + 320);
+    expect(nerd).toContain("unicode-range:");
+    expect(isInstalled(BUNDLED_MONO_FONT)).toBe(true);
   });
 });

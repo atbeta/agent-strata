@@ -30,6 +30,7 @@ import { openNotificationSettings, sendTestNotification } from "./notify";
 import { contentW, setContentWidth } from "./session-chrome";
 import { CONTENT_W_DEFAULT, CONTENT_W_MAX, CONTENT_W_MIN } from "./content-width";
 import {
+  BUNDLED_MONO_FONT,
   CONTENT_SIZES,
   isInstalled,
   readFonts,
@@ -64,6 +65,8 @@ import { handleRovingKey } from "./roving-key";
 import { ShapePicker } from "./shape-picker";
 
 const CODE_PRESETS = [
+  "SF Mono",
+  "Menlo",
   "Cascadia Code",
   "Cascadia Mono",
   "Consolas",
@@ -73,9 +76,9 @@ const CODE_PRESETS = [
 ];
 
 const UI_PRESETS = [
+  "PingFang SC",
   "Segoe UI",
   "Microsoft YaHei",
-  "PingFang SC",
   "Inter",
   "Noto Sans",
   "Source Han Sans SC",
@@ -98,13 +101,14 @@ function width(ch: string) {
 function FontPicker(props: {
   label: string;
   value: string;
+  defaultLabel: string;
   presets: string[];
   onChange: (family: string) => void;
 }) {
   const [editing, setEditing] = createSignal(false);
   // Availability cannot change while the window is open, so it is asked once.
   const available = createMemo(() => props.presets.filter((name) => isInstalled(name)));
-  const chosen = () => (props.value === "" ? t("settings.font.system") : props.value);
+  const chosen = () => (props.value === "" ? props.defaultLabel : props.value);
   const missing = () => props.value !== "" && !isInstalled(props.value);
 
   return (
@@ -116,7 +120,7 @@ function FontPicker(props: {
         </DropdownMenuTrigger>
         <DropdownMenuContent>
           <DropdownMenuItem onSelect={() => props.onChange("")}>
-            {t("settings.font.system")}
+            {props.defaultLabel}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <For each={available()}>
@@ -531,7 +535,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
                 aria-valuetext={readingWidthText()}
                 onInput={(event) => setContentWidth(Number(event.currentTarget.value))}
               />
-              <output for="reading-width" class="w-20 shrink-0 text-right font-mono text-2xs text-muted-foreground tabular-nums">
+              <output for="reading-width" class="w-20 shrink-0 text-right text-2xs text-muted-foreground tabular-nums">
                 {readingWidthText()}
               </output>
               <Button type="button" variant="quiet" size="xs" onClick={() => setContentWidth(CONTENT_W_DEFAULT)}>
@@ -568,6 +572,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
             <FontPicker
               label={t("settings.font.ui")}
               value={fonts().ui}
+              defaultLabel={t("settings.font.system")}
               presets={UI_PRESETS}
               onChange={(ui) => patchFonts({ ui })}
             />
@@ -577,6 +582,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
             <FontPicker
               label={t("settings.font.code")}
               value={fonts().code}
+              defaultLabel={t("settings.font.bundled", { name: BUNDLED_MONO_FONT })}
               presets={CODE_PRESETS}
               onChange={(code) => patchFonts({ code })}
             />
@@ -586,6 +592,11 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
             <FontPicker
               label={t("settings.font.terminal")}
               value={fonts().terminal}
+              defaultLabel={
+                fonts().code
+                  ? t("settings.font.followCode", { name: fonts().code })
+                  : t("settings.font.bundled", { name: BUNDLED_MONO_FONT })
+              }
               presets={CODE_PRESETS}
               onChange={(terminal) => patchFonts({ terminal })}
             />

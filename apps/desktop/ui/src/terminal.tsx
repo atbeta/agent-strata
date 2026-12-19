@@ -251,9 +251,24 @@ export function TerminalPane(props: { sessionId: string; onEmpty?: () => void; l
       if (fitted) applySize();
     });
     observer.observe(el);
+    // Bundled webfonts (OpenMono + OpenMono Nerd PUA glyphs) may resolve after
+    // xterm's initial canvas paint; flush the atlas and refit once ready.
+    if (typeof document !== "undefined" && "fonts" in document && document.fonts) {
+      const px = contentSize();
+      void Promise.allSettled([
+        document.fonts.load(`${px}px "OpenMono"`),
+        document.fonts.load(`${px}px "OpenMono Nerd"`, "\uE0B0"),
+      ]).then(() => {
+        if (!socketCurrent()) return;
+        term.clearTextureAtlas();
+        if (fitted) applySize();
+        else fit.fit();
+      });
+    }
     const onFonts = () => {
       term.options.fontFamily = termFont();
       term.options.fontSize = contentSize();
+      term.clearTextureAtlas();
       if (fitted) applySize();
     };
     // The terminal palette is read from the document's tokens, and xterm keeps

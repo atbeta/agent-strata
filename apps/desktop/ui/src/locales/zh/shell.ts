@@ -828,6 +828,8 @@ export default {
   "settings.font.terminal.hint": "默认使用代码字体。",
   "settings.font.placeholder": "输入本机字体名称",
   "settings.font.system": "系统默认",
+  "settings.font.bundled": "{name}（内置默认）",
+  "settings.font.followCode": "跟随代码字体（{name}）",
   "settings.font.default": "默认",
   "settings.font.custom": "自定义字体…",
   "settings.font.missing": "本机未安装此字体，将使用默认字体。",

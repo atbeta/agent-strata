@@ -120,7 +120,7 @@ function StatusRow(props: {
       <Show when={live()}>
         <span
           class={cn(
-            "ml-auto shrink-0 font-mono text-2xs tabular-nums",
+            "ml-auto shrink-0 text-2xs tabular-nums",
             props.active ? "text-foreground" : props.tone,
           )}
         >
@@ -828,7 +828,7 @@ export function Sidebar(props: {
           <Icon name="clock" class="size-3.5 shrink-0" />
           <span class="truncate">{t("automation.nav")}</span>
           <Show when={(props.automationAttention ?? 0) > 0}>
-            <span class="ml-auto shrink-0 font-mono text-2xs tabular-nums text-status-error">
+            <span class="ml-auto shrink-0 text-2xs tabular-nums text-status-error">
               {props.automationAttention}
             </span>
           </Show>
@@ -1087,7 +1087,7 @@ export function Sidebar(props: {
               >
                 <Icon name="branch" class="size-3.5 shrink-0" />
                 <span class="min-w-0 flex-1 truncate text-left text-xs">{t("worktree.section")}</span>
-                <span class="shrink-0 font-mono text-2xs tabular-nums">
+                <span class="shrink-0 text-2xs tabular-nums">
                   {worktreeGroups().length}
                 </span>
                 <Icon name={worktreesOpen() ? "chevron" : "chevron-right"} class="size-3 shrink-0" />

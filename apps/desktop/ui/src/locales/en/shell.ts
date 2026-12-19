@@ -828,6 +828,8 @@ export default {
   "settings.font.terminal.hint": "Uses the code font by default.",
   "settings.font.placeholder": "Type a font this computer has",
   "settings.font.system": "System default",
+  "settings.font.bundled": "{name} (Built-in)",
+  "settings.font.followCode": "Follow code font ({name})",
   "settings.font.default": "Default",
   "settings.font.custom": "Custom font…",
   "settings.font.missing": "Font unavailable. Using the default font.",
