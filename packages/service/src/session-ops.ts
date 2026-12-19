@@ -128,5 +128,14 @@ export function makeSessionControl(deps: SessionOpsDeps) {
         ...(opts.messageId ? { messageId: opts.messageId } : {}),
       });
     },
+    archive: async (sessionId: string, archived: boolean) => {
+      const conn = deps.driverFor(sessionId);
+      if (!conn) throw new Error("no backend connected");
+      if (!conn.capabilities.manage) throw new Error("this backend cannot archive sessions");
+      const native = conn.nativeId(sessionId);
+      if (!native) throw new Error("session is not owned by a connected backend");
+      deps.connections.own(sessionId, conn.id);
+      await conn.archive(native, deps.directoryOf(sessionId), archived);
+    },
   };
 }

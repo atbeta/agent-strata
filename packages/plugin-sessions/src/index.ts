@@ -13,9 +13,11 @@
 // Everything read comes from the store — committed events. A turn the
 // backend is still streaming is in flight, not memory, and is not read here.
 //
-// The write tools (create, send) and status live in `relay.ts`: a session the
-// reader is using may start another beside it and look in on it later. Their
-// limits are stricter than the reads' and do not follow the read scope.
+// The write tools (create, send, archive) and status live in `relay.ts`: a
+// session the reader is using may start another beside it and look in on it
+// later. Their limits are stricter than the reads': only sessions the caller
+// created are reachable, and create can name another workspace only when the
+// scope is set to every workspace.
 
 import type {
   PluginContext,
@@ -64,9 +66,9 @@ export interface SessionsHost {
 export const manifest: PluginManifest = {
   id: "sessions",
   name: "Session management",
-  version: "1.2.0",
+  version: "1.3.0",
   description:
-    "Read other sessions in this workspace, start a separate session beside this one, and look in on the sessions it started.",
+    "Read other sessions in the chosen scope, start a separate session beside this one, and look in on the sessions it started.",
   summary: "Search earlier sessions and start new ones",
   icon: "message",
   entry: { kind: "builtin" },
@@ -87,8 +89,8 @@ export const manifest: PluginManifest = {
         type: "enum",
         enum: ["workspace", "global"],
         default: "workspace",
-        title: "Read scope",
-        description: "Which workspaces sessions_* may read",
+        title: "Operation scope",
+        description: "Which workspaces the session tools may read and create sessions in",
       },
     },
   },
@@ -201,24 +203,30 @@ export const manifest: PluginManifest = {
     {
       name: "create",
       description: [
-        "Start a separate top-level session in this workspace, on this session's",
-        "backend connection, and optionally hand it a task. The reader stays here;",
-        "the new session runs on its own and the reader can open it and talk to it.",
+        "Start a separate top-level session, by default in this workspace, on this",
+        "session's backend connection, and optionally hand it a task. The reader stays",
+        "here; the new session runs on its own and the reader can open it and talk to it.",
         "",
         "Use it only when the reader explicitly asks for another, independent",
         "session (\"open a separate session to…\"). For a one-off investigation",
         "prefer the backend's own subagents; to isolate file changes use",
         "worktree_delegate.",
         "",
+        "`workspace` chooses the directory for the new session (an absolute path).",
+        "Omit it to use this session's workspace. Another workspace is allowed only",
+        "when the sessions plugin's operation scope is set to every workspace; with",
+        "this-workspace-only scope it is refused with `out_of_scope`. The session",
+        "always uses this session's connection — there is no parameter for another",
+        "connection, model or creator.",
+        "",
         "The new session sees only `prompt` — none of this conversation — so put",
         "the background it needs into it. It shares the connection, not",
-        "necessarily this session's model, agent or permissions. There is no",
-        "parameter for another directory, connection, model or creator.",
+        "necessarily this session's model, agent or permissions.",
         "",
-        "Answers JSON: `session_id`, `delivery` (not_requested, submitted,",
-        "failed, unknown, cancelled) and `message_id`. Errors are JSON with an",
-        "`error` code. Afterwards: sessions_status to look in, sessions_read to",
-        "read results, sessions_send to add a message once it is idle.",
+        "Answers JSON: `session_id`, `workspace`, `delivery` (not_requested,",
+        "submitted, failed, unknown, cancelled) and `message_id`. Errors are JSON",
+        "with an `error` code. Afterwards: sessions_status to look in, sessions_read",
+        "to read results, sessions_send to add a message once it is idle.",
         `One session may have at most ${MAX_OPEN_CREATED} created sessions that are not archived.`,
       ].join("\n"),
       input: {
@@ -226,6 +234,11 @@ export const manifest: PluginManifest = {
         properties: {
           title: { type: "string", description: "A short title for the new session (not every backend keeps it)." },
           prompt: { type: "string", description: `The task to send as its first message, up to ${MAX_TEXT} characters. Omit to create it empty.` },
+          workspace: {
+            type: "string",
+            description:
+              "Absolute directory path for the new session's workspace. Defaults to this session's workspace; another workspace needs the plugin's operation scope set to every workspace.",
+          },
         },
       },
       policy: { default: "allow", risk: "write" },
@@ -233,7 +246,8 @@ export const manifest: PluginManifest = {
     {
       name: "send",
       description: [
-        "Send a message to a session this session created with sessions_create.",
+        "Send a message to a session this session created with sessions_create, inside",
+        "the plugin's operation scope.",
         "Only those sessions are reachable, and only while they are idle: a",
         "session that is running, or waiting for the reader to approve or answer",
         "something, is refused with its state rather than queued.",
@@ -263,7 +277,7 @@ export const manifest: PluginManifest = {
         "",
         "Idle only means nothing is running at this moment. Whether the task is",
         "done is in the transcript: read the turn with sessions_read.",
-        "Sessions outside the read scope answer `not_found`.",
+        "Sessions outside the plugin's operation scope answer `not_found`.",
       ].join("\n"),
       input: {
         type: "object",
@@ -277,6 +291,32 @@ export const manifest: PluginManifest = {
         required: ["session_ids"],
       },
       policy: { default: "allow", risk: "read" },
+    },
+    {
+      name: "archive",
+      description: [
+        "Archive or restore a session this session created with sessions_create.",
+        "Archiving frees one of this session's 8 unarchived created-session slots;",
+        "the session stays readable and can be restored with archived: false.",
+        "Only sessions this session created directly are reachable; a reader's own",
+        "sessions stay under the reader's control.",
+        "",
+        "Answers JSON: `session_id`, `archived` (current state) and `changed`.",
+        "Errors are JSON with an `error` code (not_found, invalid, deleted, moved,",
+        "disconnected, archive_failed, archive_unknown, unsupported).",
+      ].join("\n"),
+      input: {
+        type: "object",
+        properties: {
+          session_id: { type: "string", description: "A session id sessions_create returned." },
+          archived: {
+            type: "boolean",
+            description: "true (default) archives the session; false restores an archived one.",
+          },
+        },
+        required: ["session_id"],
+      },
+      policy: { default: "allow", risk: "write" },
     },
   ],
 };
@@ -295,10 +335,10 @@ export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
   let relay: SessionRelay;
 
   /**
-   * Where the reads may look.
+   * Where the session tools may look.
    *
    * "workspace" - the caller's own workspace and nowhere else. A session
-   * with no workspace has none to confine them to, so the reads refuse.
+   * with no workspace has none to confine them to, so the scoped tools refuse.
    * "global" - every workspace on this machine. The reader asked for
    * that, so the other workspaces answer as they would to their own reader.
    */
@@ -308,7 +348,7 @@ export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
     if (settings.scope === "global") return {};
     const ws = host.workspaceOf(req.sessionId);
     if (!ws) {
-      return { error: err("this session has no workspace; sessions_* reads are scoped to one") };
+      return { error: err("this session has no workspace; sessions_* is scoped to one workspace") };
     }
     return { workspace: ws };
   };
@@ -330,7 +370,8 @@ export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
     const lines = shown.map((row) => {
       const child = row.parent_session_id ? "↳ " : "";
       const title = row.title ?? "(untitled)";
-      return `${child}${row.session_id} | ${row.backend} | ${row.last_ts} | ${title}`;
+      const where = ws === undefined && row.workspace ? ` | ${row.workspace}` : "";
+      return `${child}${row.session_id} | ${row.backend}${where} | ${row.last_ts} | ${title}`;
     });
     const body = [
       `sessions in ${ws ?? "every workspace"}${req.input.roots_only === true ? " (roots only)" : ""}:`,
@@ -355,7 +396,8 @@ export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
       const backend = stored?.backend ?? target.split(":")[0];
       const title = stored?.title ?? link.title ?? "(untitled)";
       const empty = stored ? "" : " (nothing sent yet)";
-      rows.push(`${target} | ${backend} | ${stored?.last_ts ?? link.created_at} | ${title}${empty}`);
+      const where = ws === undefined && workspace ? ` | ${workspace}` : "";
+      rows.push(`${target} | ${backend}${where} | ${stored?.last_ts ?? link.created_at} | ${title}${empty}`);
     }
     const { shown, next } = pageOf(rows, offset, limit);
     return {
@@ -541,11 +583,21 @@ export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
         case "read":
           return read(req);
         case "create":
-          return relay.create(req);
+          return relay.create(req, settings.scope === "global");
         case "send":
-          return relay.send(req);
+          {
+            const scope = readScope(req);
+            if (scope.error) return scope.error;
+            return await relay.send(req, scope.workspace);
+          }
         case "status":
           return status(req);
+        case "archive":
+          {
+            const scope = readScope(req);
+            if (scope.error) return scope.error;
+            return await relay.archive(req, scope.workspace);
+          }
         default:
           return err(`unknown tool: ${req.tool}`);
       }

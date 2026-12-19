@@ -80,6 +80,80 @@ describe("sessions plugin over the service", () => {
     }
   }, 30_000);
 
+  test("sessions_create reaches another workspace when the operation scope is every workspace", async () => {
+    let created = 0;
+    const upstream = fakeOpencode({
+      "/session": (_url, req) =>
+        req.method === "POST" ? Response.json({ id: created++ === 0 ? "ses_a" : "ses_b" }) : Response.json([]),
+      "/session/ses_b/prompt_async": () => new Response(null, { status: 204 }),
+    });
+    const desktop = mkdtempSync(join(tmpdir(), "strata-sessions-scope-"));
+    writeFileSync(
+      join(desktop, "policy.json"),
+      JSON.stringify({ version: 1, default: "ask", rules: [{ id: "scope", effect: "allow", tool: "sessions_create" }] }),
+    );
+    const svc = startService({
+      db: ":memory:",
+      port: 0,
+      desktopDir: desktop,
+      policyFile: join(desktop, "policy.json"),
+    });
+    const base = `http://127.0.0.1:${svc.port}`;
+    const post = (path: string, body: unknown) =>
+      fetch(`${base}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    try {
+      const connected = (await post("/connect", { baseUrl: upstream.baseUrl, directory: "/conn" }).then((r) =>
+        r.json(),
+      )) as { id: string };
+      const a = (await post("/sessions", { connection_id: connected.id, directory: "/repo" }).then((r) => r.json())) as {
+        id: string;
+      };
+      expect(a.id).toBe("opencode:ses_a");
+      svc.store.append([
+        ev(a.id, "session.started", { title: "caller", workspace: "/repo" }, "2026-01-01T00:00:00Z"),
+      ]);
+      const creates = () => upstream.seen.filter((s) => s.path === "/session" && s.method === "POST");
+      const before = creates().length;
+      const refused = (await (
+        await post("/plugins/sessions/tools/create", {
+          session_id: a.id,
+          input: { prompt: "x", workspace: "/other" },
+        })
+      ).json()) as { output: string; is_error: boolean };
+      expect(refused.is_error).toBe(true);
+      expect(JSON.parse(refused.output)).toMatchObject({ error: "out_of_scope" });
+      expect(creates().length).toBe(before);
+
+      const saved = await post("/plugins/sessions/settings", { values: { scope: "global" } });
+      expect(saved.status).toBe(200);
+      const reply = (await (
+        await post("/plugins/sessions/tools/create", {
+          session_id: a.id,
+          call_id: "call_other",
+          input: { title: "elsewhere", prompt: "look there", workspace: "/other" },
+        })
+      ).json()) as { output: string; is_error: boolean };
+      expect(reply.is_error).toBe(false);
+      expect(JSON.parse(reply.output)).toMatchObject({
+        session_id: "opencode:ses_b",
+        workspace: "/other",
+        delivery: "submitted",
+      });
+      const createCall = creates().at(-1)!;
+      expect(createCall.query.get("directory") ?? JSON.parse(createCall.body || "{}").directory).toBe("/other");
+      const sent = upstream.seen.find((s) => s.path === "/session/ses_b/prompt_async");
+      expect(sent?.query.get("directory")).toBe("/other");
+    } finally {
+      svc.stop();
+      upstream.stop();
+      rmSync(desktop, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   test("an ACP turn that fails after the prompt returned leaves a session error", async () => {
     const MOCK = fileURLToPath(new URL("../../adapter-acp/test/fixtures/mock-agent.ts", import.meta.url));
     const svc = startService({ db: ":memory:", port: 0 });

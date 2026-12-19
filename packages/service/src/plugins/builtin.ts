@@ -104,6 +104,8 @@ export interface BuiltinOptions {
       text: string,
       opts?: { signal?: AbortSignal; messageId?: string; connectionId?: string; directory?: string },
     ): Promise<void>;
+    /** archive or restore a session (backend must support manage) */
+    archive(sessionId: string, archived: boolean): Promise<void>;
   };
 }
 
@@ -139,7 +141,8 @@ export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {
     {
       manifest: sessionsManifest,
       // store reads plus the acting surface the schedule plugin also gets;
-      // the plugin confines writes to the caller's own workspace and connection
+      // writes reach only the sessions the caller created, on its connection;
+      // another workspace is selectable only when the plugin's scope allows it
       create: () =>
         createSessionsPlugin({
           ...options.sessions,
@@ -154,6 +157,7 @@ export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {
               options.sessionControl.connections().find((conn) => conn.id === connectionId)?.canPrompt === true,
             create: (opts, signal) => options.sessionControl.create(opts, signal),
             prompt: (sessionId, text, opts) => options.sessionControl.prompt(sessionId, text, opts),
+            archive: (sessionId, archived) => options.sessionControl.archive(sessionId, archived),
           },
         }),
     },

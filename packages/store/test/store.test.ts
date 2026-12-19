@@ -1591,3 +1591,25 @@ describe("a store that has been closed", () => {
     expect(() => s.read({ session_id: "gone" })).toThrow();
   });
 });
+
+test("a session row with no events is removed by replaceSession and on reopen", () => {
+  const dir = mkdtempSync(join(tmpdir(), "strata-ghost-"));
+  const path = join(dir, "events.db");
+  let s = openStore(path);
+  s.append([mk("ghost", "session.deleted", {})]);
+  expect(s.listSessions().some((row) => row.session_id === "ghost")).toBe(true);
+  s.replaceSession("ghost", [], { replaceTypes: ["session.deleted"] });
+  expect(s.listSessions().some((row) => row.session_id === "ghost")).toBe(false);
+  s.close();
+
+  // A store written before this cleanup can still carry a bare row.
+  const db = new Database(path);
+  db.exec(
+    "INSERT INTO sessions(session_id,backend,started_at,last_seq,last_ts) VALUES('orphan','opencode','2026-01-01T00:00:00Z',0,'2026-01-01T00:00:00Z')",
+  );
+  db.close();
+  s = openStore(path);
+  expect(s.listSessions().some((row) => row.session_id === "orphan")).toBe(false);
+  s.close();
+  rmSync(dir, { recursive: true, force: true });
+});

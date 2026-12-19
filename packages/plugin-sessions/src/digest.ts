@@ -267,26 +267,51 @@ function digestLocate(view: SessionView, query: string, opts: DigestOptions): Di
   const candidates = matches.filter((m) => m >= from);
   const selected = candidates.slice(0, maxTurns);
 
-  // The turns to show: every match, and the neighbours it brings with it.
-  const wanted = new Set<number>();
+  const header = sessionHeader(view);
+  const blocks = new Map<number, string>();
+  const blockAt = (index: number): string => {
+    let block = blocks.get(index);
+    if (block === undefined) {
+      block = turnBlock(view.turns[index]!, index, limits);
+      blocks.set(index, block);
+    }
+    return block;
+  };
+
+  // Pick the matches that fit the page first. Starting with context and
+  // then running out of room before the match leaves a page with no
+  // matching turn on it and a cursor that walks in place.
+  let budget = maxChars - (header.join("\n").length + 80);
+  const chosen: number[] = [];
   for (const m of selected) {
-    for (let t = Math.max(0, m - context); t <= Math.min(total - 1, m + context); t++) wanted.add(t);
+    const length = blockAt(m).length;
+    if (chosen.length === 0 || length <= budget) {
+      chosen.push(m);
+      budget -= length;
+    } else {
+      break;
+    }
+  }
+
+  // Context gets only what the matches left over, and never pre-empts
+  // another match that has not been chosen for this page.
+  const matchSet = new Set(matches);
+  const wanted = new Set<number>(chosen);
+  for (let distance = 1; distance <= context; distance++) {
+    for (const m of chosen) {
+      for (const t of [m - distance, m + distance]) {
+        if (t < 0 || t >= total || wanted.has(t) || matchSet.has(t)) continue;
+        const length = blockAt(t).length;
+        if (length > budget) continue;
+        wanted.add(t);
+        budget -= length;
+      }
+    }
   }
   const order = [...wanted].sort((a, b) => a - b);
-
-  const header = sessionHeader(view);
-  const parts: string[] = [];
-  let used = header.join("\n").length + 80;
-  let lastRendered = -1;
-  for (const index of order) {
-    const block = turnBlock(view.turns[index]!, index, limits);
-    if (used + block.length > maxChars && parts.length > 0) break;
-    parts.push(block);
-    used += block.length;
-    lastRendered = index;
-  }
-
-  const rendered = selected.filter((m) => m <= lastRendered);
+  const parts = order.map(blockAt);
+  const lastRendered = order.length > 0 ? order[order.length - 1]! : -1;
+  const rendered = chosen;
   const lastShown = rendered.length > 0 ? rendered[rendered.length - 1]! : -1;
   const firstShown = rendered.length > 0 ? rendered[0]! : -1;
   // The next cursor is the next match, not the next turn: paging by turn
@@ -296,8 +321,13 @@ function digestLocate(view: SessionView, query: string, opts: DigestOptions): Di
   // of matches earlier — not the match right before this page, which
   // would re-show what is already on screen.
   const before = matches.filter((m) => m < firstShown);
-  const earlierFrom =
+  let earlierFrom =
     before.length > maxTurns ? (before[before.length - maxTurns] ?? null) : (before[0] ?? null);
+  if (rendered.length === 0 && matches.length > 0) {
+    // `from_turn` is past the last match: let the back cursor return to the
+    // last page of matches instead of pointing nowhere.
+    earlierFrom = matches[Math.max(0, matches.length - maxTurns)] ?? null;
+  }
 
   // The matches are named the way a search hit names them, so a reader who
   // searched and then read is reading one language, not two.
@@ -308,7 +338,7 @@ function digestLocate(view: SessionView, query: string, opts: DigestOptions): Di
       ? `showing ${rendered.map((m) => `turn ${m + 1}`).join(", ")} (1-based)`
       : "showing no matching turn";
   const showing = [
-    `query "${query}": ${rendered.length} of ${candidates.length} match${candidates.length === 1 ? "" : "es"}`,
+    `query "${query}": ${rendered.length} of ${matches.length} match${matches.length === 1 ? "" : "es"}`,
     shown,
     `matching: ${named.join(", ")}${rest > 0 ? `, and ${rest} more` : ""}`,
     nextFrom === null ? null : `next_from_turn: ${nextFrom}`,

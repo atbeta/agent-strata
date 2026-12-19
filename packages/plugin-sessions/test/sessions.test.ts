@@ -379,6 +379,9 @@ describe("the read scope", () => {
     const out = await p.callTool(req("list"));
     expect(seen[0]!.workspace).toBeUndefined();
     expect(out.output).toContain("sessions in every workspace:");
+    expect(out.output).toContain(
+      "opencode:other | opencode | /other-repo | 2026-11-18T10:00:00Z | session opencode:other",
+    );
   });
 });
 
@@ -492,6 +495,48 @@ describe("digest", () => {
     expect(out.matched).toEqual([2]);
   });
 
+  test("context brings neighbouring turns without dropping the match", () => {
+    const turns = [
+      turn("t0", "first", "a"),
+      turn("t1", "before", "b"),
+      turn("t2", "needle", "c"),
+      turn("t3", "after", "d"),
+      turn("t4", "last", "e"),
+    ];
+    const page = digest(view({ turns }), { query: "needle", context: 1 });
+    expect(page.matched).toEqual([2]);
+    expect(page.text).toContain("[user] before");
+    expect(page.text).toContain("[user] needle");
+    expect(page.text).toContain("[user] after");
+    expect(page.text).not.toContain("[user] first");
+    expect(page.text).toContain("1 of 1 match");
+  });
+
+  test("context cannot hide the match behind an oversized neighbour or loop the cursor", () => {
+    // A page that spends its budget on the turn before the match used to
+    // render only that turn, report "0 of 1 matches | showing no matching
+    // turn", and point next_from_turn back at the same input.
+    const turns = Array.from({ length: 6 }, (_, i) =>
+      turn(`t${i}`, i === 3 ? "needle here" : i === 2 ? "x".repeat(400) : "plain", "answer"),
+    );
+    const page = digest(view({ turns }), { query: "needle", context: 1, from: 3, maxChars: 500 });
+    expect(page.matched).toEqual([3]);
+    expect(page.text).toContain("needle here");
+    expect(page.text).not.toContain("showing no matching turn");
+    expect(page.text).toContain("1 of 1 match");
+    expect(page.nextFrom).toBeNull();
+  });
+
+  test("the match denominator counts all matches, not only those after from_turn", () => {
+    const turns = Array.from({ length: 5 }, (_, i) =>
+      turn(`t${i}`, i === 0 || i === 2 || i === 4 ? "needle" : "plain", "answer"),
+    );
+    const page = digest(view({ turns }), { query: "needle", maxTurns: 1, from: 2 });
+    expect(page.matched).toEqual([2]);
+    expect(page.text).toContain("1 of 3 matches");
+    expect(page.nextFrom).toBe(4);
+  });
+
   test("the query cursor points at the next match, not the next turn", () => {
     // Paging by turn would land the reader on a page with nothing in it.
     const turns = [
@@ -553,10 +598,10 @@ describe("digest", () => {
 describe("manifest", () => {
   test("keeps its id; writes follow the reader's posture like every other write", () => {
     expect(manifest.id).toBe("sessions");
-    expect(manifest.tools.map((t) => t.name).sort()).toEqual(["create", "list", "read", "search", "send", "status"]);
+    expect(manifest.tools.map((t) => t.name).sort()).toEqual(["archive", "create", "list", "read", "search", "send", "status"]);
     const policy = Object.fromEntries(manifest.tools.map((t) => [t.name, t.policy]));
     for (const name of ["list", "search", "read", "status"]) expect(policy[name]).toEqual({ default: "allow", risk: "read" });
-    for (const name of ["create", "send"]) expect(policy[name]).toEqual({ default: "allow", risk: "write" });
+    for (const name of ["archive", "create", "send"]) expect(policy[name]).toEqual({ default: "allow", risk: "write" });
   });
 
   test("the read tools' inputs are what they were, plus list's created_by", () => {
@@ -576,7 +621,12 @@ describe("manifest", () => {
       type: "enum",
       enum: ["workspace", "global"],
       default: "workspace",
+      title: "Operation scope",
     });
+    const createInput = manifest.tools.find((t) => t.name === "create")!.input as {
+      properties: Record<string, unknown>;
+    };
+    expect(Object.keys(createInput.properties).sort()).toEqual(["prompt", "title", "workspace"]);
     expect(manifest.provides).toEqual(["tools", "resources"]);
     expect(manifest.resources).toEqual([
       expect.objectContaining({ key: "links", scope: "session", mime: "application/json" }),

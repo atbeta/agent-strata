@@ -48,6 +48,7 @@ interface World {
   toolAsks: Set<string>;
   creates: { connectionId: string; title?: string; directory: string }[];
   prompts: { sessionId: string; text: string; opts: Parameters<SessionsControl["prompt"]>[2] }[];
+  archives: { sessionId: string; archived: boolean }[];
   createImpl?: (signal?: AbortSignal) => Promise<{ sessionId: string }>;
   promptImpl?: (sessionId: string, opts: Parameters<SessionsControl["prompt"]>[2]) => Promise<void>;
   events: PluginEvent[];
@@ -64,6 +65,7 @@ function world(): World {
     toolAsks: new Set(),
     creates: [],
     prompts: [],
+    archives: [],
     events: [],
     dataDir: mkdtempSync(join(tmpdir(), "sessions-relay-")),
     next: 0,
@@ -113,6 +115,9 @@ function hostOf(w: World): SessionsHost {
       prompt: async (sessionId, text, opts) => {
         w.prompts.push({ sessionId, text, opts });
         if (w.promptImpl) return w.promptImpl(sessionId, opts);
+      },
+      archive: async (sessionId, archived) => {
+        w.archives.push({ sessionId, archived });
       },
     },
   };
@@ -183,6 +188,57 @@ describe("sessions_create", () => {
     const p = await pluginOf(w);
     const body = parse((await p.callTool(req("create", {}))).output);
     expect(body).toMatchObject({ created: true, delivery: "not_requested" });
+    expect(w.prompts).toHaveLength(0);
+  });
+
+  test("the default scope keeps creation in this workspace; another workspace is out_of_scope", async () => {
+    const w = world();
+    const p = await pluginOf(w);
+    const refused = parse((await p.callTool(req("create", { workspace: "/elsewhere" }))).output);
+    expect(refused.error).toBe("out_of_scope");
+    expect(w.creates).toHaveLength(0);
+    for (const bad of ["relative/path", "", "   ", 42 as unknown as string]) {
+      const out = parse((await p.callTool(req("create", { workspace: bad }))).output);
+      expect(out.error).toBe("invalid");
+    }
+    const own = await p.callTool(req("create", { workspace: "/repo" }));
+    expect(own.isError).toBeUndefined();
+    expect(w.creates).toMatchObject([{ connectionId: "conn1", directory: WS }]);
+  });
+
+  test("the global scope creates in a named workspace, normalizes it, and keeps sending there", async () => {
+    const w = world();
+    const p = await pluginOf(w, { scope: "global" });
+    const body = parse(
+      (await p.callTool(req("create", { title: "elsewhere", prompt: "look", workspace: "/other-repo/" }, { callId: "call_g" })))
+        .output,
+    );
+    expect(body).toMatchObject({ workspace: "/other-repo", created: true, delivery: "submitted" });
+    expect(w.creates).toMatchObject([{ connectionId: "conn1", title: "elsewhere", directory: "/other-repo" }]);
+    expect(w.prompts[0]!.opts).toMatchObject({ connectionId: "conn1", directory: "/other-repo" });
+    const id = body.session_id as string;
+    const status = parse((await p.callTool(req("status", { session_ids: [id] }))).output);
+    expect((status.sessions as Record<string, unknown>[])[0]).toMatchObject({ session_id: id, created_by_you: true });
+    const sent = parse((await p.callTool(req("send", { session_id: id, message: "again" }))).output);
+    expect(sent).toMatchObject({ session_id: id, delivery: "submitted" });
+    expect(w.prompts.at(-1)!.opts).toMatchObject({ connectionId: "conn1", directory: "/other-repo" });
+    // Without workspace, create still uses the caller's own workspace.
+    const own = parse((await p.callTool(req("create", { title: "here" }))).output);
+    expect(own).toMatchObject({ workspace: WS });
+    expect(w.creates.at(-1)).toMatchObject({ directory: WS });
+  });
+
+  test("switching the scope back to this workspace hides a session created elsewhere", async () => {
+    const w = world();
+    const wide = await pluginOf(w, { scope: "global" });
+    const id = parse((await wide.callTool(req("create", { title: "far", workspace: "/other-repo" }))).output)
+      .session_id as string;
+    const narrow = await pluginOf(w, { scope: "workspace" });
+    expect(parse((await narrow.callTool(req("send", { session_id: id, message: "x" }))).output).error).toBe("not_found");
+    expect(parse((await narrow.callTool(req("status", { session_ids: [id] }))).output).sessions).toEqual([
+      { session_id: id, error: "not_found" },
+    ]);
+    expect((await narrow.callTool(req("list", { created_by: "current" }))).output).not.toContain(id);
     expect(w.prompts).toHaveLength(0);
   });
 
@@ -531,6 +587,37 @@ describe("without the acting surface", () => {
     await p.initialize(ctxOf(w));
     expect(parse((await p.callTool(req("create", {}))).output).error).toBe("unsupported");
     expect(parse((await p.callTool(req("send", { session_id: "x", message: "y" }))).output).error).toBe("unsupported");
+    expect(parse((await p.callTool(req("archive", { session_id: "x" }))).output).error).toBe("unsupported");
     expect((await p.callTool(req("list", {}))).isError).toBeUndefined();
+  });
+});
+
+describe("sessions_archive", () => {
+  test("archives a created session, is idempotent, and restores with archived: false", async () => {
+    const w = world();
+    const p = await pluginOf(w);
+    const b = parse((await p.callTool(req("create", {}))).output).session_id as string;
+    const first = parse((await p.callTool(req("archive", { session_id: b }))).output);
+    expect(first).toMatchObject({ session_id: b, archived: true, changed: true });
+    expect(w.archives).toEqual([{ sessionId: b, archived: true }]);
+
+    w.views.set(b, view(b, { archived: true }));
+    const again = parse((await p.callTool(req("archive", { session_id: b }))).output);
+    expect(again).toMatchObject({ session_id: b, archived: true, changed: false });
+    expect(w.archives).toHaveLength(1);
+
+    const restored = parse((await p.callTool(req("archive", { session_id: b, archived: false }))).output);
+    expect(restored).toMatchObject({ session_id: b, archived: false, changed: true });
+    expect(w.archives.at(-1)).toEqual({ sessionId: b, archived: false });
+  });
+
+  test("refuses sessions it did not create and validates inputs", async () => {
+    const w = world();
+    const p = await pluginOf(w);
+    const b = parse((await p.callTool(req("create", {}))).output).session_id as string;
+    expect(parse((await p.callTool(req("archive", { session_id: A }))).output).error).toBe("not_found");
+    expect(parse((await p.callTool(req("archive", { session_id: b, archived: "yes" }))).output).error).toBe("invalid");
+    expect(parse((await p.callTool(req("archive", {}))).output).error).toBe("invalid");
+    expect(w.archives).toHaveLength(0);
   });
 });

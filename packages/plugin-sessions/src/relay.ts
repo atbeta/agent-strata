@@ -1,16 +1,18 @@
 // sessions_create / sessions_send / sessions_status — acting on sessions.
 //
 // A session the reader is using may start another one beside it, in the same
-// workspace on the same connection, hand it a task, and later look in on it
-// or add to it. Nothing more: no other connection, no other directory, no
-// session it did not create itself, nothing while the target is busy. The
-// relation is recorded in links.json, never as a parent — the created session
-// is an ordinary root the reader can open and talk to.
+// workspace on the same connection (or in another workspace when the plugin's
+// scope covers every workspace), hand it a task, and later look in on it or
+// add to it. Nothing more: no other connection, no session it did not create
+// itself, nothing while the target is busy. The relation is recorded in
+// links.json, never as a parent — the created session is an ordinary root the
+// reader can open and talk to.
 //
 // Every answer is JSON in `output`, errors included, so the calling agent can
 // act on a code instead of parsing a sentence.
 
 import { randomUUID } from "node:crypto";
+import { isAbsolute, normalize, parse, sep } from "node:path";
 import type { PluginContext, ToolCallRequest, ToolCallResult } from "@agent-strata/plugin-sdk";
 import type { SessionView } from "@agent-strata/projector";
 import type { DeliveryState, Link, LinksFile } from "./links";
@@ -40,6 +42,8 @@ export interface SessionsControl {
     text: string,
     opts: { signal?: AbortSignal; messageId: string; connectionId: string; directory: string },
   ): Promise<void>;
+  /** Archive or restore a session this plugin created (backend must support manage). */
+  archive?(sessionId: string, archived: boolean): Promise<void>;
 }
 
 export interface RelayHost {
@@ -91,6 +95,25 @@ const textInput = (value: unknown): string | undefined =>
 
 const usable = (workspace: string | undefined): workspace is string =>
   workspace !== undefined && workspace !== "unknown" && workspace !== "no workspace";
+
+/** An absolute directory as a stable key: normalized, no trailing separator. */
+function absoluteDirectory(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 4096 || !isAbsolute(trimmed)) return undefined;
+  const root = parse(trimmed).root;
+  let out = normalize(trimmed);
+  while (out.length > root.length && out.endsWith(sep)) out = out.slice(0, -1);
+  return out;
+}
+
+function sameDirectory(a: string | undefined, b: string | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  const key = (value: string): string => {
+    const normalized = absoluteDirectory(value) ?? value;
+    return process.platform === "win32" ? normalized.toLowerCase() : normalized;
+  };
+  return key(a) === key(b);
+}
 
 export class SessionRelay {
   /** One create at a time per creating session, in this process. */
@@ -196,7 +219,7 @@ export class SessionRelay {
   // sessions_create
   // -------------------------------------------------------------------------
 
-  async create(req: ToolCallRequest): Promise<ToolCallResult> {
+  async create(req: ToolCallRequest, globalScope = false): Promise<ToolCallResult> {
     const control = this.host.control;
     if (!control) return fail("unsupported", "This build cannot create sessions from a tool.");
     const source = req.sessionId;
@@ -211,8 +234,39 @@ export class SessionRelay {
       if (prior && prior.link.call_id === req.callId) return this.createResult(prior.link, true);
     }
 
-    const workspace = this.host.workspaceOf(source);
-    if (!usable(workspace)) return fail("no_workspace", "This session has no workspace to create a session in.");
+    const callerWorkspace = this.host.workspaceOf(source);
+    if (req.input.workspace !== undefined && typeof req.input.workspace !== "string") {
+      return fail("invalid", "workspace must be an absolute directory path.");
+    }
+    let requested: string | undefined;
+    if (typeof req.input.workspace === "string") {
+      requested = absoluteDirectory(req.input.workspace);
+      if (requested === undefined) return fail("invalid", "workspace must be an absolute directory path.");
+    }
+    if (requested !== undefined && !globalScope) {
+      const own = usable(callerWorkspace) ? callerWorkspace : undefined;
+      if (own === undefined) return fail("no_workspace", "This session has no workspace to create a session in.");
+      if (!sameDirectory(requested, own)) {
+        return fail(
+          "out_of_scope",
+          `Creating a session in another workspace needs the sessions plugin's scope set to every workspace; this session is limited to ${own}.`,
+        );
+      }
+    }
+    if (requested === undefined && !usable(callerWorkspace)) {
+      return fail(
+        "no_workspace",
+        globalScope
+          ? "This session has no workspace; pass workspace (an absolute directory path) to choose where the new session starts."
+          : "This session has no workspace to create a session in.",
+      );
+    }
+    const workspace =
+      requested === undefined
+        ? (callerWorkspace as string)
+        : sameDirectory(requested, callerWorkspace)
+          ? (callerWorkspace as string)
+          : requested;
     const connectionId = control.connectionOf(source);
     if (!connectionId || !control.connectionOnline(connectionId)) {
       return fail("no_connection", "This session's backend is not connected; nothing was created.");
@@ -305,15 +359,16 @@ export class SessionRelay {
 
     const note = "It runs on its own. Use sessions_status to see how it is doing and sessions_read to read its results.";
     if (prompt === undefined) {
-      return json({ session_id: target, created: true, delivery: "not_requested", note });
+      return json({ session_id: target, workspace, created: true, delivery: "not_requested", note });
     }
     if (req.signal.aborted) {
       this.recordDelivery(id, { message_id: newMessageId(), tool: "create", state: "cancelled", call_id: req.callId });
-      return json({ session_id: target, created: true, delivery: "cancelled", note });
+      return json({ session_id: target, workspace, created: true, delivery: "cancelled", note });
     }
     const sent = await this.deliver(req, control, id, prompt, "create");
     return json({
       session_id: target,
+      workspace,
       created: true,
       delivery: sent.state,
       message_id: sent.messageId,
@@ -333,6 +388,7 @@ export class SessionRelay {
       const delivery = link.deliveries.find((d) => d.tool === "create");
       return json({
         session_id: link.target,
+        workspace: link.workspace,
         created: true,
         delivery: delivery ? publicState(delivery.state) : "not_requested",
         ...(delivery ? { message_id: delivery.message_id } : {}),
@@ -432,7 +488,7 @@ export class SessionRelay {
   // sessions_send
   // -------------------------------------------------------------------------
 
-  async send(req: ToolCallRequest): Promise<ToolCallResult> {
+  async send(req: ToolCallRequest, scopeWorkspace?: string): Promise<ToolCallResult> {
     const control = this.host.control;
     if (!control) return fail("unsupported", "This build cannot send to sessions from a tool.");
     const source = req.sessionId;
@@ -460,6 +516,7 @@ export class SessionRelay {
     const notFound = fail("not_found", `No session ${raw} that this session created.`);
     const link = this.links.byTarget(target);
     if (!link || link.source !== source || link.state !== "created" || target === source) return notFound;
+    if (scopeWorkspace !== undefined && !sameDirectory(link.workspace, scopeWorkspace)) return notFound;
     const refused = this.callerRefusal(source);
     if (refused) return refused;
 
@@ -469,7 +526,10 @@ export class SessionRelay {
       return fail("archived", `Session ${target} is archived or deleted; nothing was sent.`, { session_id: target });
     }
     const owner = control.connectionOf(target);
-    if ((usable(view.workspace) && view.workspace !== link.workspace) || (owner !== undefined && owner !== link.connection_id)) {
+    if (
+      (usable(view.workspace) && !sameDirectory(view.workspace, link.workspace)) ||
+      (owner !== undefined && owner !== link.connection_id)
+    ) {
       return fail("moved", `Session ${target} is no longer in the workspace or on the connection it was created on.`, {
         session_id: target,
       });
@@ -518,6 +578,65 @@ export class SessionRelay {
     } finally {
       this.sending.delete(target);
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // sessions_archive
+  // -------------------------------------------------------------------------
+
+  async archive(req: ToolCallRequest, scopeWorkspace?: string): Promise<ToolCallResult> {
+    const control = this.host.control;
+    const archive = control?.archive;
+    if (!control || typeof archive !== "function") {
+      return fail("unsupported", "This build cannot archive sessions from a tool.");
+    }
+    if (req.input.archived !== undefined && typeof req.input.archived !== "boolean") {
+      return fail("invalid", "archived must be true or false.");
+    }
+    const archived = req.input.archived !== false;
+    const raw = typeof req.input.session_id === "string" ? req.input.session_id.trim() : "";
+    if (!raw) return fail("invalid", "session_id is required.");
+    const source = req.sessionId;
+    const target = this.ctx().resolveSession(raw);
+    const notFound = fail("not_found", `No session ${raw} that this session created.`);
+    const link = this.links.byTarget(target);
+    if (!link || link.source !== source || link.state !== "created" || target === source) return notFound;
+    if (scopeWorkspace !== undefined && !sameDirectory(link.workspace, scopeWorkspace)) return notFound;
+    const refused = this.callerRefusal(source);
+    if (refused) return refused;
+    const view = this.viewOf(target, link);
+    if (!view) return notFound;
+    if (view.deleted) return fail("deleted", `Session ${target} is deleted.`, { session_id: target });
+    if (view.archived === archived) return json({ session_id: target, archived, changed: false });
+    const owner = control.connectionOf(target);
+    if (
+      (usable(view.workspace) && !sameDirectory(view.workspace, link.workspace)) ||
+      (owner !== undefined && owner !== link.connection_id)
+    ) {
+      return fail("moved", `Session ${target} is no longer in the workspace or on the connection it was created on.`, {
+        session_id: target,
+      });
+    }
+    if (!control.connectionOnline(link.connection_id)) {
+      return fail("disconnected", `Session ${target}'s backend is not connected.`, { session_id: target });
+    }
+    const signal = AbortSignal.any([req.signal, AbortSignal.timeout(OPERATION_TIMEOUT_MS)]);
+    try {
+      await bounded(archive(target, archived), signal);
+    } catch (error) {
+      if (signal.aborted) {
+        return fail(
+          "archive_unknown",
+          "The backend did not answer before the call was stopped; the session may or may not be archived. Check sessions_status.",
+          { session_id: target },
+        );
+      }
+      return fail("archive_failed", `The backend refused to archive the session: ${messageOf(error)}`, {
+        session_id: target,
+      });
+    }
+    this.changed(source, target);
+    return json({ session_id: target, archived, changed: true });
   }
 
   private waitingOn(sessionId: string, view: SessionView): ("permission" | "question" | "tool_approval")[] {

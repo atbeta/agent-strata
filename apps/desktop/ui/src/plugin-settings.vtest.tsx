@@ -23,7 +23,7 @@ const sessions: PluginSummary = {
           type: "enum",
           enum: ["workspace", "global"],
           default: "workspace",
-          title: "Read scope",
+          title: "Operation scope",
         },
       },
     },
@@ -128,7 +128,7 @@ test("the directory leads to a deep-linked detail, with restart kept under About
 test("schema settings still save as a patch through the existing host API", async () => {
   setLocale("zh");
   const { host, seen } = mount("sessions", [sessions]);
-  await vi.waitFor(() => expect(host.textContent).toContain("读取范围"));
+  await vi.waitFor(() => expect(host.textContent).toContain("操作范围"));
   const global = [...host.querySelectorAll("button")].find((button) => button.textContent === "所有工作区");
   global!.click();
   const save = await vi.waitFor(() => {
@@ -176,7 +176,7 @@ test("an unregistered settings component degrades to an explanation, not a blank
 test("a disabled plugin saves without claiming that it restarted", async () => {
   setLocale("zh");
   const { host } = mount("sessions", [{ ...sessions, state: "disabled" }]);
-  await vi.waitFor(() => expect(host.textContent).toContain("读取范围"));
+  await vi.waitFor(() => expect(host.textContent).toContain("操作范围"));
   const global = [...host.querySelectorAll("button")].find((button) => button.textContent === "所有工作区");
   global!.click();
   const save = [...host.querySelectorAll("button")].find((button) => button.textContent === "保存设置");

@@ -114,6 +114,27 @@ describe("sessionControl", () => {
     expect(prompts[0]).toMatchObject({ native: "ses_new", opts: { messageId: "msg_0001abc", directory: "/repo" } });
   });
 
+  test("archive passes the directory and restore flag, and refuses a backend without manage", async () => {
+    const calls: { native: string; directory?: string; archived?: boolean }[] = [];
+    const h = harness(
+      fakeDriver({
+        capabilities: { ...CAPS, manage: true },
+        archive: async (native, directory, archived) => void calls.push({ native, directory, archived }),
+      }),
+    );
+    const { sessionId } = await h.control.create({ connectionId: "conn1", directory: "/repo" });
+    await h.control.archive(sessionId, true);
+    await h.control.archive(sessionId, false);
+    expect(calls).toEqual([
+      { native: "ses_new", directory: "/repo", archived: true },
+      { native: "ses_new", directory: "/repo", archived: false },
+    ]);
+
+    const plain = harness(fakeDriver());
+    const created = await plain.control.create({ connectionId: "conn1", directory: "/repo" });
+    await expect(plain.control.archive(created.sessionId, true)).rejects.toThrow("cannot archive");
+  });
+
   test("a pinned connection adopts an unowned session again with the recorded directory", async () => {
     const prompts: PromptOpts[] = [];
     const h = harness(fakeDriver({ prompt: async (_native, _parts, opts) => void prompts.push(opts ?? {}) }));

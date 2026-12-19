@@ -462,6 +462,18 @@ export function openStore(path: string | ":memory:"): Store {
   if (!sessionColumns.some((c) => c.name === "parent_session_id")) {
     db.exec("ALTER TABLE sessions ADD COLUMN parent_session_id TEXT");
   }
+  // Rows left without any events (an interrupted rebuild, or a tombstone
+  // whose only event was removed) cannot be read or opened; drop them so the
+  // session list never advertises a session that answers "no such session".
+  const orphanSessions = db
+    .query("SELECT 1 AS ok FROM sessions s WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id=s.session_id) LIMIT 1")
+    .get();
+  if (orphanSessions) {
+    db.exec(
+      "DELETE FROM sessions WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id=sessions.session_id)",
+    );
+    db.exec("DELETE FROM session_rev WHERE session_id NOT IN (SELECT session_id FROM sessions)");
+  }
   // Recursive descendant lookups (`GET /sessions/:id/descendants`) join on
   // parent_session_id at every depth; indexing only children keeps it small.
   db.exec(
@@ -862,6 +874,13 @@ export function openStore(path: string | ":memory:"): Store {
         ).run(session_id, session_id, session_id);
         if (mapper !== undefined) {
           db.query("UPDATE sessions SET mapper=? WHERE session_id=?").run(mapper, session_id);
+        }
+        const remaining = (
+          db.query("SELECT COUNT(*) AS n FROM events WHERE session_id=?").get(session_id) as { n: number }
+        ).n;
+        if (remaining === 0) {
+          db.query("DELETE FROM sessions WHERE session_id=?").run(session_id);
+          db.query("DELETE FROM session_rev WHERE session_id=?").run(session_id);
         }
         return inserted.length;
       })();

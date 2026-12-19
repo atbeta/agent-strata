@@ -33,7 +33,8 @@ describe("plugin display names", () => {
     expect(pluginDisplayDescription("schedule")).toContain("发送消息");
     expect(pluginDisplayDescription("sessions")).toContain("独立会话");
     expect(pluginDisplaySummary("sessions")).toBe("检索历史会话，另开独立会话");
-    expect(pluginSettingDescription("sessions", "scope", "Read scope")).toContain("写操作始终限定在当前工作区和连接");
+    expect(pluginSettingDescription("sessions", "scope", "Read scope")).toContain("创建也限定在当前工作区");
+    expect(pluginSettingTitle("sessions", "scope", "Read scope")).toBe("操作范围");
     setLocale("en");
     expect(pluginDisplayName("browser", "Browser")).toBe("Chrome browser");
     expect(pluginDisplayName("dev", "Long-running commands")).toBe("Background Processes");
@@ -41,7 +42,8 @@ describe("plugin display names", () => {
     expect(pluginDisplayName("sessions", "Session management")).toBe("Session Management");
     expect(pluginDisplayName("terminal", "Interactive terminals")).toBe("Interactive Terminals");
     expect(pluginDisplayDescription("terminal")).toContain("reconnect");
-    expect(pluginSettingDescription("sessions", "scope", "Read scope")).toContain("Writes always stay");
+    expect(pluginSettingDescription("sessions", "scope", "Read scope")).toContain("creating also stays in the caller");
+    expect(pluginSettingTitle("sessions", "scope", "Read scope")).toBe("Operation scope");
   });
 
   test("keeps an unknown plugin's manifest text", () => {
