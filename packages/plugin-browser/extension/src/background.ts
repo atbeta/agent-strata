@@ -1365,7 +1365,16 @@ function mouseModifiers(raw: unknown): number {
 async function runPageMethod(method: string, params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
   if (method === "page.open") return pageOpen(params, signal);
   if (method === "page.close") return pageClose(params);
-  if (method === "tabs.list") return { tabs: [...tabs.values()] };
+  if (method === "tabs.list") {
+    // The ordinary list is the grantable http(s) tabs; existingTabIds lets
+    // the bridge reconcile saved grants without dropping a tab that simply
+    // sits on a non-web page (about:blank, chrome://, file://) right now.
+    const all = await chrome.tabs.query({}).catch(() => []);
+    const existingTabIds = all
+      .filter((tab) => typeof tab.id === "number" && !tab.incognito)
+      .map((tab) => tab.id as number);
+    return { tabs: [...tabs.values()], existingTabIds };
+  }
 
   const tabId = typeof params.tabId === "number" ? params.tabId : -1;
   if (tabId <= 0) throw new PageError("BAD_REQUEST", "tabId is required");

@@ -612,6 +612,19 @@ export class BrowserBridge {
     }
   }
 
+  /** Drop restored user/agent grants whose tab no longer exists in Chrome. */
+  private reconcileExplicitGrants(clientId: string, existingTabIds: ReadonlySet<number>): void {
+    let changed = false;
+    for (const grant of [...this.grants.values()]) {
+      if (grant.clientId !== clientId || grant.createdBy === "shared") continue;
+      if (!existingTabIds.has(grant.tabId)) {
+        this.dropGrant(grant);
+        changed = true;
+      }
+    }
+    if (changed) this.pushState(clientId);
+  }
+
   /** Bring a saved grant list back only for the Chrome run that produced it. */
   private restoreGrants(clientId: string, saved: { browserSessionId: string; grants: WireGrant[]; excluded: number[] }): void {
     const now = this.now();
@@ -897,7 +910,17 @@ export class BrowserBridge {
     this.pushState(clientId);
     void this.ask(conn, "tabs.list", {}).then(
       (value) => {
-        if (isObject(value) && Array.isArray(value.tabs)) this.setTabs(conn, value.tabs);
+        if (!isObject(value) || !Array.isArray(value.tabs)) return;
+        const existing = Array.isArray((value as { existingTabIds?: unknown }).existingTabIds)
+          ? (value as { existingTabIds: unknown[] }).existingTabIds.filter(
+              (tabId): tabId is number => typeof tabId === "number" && Number.isInteger(tabId),
+            )
+          : undefined;
+        if (existing && conn.clientId) {
+          conn.reconcileGrants = false;
+          this.reconcileExplicitGrants(conn.clientId, new Set(existing));
+        }
+        this.setTabs(conn, value.tabs);
       },
       () => {},
     );
@@ -998,15 +1021,7 @@ export class BrowserBridge {
     this.tabsByClient.set(conn.clientId, byTab);
     if (conn.reconcileGrants) {
       conn.reconcileGrants = false;
-      let changed = false;
-      for (const grant of [...this.grants.values()]) {
-        if (grant.clientId !== conn.clientId || grant.createdBy === "shared") continue;
-        if (!byTab.has(grant.tabId)) {
-          this.dropGrant(grant);
-          changed = true;
-        }
-      }
-      if (changed) this.pushState(conn.clientId);
+      this.reconcileExplicitGrants(conn.clientId, new Set(byTab.keys()));
     }
     this.syncSharedTabs(conn.clientId, byTab);
   }

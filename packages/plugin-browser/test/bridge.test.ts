@@ -364,3 +364,66 @@ test("new click options are refused for an extension older than 1.2", async () =
   expect(invalid.isError).toBe(true);
   expect(invalid.output).toContain('button must be "left", "right" or "middle"');
 });
+
+test("a paused grant on a non-web tab survives reconnect when the tab still exists", async () => {
+  const first = makeBridge();
+  const mode = await first.bridge.handleRoute(
+    new Request("http://x/access-mode", { method: "PATCH", body: JSON.stringify({ mode: "strict" }) }),
+    "/access-mode",
+  );
+  expect(mode?.status).toBe(200);
+  const { socket, handlers, token } = await pairClient(first.bridge, "client_paused", "bs_paused_1");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "event",
+      event: {
+        type: "tabs",
+        tabs: [
+          { tabId: 1, title: "One", url: "https://one.example/" },
+          { tabId: 2, title: "Two", url: "https://two.example/" },
+        ],
+      },
+    }),
+  );
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "req", id: "g1", method: "grant.create", params: { tabId: 1 } }),
+  );
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "req", id: "g2", method: "grant.create", params: { tabId: 2 } }),
+  );
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "navigated", tabId: 1, url: "chrome://settings/" } }),
+  );
+  expect(lastState(socket).grants.map((grant) => grant.tabId).sort()).toEqual([1, 2]);
+  handlers.close(socket as unknown as PluginSocket);
+
+  const second = new BrowserBridge({ dataDir: first.dir, now: () => 1_000_000_000 });
+  const resumed = await openSocket(second);
+  resumed.handlers.message(
+    resumed.socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "hello",
+      protocol: 1,
+      extensionVersion: "1.2.0",
+      clientId: "client_paused",
+      token,
+      browserSessionId: "bs_paused_1",
+    }),
+  );
+  const request = framesOf(resumed.socket).find((frame) => frame.t === "req" && frame.method === "tabs.list") as
+    | { id?: string }
+    | undefined;
+  expect(typeof request?.id).toBe("string");
+  resumed.handlers.message(
+    resumed.socket as unknown as PluginSocket,
+    JSON.stringify({ t: "res", id: String(request?.id), ok: true, value: { tabs: [], existingTabIds: [1] } }),
+  );
+  await Bun.sleep(10);
+  // Tab 2 is gone; tab 1 still exists on a non-web page and stays paused.
+  expect(lastState(resumed.socket).grants.map((grant) => grant.tabId)).toEqual([1]);
+  expect((lastState(resumed.socket).grants[0] as { status?: string } | undefined)?.status).toBe("paused");
+});
