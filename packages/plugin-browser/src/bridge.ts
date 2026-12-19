@@ -31,6 +31,7 @@ import {
   originOf,
   parseFrame,
   redactUrl,
+  type BrowserAccessMode,
   type EventFrame,
   type GrantStatus,
   type HelloFrame,
@@ -62,7 +63,7 @@ export interface BrowserGrant {
   origin: string;
   url: string;
   title: string;
-  createdBy: "user" | "agent";
+  createdBy: "user" | "agent" | "shared";
   createdAt: number;
   lastUsedAt: number;
   status: GrantStatus;
@@ -94,6 +95,7 @@ interface Connection {
   clientId?: string;
   credentialId?: string;
   extensionVersion?: string;
+  browserSessionId?: string;
   hello?: ReturnType<typeof setTimeout>;
 }
 
@@ -120,8 +122,8 @@ interface SnapshotElement {
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 45_000;
-/** A page the reader stopped using for an hour is let go; they can re-grant. */
-const DEFAULT_GRANT_IDLE_MS = 60 * 60_000;
+/** Grants last until the reader stops or releases them; no idle timeout. */
+const DEFAULT_GRANT_IDLE_MS = 0;
 /** The most base64 a screenshot may carry back over the bridge. */
 export const MAX_SCREENSHOT_BASE64 = 4 * 1024 * 1024;
 /** browser_evaluate_script's answer is cut here; read_text pages instead. */
@@ -190,6 +192,10 @@ export class BrowserBridge {
   private readonly byClient = new Map<string, Connection>();
   private readonly pending = new Map<string, Pending>();
   private readonly grants = new Map<string, BrowserGrant>();
+  /** Tabs stopped one by one while all normal tabs are shared. */
+  private readonly excludedTabs = new Map<string, Set<number>>();
+  /** The Chrome browser run each client's saved grants belong to. */
+  private readonly browserSessions = new Map<string, string>();
   /** The page each session last chose to work with; a convenience, not a lock. */
   private readonly activePage = new Map<string, string>();
   private readonly tabsByClient = new Map<string, Map<number, TabInfo>>();
@@ -217,6 +223,13 @@ export class BrowserBridge {
     const json = (data: unknown, status = 200) => Response.json(data, { status });
     try {
       if (subpath === "/state" && method === "GET") return json(this.settingsState());
+      if (subpath === "/access-mode" && method === "PATCH") {
+        const body = await readJson(req);
+        const mode = body.mode === "strict" || body.mode === "shared" ? body.mode : undefined;
+        if (!mode) throw new BrowserError('mode must be "strict" or "shared"', "bad_mode", 400);
+        this.changeAccessMode(mode);
+        return json({ mode });
+      }
       if (subpath === "/pairing-code" && method === "POST") return json(this.createPairingCode());
       if (subpath === "/pairing-code" && method === "DELETE") {
         this.pairing = undefined;
@@ -282,6 +295,7 @@ export class BrowserBridge {
     return {
       paired: clients.length > 0,
       connected: this.byClient.size > 0,
+      accessMode: this.store.accessMode(),
       pairingCode:
         this.pairing && this.pairing.expiresAt > now
           ? { code: this.pairing.code, expiresAt: this.pairing.expiresAt }
@@ -302,11 +316,85 @@ export class BrowserBridge {
     return { code, expiresAt };
   }
 
-  private stopAll(): { revoked: number } {
+  private stopAll(): { revoked: number; mode: BrowserAccessMode } {
     const all = [...this.grants.values()];
     for (const grant of all) this.dropGrant(grant);
+    this.excludedTabs.clear();
+    this.store.clearAllResume();
+    this.store.setAccessMode("strict");
     this.pushState();
-    return { revoked: all.length };
+    return { revoked: all.length, mode: "strict" };
+  }
+
+  /** Switch handoff-only vs all-tabs, dropping or creating shared grants. */
+  private changeAccessMode(mode: BrowserAccessMode): void {
+    this.store.setAccessMode(mode);
+    // A fresh choice to share (or stop sharing) forgets per-tab stops.
+    this.excludedTabs.clear();
+    if (mode === "strict") {
+      for (const grant of [...this.grants.values()]) {
+        if (grant.createdBy === "shared") this.dropGrant(grant);
+      }
+    } else {
+      for (const [clientId, tabs] of this.tabsByClient) {
+        if (this.byClient.has(clientId)) this.syncSharedTabs(clientId, tabs, false);
+      }
+    }
+    this.pushState();
+  }
+
+  /**
+   * In shared mode every ordinary http(s) tab of a connected Chrome is usable.
+   * Shared grants are created from the extension's tab list and kept in sync
+   * with it; explicit reader/agent grants are left alone.
+   */
+  private syncSharedTabs(clientId: string, tabs: Map<number, TabInfo>, push = true): void {
+    if (this.store.accessMode() !== "shared") return;
+    const excluded = this.excludedTabs.get(clientId);
+    let changed = false;
+    for (const grant of [...this.grants.values()]) {
+      if (grant.clientId !== clientId || grant.createdBy !== "shared") continue;
+      if (excluded?.has(grant.tabId)) {
+        this.dropGrant(grant);
+        changed = true;
+        continue;
+      }
+      const tab = tabs.get(grant.tabId);
+      const origin = tab ? originOf(tab.url) : undefined;
+      if (!tab || !origin) {
+        this.dropGrant(grant);
+        changed = true;
+        continue;
+      }
+      if (grant.url !== tab.url || grant.title !== tab.title || grant.origin !== origin) {
+        grant.url = tab.url;
+        grant.title = tab.title;
+        grant.origin = origin;
+        changed = true;
+      }
+    }
+    for (const tab of tabs.values()) {
+      if (excluded?.has(tab.tabId)) continue;
+      if (this.grantForTab(clientId, tab.tabId)) continue;
+      const origin = originOf(tab.url);
+      if (!origin) continue;
+      const now = this.now();
+      const grant: BrowserGrant = {
+        id: `p_${randomBytes(6).toString("hex")}`,
+        clientId,
+        tabId: tab.tabId,
+        origin,
+        url: tab.url,
+        title: tab.title,
+        createdBy: "shared",
+        createdAt: now,
+        lastUsedAt: now,
+        status: "active",
+      };
+      this.grants.set(grant.id, grant);
+      changed = true;
+    }
+    if (changed && push) this.pushState(clientId);
   }
 
   private createGrantFromBody(body: Record<string, unknown>, createdBy: "user" | "agent"): BrowserGrant {
@@ -326,12 +414,22 @@ export class BrowserBridge {
     const origin = originOf(tab.url);
     if (!origin) throw new BrowserError("only http(s) pages can be granted", "not_http", 400);
 
+    this.excludedTabs.get(clientId)?.delete(tabId);
     const existing = this.grantForTab(clientId, tabId);
     const now = this.now();
     if (existing) {
       // Choosing the tab again is a fresh reader decision: refresh the page's
       // facts and clear a paused or blocked state. It stays the same page.
-      Object.assign(existing, { url: tab.url, title: tab.title, origin, lastUsedAt: now, status: "active" });
+      Object.assign(existing, {
+        url: tab.url,
+        title: tab.title,
+        origin,
+        lastUsedAt: now,
+        status: "active",
+        // Choosing a tab that was auto-shared makes it an explicit grant,
+        // which survives a later switch back to handoff-only.
+        createdBy,
+      });
       existing.reason = undefined;
       this.pushState(clientId);
       return existing;
@@ -365,13 +463,23 @@ export class BrowserBridge {
   }
 
   private revokeClient(id: string): void {
-    if (!this.store.get(id)) throw new BrowserError("no such pairing", "no_such_client", 404);
+    const paired = this.store.get(id);
+    if (!paired) throw new BrowserError("no such pairing", "no_such_client", 404);
+    const offlineClientId = paired.browserClientId;
     this.store.revoke(id);
+    if (offlineClientId) {
+      this.dropGrantsFor(offlineClientId);
+      this.excludedTabs.delete(offlineClientId);
+      this.browserSessions.delete(offlineClientId);
+      this.tabsByClient.delete(offlineClientId);
+    }
     for (const [clientId, conn] of [...this.byClient.entries()]) {
       if (conn.credentialId !== id) continue;
       for (const grant of [...this.grants.values()]) {
         if (grant.clientId === clientId) this.dropGrant(grant);
       }
+      this.excludedTabs.delete(clientId);
+      this.browserSessions.delete(clientId);
       this.tabsByClient.delete(clientId);
       this.byClient.delete(clientId);
       try {
@@ -384,8 +492,23 @@ export class BrowserBridge {
   private revokeGrant(id: string): void {
     const grant = this.grants.get(id);
     if (!grant) throw new BrowserError("no such grant", "no_such_grant", 404);
-    this.dropGrant(grant);
+    this.releaseGrant(grant);
     this.pushState(grant.clientId);
+  }
+
+  private excludeTab(clientId: string, tabId: number): void {
+    let set = this.excludedTabs.get(clientId);
+    if (!set) {
+      set = new Set();
+      this.excludedTabs.set(clientId, set);
+    }
+    set.add(tabId);
+  }
+
+  /** The reader hands a page back: in shared mode that tab stays out until re-granted. */
+  private releaseGrant(grant: BrowserGrant): void {
+    if (this.store.accessMode() === "shared") this.excludeTab(grant.clientId, grant.tabId);
+    this.dropGrant(grant);
   }
 
   private assertSession(sessionId: string): void {
@@ -421,6 +544,7 @@ export class BrowserBridge {
       if (!conn.clientId) continue;
       const frame: StateFrame = {
         t: "state",
+        mode: this.store.accessMode(),
         grants: [...this.grants.values()]
           .filter((grant) => grant.clientId === conn.clientId)
           .map((grant) => this.wireGrant(grant)),
@@ -428,6 +552,11 @@ export class BrowserBridge {
       try {
         conn.ws.send(JSON.stringify(frame));
       } catch {}
+    }
+    try {
+      this.persistResume(clientId);
+    } catch (error) {
+      this.options.logger?.warn("could not save the browser grant list", errorMessage(error));
     }
   }
 
@@ -443,6 +572,61 @@ export class BrowserBridge {
       if (grant.clientId === clientId && grant.tabId === tabId) return grant;
     }
     return undefined;
+  }
+
+  /**
+   * Keep the grant list of each client that named its Chrome session, so a
+   * service restart can hand the same tabs back. A browser run without one
+   * (an older extension, or a test socket) has nothing safe to restore.
+   */
+  private persistResume(clientId?: string): void {
+    const ids =
+      clientId !== undefined ? [clientId] : [...new Set([...this.browserSessions.keys(), ...this.store.clients().map((c) => c.id)])];
+    for (const id of ids) {
+      const browserSessionId = this.browserSessions.get(id);
+      if (!browserSessionId) continue;
+      const grants = [...this.grants.values()].filter((grant) => grant.clientId === id).map((grant) => this.wireGrant(grant));
+      const excluded = [...(this.excludedTabs.get(id) ?? [])];
+      if (grants.length === 0 && excluded.length === 0) this.store.clearResume(id);
+      else this.store.setResume(id, { browserSessionId, grants, excluded });
+    }
+  }
+
+  private dropGrantsFor(clientId: string): void {
+    for (const grant of [...this.grants.values()]) {
+      if (grant.clientId === clientId) this.dropGrant(grant);
+    }
+  }
+
+  /** Bring a saved grant list back only for the Chrome run that produced it. */
+  private restoreGrants(clientId: string, saved: { browserSessionId: string; grants: WireGrant[]; excluded: number[] }): void {
+    const now = this.now();
+    for (const wire of saved.grants) {
+      if (!wire || typeof wire.id !== "string" || typeof wire.tabId !== "number" || typeof wire.url !== "string") continue;
+      const origin = typeof wire.origin === "string" && wire.origin ? wire.origin : originOf(wire.url);
+      if (!origin) continue;
+      const createdBy =
+        wire.createdBy === "user" || wire.createdBy === "agent" || wire.createdBy === "shared" ? wire.createdBy : "user";
+      if (createdBy === "shared" && this.store.accessMode() !== "shared") continue;
+      const grant: BrowserGrant = {
+        id: wire.id,
+        clientId,
+        tabId: wire.tabId,
+        origin,
+        url: wire.url,
+        title: typeof wire.title === "string" ? wire.title : "",
+        createdBy,
+        createdAt: typeof wire.createdAt === "number" ? wire.createdAt : now,
+        lastUsedAt: typeof wire.lastUsedAt === "number" ? wire.lastUsedAt : now,
+        status: wire.status === "paused" || wire.status === "blocked" ? wire.status : "active",
+        ...(typeof wire.reason === "string" ? { reason: wire.reason } : {}),
+      };
+      this.grants.set(grant.id, grant);
+    }
+    if (saved.excluded.length > 0) {
+      const excluded = new Set(saved.excluded.filter((tabId) => Number.isInteger(tabId)));
+      if (excluded.size > 0) this.excludedTabs.set(clientId, excluded);
+    }
   }
 
   sweep(now = this.now()): void {
@@ -552,10 +736,13 @@ export class BrowserBridge {
     if (!conn.clientId || this.byClient.get(conn.clientId) !== conn) return;
     this.byClient.delete(conn.clientId);
     this.tabsByClient.delete(conn.clientId);
-    // Connection loss voids every grant for that Chrome: after a reconnect the
-    // reader grants again, so a stale document is never resumed silently.
-    for (const grant of [...this.grants.values()]) {
-      if (grant.clientId === conn.clientId) this.dropGrant(grant);
+    // The same Chrome run reconnects with the same session id and gets its
+    // grants back; a new browser run is reconciled in acceptHello. An older
+    // extension that cannot name its run keeps the old drop-on-close rule.
+    if (conn.browserSessionId === undefined) {
+      this.dropGrantsFor(conn.clientId);
+      this.excludedTabs.delete(conn.clientId);
+      this.browserSessions.delete(conn.clientId);
     }
   }
 
@@ -573,6 +760,10 @@ export class BrowserBridge {
       this.rejectAndClose(conn, "bad_client", "The extension sent an invalid client id");
       return;
     }
+    const requestedSessionId =
+      typeof frame.browserSessionId === "string" && /^[A-Za-z0-9_-]{6,80}$/.test(frame.browserSessionId)
+        ? frame.browserSessionId
+        : undefined;
     const extensionVersion = textIn(frame.extensionVersion, "unknown", 60);
     const now = this.now();
     let credential: PairedClient | undefined;
@@ -609,13 +800,31 @@ export class BrowserBridge {
       return;
     }
 
-    // If another connection already speaks for this Chrome (a reload, say),
-    // retire it and its grants before the new one starts fresh.
     const old = this.byClient.get(clientId);
-    if (old && old !== conn) {
-      for (const grant of [...this.grants.values()]) {
-        if (grant.clientId === clientId) this.dropGrant(grant);
+    const knownSession = this.browserSessions.get(clientId);
+    if (requestedSessionId === undefined) {
+      // An extension that cannot name its browser run keeps the old rule:
+      // nothing survives a reconnect.
+      if (old || knownSession !== undefined) this.dropGrantsFor(clientId);
+      this.excludedTabs.delete(clientId);
+      this.browserSessions.delete(clientId);
+    } else if (knownSession !== requestedSessionId) {
+      // First hello in this bridge process, or a different Chrome run. Saved
+      // grants are only good for the run that created them — a browser
+      // restart renumbers every tab, so restoring by id would hit strangers.
+      this.dropGrantsFor(clientId);
+      this.excludedTabs.delete(clientId);
+      const saved = this.store.resumeFor(clientId);
+      if (saved && saved.browserSessionId === requestedSessionId) {
+        this.restoreGrants(clientId, saved);
+      } else if (saved) {
+        this.store.clearResume(clientId);
       }
+      this.browserSessions.set(clientId, requestedSessionId);
+    }
+    // If another connection already speaks for this Chrome (a reload, say),
+    // retire it; the grants stay with the browser run and the new socket.
+    if (old && old !== conn) {
       this.tabsByClient.delete(clientId);
       this.byClient.delete(clientId);
       try {
@@ -626,11 +835,12 @@ export class BrowserBridge {
     conn.clientId = clientId;
     conn.credentialId = credential.id;
     conn.extensionVersion = extensionVersion;
+    conn.browserSessionId = requestedSessionId;
     conn.welcomed = true;
     if (conn.hello) clearTimeout(conn.hello);
     this.byClient.set(clientId, conn);
     try {
-      this.store.touch(credential.id, now, extensionVersion);
+      this.store.touch(credential.id, now, extensionVersion, clientId);
     } catch (error) {
       this.options.logger?.warn("could not record the extension's last connection", errorMessage(error));
     }
@@ -648,7 +858,10 @@ export class BrowserBridge {
         const tabId = Number(key);
         if (!Number.isInteger(tabId) || typeof at !== "number") continue;
         const grant = this.grantForTab(clientId, tabId);
-        if (grant && grant.createdAt <= at) this.dropGrant(grant);
+        if (grant && grant.createdAt <= at) {
+          if (this.store.accessMode() === "shared") this.excludeTab(clientId, tabId);
+          this.dropGrant(grant);
+        }
       }
     }
 
@@ -733,22 +946,24 @@ export class BrowserBridge {
         const tabId = typeof params.tabId === "number" ? params.tabId : -1;
         const grant = conn.clientId ? this.grantForTab(conn.clientId, tabId) : undefined;
         if (grant) {
-          this.dropGrant(grant);
+          this.releaseGrant(grant);
           this.pushState(grant.clientId);
         }
         ok({ ok: true });
         return;
       }
       if (frame.method === "grant.stop-all") {
-        let revoked = 0;
-        for (const grant of [...this.grants.values()]) {
-          if (grant.clientId === conn.clientId) {
-            this.dropGrant(grant);
-            revoked++;
-          }
+        ok(this.stopAll());
+        return;
+      }
+      if (frame.method === "access-mode.set") {
+        const params = isObject(frame.params) ? frame.params : {};
+        const mode = params.mode === "strict" || params.mode === "shared" ? params.mode : undefined;
+        if (!mode) fail(new BrowserError('mode must be "strict" or "shared"', "bad_mode"));
+        else {
+          this.changeAccessMode(mode);
+          ok({ mode });
         }
-        if (revoked > 0) this.pushState(conn.clientId);
-        ok({ revoked });
         return;
       }
       fail(new BrowserError(`unknown request method ${frame.method}`, "unknown_method"));
@@ -760,10 +975,9 @@ export class BrowserBridge {
   private setTabs(conn: Connection, raw: unknown): void {
     if (!conn.clientId) return;
     const tabs = normalizeTabs(raw);
-    this.tabsByClient.set(
-      conn.clientId,
-      new Map(tabs.map((tab) => [tab.tabId, tab] as const)),
-    );
+    const byTab = new Map(tabs.map((tab) => [tab.tabId, tab] as const));
+    this.tabsByClient.set(conn.clientId, byTab);
+    this.syncSharedTabs(conn.clientId, byTab);
   }
 
   private tabsFor(clientId: string): TabInfo[] {
@@ -817,6 +1031,7 @@ export class BrowserBridge {
       const tabId = typeof event.tabId === "number" ? event.tabId : -1;
       const grant = this.grantForTab(clientId, tabId);
       this.tabsByClient.get(clientId)?.delete(tabId);
+      this.excludedTabs.get(clientId)?.delete(tabId);
       if (grant) {
         this.dropGrant(grant);
         this.pushState(clientId);
@@ -914,6 +1129,11 @@ export class BrowserBridge {
 
   /** The plugin is being shut down (disable, restart, service stop). */
   shutdown(): void {
+    try {
+      this.persistResume();
+    } catch (error) {
+      this.options.logger?.warn("could not save the browser grant list", errorMessage(error));
+    }
     for (const [id, pending] of [...this.pending.entries()]) {
       this.pending.delete(id);
       clearTimeout(pending.timer);
@@ -930,6 +1150,8 @@ export class BrowserBridge {
     this.bySocket.clear();
     this.tabsByClient.clear();
     this.grants.clear();
+    this.excludedTabs.clear();
+    this.browserSessions.clear();
     this.pairing = undefined;
   }
 
@@ -1071,6 +1293,11 @@ export class BrowserBridge {
     } else {
       lines.push("Chrome extension: not paired. Ask the reader to pair it in Strata → Settings → Plugins → Browser.");
     }
+    lines.push(
+      this.store.accessMode() === "shared"
+        ? "Access mode: shared — every normal http(s) tab in the reader's Chrome is available."
+        : "Access mode: handoff — only tabs the reader handed over are available.",
+    );
     const currentId = this.activePage.get(sessionId);
     if (all.length === 0) {
       lines.push("No Chrome page is authorized. The reader hands one over in Chrome or in Strata → Settings → Plugins → Browser.");
@@ -1679,7 +1906,7 @@ export class BrowserBridge {
   private releaseTool(input: Record<string, unknown>, sessionId: string): ToolCallResult {
     const targets = this.resolveTargets(sessionId, input.page);
     if (targets.length === 0) return { output: "No pages are authorized to this session." };
-    for (const grant of targets) this.dropGrant(grant);
+    for (const grant of targets) this.releaseGrant(grant);
     this.pushState();
     const pages = targets.map((grant) => grant.id).join(", ");
     return { output: `Released ${targets.length === 1 ? "page" : "pages"} ${pages}. The tabs stay open.` };

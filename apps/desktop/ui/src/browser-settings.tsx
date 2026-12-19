@@ -17,8 +17,10 @@ import {
   readBrowserState,
   revokeBrowserClient,
   revokeBrowserGrant,
+  setBrowserAccessMode,
   stopAllBrowser,
   updateBrowserGrant,
+  type BrowserAccessMode,
   type BrowserGrant,
   type BrowserState,
   type BrowserTab,
@@ -120,6 +122,8 @@ export function BrowserSettings(props: {
   });
 
   const freeTabs = () => (state()?.tabs ?? []).filter((tab) => !tab.page);
+  const visibleGrants = () => (state()?.grants ?? []).filter((grant) => grant.createdBy !== "shared");
+  const sharedCount = () => (state()?.grants ?? []).filter((grant) => grant.createdBy === "shared").length;
 
   createEffect(() => {
     const current = state();
@@ -208,6 +212,35 @@ export function BrowserSettings(props: {
               </div>
               <p class="text-2xs leading-4 text-muted-foreground">{t("plugin.browser.privacy")}</p>
             </div>
+
+            {/* Access mode: hand every tab over, or let every normal tab be used. */}
+            <section class="flex flex-col gap-2">
+              <h4 class="text-xs font-medium text-foreground">{t("plugin.browser.modeTitle")}</h4>
+              <p class="text-2xs leading-4 text-muted-foreground">{t("plugin.browser.modeHint")}</p>
+              <div class="flex flex-wrap gap-2" role="group" aria-label={t("plugin.browser.modeTitle")}>
+                <For each={["strict", "shared"] as BrowserAccessMode[]}>
+                  {(mode) => (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant={current().accessMode === mode ? "default" : "outline"}
+                      aria-pressed={current().accessMode === mode}
+                      disabled={!!busy()}
+                      onClick={() =>
+                        current().accessMode === mode
+                          ? undefined
+                          : void act(`mode-${mode}`, () => setBrowserAccessMode(mode))
+                      }
+                    >
+                      {t(mode === "strict" ? "plugin.browser.modeStrict" : "plugin.browser.modeShared")}
+                    </Button>
+                  )}
+                </For>
+              </div>
+              <p class="text-2xs leading-4 text-muted-foreground">
+                {t(current().accessMode === "shared" ? "plugin.browser.modeSharedHint" : "plugin.browser.modeStrictHint")}
+              </p>
+            </section>
 
             {/* Internal distribution: the extension is bundled with the app. */}
             <section class="flex flex-col gap-2">
@@ -331,13 +364,24 @@ export function BrowserSettings(props: {
             {/* Existing grants */}
             <section class="flex flex-col gap-2">
               <h4 class="text-xs font-medium text-foreground">
-                {t("plugin.browser.grantTitle", { n: current().grants.length })}
+                {t("plugin.browser.grantTitle", { n: visibleGrants().length })}
               </h4>
-              <Show when={current().grants.length === 0}>
+              <Show when={current().accessMode === "shared"}>
+                <div class="rounded-md border border-border bg-background px-2 py-1.5 text-2xs leading-4 text-muted-foreground">
+                  <div class="font-medium text-foreground">{t("plugin.browser.sharedTitle")}</div>
+                  <div class="mt-0.5">
+                    {sharedCount() > 0
+                      ? t("plugin.browser.sharedSummary", { n: sharedCount() })
+                      : t("plugin.browser.sharedEmpty")}
+                  </div>
+                  <div class="mt-0.5">{t("plugin.browser.sharedStopHint")}</div>
+                </div>
+              </Show>
+              <Show when={visibleGrants().length === 0 && current().accessMode !== "shared"}>
                 <p class="text-2xs leading-4 text-muted-foreground">{t("plugin.browser.grantEmpty")}</p>
               </Show>
               <ul class="flex flex-col gap-2">
-                <For each={current().grants}>
+                <For each={visibleGrants()}>
                   {(grant) => (
                     <li class="flex flex-col gap-1.5 rounded-md border border-border bg-background p-2.5">
                       <div class="flex flex-wrap items-baseline justify-between gap-x-2">
@@ -385,6 +429,7 @@ export function BrowserSettings(props: {
             </section>
 
             {/* Authorize a tab: the tab is the whole permission. */}
+            <Show when={current().accessMode === "strict"}>
             <section class="flex flex-col gap-2">
               <h4 class="text-xs font-medium text-foreground">{t("plugin.browser.newGrantTitle")}</h4>
               <Show
@@ -423,6 +468,7 @@ export function BrowserSettings(props: {
                 </div>
               </Show>
             </section>
+            </Show>
 
             <section class="flex flex-col gap-1.5">
               <div>

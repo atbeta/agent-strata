@@ -42,6 +42,15 @@ export function displayPairingCode(code: string): string {
 
 export type GrantStatus = "active" | "paused" | "blocked";
 
+/**
+ * How much Chrome the paired extension offers the agent.
+ *
+ * `strict` is handoff-only: a tab is usable once the reader hands it over.
+ * `shared` treats every ordinary http(s) tab as available, without a
+ * per-tab handoff; the reader still stops everything with one action.
+ */
+export type BrowserAccessMode = "strict" | "shared";
+
 /** What the extension reports about a normal tab the reader may hand over. */
 export interface TabInfo {
   tabId: number;
@@ -66,7 +75,7 @@ export interface WireGrant {
   title: string;
   status: GrantStatus;
   reason?: string;
-  createdBy: "user" | "agent";
+  createdBy: "user" | "agent" | "shared";
   createdAt: number;
   lastUsedAt: number;
 }
@@ -83,6 +92,13 @@ export interface HelloFrame {
   extensionVersion: string;
   /** Random id for this extension install/profile; keys tab ownership. */
   clientId: string;
+  /**
+   * Random id for this Chrome browser run (session storage, so a service
+   * worker restart keeps it and a browser restart changes it). The bridge
+   * only restores saved grants when this matches — tab ids from a previous
+   * Chrome run cannot be trusted.
+   */
+  browserSessionId?: string;
   token?: string;
   code?: string;
   /**
@@ -112,6 +128,8 @@ export interface RejectFrame {
 export interface StateFrame {
   t: "state";
   grants: WireGrant[];
+  /** The bridge's current authorization mode for this extension. */
+  mode: BrowserAccessMode;
 }
 
 export interface RequestFrame {

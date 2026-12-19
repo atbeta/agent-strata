@@ -7,6 +7,7 @@ interface Status {
   server: string;
   lastError: string;
   extensionVersion: string;
+  accessMode: "strict" | "shared";
   grants: WireGrant[];
 }
 
@@ -21,6 +22,7 @@ let status: Status = {
   server: "",
   lastError: "",
   extensionVersion: "",
+  accessMode: "strict",
   grants: [],
 };
 let busy = false;
@@ -59,6 +61,14 @@ function refresh(): void {
 
   show($("pair-section"), !s.connected);
   show($("paired-section"), s.paired);
+  const shared = s.accessMode === "shared";
+  $("mode-label").textContent = shared
+    ? t("已共享所有普通标签页", "All normal tabs are shared")
+    : t("仅可使用手动移交的标签页", "Only tabs you hand over are usable");
+  const toggle = $("toggle-mode");
+  toggle.textContent = shared ? t("改为逐页移交", "Switch to hand-off only") : t("共享所有标签页", "Share all tabs");
+  show(toggle, s.connected);
+  show($("grant-current"), !shared);
   if (!s.connected) {
     const server = $<HTMLInputElement>("server");
     if (!busy && document.activeElement !== server && s.server) server.value = s.server;
@@ -134,6 +144,9 @@ $("grant-current").addEventListener("click", () => {
   })();
 });
 
+$("toggle-mode").addEventListener("click", () =>
+  void action({ type: "set-mode", mode: status.accessMode === "shared" ? "strict" : "shared" }),
+);
 $("stop-all").addEventListener("click", () => void action({ type: "stop-all" }));
 $("forget").addEventListener("click", () => void action({ type: "forget" }));
 

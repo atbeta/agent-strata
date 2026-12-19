@@ -85,12 +85,20 @@ export class FakeExtension {
     this.ws.send(JSON.stringify(frame));
   }
 
-  hello(options: { clientId: string; code?: string; token?: string; protocol?: number; stoppedAt?: number }): void {
+  hello(options: {
+    clientId: string;
+    code?: string;
+    token?: string;
+    protocol?: number;
+    stoppedAt?: number;
+    browserSessionId?: string;
+  }): void {
     this.send({
       t: "hello",
       protocol: options.protocol ?? 1,
       extensionVersion: "1.0.0-test",
       clientId: options.clientId,
+      ...(options.browserSessionId !== undefined ? { browserSessionId: options.browserSessionId } : {}),
       ...(options.code !== undefined ? { code: options.code } : {}),
       ...(options.token !== undefined ? { token: options.token } : {}),
       ...(options.stoppedAt !== undefined ? { stoppedAt: options.stoppedAt } : {}),

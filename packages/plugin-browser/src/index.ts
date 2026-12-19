@@ -34,7 +34,7 @@ export const manifest: PluginManifest = {
   name: "Chrome browser",
   version: "1.1.0",
   description:
-    "Work with the tabs the reader hands over in their own Chrome: read page structure, click, type, navigate, screenshot, and inspect console or network output. Off until the reader enables it and pairs the Chrome extension.",
+    "Work with tabs in the reader's own Chrome — every normal tab in shared mode, or the tabs the reader hands over in handoff mode: read page structure, click, type, navigate, screenshot, and inspect console or network output. Off until the reader enables it and pairs the Chrome extension.",
   summary: "Use tabs in the reader's Chrome",
   icon: "globe",
   default: "disabled",
@@ -77,7 +77,7 @@ export const manifest: PluginManifest = {
     {
       name: "status",
       description:
-        "Report whether the reader's Chrome extension is paired and connected, and list the pages handed to Agent Strata. Pages are shared by every allowed session. No page data is read.",
+        "Report whether the reader's Chrome extension is paired and connected, the access mode, and the available pages. Pages are shared by every allowed session. No page data is read.",
       input: { type: "object", properties: {}, additionalProperties: false },
       policy: { default: "allow", risk: "read" },
       timeout_ms: 30_000,
@@ -85,7 +85,7 @@ export const manifest: PluginManifest = {
     {
       name: "tabs",
       description:
-        "List the Chrome pages the reader has handed to Agent Strata: page id, title, URL and status. Pages are shared by every allowed session; this session's current page is marked. Tabs the reader did not hand over are not visible here.",
+        "List the Chrome pages available to Agent Strata: page id, title, URL and status. In handoff mode only tabs the reader handed over appear; in shared mode every normal tab does. Pages are shared by every allowed session; this session's current page is marked.",
       input: { type: "object", properties: {}, additionalProperties: false },
       policy: { default: "allow", risk: "read" },
       timeout_ms: 30_000,

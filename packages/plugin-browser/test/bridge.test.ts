@@ -38,7 +38,7 @@ function makeBridge() {
     now: () => now,
     pairingTtlMs: 100,
   });
-  return { bridge, advance: (ms: number) => (now += ms) };
+  return { bridge, advance: (ms: number) => (now += ms), dir: dir! };
 }
 
 function upgradeRequest(): Request {
@@ -148,4 +148,136 @@ test("a pairing code expires; a fresh one pairs once and its token reconnects", 
     JSON.stringify({ t: "hello", protocol: 1, extensionVersion: "x", clientId: "client_one", token }),
   );
   expect(intruder.sent.join("")).toContain('"unauthorized"');
+});
+
+type UpgradeHandlers = {
+  open(ws: PluginSocket): void;
+  message(ws: PluginSocket, raw: string): void;
+  close(ws: PluginSocket): void;
+};
+
+async function openSocket(bridge: BrowserBridge) {
+  const upgraded = (await bridge.upgrade(upgradeRequest(), "/bridge", { peer: "127.0.0.1" })) as {
+    handlers: UpgradeHandlers;
+  };
+  const socket = fakeSocket();
+  upgraded.handlers.open(socket as unknown as PluginSocket);
+  return { socket, handlers: upgraded.handlers };
+}
+
+function framesOf(socket: { sent: string[] }): Record<string, unknown>[] {
+  return socket.sent.map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+function lastState(socket: { sent: string[] }): { mode?: string; grants: { id: string; tabId: number; createdBy: string }[] } {
+  const states = framesOf(socket).filter((frame) => frame.t === "state");
+  return (states.at(-1) ?? { grants: [] }) as { mode?: string; grants: { id: string; tabId: number; createdBy: string }[] };
+}
+
+async function pairClient(
+  bridge: BrowserBridge,
+  clientId: string,
+  browserSessionId: string,
+): Promise<{ socket: { sent: string[] }; handlers: UpgradeHandlers; token: string }> {
+  const code = await codeOf(bridge);
+  const { socket, handlers } = await openSocket(bridge);
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "hello", protocol: 1, extensionVersion: "t", clientId, code, browserSessionId }),
+  );
+  const welcome = framesOf(socket).find((frame) => frame.t === "welcome");
+  return { socket, handlers, token: String(welcome?.token ?? "") };
+}
+
+test("shared mode makes every normal tab usable; a tab stopped alone stays out until granted again", async () => {
+  const { bridge } = makeBridge();
+  expect(bridge.store.accessMode()).toBe("shared");
+  const { socket, handlers } = await pairClient(bridge, "client_shared", "bs_shared_1");
+  const tabs = [
+    { tabId: 1, title: "One", url: "https://one.example/" },
+    { tabId: 2, title: "Two", url: "https://two.example/" },
+  ];
+  handlers.message(socket as unknown as PluginSocket, JSON.stringify({ t: "event", event: { type: "tabs", tabs } }));
+  expect(lastState(socket)).toMatchObject({ mode: "shared" });
+  const shared = lastState(socket).grants;
+  expect(shared.map((grant) => grant.tabId).sort()).toEqual([1, 2]);
+  expect(shared.every((grant) => grant.createdBy === "shared")).toBe(true);
+
+  const listed = await bridge.callTool("tabs", {}, "ses_one");
+  expect(listed.output).toContain("One");
+  expect(listed.output).toContain(shared[0]!.id);
+
+  // The reader stops one tab from the extension: it leaves until granted again.
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "req", id: "u1", method: "grant.revoke", params: { tabId: 1 } }),
+  );
+  handlers.message(socket as unknown as PluginSocket, JSON.stringify({ t: "event", event: { type: "tabs", tabs } }));
+  expect(lastState(socket).grants.map((grant) => grant.tabId)).toEqual([2]);
+
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "req", id: "u2", method: "grant.create", params: { tabId: 1 } }),
+  );
+  const regranted = lastState(socket).grants.find((grant) => grant.tabId === 1);
+  expect(regranted?.createdBy).toBe("user");
+
+  // Switching back to handoff-only drops the automatic grant and keeps the
+  // tab the reader explicitly handed over.
+  const res = await bridge.handleRoute(
+    new Request("http://x/access-mode", { method: "PATCH", body: JSON.stringify({ mode: "strict" }) }),
+    "/access-mode",
+  );
+  expect(res?.status).toBe(200);
+  expect(lastState(socket)).toMatchObject({ mode: "strict" });
+  expect(lastState(socket).grants.map((grant) => grant.tabId)).toEqual([1]);
+});
+
+test("saved grants survive a bridge restart for the same Chrome session, not for a new one", async () => {
+  const first = makeBridge();
+  const { token, handlers, socket } = await pairClient(first.bridge, "client_keep", "bs_keep_1");
+  expect(token.length).toBeGreaterThan(10);
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "event",
+      event: { type: "tabs", tabs: [{ tabId: 1, title: "Saved", url: "https://saved.example/" }] },
+    }),
+  );
+  const originalId = lastState(socket).grants[0]!.id;
+  handlers.close(socket as unknown as PluginSocket);
+
+  // A service/plugin restart: a new bridge reads the same data directory.
+  const second = new BrowserBridge({ dataDir: first.dir, now: () => 1_000_000_000 });
+  const resumed = await openSocket(second);
+  resumed.handlers.message(
+    resumed.socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "hello",
+      protocol: 1,
+      extensionVersion: "t",
+      clientId: "client_keep",
+      token,
+      browserSessionId: "bs_keep_1",
+    }),
+  );
+  expect(framesOf(resumed.socket).some((frame) => frame.t === "welcome")).toBe(true);
+  expect(lastState(resumed.socket).grants.map((grant) => grant.id)).toEqual([originalId]);
+
+  // Same paired extension, but Chrome restarted (a new browser session):
+  // old tab ids cannot be trusted, so the list starts empty.
+  const restarted = await openSocket(second);
+  restarted.handlers.message(
+    restarted.socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "hello",
+      protocol: 1,
+      extensionVersion: "t",
+      clientId: "client_keep",
+      token,
+      browserSessionId: "bs_keep_2",
+    }),
+  );
+  expect(framesOf(restarted.socket).some((frame) => frame.t === "welcome")).toBe(true);
+  expect(lastState(restarted.socket).grants).toEqual([]);
 });

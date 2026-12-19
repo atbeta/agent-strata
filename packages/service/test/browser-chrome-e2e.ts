@@ -290,6 +290,9 @@ async function main(): Promise<void> {
       (kind) => kind === "running",
       5000,
     );
+    // These checks exercise the hand-off flow one tab at a time; shared mode
+    // has its own bridge tests.
+    await api("/plugins/browser/access-mode", { method: "PATCH", body: JSON.stringify({ mode: "strict" }) });
     const pairing = (await (await api("/plugins/browser/pairing-code", { method: "POST" })).json()) as any;
 
     chrome = Bun.spawn(

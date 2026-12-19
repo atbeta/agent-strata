@@ -78,6 +78,7 @@ describe("browser plugin over the service", () => {
     json<{
       paired: boolean;
       connected: boolean;
+      accessMode: string;
       pairingCode: { code: string; expiresAt: number } | null;
       clients: { id: string; extensionId: string; connected: boolean }[];
       tabs: { clientId: string; tabId: number; title: string; url: string; page?: string }[];
@@ -196,6 +197,11 @@ describe("browser plugin over the service", () => {
     const res = await api("/plugins/browser/lifecycle", { method: "POST", body: JSON.stringify({ action: "enable" }) });
     expect(res.status).toBe(200);
     await waitPluginState("running");
+    const mode = await api("/plugins/browser/access-mode", {
+      method: "PATCH",
+      body: JSON.stringify({ mode: "strict" }),
+    });
+    expect(mode.status).toBe(200);
     const tools = await json<{ tools: { name: string }[] }>("/plugins/tools");
     const names = tools.tools.map((tool) => tool.name).filter((name) => name.startsWith("browser_"));
     expect(names.length).toBe(browserManifest.tools.length);
@@ -204,6 +210,7 @@ describe("browser plugin over the service", () => {
     const snapshot = await state();
     expect(snapshot.paired).toBe(false);
     expect(snapshot.connected).toBe(false);
+    expect(snapshot.accessMode).toBe("strict");
     expect(snapshot.grants).toEqual([]);
   });
 
@@ -541,6 +548,45 @@ describe("browser plugin over the service", () => {
     const reject = await retry.waitFor((frame) => frame.t === "reject");
     expect(reject.code).toBe("unauthorized");
     retry.close();
+  });
+
+  test("shared mode exposes all normal tabs, and grants return after the plugin restarts for the same Chrome session", async () => {
+    const shared = await api("/plugins/browser/access-mode", {
+      method: "PATCH",
+      body: JSON.stringify({ mode: "shared" }),
+    });
+    expect(shared.status).toBe(200);
+    const code = await newCode();
+    let ext = await FakeExtension.connect(wsUrl());
+    ext.handlers.set("tabs.list", () => ({ tabs: TABS }));
+    ext.hello({ clientId: "client-shared", code, browserSessionId: "bs_service_1" });
+    const welcome = await ext.waitFor((frame) => frame.t === "welcome");
+    const sharedToken = String(welcome.token ?? "");
+    await waitFor(async () => (await state()).grants.length === TABS.length, "every normal tab to be shared");
+    expect((await state()).accessMode).toBe("shared");
+    const listed = await callTool("tabs", {}, SESSION_B);
+    expect(listed.output).toContain("Example page");
+    expect(listed.output).toContain("Docs");
+
+    const disabled = await api("/plugins/browser/lifecycle", {
+      method: "POST",
+      body: JSON.stringify({ action: "disable" }),
+    });
+    expect(disabled.status).toBe(200);
+    await waitPluginState("disabled");
+    await ext.waitClosed();
+    await api("/plugins/browser/lifecycle", { method: "POST", body: JSON.stringify({ action: "enable" }) });
+    await waitPluginState("running");
+
+    ext = await FakeExtension.connect(wsUrl());
+    ext.handlers.set("tabs.list", () => ({ tabs: TABS }));
+    ext.hello({ clientId: "client-shared", token: sharedToken, browserSessionId: "bs_service_1" });
+    await ext.waitFor((frame) => frame.t === "welcome");
+    await waitFor(async () => (await state()).grants.length === TABS.length, "saved grants to return after the plugin restart");
+    expect((await state()).accessMode).toBe("shared");
+
+    await api("/plugins/browser/access-mode", { method: "PATCH", body: JSON.stringify({ mode: "strict" }) });
+    await waitFor(async () => (await state()).grants.length === 0, "shared grants to leave in handoff mode");
   });
 });
 

@@ -37,14 +37,17 @@ export interface BrowserGrant {
   title: string;
   status: "active" | "paused" | "blocked";
   reason?: string;
-  createdBy: "user" | "agent";
+  createdBy: "user" | "agent" | "shared";
   createdAt: number;
   lastUsedAt: number;
 }
 
+export type BrowserAccessMode = "strict" | "shared";
+
 export interface BrowserState {
   paired: boolean;
   connected: boolean;
+  accessMode: BrowserAccessMode;
   pairingCode: { code: string; expiresAt: number } | null;
   clients: BrowserClient[];
   tabs: BrowserTab[];
@@ -63,11 +66,23 @@ export async function readBrowserState(): Promise<BrowserState> {
   return {
     paired: body?.paired === true,
     connected: body?.connected === true,
+    accessMode: body?.accessMode === "shared" ? "shared" : "strict",
     pairingCode: body?.pairingCode ?? null,
     clients: Array.isArray(body?.clients) ? body.clients : [],
     tabs: Array.isArray(body?.tabs) ? body.tabs : [],
     grants: Array.isArray(body?.grants) ? body.grants : [],
   };
+}
+
+export async function setBrowserAccessMode(mode: BrowserAccessMode): Promise<BrowserAccessMode> {
+  const res = await apiFetch(`/plugins/${PLUGIN}/access-mode`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ mode }),
+  });
+  if (!res.ok) throw await responseError(res);
+  const body = (await res.json()) as { mode?: unknown };
+  return body.mode === "shared" ? "shared" : "strict";
 }
 
 export async function createPairingCode(): Promise<{ code: string; expiresAt: number }> {

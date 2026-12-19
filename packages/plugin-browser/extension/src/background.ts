@@ -16,6 +16,7 @@ import {
   isObject,
   normalizePairingCode,
   parseFrame,
+  type BrowserAccessMode,
   type BridgeFrame,
   type HelloFrame,
   type RequestFrame,
@@ -39,6 +40,7 @@ import {
 
 const PAIRING_KEY = "strata.pairing.v1";
 const CLIENT_KEY = "strata.clientId.v1";
+const SESSION_KEY = "strata.browserSession.v1";
 const STOPS_KEY = "strata.stops.v1";
 const RECONNECT_ALARM = "strata-reconnect";
 const PING_MS = 20_000;
@@ -117,6 +119,8 @@ class PageError extends Error {
 }
 
 let clientId = "";
+let browserSessionId = "";
+let accessMode: BrowserAccessMode = "strict";
 let server: string | undefined;
 let token: string | undefined;
 let pendingCode: string | undefined;
@@ -246,6 +250,29 @@ async function saveStops(): Promise<void> {
   await chrome.storage.local.set({ [STOPS_KEY]: stops });
 }
 
+/**
+ * Random id for this Chrome browser run.
+ *
+ * Held in session storage: a service-worker suspension or an extension
+ * reconnect keeps it, while a browser restart clears it. The bridge ties
+ * saved grants to it so a reconnect can restore the same tabs and a browser
+ * restart cannot hand old tab ids to new tabs.
+ */
+async function ensureBrowserSessionId(): Promise<string> {
+  try {
+    const area = chrome.storage.session;
+    if (area) {
+      const got = (await area.get(SESSION_KEY)) as Record<string, unknown>;
+      const existing = got[SESSION_KEY];
+      if (typeof existing === "string" && /^[A-Za-z0-9_-]{6,80}$/.test(existing)) return existing;
+      const next = `bs_${crypto.randomUUID().replace(/-/g, "")}`;
+      await area.set({ [SESSION_KEY]: next });
+      return next;
+    }
+  } catch {}
+  return `bs_${crypto.randomUUID().replace(/-/g, "")}`;
+}
+
 /** `127.0.0.1:7700`, localhost, or bracketed IPv6 — loopback only. */
 function normalizeServerAddress(input: unknown): string {
   const raw = typeof input === "string" ? input.trim() : "";
@@ -305,7 +332,11 @@ async function updateBadge(): Promise<void> {
     if (generation !== badgeGeneration) return;
     for (const tab of tabs) {
       if (typeof tab.id !== "number") continue;
-      const controlled = connected && grants.has(tab.id);
+      const grant = grants.get(tab.id);
+      // In shared mode every tab is available without a handoff, so a blue dot
+      // on all of them would say nothing; mark the ones actually in use.
+      const controlled =
+        connected && !!grant && (grant.createdBy !== "shared" || runtimes.get(tab.id)?.attached === true);
       await chrome.action.setBadgeText({ tabId: tab.id, text: controlled ? "●" : text });
       await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: controlled ? "#2563eb" : "#d97706" });
     }
@@ -407,6 +438,7 @@ function connect(): void {
       protocol: BROWSER_PROTOCOL,
       extensionVersion: chrome.runtime.getManifest().version,
       clientId,
+      ...(browserSessionId ? { browserSessionId } : {}),
       ...(token ? { token } : pendingCode ? { code: pendingCode } : {}),
       ...(stops.allAt !== undefined ? { stoppedAt: stops.allAt } : {}),
       stoppedTabs: stops.tabs,
@@ -565,6 +597,7 @@ function requestBridge<T = unknown>(method: string, params: Record<string, unkno
 // ---------------------------------------------------------------------------
 
 async function applyState(frame: StateFrame): Promise<void> {
+  if (frame.mode === "strict" || frame.mode === "shared") accessMode = frame.mode;
   const next = new Map<number, WireGrant>();
   for (const grant of frame.grants) {
     if (isLocallyStopped(grant)) {
@@ -601,6 +634,9 @@ async function applyState(frame: StateFrame): Promise<void> {
 async function syncAttachments(): Promise<void> {
   for (const grant of grants.values()) {
     if (grant.status === "blocked") continue;
+    // Shared grants are attached on first use: attaching to every tab would
+    // put Chrome's debugging banner on all of them before the agent touches one.
+    if (grant.createdBy === "shared") continue;
     if (!runtimes.get(grant.tabId)?.attached) await attachTab(grant.tabId);
   }
   for (const tabId of [...runtimes.keys()]) {
@@ -660,6 +696,7 @@ async function attachDebugger(tabId: number, stillWanted: () => boolean): Promis
       runtime.domains.add("Log");
       await cdp(tabId, "Network.enable");
       runtime.domains.add("Network");
+      void updateBadge();
     } catch (error) {
       await detachTab(tabId);
       sendEvent({ type: "attach-failed", tabId, reason: friendlyAttachError(chromeError(error)) });
@@ -1772,6 +1809,7 @@ function statusSnapshot() {
     lastError,
     clientId,
     extensionVersion: chrome.runtime.getManifest().version,
+    accessMode,
     grants: [...grants.values()],
     tabs: [...tabs.values()],
   };
@@ -1879,6 +1917,26 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         })),
       );
     }
+    case "set-mode": {
+      const mode = message.mode === "strict" || message.mode === "shared" ? message.mode : undefined;
+      if (!mode) {
+        sendResponse({ ok: false, error: "mode must be strict or shared" });
+        return false;
+      }
+      return reply(
+        requestBridge<{ mode?: BrowserAccessMode }>("access-mode.set", { mode }, 5000).then(async (result) => {
+          accessMode = result?.mode === "shared" || result?.mode === "strict" ? result.mode : mode;
+          if (mode === "shared") {
+            // Choosing to share all tabs is a fresh consent; old per-tab stops
+            // must not silently exclude them.
+            stops = { tabs: {} };
+            await saveStops();
+          }
+          updateBadge();
+          return { ok: true, mode: accessMode };
+        }),
+      );
+    }
     default:
       return false;
   }
@@ -1972,6 +2030,7 @@ async function boot(): Promise<void> {
     const existing = stored[CLIENT_KEY];
     clientId = typeof existing === "string" && existing.length >= 6 ? existing : `ext_${crypto.randomUUID().replace(/-/g, "")}`;
     if (typeof existing !== "string") await chrome.storage.local.set({ [CLIENT_KEY]: clientId });
+    browserSessionId = await ensureBrowserSessionId();
     stops = normalizeStops(stored[STOPS_KEY]);
     const pairing = stored[PAIRING_KEY];
     if (isObject(pairing) && typeof pairing.server === "string" && typeof pairing.token === "string") {

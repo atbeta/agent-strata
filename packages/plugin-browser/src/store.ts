@@ -1,14 +1,15 @@
 // The bridge's own small state file.
 //
-// Only pairings live here. Grants (who may operate which page) are
-// deliberately memory-only: a service restart cannot know that a tab still
-// shows the document the reader authorized, so nothing would be safe to
-// restore. Pairing, by contrast, is a fact about two programs on this
-// machine and should survive a restart.
+// Pairings, the reader's access mode and the last known grant list live here.
+// Grants are tied to the Chrome browser run that made them (the extension
+// reports a session id kept in Chrome's session storage): a service restart
+// restores them, while a browser restart — where every tab id is new — starts
+// clean instead of handing old tab numbers to different tabs.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { BrowserAccessMode, WireGrant } from "./protocol";
 
 export interface PairedClient {
   /** Our id for this pairing (not the Chrome extension's id). */
@@ -20,14 +21,26 @@ export interface PairedClient {
   pairedAt: number;
   lastSeenAt?: number;
   extensionVersion?: string;
+  /** The extension install id that last used this credential (keys its grants). */
+  browserClientId?: string;
 }
 
 interface PairingFile {
   version: 1;
   clients: PairedClient[];
+  accessMode?: BrowserAccessMode;
+  resume?: Record<string, ResumeRecord>;
 }
 
-const EMPTY: PairingFile = { version: 1, clients: [] };
+/** A grant list saved with the Chrome session it belongs to. */
+export interface ResumeRecord {
+  browserSessionId: string;
+  grants: WireGrant[];
+  /** Tabs the reader stopped individually while sharing all tabs. */
+  excluded: number[];
+}
+
+const EMPTY: PairingFile = { version: 1, clients: [], accessMode: "shared", resume: {} };
 
 export function hashToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
@@ -72,7 +85,7 @@ export class PairingStore {
   load(): void {
     if (this.loaded) return;
     if (!existsSync(this.file)) {
-      this.state = { version: 1, clients: [] };
+      this.state = { version: 1, clients: [], accessMode: "shared", resume: {} };
       this.loaded = true;
       return;
     }
@@ -92,7 +105,36 @@ export class PairingStore {
         clients.push({ ...raw });
       }
     }
-    this.state = { version: 1, clients };
+    // Files written before modes existed keep the stricter handoff behaviour
+    // those readers agreed to; a fresh data directory starts on shared.
+    const accessMode: BrowserAccessMode =
+      parsed.accessMode === "strict" || parsed.accessMode === "shared"
+        ? parsed.accessMode
+        : clients.length > 0
+          ? "strict"
+          : "shared";
+    const resume: Record<string, ResumeRecord> = {};
+    if (parsed.resume && typeof parsed.resume === "object" && !Array.isArray(parsed.resume)) {
+      for (const [id, raw] of Object.entries(parsed.resume)) {
+        if (!raw || typeof raw !== "object") continue;
+        const record = raw as Partial<ResumeRecord>;
+        if (typeof record.browserSessionId !== "string" || !Array.isArray(record.grants) || !Array.isArray(record.excluded)) {
+          continue;
+        }
+        resume[id] = {
+          browserSessionId: record.browserSessionId,
+          grants: record.grants.filter(
+            (grant): grant is WireGrant =>
+              !!grant &&
+              typeof grant === "object" &&
+              typeof (grant as { id?: unknown }).id === "string" &&
+              typeof (grant as { tabId?: unknown }).tabId === "number",
+          ),
+          excluded: record.excluded.filter((tabId): tabId is number => typeof tabId === "number" && Number.isInteger(tabId)),
+        };
+      }
+    }
+    this.state = { version: 1, clients, accessMode, resume };
     this.loaded = true;
   }
 
@@ -112,13 +154,55 @@ export class PairingStore {
     return this.clients().find((client) => client.id === id);
   }
 
-  add(client: PairedClient): void {
+  accessMode(): BrowserAccessMode {
     this.load();
-    this.state = { version: 1, clients: [...this.state.clients, client] };
+    return this.state.accessMode ?? "strict";
+  }
+
+  setAccessMode(mode: BrowserAccessMode): void {
+    this.load();
+    this.state.accessMode = mode;
     this.write();
   }
 
-  touch(id: string, at: number, extensionVersion?: string): void {
+  resumeFor(clientId: string): ResumeRecord | undefined {
+    this.load();
+    const record = this.state.resume?.[clientId];
+    return record ? structuredClone(record) : undefined;
+  }
+
+  resumeClientIds(): string[] {
+    this.load();
+    return Object.keys(this.state.resume ?? {});
+  }
+
+  setResume(clientId: string, record: ResumeRecord): void {
+    this.load();
+    this.state.resume = { ...this.state.resume, [clientId]: record };
+    this.write();
+  }
+
+  clearResume(clientId: string): void {
+    this.load();
+    if (!this.state.resume || !(clientId in this.state.resume)) return;
+    delete this.state.resume[clientId];
+    this.write();
+  }
+
+  clearAllResume(): void {
+    this.load();
+    if (!this.state.resume || Object.keys(this.state.resume).length === 0) return;
+    this.state.resume = {};
+    this.write();
+  }
+
+  add(client: PairedClient): void {
+    this.load();
+    this.state = { ...this.state, clients: [...this.state.clients, client] };
+    this.write();
+  }
+
+  touch(id: string, at: number, extensionVersion?: string, browserClientId?: string): void {
     this.load();
     const index = this.state.clients.findIndex((client) => client.id === id);
     if (index < 0) return;
@@ -127,6 +211,7 @@ export class PairingStore {
       ...client,
       lastSeenAt: at,
       ...(extensionVersion ? { extensionVersion } : {}),
+      ...(browserClientId ? { browserClientId } : {}),
     };
     this.write();
   }
@@ -135,7 +220,9 @@ export class PairingStore {
     this.load();
     const next = this.state.clients.filter((client) => client.id !== id);
     if (next.length === this.state.clients.length) return false;
-    this.state = { version: 1, clients: next };
+    const resume = { ...this.state.resume };
+    delete resume[id];
+    this.state = { ...this.state, clients: next, resume };
     this.write();
     return true;
   }

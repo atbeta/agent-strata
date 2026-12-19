@@ -25,6 +25,7 @@ function initialState(over: Partial<BrowserState> = {}): BrowserState {
   return {
     paired: true,
     connected: true,
+    accessMode: "strict",
     pairingCode: null,
     clients: [
       {
@@ -68,6 +69,11 @@ function stub(initial: BrowserState) {
     seen.push({ method, url, body });
     const json = (data: unknown) => Promise.resolve(new Response(JSON.stringify(data), { status: 200 }));
     if (url.includes("/plugins/browser/state")) return json(current);
+    if (url.includes("/plugins/browser/access-mode") && method === "PATCH") {
+      const mode = (body as { mode?: string })?.mode === "shared" ? "shared" : "strict";
+      current = { ...current, accessMode: mode };
+      return json({ mode });
+    }
     if (url.includes("/plugins/browser/pairing-code")) {
       if (method === "POST") {
         current = { ...current, pairingCode: { code: "ABCDEFGH", expiresAt: Date.now() + 300_000 } };
@@ -170,6 +176,25 @@ test("authorizing a tab sends only the tab — no session, mode or permission ch
   );
   const post = api.seen.find((entry) => entry.method === "POST" && entry.url.includes("/plugins/browser/grants"));
   expect(post?.body).toEqual({ clientId: "cl_one", tabId: 2 });
+});
+
+test("switching to the shared all-tabs mode saves the mode and explains what it covers", async () => {
+  const { host, api } = await mount(initialState());
+  await vi.waitFor(() => expect(host.textContent).toContain("Example page"));
+  const shared = [...host.querySelectorAll("button")].find((button) => button.textContent === "共享所有标签页");
+  expect(shared).toBeTruthy();
+  shared!.click();
+  await vi.waitFor(() =>
+    expect(
+      api.seen.some(
+        (entry) =>
+          entry.method === "PATCH" &&
+          entry.url.includes("/plugins/browser/access-mode") &&
+          (entry.body as { mode?: string } | undefined)?.mode === "shared",
+      ),
+    ).toBe(true),
+  );
+  await vi.waitFor(() => expect(host.textContent).toContain("共享模式已开启"));
 });
 
 test("releasing a page calls the plugin and the page leaves the list", async () => {
