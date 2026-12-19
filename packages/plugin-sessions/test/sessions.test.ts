@@ -190,6 +190,15 @@ describe("sessions_search", () => {
     expect(bad.output).toContain("kind must be");
   });
 
+  test("a cancelled tool call reports cancellation instead of no matches", async () => {
+    const p = await plugin(host({ searchSessions: async () => ({ sessions: [], more: false }) }));
+    const controller = new AbortController();
+    controller.abort();
+    const out = await p.callTool({ tool: "search", sessionId: CALLER, input: { query: "guard" }, signal: controller.signal });
+    expect(out.isError).toBe(true);
+    expect(out.output).toContain("cancelled");
+  });
+
   test("forwards kind, archived, limit and cursor and reports title and archive matches", async () => {
     const seen: SessionSearchOptions[] = [];
     const p = await plugin(

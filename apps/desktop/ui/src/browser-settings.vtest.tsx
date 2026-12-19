@@ -197,6 +197,30 @@ test("switching to the shared all-tabs mode saves the mode and explains what it 
   await vi.waitFor(() => expect(host.textContent).toContain("共享模式已开启"));
 });
 
+test("a blocked shared grant stays visible with its Retry button", async () => {
+  const base = initialState();
+  const { host, api } = await mount(
+    initialState({
+      accessMode: "shared",
+      grants: [{ ...base.grants[0]!, createdBy: "shared", status: "blocked", reason: "DevTools is attached" }],
+    }),
+  );
+  await vi.waitFor(() => expect(host.textContent).toContain("暂停：需要重试"));
+  const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === "重试");
+  expect(retry).toBeTruthy();
+  retry!.click();
+  await vi.waitFor(() =>
+    expect(
+      api.seen.some(
+        (entry) =>
+          entry.method === "PATCH" &&
+          entry.url.includes("/plugins/browser/grants/p_ab12cd") &&
+          (entry.body as { retry?: boolean } | undefined)?.retry === true,
+      ),
+    ).toBe(true),
+  );
+});
+
 test("releasing a page calls the plugin and the page leaves the list", async () => {
   const { host, api } = await mount(initialState());
   await vi.waitFor(() => expect(host.textContent).toContain("Example page"));

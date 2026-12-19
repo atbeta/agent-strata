@@ -122,7 +122,10 @@ export function BrowserSettings(props: {
   });
 
   const freeTabs = () => (state()?.tabs ?? []).filter((tab) => !tab.page);
-  const visibleGrants = () => (state()?.grants ?? []).filter((grant) => grant.createdBy !== "shared");
+  // Shared grants are managed by the shared-mode summary, but one that got
+  // blocked still needs a visible Retry/Release card here.
+  const visibleGrants = () =>
+    (state()?.grants ?? []).filter((grant) => grant.createdBy !== "shared" || grant.status !== "active");
   const sharedCount = () => (state()?.grants ?? []).filter((grant) => grant.createdBy === "shared").length;
 
   createEffect(() => {

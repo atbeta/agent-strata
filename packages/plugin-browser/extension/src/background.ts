@@ -188,6 +188,17 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Sleep in short slices so a cancelled action stops instead of holding. */
+async function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
+  const until = Date.now() + ms;
+  for (;;) {
+    if (signal.aborted) throw new PageError("ABORTED", "the action was interrupted");
+    const left = until - Date.now();
+    if (left <= 0) return;
+    await sleep(Math.min(50, left));
+  }
+}
+
 function chromeError(error: unknown): string {
   return errorMessage(error).replace(/^Error:\s*/, "");
 }
@@ -1548,9 +1559,10 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const box = await untilReady(tabId, runtime, target, () => boxExpression(target), waitBudget(params), signal);
       const x = typeof box.x === "number" ? box.x : 0;
       const y = typeof box.y === "number" ? box.y : 0;
+      if (signal.aborted) throw new PageError("ABORTED", "the action was interrupted");
       await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
       const dwell = Math.min(5000, Math.max(0, typeof params.dwell_ms === "number" ? Math.floor(params.dwell_ms) : 100));
-      await sleep(dwell);
+      await sleepUnlessAborted(dwell, signal);
       return { ok: true, x, y };
     }
     case "page.drag": {
@@ -1566,39 +1578,62 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const y2 = typeof toBox.y === "number" ? toBox.y : 0;
       const steps = Math.min(60, Math.max(2, typeof params.steps === "number" ? Math.floor(params.steps) : 12));
       const hold = Math.min(1000, Math.max(0, typeof params.hold_ms === "number" ? Math.floor(params.hold_ms) : 100));
-      await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: x1, y: y1, button: "none", buttons: 0 });
-      await cdp(tabId, "Input.dispatchMouseEvent", {
-        type: "mousePressed",
-        x: x1,
-        y: y1,
-        button: "left",
-        buttons: 1,
-        clickCount: 1,
-      });
-      await sleep(hold);
-      for (let i = 1; i <= steps; i++) {
-        const t = i / steps;
+      let pressed = false;
+      let atX = x1;
+      let atY = y1;
+      try {
+        if (signal.aborted) throw new PageError("ABORTED", "the action was interrupted");
+        await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: x1, y: y1, button: "none", buttons: 0 });
         await cdp(tabId, "Input.dispatchMouseEvent", {
-          type: "mouseMoved",
-          x: x1 + (x2 - x1) * t,
-          y: y1 + (y2 - y1) * t,
+          type: "mousePressed",
+          x: x1,
+          y: y1,
           button: "left",
           buttons: 1,
+          clickCount: 1,
         });
-        await sleep(10);
+        pressed = true;
+        await sleepUnlessAborted(hold, signal);
+        for (let i = 1; i <= steps; i++) {
+          const t = i / steps;
+          atX = x1 + (x2 - x1) * t;
+          atY = y1 + (y2 - y1) * t;
+          await cdp(tabId, "Input.dispatchMouseEvent", {
+            type: "mouseMoved",
+            x: atX,
+            y: atY,
+            button: "left",
+            buttons: 1,
+          });
+          await sleepUnlessAborted(10, signal);
+        }
+        await sleepUnlessAborted(30, signal);
+        await cdp(tabId, "Input.dispatchMouseEvent", {
+          type: "mouseReleased",
+          x: x2,
+          y: y2,
+          button: "left",
+          buttons: 0,
+          clickCount: 1,
+        });
+        pressed = false;
+      } finally {
+        if (pressed) {
+          await cdp(tabId, "Input.dispatchMouseEvent", {
+            type: "mouseReleased",
+            x: atX,
+            y: atY,
+            button: "left",
+            buttons: 0,
+            clickCount: 1,
+          }).catch(() => {});
+        }
       }
-      await sleep(30);
-      await cdp(tabId, "Input.dispatchMouseEvent", {
-        type: "mouseReleased",
-        x: x2,
-        y: y2,
-        button: "left",
-        buttons: 0,
-        clickCount: 1,
-      });
       await sleep(80);
       const after = await evaluate(tabId, currentDocExpression).catch(() => "");
-      return { ok: true, docChanged: typeof after === "string" && after !== fromBox.doc };
+      const docChanged = typeof after === "string" && after !== fromBox.doc;
+      if (docChanged) runtime.refDoc = undefined;
+      return { ok: true, docChanged };
     }
     case "page.fill": {
       const runtime = await requireAttached(tabId);

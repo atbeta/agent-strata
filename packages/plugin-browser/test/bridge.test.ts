@@ -281,3 +281,86 @@ test("saved grants survive a bridge restart for the same Chrome session, not for
   expect(framesOf(restarted.socket).some((frame) => frame.t === "welcome")).toBe(true);
   expect(lastState(restarted.socket).grants).toEqual([]);
 });
+
+test("revoking a pairing drops its saved grant list so re-pairing does not restore it", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_revoke", "bs_revoke_1");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 1, title: "One", url: "https://one.example/" }] } }),
+  );
+  const oldId = lastState(socket).grants[0]!.id;
+  expect(bridge.store.resumeFor("client_revoke")).toBeDefined();
+  const credential = bridge.store.clients()[0]!;
+  const res = await bridge.handleRoute(
+    new Request(`http://x/clients/${credential.id}`, { method: "DELETE" }),
+    `/clients/${credential.id}`,
+  );
+  expect(res?.status).toBe(200);
+  expect(bridge.store.resumeFor("client_revoke")).toBeUndefined();
+
+  // Same extension install and Chrome session pair again: old grants stay gone.
+  const again = await pairClient(bridge, "client_revoke", "bs_revoke_1");
+  expect(lastState(again.socket).grants.map((grant) => grant.id)).not.toContain(oldId);
+  expect(lastState(again.socket).grants).toEqual([]);
+});
+
+test("a shared tab stopped before the bridge saw it stays excluded on reconnect", async () => {
+  const { bridge } = makeBridge();
+  const code = await codeOf(bridge);
+  const { socket, handlers } = await openSocket(bridge);
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "hello",
+      protocol: 1,
+      extensionVersion: "1.2.0",
+      clientId: "client_stop",
+      code,
+      browserSessionId: "bs_stop_1",
+      stoppedTabs: { "1": 9_999_999_999_999 },
+    }),
+  );
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "event",
+      event: {
+        type: "tabs",
+        tabs: [
+          { tabId: 1, title: "One", url: "https://one.example/" },
+          { tabId: 2, title: "Two", url: "https://two.example/" },
+        ],
+      },
+    }),
+  );
+  expect(lastState(socket).grants.map((grant) => grant.tabId)).toEqual([2]);
+});
+
+test("new click options are refused for an extension older than 1.2", async () => {
+  const { bridge } = makeBridge();
+  const code = await codeOf(bridge);
+  const { socket, handlers } = await openSocket(bridge);
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "hello",
+      protocol: 1,
+      extensionVersion: "1.1.0",
+      clientId: "client_old",
+      code,
+      browserSessionId: "bs_old_1",
+    }),
+  );
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 1, title: "One", url: "https://one.example/" }] } }),
+  );
+  const grant = lastState(socket).grants[0]!;
+  const result = await bridge.callTool("click_element", { page: grant.id, ref: "e1", button: "right" }, "ses_old");
+  expect(result.isError).toBe(true);
+  expect(result.output).toContain("Reload it in chrome://extensions");
+  const invalid = await bridge.callTool("click_element", { page: grant.id, ref: "e1", button: "primary" }, "ses_old");
+  expect(invalid.isError).toBe(true);
+  expect(invalid.output).toContain('button must be "left", "right" or "middle"');
+});

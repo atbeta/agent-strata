@@ -218,10 +218,14 @@ export class PairingStore {
 
   revoke(id: string): boolean {
     this.load();
+    const target = this.state.clients.find((client) => client.id === id);
+    if (!target) return false;
     const next = this.state.clients.filter((client) => client.id !== id);
-    if (next.length === this.state.clients.length) return false;
     const resume = { ...this.state.resume };
     delete resume[id];
+    // Saved grant lists are keyed by the extension install id, not the
+    // pairing credential id; revoking the pairing must drop both spellings.
+    if (target.browserClientId) delete resume[target.browserClientId];
     this.state = { ...this.state, clients: next, resume };
     this.write();
     return true;

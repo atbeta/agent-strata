@@ -96,6 +96,8 @@ interface Connection {
   credentialId?: string;
   extensionVersion?: string;
   browserSessionId?: string;
+  /** Check restored explicit grants against the first tab list after hello. */
+  reconcileGrants?: boolean;
   hello?: ReturnType<typeof setTimeout>;
 }
 
@@ -472,6 +474,7 @@ export class BrowserBridge {
       this.excludedTabs.delete(offlineClientId);
       this.browserSessions.delete(offlineClientId);
       this.tabsByClient.delete(offlineClientId);
+      this.store.clearResume(offlineClientId);
     }
     for (const [clientId, conn] of [...this.byClient.entries()]) {
       if (conn.credentialId !== id) continue;
@@ -481,6 +484,7 @@ export class BrowserBridge {
       this.excludedTabs.delete(clientId);
       this.browserSessions.delete(clientId);
       this.tabsByClient.delete(clientId);
+      this.store.clearResume(clientId);
       this.byClient.delete(clientId);
       try {
         conn.ws.close(4003, "pairing revoked");
@@ -581,7 +585,17 @@ export class BrowserBridge {
    */
   private persistResume(clientId?: string): void {
     const ids =
-      clientId !== undefined ? [clientId] : [...new Set([...this.browserSessions.keys(), ...this.store.clients().map((c) => c.id)])];
+      clientId !== undefined
+        ? [clientId]
+        : [
+            ...new Set([
+              ...this.browserSessions.keys(),
+              ...this.store
+                .clients()
+                .map((client) => client.browserClientId)
+                .filter((value): value is string => typeof value === "string"),
+            ]),
+          ];
     for (const id of ids) {
       const browserSessionId = this.browserSessions.get(id);
       if (!browserSessionId) continue;
@@ -836,6 +850,7 @@ export class BrowserBridge {
     conn.credentialId = credential.id;
     conn.extensionVersion = extensionVersion;
     conn.browserSessionId = requestedSessionId;
+    conn.reconcileGrants = true;
     conn.welcomed = true;
     if (conn.hello) clearTimeout(conn.hello);
     this.byClient.set(clientId, conn);
@@ -858,8 +873,12 @@ export class BrowserBridge {
         const tabId = Number(key);
         if (!Number.isInteger(tabId) || typeof at !== "number") continue;
         const grant = this.grantForTab(clientId, tabId);
-        if (grant && grant.createdAt <= at) {
-          if (this.store.accessMode() === "shared") this.excludeTab(clientId, tabId);
+        if (this.store.accessMode() === "shared") {
+          if (!grant || grant.createdAt <= at) {
+            this.excludeTab(clientId, tabId);
+            if (grant) this.dropGrant(grant);
+          }
+        } else if (grant && grant.createdAt <= at) {
           this.dropGrant(grant);
         }
       }
@@ -977,6 +996,18 @@ export class BrowserBridge {
     const tabs = normalizeTabs(raw);
     const byTab = new Map(tabs.map((tab) => [tab.tabId, tab] as const));
     this.tabsByClient.set(conn.clientId, byTab);
+    if (conn.reconcileGrants) {
+      conn.reconcileGrants = false;
+      let changed = false;
+      for (const grant of [...this.grants.values()]) {
+        if (grant.clientId !== conn.clientId || grant.createdBy === "shared") continue;
+        if (!byTab.has(grant.tabId)) {
+          this.dropGrant(grant);
+          changed = true;
+        }
+      }
+      if (changed) this.pushState(conn.clientId);
+    }
     this.syncSharedTabs(conn.clientId, byTab);
   }
 
@@ -1439,13 +1470,26 @@ export class BrowserBridge {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
     const target = this.targetIn(input, true);
-    const button = input.button === "right" || input.button === "middle" ? input.button : "left";
-    const clickCount = intIn(input.click_count, 1, 1, 3);
+    if (input.button !== undefined && input.button !== "left" && input.button !== "right" && input.button !== "middle") {
+      throw new BrowserError('button must be "left", "right" or "middle"', "bad_button", 400);
+    }
+    const button = input.button ?? "left";
+    if (
+      input.click_count !== undefined &&
+      (typeof input.click_count !== "number" || !Number.isInteger(input.click_count) || input.click_count < 1 || input.click_count > 3)
+    ) {
+      throw new BrowserError("click_count must be 1, 2 or 3", "bad_click_count", 400);
+    }
+    const clickCount = input.click_count ?? 1;
+    if (input.button !== undefined || input.click_count !== undefined || input.modifiers !== undefined || input.dialog !== undefined) {
+      this.requireExtensionFor(grant, [1, 2], "click options and dialog handling");
+    }
     const modifiers = this.modifiersIn(input.modifiers);
+    const dialog = this.dialogIn(input);
     const result = await this.sendToGrant<Record<string, unknown>>(
       grant,
       "page.click",
-      { ...target.params, button, click_count: clickCount, modifiers, ...this.dialogIn(input) },
+      { ...target.params, button, click_count: clickCount, modifiers, ...dialog },
       signal,
     );
     this.touch(grant);
@@ -1464,6 +1508,7 @@ export class BrowserBridge {
   private async hoverTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 2], "browser_hover_element");
     const target = this.targetIn(input, true);
     const dwell = intIn(input.dwell_ms, 100, 0, 5000);
     await this.sendToGrant(grant, "page.hover", { ...target.params, dwell_ms: dwell }, signal);
@@ -1474,6 +1519,7 @@ export class BrowserBridge {
   private async dragTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 2], "browser_drag_element");
     const from = this.targetIn(input, true);
     if (input.to_ref !== undefined && input.to_selector !== undefined) {
       throw new BrowserError("Give to_ref or to_selector, not both.", "bad_target", 400);
@@ -1545,6 +1591,20 @@ export class BrowserBridge {
     return `\nJavaScript ${type}${message ? ` ${JSON.stringify(message)}` : ""}: ${accepted ? "accepted" : "dismissed"}${prompt}.`;
   }
 
+  /** New action options need the extension build that understands them; never silently run a plain click instead. */
+  private requireExtensionFor(grant: BrowserGrant, minimum: [number, number], what: string): void {
+    const conn = this.connFor(grant);
+    const match = /^(\d+)\.(\d+)/.exec(conn.extensionVersion ?? "");
+    const major = match ? Number(match[1]) : -1;
+    const minor = match ? Number(match[2]) : -1;
+    if (major > minimum[0] || (major === minimum[0] && minor >= minimum[1])) return;
+    throw new BrowserError(
+      `${what} needs the current Strata Handoff extension (v${minimum[0]}.${minimum[1]} or newer). Reload it in chrome://extensions (Strata writes the current build there on start), then try again.`,
+      "extension_outdated",
+      409,
+    );
+  }
+
   private pauseNote(grant: BrowserGrant): string {
     if (grant.status === "paused" || grant.status === "blocked") {
       return `\n${grant.reason ?? "The page is now paused."}`;
@@ -1558,10 +1618,12 @@ export class BrowserBridge {
     const target = this.targetIn(input, true);
     if (typeof input.text !== "string") throw new BrowserError("text must be a string", "bad_text", 400);
     if (input.text.length > 100_000) throw new BrowserError("text is too long", "bad_text", 400);
+    if (input.dialog !== undefined) this.requireExtensionFor(grant, [1, 2], "dialog handling");
+    const dialog = this.dialogIn(input);
     const result = await this.sendToGrant<Record<string, unknown>>(
       grant,
       "page.fill",
-      { ...target.params, text: input.text, ...this.dialogIn(input) },
+      { ...target.params, text: input.text, ...dialog },
       signal,
     );
     this.touch(grant);
@@ -1578,10 +1640,12 @@ export class BrowserBridge {
     if (typeof input.key !== "string" || input.key.length === 0 || input.key.length > 40) {
       throw new BrowserError("key is required (for example Enter, Tab, or ctrl+a)", "bad_key", 400);
     }
+    if (input.dialog !== undefined) this.requireExtensionFor(grant, [1, 2], "dialog handling");
+    const dialog = this.dialogIn(input);
     const params: Record<string, unknown> = {
       key: input.key,
       ...this.targetIn(input, false).params,
-      ...this.dialogIn(input),
+      ...dialog,
     };
     const result = await this.sendToGrant<Record<string, unknown>>(grant, "page.press", params, signal);
     this.touch(grant);
@@ -1627,24 +1691,40 @@ export class BrowserBridge {
     const finalUrl = typeof result?.url === "string" && isHttpUrl(result.url) ? result.url : input.url;
     const origin = originOf(finalUrl);
     if (!origin) throw new BrowserError("the new tab did not end up on an http(s) page", "bad_open", 502);
+    const clientId = conn.clientId!;
     const now = this.now();
-    const grant: BrowserGrant = {
-      id: `p_${randomBytes(6).toString("hex")}`,
-      clientId: conn.clientId!,
-      tabId,
-      origin,
-      url: finalUrl,
-      title: typeof result?.title === "string" ? result.title : "",
-      createdBy: "agent",
-      createdAt: now,
-      lastUsedAt: now,
-      status: "active",
-    };
-    this.grants.set(grant.id, grant);
+    // In shared mode a tabs event can already have auto-granted this new tab
+    // while page.open was loading it. Reuse that grant instead of leaving two
+    // records for one tab id; making it "agent" is what lets browser_close
+    // close a tab this session opened.
+    const existing = this.grantForTab(clientId, tabId);
+    const title = typeof result?.title === "string" ? result.title : (existing?.title ?? "");
+    let grant: BrowserGrant;
+    if (existing) {
+      Object.assign(existing, { origin, url: finalUrl, title, createdBy: "agent", lastUsedAt: now, status: "active" });
+      existing.reason = undefined;
+      existing.errorPage = false;
+      this.excludedTabs.get(clientId)?.delete(tabId);
+      grant = existing;
+    } else {
+      grant = {
+        id: `p_${randomBytes(6).toString("hex")}`,
+        clientId,
+        tabId,
+        origin,
+        url: finalUrl,
+        title,
+        createdBy: "agent",
+        createdAt: now,
+        lastUsedAt: now,
+        status: "active",
+      };
+      this.grants.set(grant.id, grant);
+    }
     this.activePage.set(sessionId, grant.id);
-    const tabs = this.tabsByClient.get(conn.clientId!);
+    const tabs = this.tabsByClient.get(clientId);
     tabs?.set(tabId, { tabId, url: finalUrl, title: grant.title });
-    this.pushState(conn.clientId);
+    this.pushState(clientId);
     const status = typeof result?.status === "number" ? ` · HTTP ${result.status}` : "";
     return {
       output: `Opened ${finalUrl} as page ${grant.id} (${grant.title || "untitled"})${status}.\nIt is shared with every allowed session; its requests and console were recorded from the first byte. Use browser_snapshot_page or browser_read_text with page ${grant.id} (or no page from this session) to read it.`,

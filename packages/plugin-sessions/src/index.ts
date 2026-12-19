@@ -437,6 +437,7 @@ export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
       offset,
       signal: req.signal,
     });
+    if (req.signal.aborted) return err("search was cancelled");
     const state = host.indexState?.();
     const notes = [
       ...(state?.partial ? ["full-text index is rebuilding; results may be incomplete"] : []),

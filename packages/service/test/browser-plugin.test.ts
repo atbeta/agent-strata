@@ -627,6 +627,18 @@ describe("browser plugin over the service", () => {
     expect(listed.output).toContain("Example page");
     expect(listed.output).toContain("Docs");
 
+    ext.handlers.set("page.open", async () => {
+      ext.event({ type: "tabs", tabs: [...TABS, testTab(9, "https://new.example/", "New tab")] });
+      await Bun.sleep(80);
+      return { tabId: 9, url: "https://new.example/", title: "New tab" };
+    });
+    const opened = await callTool("open", { url: "https://new.example/" }, SESSION_B);
+    expect(opened.is_error).toBeFalsy();
+    await waitFor(async () => {
+      const forTab = (await state()).grants.filter((grant) => grant.tabId === 9);
+      return forTab.length === 1 && forTab[0]?.createdBy === "agent";
+    }, "the opened tab to have one agent grant");
+
     const disabled = await api("/plugins/browser/lifecycle", {
       method: "POST",
       body: JSON.stringify({ action: "disable" }),
@@ -642,6 +654,7 @@ describe("browser plugin over the service", () => {
     ext.hello({ clientId: "client-shared", token: sharedToken, browserSessionId: "bs_service_1" });
     await ext.waitFor((frame) => frame.t === "welcome");
     await waitFor(async () => (await state()).grants.length === TABS.length, "saved grants to return after the plugin restart");
+    expect((await state()).grants.some((grant) => grant.tabId === 9)).toBe(false);
     expect((await state()).accessMode).toBe("shared");
 
     await api("/plugins/browser/access-mode", { method: "PATCH", body: JSON.stringify({ mode: "strict" }) });
