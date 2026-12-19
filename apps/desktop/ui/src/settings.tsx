@@ -459,8 +459,12 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
                 aria-selected={section() === item.id}
                 aria-controls="settings-panel"
                 tabIndex={section() === item.id ? 0 : -1}
-                class={`w-auto shrink-0 whitespace-nowrap px-2.5 py-1.5 font-medium @min-[880px]/main:w-full ${
-                  section() === item.id ? "bg-accent text-foreground hover:bg-accent" : "text-muted-foreground"
+                class={`w-auto shrink-0 whitespace-nowrap px-2.5 py-1.5 @min-[880px]/main:w-full ${
+                  item.id === "backends" || item.id === "permission" ? "@min-[880px]/main:mt-3" : ""
+                } ${
+                  section() === item.id
+                    ? "font-medium bg-accent text-foreground hover:bg-accent"
+                    : "font-normal text-muted-foreground hover:text-foreground"
                 }`}
                 active={section() === item.id}
                 onClick={() => selectSection(item.id)}
@@ -468,7 +472,10 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
                   handleRovingKey(event, index(), SETTINGS_SECTIONS, selectSection, sectionItems)
                 }
               >
-                <Icon name={item.icon} class={`size-3.5 shrink-0 ${section() === item.id ? "text-primary" : ""}`} />
+                <Icon
+                  name={item.icon}
+                  class={`size-3.5 shrink-0 ${section() === item.id ? "text-foreground" : "text-faint-foreground"}`}
+                />
                 {t(item.label)}
               </RowButton>
             )}

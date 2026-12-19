@@ -24,7 +24,7 @@ import { commandForChord, registerCommand } from "./commands";
 import { CommandPalette } from "./palette";
 import { SessionSwitcher } from "./switcher";
 import { PageShell, TopLeftControls, WindowCaptionBar } from "./chrome";
-import { canCollapseSidebar, usesCustomCaption } from "./shell";
+import { applyPlatform, canCollapseSidebar, usesCustomCaption } from "./shell";
 import { readSidebarOpen, writeSidebarOpen } from "./sidebar-visibility";
 import { t } from "./i18n";
 import { isStreamingSnapshot } from "./live";
@@ -401,6 +401,7 @@ export function App() {
     // one that empties the window.
     const removeLinkHandler = installExternalLinkHandler();
     void installNotifyActions();
+    applyPlatform();
     applyAppearance(readAppearance());
     applyFonts(readFonts());
     const scheme = window.matchMedia("(prefers-color-scheme: light)");

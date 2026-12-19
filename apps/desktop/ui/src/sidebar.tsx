@@ -797,7 +797,10 @@ export function Sidebar(props: {
             aria-current={props.fleetActive ? "page" : undefined}
             onClick={() => props.onOpenFleet()}
           >
-            <Icon name="overview" class="size-3.5 shrink-0" />
+            <Icon
+              name="overview"
+              class={`size-3.5 shrink-0 ${props.fleetActive ? "text-foreground" : "text-faint-foreground"}`}
+            />
             <span class="truncate">{t("fleet.nav")}</span>
           </RowButton>
           {/* A new session belongs to wherever the reader is standing, and the
@@ -825,7 +828,10 @@ export function Sidebar(props: {
           aria-current={props.automationActive ? "page" : undefined}
           onClick={() => props.onOpenAutomations?.()}
         >
-          <Icon name="clock" class="size-3.5 shrink-0" />
+          <Icon
+            name="clock"
+            class={`size-3.5 shrink-0 ${props.automationActive ? "text-foreground" : "text-faint-foreground"}`}
+          />
           <span class="truncate">{t("automation.nav")}</span>
           <Show when={(props.automationAttention ?? 0) > 0}>
             <span class="ml-auto shrink-0 text-2xs tabular-nums text-status-error">

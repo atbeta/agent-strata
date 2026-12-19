@@ -5,13 +5,28 @@ export function inDesktopShell(): boolean {
 
 export type ShellPlatform = "macos" | "windows" | "linux";
 
-/** Desktop OS, or null when this page is an ordinary browser tab. */
-export function shellPlatform(): ShellPlatform | null {
-  if (!inDesktopShell()) return null;
+/** Operating system derived from userAgent, in both Tauri and browser tabs. */
+export function osPlatform(): ShellPlatform {
+  if (typeof navigator === "undefined") return "linux";
   const ua = navigator.userAgent;
   if (/Windows/i.test(ua)) return "windows";
   if (/Mac OS X|Macintosh/i.test(ua)) return "macos";
   return "linux";
+}
+
+/** Stamp `data-platform` on <html> so platform typography rules apply cleanly. */
+export function applyPlatform(): ShellPlatform {
+  const platform = osPlatform();
+  if (typeof document !== "undefined") {
+    document.documentElement.dataset.platform = platform;
+  }
+  return platform;
+}
+
+/** Desktop OS, or null when this page is an ordinary browser tab. */
+export function shellPlatform(): ShellPlatform | null {
+  if (!inDesktopShell()) return null;
+  return osPlatform();
 }
 
 /** macOS draws traffic lights over the top-left of the webview. */

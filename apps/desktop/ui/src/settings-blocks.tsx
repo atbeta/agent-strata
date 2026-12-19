@@ -11,7 +11,7 @@ import { handleRovingKey } from "@/roving-key";
 
 /** The trigger for a picker dropdown: a quiet field that shows the choice. */
 export const pickerTrigger =
-  "h-[var(--control-sm)] w-full justify-between gap-3 border border-border px-2.5 text-sm hover:bg-secondary/60";
+  "h-[var(--control-sm)] w-full justify-between gap-3 border border-border/80 bg-background/40 px-2.5 text-sm hover:bg-secondary/50";
 
 /** The name of a group of settings, quieter than any row inside it. */
 export function Group(props: {
@@ -48,7 +48,7 @@ export function Card(props: { children: JSX.Element; class?: string }) {
   return (
     <div
       class={cn(
-        "divide-y divide-border surface-card rounded-lg border border-border bg-card px-4",
+        "divide-y divide-border/55 surface-card rounded-lg border border-border/65 bg-card px-4",
         props.class,
       )}
     >
@@ -91,7 +91,7 @@ export function Row(props: {
       )}
     >
       <div class="min-w-0">
-        <div class="text-sm font-medium text-foreground">{props.label}</div>
+        <div class="text-sm font-normal text-foreground">{props.label}</div>
         <Show when={props.hint}>
           <div class="mt-0.5 text-2xs leading-4 text-muted-foreground">{props.hint}</div>
         </Show>

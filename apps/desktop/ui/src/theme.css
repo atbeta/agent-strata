@@ -3492,6 +3492,18 @@ html[data-density="relaxed"] {
   body {
     @apply bg-background text-sm text-foreground font-sans antialiased;
   }
+  /* Platform typography calibration:
+     - macOS CoreText renders dark-mode white text crisp with `antialiased` at
+       the default 16px rem base.
+     - Windows DirectWrite / Microsoft YaHei reads optically larger and heavier
+       at the same CSS px and blurs under grayscale antialiasing, so scale the
+       rem root slightly (15.2px) and restore native ClearType smoothing. */
+  html[data-platform="windows"] {
+    font-size: 95%;
+  }
+  html[data-platform="windows"] body {
+    -webkit-font-smoothing: auto;
+  }
   ::selection {
     background: color-mix(in srgb, var(--ring) 35%, transparent);
   }
