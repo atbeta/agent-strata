@@ -158,7 +158,7 @@ curl -s localhost:7791/plugins | jq -r '.plugins[] | "\(.id) \(.state)"'
 
 **组成**
 
-- `packages/plugin-browser/src/`：`browser` 插件（出厂 `disabled`）——manifest、配对存储（`bridge.json`，0600，只存凭据 sha256 + 钉死的扩展 ID）、bridge/授权状态机、22 个工具（`status tabs snapshot_page wait_for click_element fill_element press_key scroll_page open navigate_page take_screenshot console_messages network release close` + 1.1 新增 `read_text evaluate_script resize route unroute record_trace save_pdf`）、设置页路由。
+- `packages/plugin-browser/src/`：`browser` 插件（出厂 `disabled`）——manifest、配对存储（`bridge.json`，0600，只存凭据 sha256 + 钉死的扩展 ID）、bridge/授权状态机、24 个工具（`status tabs snapshot_page wait_for click_element fill_element press_key scroll_page open navigate_page take_screenshot console_messages network release close` + 1.1 新增 `read_text evaluate_script resize route unroute record_trace save_pdf` + 1.2 新增 `hover_element drag_element`）、设置页路由。
 - `packages/plugin-browser/extension/`：MV3 扩展，`bun run extension` 用 Bun.build 输出 `extension/dist`（`background.js popup.html ui.css icons/`）。独立制品，不进 sidecar。右键菜单三项（交给 Agent Strata / 停止并释放此页面 / 全部停止）、popup（配对、当前标签页一键授权、已授权页面、逐页停止、全部停止、解除配对）、badge/title。没有会话选择页。`browser_open` 建的标签**不进 Chrome 标签组**（`Strata` 标签组 chip 即便一个也占半条 tab 的宽度；已去掉 `tabGroups` 权限）。受控状态改用极简标记：被授权页签的工具栏 Strata 图标上一个蓝点 `●`（连接异常仍是琥珀 `!`），popup 与设置页保留授权页列表。升级后首次收到 state 时对 `createdBy: agent` 的旧分组调 `chrome.tabs.ungroup` 清理（不需要 tabGroups 权限；用户自己给页签分的组不动）。
 - `packages/plugin-browser/extension/src/page-scripts.ts`：页面快照/点击/填写/等待的表达式；`background.ts` 是 service worker（单条 WS、0.5 分钟 alarm 重连、20s 应用层 ping、`chrome.debugger`；无 tabGroups）。
 - `apps/desktop/ui/src/browser-settings.tsx` + `browser-api.ts`：设置 → 插件 → Chrome 浏览器：连接状态、配对码倒计时（2s 轮询）、已配对扩展与撤销、授权列表（重试/释放）、选标签页授权（只选页签）、全部停止。中英 i18n。
@@ -225,6 +225,14 @@ bun test packages && bun run test:ui
 
 真机 e2e（`test:browser-e2e`）为以上每条都有断言：open 首屏请求/控制台、JSON 正文、表达式/语句/异常、元素限定与 html 格式、分页、locator、selector 填写、空 500 → 后退、连接被拒 → 恢复、reload 状态码、375×740@2x 断点与截图像素、mock/abort/最新优先/命中数、请求头注入与撤销、延迟且被遮挡按钮的 auto-wait、遮挡报错、selector 状态等待、trace 事件数、PDF 魔数。
 
+**1.2：交互补齐（2026-12-19）**
+
+- **点击变体**：`browser_click_element` 增加 `button`（left/right/middle）、`click_count`（1–3，2 为双击）、`modifiers`（alt/control/meta/shift，例如 Ctrl 多选）；CDP 按点击次数发多组 press/release，右键触发 `contextmenu`、双击触发 `dblclick`。
+- **悬浮**：`browser_hover_element` 用真实 `mouseMoved` 移到元素中心（复用 auto-wait 的可见/未被遮挡/稳定检查，支持 `dwell_ms` 打开延迟），触发 CSS `:hover`、mouseenter/mouseover 与悬停才出现的浮层。
+- **拖拽**：`browser_drag_element` 以 `ref`/`selector` 为源、`to_ref`/`to_selector` 为目标，先滚动源元素并检查目标在视口内，再发 `mousePressed → 多步 mouseMoved(buttons=1) → mouseReleased`（可配 `steps`、`hold_ms`）；真实 Chrome e2e 同时验证了鼠标监听拖拽和原生 HTML5 `draggable`（`dragstart`/`dragover`/`drop`）。目标不在视口内会报可读错误，不自动滚走源元素。
+- **弹窗策略**：`click_element` / `fill_element` / `press_key` 增加可选的 `dialog: { action: "accept"|"dismiss", prompt_text? }`，一次性作用于该动作期间打开的原生 JS 对话框（`confirm`/`prompt` 等），动作输出回报 `type/message/accepted/prompt_text`。没有传 `dialog` 时仍沿用默认自动取消并回报；prompt 只有 accept 时传 `promptText`。
+- 工具数 22 → 24（新增 `hover_element`、`drag_element`），扩展版本 1.2.0；`browser-chrome-e2e.ts` 覆盖双击、右键、modifiers、hover 浮层、鼠标拖拽与 HTML5 拖拽、confirm 接受/取消与 prompt 文本。本轮不含文件上传与拖文件（见后续计划）。
+
 **已记录的已知小问题（不阻塞使用）**
 
 - ~~首次 click 偶尔“报告 clicked 但没生效”~~（1.1 已修）：原因是 `scroll-behavior: smooth` 页面上 `scrollIntoView` 还没停，坐标是旧的。现在滚动用 `behavior: "instant"`，并且点击前要求两次相隔 60ms 读到的方框一致（见下方 auto-wait）。
@@ -233,7 +241,7 @@ bun test packages && bun run test:ui
 **与设计稿的偏差**
 
 - **授权模型改成「选页签即共享」**（2026-12-19）：原设计的「按会话独占 + read/interactive + 截图/控制台/网络三个开关」全部取消；所有通过会话边界的会话共享已授权页，改用每会话当前页指针表达“这个页签我在用”。理由：选会话+一堆权限开关太劝退，核心体验是“把这一页交出去”。
-- 首版只做 15 个工具 + 附件截图（1.1 增到 22 个，见下），没有 resources、没有 panel、没有 composer `@`/`+` 引用（设计稿把 composer 列为 fast-follow）、没有投屏。
+- 首版只做 15 个工具 + 附件截图（1.1 增到 22 个，1.2 增到 24 个），没有 resources、没有 panel、没有 composer `@`/`+` 引用（设计稿把 composer 列为 fast-follow）、没有投屏。
 - 授权**不落盘**：设计稿说「授权记录存插件数据目录」，但验收要求重启后不恢复旧授权，所以 grants 只在内存，配对凭据才持久化；平台已有 `[plugin-audit]` 工具决策日志，没有单独的逐次授权审计文件。
 - 占用超时固定为 1 小时空闲（`idleMs`），没做成设置项。
 - 可解压加载的 extension ID 随解压路径而定（正式分发/固定 key 没做）；配对时钉住的正是这个 id。

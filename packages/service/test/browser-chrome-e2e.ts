@@ -196,6 +196,44 @@ async function main(): Promise<void> {
     </script></body></html>`;
   const pageCovered = `<!doctype html><html><head><title>Covered</title></head><body>
     <button id="under">Under</button><div id="cover" style="position:fixed;inset:0"></div></body></html>`;
+  const pageInteractions = `<!doctype html><html><head><title>Interactions</title><style>
+    #hover-wrap { padding: 16px; background: #eef; }
+    #hover-tip { display: none; }
+    #hover-wrap:hover #hover-tip { display: inline; }
+    #drag-source, #drop-target, #h5-source, #h5-target {
+      display: inline-block; width: 120px; height: 60px; margin: 12px; background: #cde; vertical-align: top;
+    }
+  </style></head><body>
+    <h1>Interactions</h1>
+    <button id="dbl" ondblclick="document.getElementById('dbl-out').textContent='dbl-fired'">Double</button>
+    <div id="dbl-out"></div>
+    <div id="ctx" oncontextmenu="event.preventDefault();document.getElementById('ctx-out').textContent='ctx-fired'">Right target</div>
+    <div id="ctx-out"></div>
+    <button id="mods" onmousedown="if(event.ctrlKey) document.getElementById('mods-out').textContent='mods-ctrl'">Modifier</button>
+    <div id="mods-out"></div>
+    <div id="hover-wrap">Hover zone <span id="hover-tip">hover-tip-visible</span></div>
+    <div id="drag-source">Drag me</div><div id="drop-target">Drop here</div><div id="drag-out"></div>
+    <div id="h5-source" draggable="true">H5 drag</div><div id="h5-target">H5 drop</div><div id="h5-out"></div>
+    <button id="confirm-btn" onclick="document.getElementById('dialog-out').textContent = confirm('Proceed?') ? 'accepted' : 'dismissed'">Confirm</button>
+    <div id="dialog-out"></div>
+    <button id="prompt-btn" onclick="document.getElementById('prompt-out').textContent = prompt('Name?', 'default') || 'empty'">Prompt</button>
+    <div id="prompt-out"></div>
+    <script>
+      let pressed = false;
+      document.getElementById("drag-source").addEventListener("mousedown", () => { pressed = true; });
+      document.addEventListener("mouseup", (e) => {
+        if (!pressed) return;
+        pressed = false;
+        const r = document.getElementById("drop-target").getBoundingClientRect();
+        const hit = e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom;
+        document.getElementById("drag-out").textContent = hit ? "drag-dropped" : "missed:" + Math.round(e.clientX) + "," + Math.round(e.clientY);
+      });
+      const h5s = document.getElementById("h5-source");
+      const h5t = document.getElementById("h5-target");
+      h5s.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/plain", "x"); window.__h5 = "dragstart"; });
+      h5t.addEventListener("dragover", (e) => { e.preventDefault(); });
+      h5t.addEventListener("drop", (e) => { e.preventDefault(); document.getElementById("h5-out").textContent = "h5-dropped"; });
+    </script></body></html>`;
   const site = Bun.serve({
     port: 0,
     fetch(req) {
@@ -210,6 +248,7 @@ async function main(): Promise<void> {
       if (path === "/responsive") return html(pageResponsive);
       if (path === "/delayed") return html(pageDelayed);
       if (path === "/covered") return html(pageCovered);
+      if (path === "/interactions") return html(pageInteractions);
       return html(pageMain);
     },
   });
@@ -620,6 +659,45 @@ async function main(): Promise<void> {
     check(covered.is_error === true && /another element would receive the click: <div#cover>/.test(covered.output), "a covered element is refused with what covers it", covered.output);
     const hidden = await callTool("wait_for", { page, selector: "#nothing", state: "detached", timeout_ms: 500 });
     check(hidden.output.includes("Condition met"), "wait_for supports selector states", hidden.output);
+
+    // Interactions: hover, click variants, drag, dialogs.
+    await callTool("navigate_page", { page, url: `${origin}/interactions` });
+    const tipHidden = await callTool("wait_for", { page, selector: "#hover-tip", state: "hidden", timeout_ms: 1000 });
+    check(tipHidden.output.includes("Condition met"), "the hover tooltip starts hidden", tipHidden.output);
+    const hovered = await callTool("hover_element", { page, selector: "#hover-wrap", dwell_ms: 150 });
+    check(!hovered.is_error, "browser_hover_element runs with a real pointer move", hovered.output);
+    const tipShown = await callTool("wait_for", { page, text: "hover-tip-visible", timeout_ms: 1500 });
+    check(tipShown.output.includes("Condition met"), "hover reveals a CSS tooltip", tipShown.output);
+    const dbl = await callTool("click_element", { page, selector: "#dbl", click_count: 2 });
+    check(!dbl.is_error, "click_element sends a double click", dbl.output);
+    const dblShown = await callTool("wait_for", { page, text: "dbl-fired", timeout_ms: 1500 });
+    check(dblShown.output.includes("Condition met"), "the double click fires dblclick", dblShown.output);
+    const rightClick = await callTool("click_element", { page, selector: "#ctx", button: "right" });
+    check(!rightClick.is_error, "click_element sends a right click", rightClick.output);
+    const ctxShown = await callTool("wait_for", { page, text: "ctx-fired", timeout_ms: 1500 });
+    check(ctxShown.output.includes("Condition met"), "the right click fires contextmenu", ctxShown.output);
+    const ctrlClick = await callTool("click_element", { page, selector: "#mods", modifiers: ["control"] });
+    check(!ctrlClick.is_error, "click_element sends modifiers", ctrlClick.output);
+    const modsShown = await callTool("wait_for", { page, text: "mods-ctrl", timeout_ms: 1500 });
+    check(modsShown.output.includes("Condition met"), "the modified click reports ctrlKey", modsShown.output);
+    const mouseDrag = await callTool("drag_element", { page, selector: "#drag-source", to_selector: "#drop-target", steps: 16, hold_ms: 120 });
+    check(!mouseDrag.is_error, "browser_drag_element runs with a trusted mouse drag", mouseDrag.output);
+    const dragged = await callTool("wait_for", { page, text: "drag-dropped", timeout_ms: 1500 });
+    check(dragged.output.includes("Condition met"), "the mouse drag drops on the target", dragged.output);
+    const html5Drag = await callTool("drag_element", { page, selector: "#h5-source", to_selector: "#h5-target" });
+    check(!html5Drag.is_error, "browser_drag_element runs on a draggable element", html5Drag.output);
+    const h5Dropped = await callTool("wait_for", { page, text: "h5-dropped", timeout_ms: 1500 });
+    check(h5Dropped.output.includes("Condition met"), "the drag fires HTML5 dragstart/drop", h5Dropped.output);
+    const confirmDismissed = await callTool("click_element", { page, selector: "#confirm-btn" });
+    check(!confirmDismissed.is_error && confirmDismissed.output.includes("dismissed"), "a dialog without a plan is auto-dismissed and reported", confirmDismissed.output);
+    const confirmAccepted = await callTool("click_element", { page, selector: "#confirm-btn", dialog: { action: "accept" } });
+    check(!confirmAccepted.is_error && confirmAccepted.output.includes("accepted"), "dialog accept is handled and reported", confirmAccepted.output);
+    const acceptedText = await callTool("wait_for", { page, text: "accepted", timeout_ms: 1500 });
+    check(acceptedText.output.includes("Condition met"), "the page sees confirm() return true", acceptedText.output);
+    const promptAnswer = await callTool("click_element", { page, selector: "#prompt-btn", dialog: { action: "accept", prompt_text: "Ada" } });
+    check(!promptAnswer.is_error && promptAnswer.output.includes("Ada"), "prompt text is accepted and reported", promptAnswer.output);
+    const promptText = await callTool("wait_for", { page, text: "Ada", timeout_ms: 1500 });
+    check(promptText.output.includes("Condition met"), "the page sees the prompt() answer", promptText.output);
 
     // Evidence: a trace and a PDF land on disk.
     await callTool("navigate_page", { page, url: `${origin}/` });

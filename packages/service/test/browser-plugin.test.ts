@@ -436,6 +436,65 @@ describe("browser plugin over the service", () => {
     expect(seen.find((entry) => entry.method === "page.click")?.tabId).toBe(1);
   });
 
+  test("hover, click variants and drag pass their options to the extension", async () => {
+    const seen: Record<string, unknown>[] = [];
+    browser!.handlers.set("page.hover", (params) => {
+      seen.push({ method: "hover", ...params });
+      return { ok: true };
+    });
+    browser!.handlers.set("page.click", (params) => {
+      seen.push({ method: "click", ...params });
+      return { ok: true, dialog: { type: "confirm", message: "Delete this row?", accepted: true } };
+    });
+    browser!.handlers.set("page.drag", (params) => {
+      seen.push({ method: "drag", ...params });
+      return { ok: true };
+    });
+
+    const hover = await callTool("hover_element", { page: pageA, ref: "e1", dwell_ms: 250 });
+    expect(hover.is_error).toBeFalsy();
+    expect(hover.output).toContain("hovered over e1");
+    expect(seen.find((entry) => entry.method === "hover")).toMatchObject({ tabId: 1, ref: "e1", dwell_ms: 250 });
+
+    const click = await callTool("click_element", {
+      page: pageA,
+      ref: "e1",
+      button: "right",
+      click_count: 2,
+      modifiers: ["control", "shift"],
+      dialog: { action: "accept", prompt_text: "Go" },
+    });
+    expect(click.is_error).toBeFalsy();
+    expect(click.output).toContain("clicked e1");
+    expect(click.output).toContain("JavaScript confirm");
+    expect(click.output).toContain("accepted");
+    expect(seen.find((entry) => entry.method === "click")).toMatchObject({
+      tabId: 1,
+      ref: "e1",
+      button: "right",
+      click_count: 2,
+      modifiers: ["control", "shift"],
+      dialog: { action: "accept", prompt_text: "Go" },
+    });
+
+    const drag = await callTool("drag_element", {
+      page: pageA,
+      ref: "e1",
+      to_selector: "#row-2",
+      steps: 20,
+      hold_ms: 50,
+    });
+    expect(drag.is_error).toBeFalsy();
+    expect(drag.output).toContain("dragged e1 to #row-2");
+    expect(seen.find((entry) => entry.method === "drag")).toMatchObject({
+      tabId: 1,
+      ref: "e1",
+      to_selector: "#row-2",
+      steps: 20,
+      hold_ms: 50,
+    });
+  });
+
   test("a cross-origin navigation stays active — the tab is the whole grant", async () => {
     browser!.handlers.set("page.navigate", (params) => {
       browser!.event({ type: "navigated", tabId: params.tabId, url: params.url, title: "Elsewhere" });

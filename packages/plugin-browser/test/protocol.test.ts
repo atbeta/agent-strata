@@ -25,6 +25,8 @@ describe("browser plugin protocol", () => {
         "snapshot_page",
         "wait_for",
         "click_element",
+        "hover_element",
+        "drag_element",
         "fill_element",
         "press_key",
         "scroll_page",

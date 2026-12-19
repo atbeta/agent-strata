@@ -28,11 +28,22 @@ const actionWait = {
   description:
     "Auto-wait in ms (default 5000): keep retrying while the element is missing (selector), hidden, disabled, moving or covered by another element.",
 };
+const dialog = {
+  type: "object",
+  description:
+    "Handle the JavaScript dialog this action may open: accept or dismiss it, optionally filling a prompt. Without this, a dialog is dismissed automatically and reported.",
+  properties: {
+    action: { type: "string", enum: ["accept", "dismiss"], description: "Accept or dismiss the dialog." },
+    prompt_text: { type: "string", description: "Text to enter when accepting a prompt dialog." },
+  },
+  required: ["action"],
+  additionalProperties: false,
+};
 
 export const manifest: PluginManifest = {
   id: "browser",
   name: "Chrome browser",
-  version: "1.1.0",
+  version: "1.2.0",
   description:
     "Work with tabs in the reader's own Chrome — every normal tab in shared mode, or the tabs the reader hands over in handoff mode: read page structure, click, type, navigate, screenshot, and inspect console or network output. Off until the reader enables it and pairs the Chrome extension.",
   summary: "Use tabs in the reader's Chrome",
@@ -61,6 +72,8 @@ export const manifest: PluginManifest = {
       save_pdf: { kind: "generic", icon: "page" },
       wait_for: { kind: "read", icon: "clock" },
       click_element: { kind: "generic", icon: "page" },
+      hover_element: { kind: "read", icon: "page" },
+      drag_element: { kind: "generic", icon: "page" },
       fill_element: { kind: "generic", icon: "pencil" },
       press_key: { kind: "generic", icon: "page" },
       scroll_page: { kind: "generic", icon: "page" },
@@ -145,11 +158,83 @@ export const manifest: PluginManifest = {
         "Click an element with a real trusted mouse event, named by a ref from a fresh browser_snapshot_page or by a unique CSS selector. Before clicking it waits (timeout_ms) until the element is visible, enabled, holding still and not covered by another element, and says what covers it if it never is. Refs are stale after a refresh or navigation; take a fresh snapshot instead of guessing. A click may submit data — only act on what the reader authorized.",
       input: {
         type: "object",
-        properties: { page, ref, selector, timeout_ms: actionWait },
+        properties: {
+          page,
+          ref,
+          selector,
+          button: {
+            type: "string",
+            enum: ["left", "right", "middle"],
+            description: "Mouse button; default left. right opens context menus, middle opens new-tab links.",
+          },
+          click_count: {
+            type: "integer",
+            minimum: 1,
+            maximum: 3,
+            description: "Number of clicks to send; 2 double-clicks (rename fields, open rows). Default 1.",
+          },
+          modifiers: {
+            type: "array",
+            uniqueItems: true,
+            items: { type: "string", enum: ["alt", "control", "meta", "shift"] },
+            description: "Keys held during the click, e.g. [\"control\"] for multi-select or [\"shift\", \"control\"].",
+          },
+          dialog,
+          timeout_ms: actionWait,
+        },
         additionalProperties: false,
       },
       policy: { default: "allow", risk: "write" },
       timeout_ms: 30_000,
+    },
+    {
+      name: "hover_element",
+      description:
+        "Move the real mouse pointer over an element, named by ref from the latest browser_snapshot_page or by a unique CSS selector. Fires CSS :hover, mouseenter/mouseover and tooltips or hover-revealed row actions; waits until the element is visible, enabled, stable and not covered by another element. Read the page or snapshot again afterwards.",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          ref,
+          selector,
+          dwell_ms: {
+            type: "integer",
+            minimum: 0,
+            maximum: 5000,
+            description: "How long to leave the pointer there after moving; default 100. Useful for open delays.",
+          },
+          timeout_ms: actionWait,
+        },
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "read" },
+      timeout_ms: 30_000,
+    },
+    {
+      name: "drag_element",
+      description:
+        "Drag one element onto another with a real trusted mouse drag, named by refs from the latest browser_snapshot_page or unique CSS selectors: ref/selector is the element to grab and to_ref/to_selector is the drop target (both must be visible in the viewport; the source is scrolled into view first). Sends mousePressed, several mouseMoved steps with the button held, then mouseReleased. Use for row sorting, kanban cards, layer lists and drag-to-resize handles.",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          ref,
+          selector,
+          to_ref: { type: "string", description: "Drop target element ref from the latest browser_snapshot_page." },
+          to_selector: { type: "string", description: "Drop target CSS selector (unique)." },
+          steps: { type: "integer", minimum: 2, maximum: 60, description: "Mouse move steps between press and release; default 12." },
+          hold_ms: {
+            type: "integer",
+            minimum: 0,
+            maximum: 1000,
+            description: "Pause after pressing before moving, for drag thresholds; default 100.",
+          },
+          timeout_ms: actionWait,
+        },
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "write" },
+      timeout_ms: 45_000,
     },
     {
       name: "fill_element",
@@ -162,6 +247,7 @@ export const manifest: PluginManifest = {
           ref,
           selector,
           text: { type: "string", description: "The new content." },
+          dialog,
           timeout_ms: actionWait,
         },
         required: ["text"],
@@ -181,6 +267,7 @@ export const manifest: PluginManifest = {
           key: { type: "string", description: "Key name or modifier+key chord, e.g. Enter or ctrl+a." },
           ref: { type: "string", description: "Optional element ref from the latest browser_snapshot_page to focus first." },
           selector: { type: "string", description: "Optional unique CSS selector to focus first, instead of ref." },
+          dialog,
           timeout_ms: actionWait,
         },
         required: ["key"],

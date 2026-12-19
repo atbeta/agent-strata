@@ -204,7 +204,7 @@ function resolver(target: Target): string {
  * keeps asking until it passes or the action's wait runs out, and checks
  * that the box held still between two reads before it clicks.
  */
-export function boxExpression(target: Target): string {
+export function boxExpression(target: Target, scroll = true): string {
   return `(() => {
   ${resolver(target)}
   const found = resolve();
@@ -212,10 +212,11 @@ export function boxExpression(target: Target): string {
   const el = found.el;
   if (el.disabled === true || el.getAttribute("aria-disabled") === "true") return { ok: false, why: "the element is disabled", retry: true };
   if (!visible(el)) return { ok: false, why: "the element is not visible", retry: true };
-  el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+  ${scroll ? 'el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });' : ""}
   const rect = el.getBoundingClientRect();
   const x = rect.left + rect.width / 2;
   const y = rect.top + rect.height / 2;
+  ${scroll ? "" : 'if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return { ok: false, why: "the element is outside the viewport", retry: false };'}
   const root = el.getRootNode();
   const hit = (root && root.elementFromPoint ? root : document).elementFromPoint(x, y);
   if (hit && hit !== el && !el.contains(hit)) {

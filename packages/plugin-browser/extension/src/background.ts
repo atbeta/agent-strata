@@ -94,6 +94,10 @@ interface TabRuntime {
   domains: Set<string>;
   refDoc?: string;
   dialog?: string;
+  /** One-shot answer for the next JavaScript dialog an action opens. */
+  dialogPlan?: { action: "accept" | "dismiss"; promptText?: string };
+  /** The dialog handled during the current action, reported in its result. */
+  lastDialog?: DialogRecord;
   consoleEntries: ConsoleEntry[];
   consoleSeq: number;
   networkEntries: NetworkEntry[];
@@ -106,6 +110,14 @@ interface TabRuntime {
   emulated?: { width: number; height: number; deviceScaleFactor: number; mobile: boolean };
   tracing?: { startedAt: number };
   traceDone?: (stream: string | undefined) => void;
+}
+
+interface DialogRecord {
+  type: string;
+  message: string;
+  accepted: boolean;
+  prompt_text?: string;
+  default_prompt?: string;
 }
 
 class PageError extends Error {
@@ -864,11 +876,28 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     return;
   }
   if (method === "Page.javascriptDialogOpening") {
-    // A JS dialog freezes the page and would hang every later action. Cancel
-    // it (never accept on the model's behalf) and leave a note for the next
-    // snapshot so the reader and the model can see what happened.
-    runtime.dialog = typeof data.message === "string" ? data.message : "JavaScript dialog";
-    void cdp(tabId, "Page.handleJavaScriptDialog", { accept: false }).catch(() => {});
+    // A JS dialog freezes the page and would hang every later action. By
+    // default cancel it (never accept on the model's behalf); an action that
+    // armed a one-shot plan gets the accept/dismiss it asked for.
+    const type = typeof data.type === "string" ? data.type : "alert";
+    const message = typeof data.message === "string" ? data.message : "JavaScript dialog";
+    const defaultPrompt = typeof data.defaultPrompt === "string" ? data.defaultPrompt : "";
+    const plan = runtime.dialogPlan;
+    runtime.dialogPlan = undefined;
+    const accept = plan?.action === "accept";
+    const promptText = accept && type === "prompt" && plan?.promptText !== undefined ? plan.promptText : undefined;
+    runtime.lastDialog = {
+      type,
+      message,
+      accepted: accept,
+      ...(promptText !== undefined ? { prompt_text: promptText } : {}),
+      ...(defaultPrompt ? { default_prompt: defaultPrompt } : {}),
+    };
+    if (!plan) runtime.dialog = message;
+    void cdp(tabId, "Page.handleJavaScriptDialog", {
+      accept,
+      ...(promptText !== undefined ? { promptText } : {}),
+    }).catch(() => {});
     return;
   }
   if (method === "Runtime.consoleAPICalled") {
@@ -1293,6 +1322,35 @@ const TRACE_CATEGORIES = [
   "disabled-by-default-v8.cpu_profiler",
 ];
 
+/** Arm a one-shot dialog answer for the action that is about to run. */
+function armDialog(runtime: TabRuntime, raw: unknown): void {
+  runtime.lastDialog = undefined;
+  runtime.dialogPlan = undefined;
+  if (!isObject(raw)) return;
+  const action = raw.action === "accept" || raw.action === "dismiss" ? raw.action : undefined;
+  if (!action) return;
+  const promptText = typeof raw.prompt_text === "string" ? raw.prompt_text : undefined;
+  runtime.dialogPlan = { action, ...(promptText !== undefined ? { promptText } : {}) };
+}
+
+/** Take the dialog handled during an action (if any) and clear the plan. */
+function finishDialog(runtime: TabRuntime): { dialog?: DialogRecord } {
+  runtime.dialogPlan = undefined;
+  const dialog = runtime.lastDialog;
+  runtime.lastDialog = undefined;
+  if (dialog) runtime.dialog = undefined;
+  return dialog ? { dialog } : {};
+}
+
+function mouseModifiers(raw: unknown): number {
+  if (!Array.isArray(raw)) return 0;
+  let bits = 0;
+  for (const item of raw) {
+    if (typeof item === "string") bits |= MODIFIER_BITS[item.toLowerCase()] ?? 0;
+  }
+  return bits;
+}
+
 async function runPageMethod(method: string, params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
   if (method === "page.open") return pageOpen(params, signal);
   if (method === "page.close") return pageClose(params);
@@ -1447,29 +1505,128 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const before = typeof box.doc === "string" ? box.doc : "";
       const x = typeof box.x === "number" ? box.x : 0;
       const y = typeof box.y === "number" ? box.y : 0;
-      await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
-      await cdp(tabId, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
-      await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
-      await sleep(30);
+      const button = params.button === "right" || params.button === "middle" ? params.button : "left";
+      const clickCount = Math.min(3, Math.max(1, typeof params.click_count === "number" ? Math.floor(params.click_count) : 1));
+      const buttonBits = button === "right" ? 2 : button === "middle" ? 4 : 1;
+      const modifiers = mouseModifiers(params.modifiers);
+      armDialog(runtime, params.dialog);
+      let dialogResult: { dialog?: DialogRecord } = {};
+      try {
+        await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0, modifiers });
+        for (let n = 1; n <= clickCount; n++) {
+          await cdp(tabId, "Input.dispatchMouseEvent", {
+            type: "mousePressed",
+            x,
+            y,
+            button,
+            buttons: buttonBits,
+            clickCount: n,
+            modifiers,
+          });
+          await cdp(tabId, "Input.dispatchMouseEvent", {
+            type: "mouseReleased",
+            x,
+            y,
+            button,
+            buttons: 0,
+            clickCount: n,
+            modifiers,
+          });
+          if (n < clickCount) await sleep(40);
+        }
+        await sleep(30);
+      } finally {
+        dialogResult = finishDialog(runtime);
+      }
       const after = await evaluate(tabId, currentDocExpression).catch(() => "");
       if (typeof after === "string" && after !== before) runtime.refDoc = undefined;
-      return { ok: true, docChanged: typeof after === "string" && after !== before };
+      return { ok: true, docChanged: typeof after === "string" && after !== before, ...dialogResult };
+    }
+    case "page.hover": {
+      const runtime = await requireAttached(tabId);
+      const target = targetFrom(params, true)!;
+      const box = await untilReady(tabId, runtime, target, () => boxExpression(target), waitBudget(params), signal);
+      const x = typeof box.x === "number" ? box.x : 0;
+      const y = typeof box.y === "number" ? box.y : 0;
+      await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
+      const dwell = Math.min(5000, Math.max(0, typeof params.dwell_ms === "number" ? Math.floor(params.dwell_ms) : 100));
+      await sleep(dwell);
+      return { ok: true, x, y };
+    }
+    case "page.drag": {
+      const runtime = await requireAttached(tabId);
+      const from = targetFrom(params, true)!;
+      const to = targetFrom({ ref: params.to_ref, selector: params.to_selector }, true)!;
+      const budget = waitBudget(params);
+      const fromBox = await untilReady(tabId, runtime, from, () => boxExpression(from), budget, signal);
+      const toBox = await untilReady(tabId, runtime, to, () => boxExpression(to, false), budget, signal);
+      const x1 = typeof fromBox.x === "number" ? fromBox.x : 0;
+      const y1 = typeof fromBox.y === "number" ? fromBox.y : 0;
+      const x2 = typeof toBox.x === "number" ? toBox.x : 0;
+      const y2 = typeof toBox.y === "number" ? toBox.y : 0;
+      const steps = Math.min(60, Math.max(2, typeof params.steps === "number" ? Math.floor(params.steps) : 12));
+      const hold = Math.min(1000, Math.max(0, typeof params.hold_ms === "number" ? Math.floor(params.hold_ms) : 100));
+      await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x: x1, y: y1, button: "none", buttons: 0 });
+      await cdp(tabId, "Input.dispatchMouseEvent", {
+        type: "mousePressed",
+        x: x1,
+        y: y1,
+        button: "left",
+        buttons: 1,
+        clickCount: 1,
+      });
+      await sleep(hold);
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        await cdp(tabId, "Input.dispatchMouseEvent", {
+          type: "mouseMoved",
+          x: x1 + (x2 - x1) * t,
+          y: y1 + (y2 - y1) * t,
+          button: "left",
+          buttons: 1,
+        });
+        await sleep(10);
+      }
+      await sleep(30);
+      await cdp(tabId, "Input.dispatchMouseEvent", {
+        type: "mouseReleased",
+        x: x2,
+        y: y2,
+        button: "left",
+        buttons: 0,
+        clickCount: 1,
+      });
+      await sleep(80);
+      const after = await evaluate(tabId, currentDocExpression).catch(() => "");
+      return { ok: true, docChanged: typeof after === "string" && after !== fromBox.doc };
     }
     case "page.fill": {
       const runtime = await requireAttached(tabId);
       const target = targetFrom(params, true)!;
       const text = typeof params.text === "string" ? params.text : "";
-      await untilReady(tabId, runtime, target, () => fillExpression(target, text), waitBudget(params), signal);
-      return { ok: true };
+      armDialog(runtime, params.dialog);
+      let dialogResult: { dialog?: DialogRecord } = {};
+      try {
+        await untilReady(tabId, runtime, target, () => fillExpression(target, text), waitBudget(params), signal);
+      } finally {
+        dialogResult = finishDialog(runtime);
+      }
+      return { ok: true, ...dialogResult };
     }
     case "page.press": {
       const runtime = await requireAttached(tabId);
       const key = typeof params.key === "string" ? params.key : "";
       const target = targetFrom(params, false);
       if (target) await untilReady(tabId, runtime, target, () => focusExpression(target), waitBudget(params), signal);
-      await pressKey(tabId, key);
-      await sleep(20);
-      return { ok: true };
+      armDialog(runtime, params.dialog);
+      let dialogResult: { dialog?: DialogRecord } = {};
+      try {
+        await pressKey(tabId, key);
+        await sleep(20);
+      } finally {
+        dialogResult = finishDialog(runtime);
+      }
+      return { ok: true, ...dialogResult };
     }
     case "page.scroll": {
       await requireAttached(tabId);

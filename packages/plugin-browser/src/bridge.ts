@@ -1200,6 +1200,10 @@ export class BrowserBridge {
           return await this.waitTool(input, sessionId, signal);
         case "click_element":
           return await this.clickTool(input, sessionId, signal);
+        case "hover_element":
+          return await this.hoverTool(input, sessionId, signal);
+        case "drag_element":
+          return await this.dragTool(input, sessionId, signal);
         case "fill_element":
           return await this.fillTool(input, sessionId, signal);
         case "press_key":
@@ -1435,9 +1439,110 @@ export class BrowserBridge {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
     const target = this.targetIn(input, true);
-    await this.sendToGrant(grant, "page.click", target.params, signal);
+    const button = input.button === "right" || input.button === "middle" ? input.button : "left";
+    const clickCount = intIn(input.click_count, 1, 1, 3);
+    const modifiers = this.modifiersIn(input.modifiers);
+    const result = await this.sendToGrant<Record<string, unknown>>(
+      grant,
+      "page.click",
+      { ...target.params, button, click_count: clickCount, modifiers, ...this.dialogIn(input) },
+      signal,
+    );
     this.touch(grant);
-    return { output: `Page ${grant.id}: clicked ${target.label}.` + this.pauseNote(grant) };
+    const detail = [
+      button === "left" ? "" : button,
+      clickCount > 1 ? `${clickCount} clicks` : "",
+      modifiers.length > 0 ? `with ${modifiers.join("+")}` : "",
+    ].filter(Boolean).join(", ");
+    return {
+      output:
+        `Page ${grant.id}: clicked ${target.label}${detail ? ` (${detail})` : ""}.${this.dialogLine(result)}` +
+        this.pauseNote(grant),
+    };
+  }
+
+  private async hoverTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    const target = this.targetIn(input, true);
+    const dwell = intIn(input.dwell_ms, 100, 0, 5000);
+    await this.sendToGrant(grant, "page.hover", { ...target.params, dwell_ms: dwell }, signal);
+    this.touch(grant);
+    return { output: `Page ${grant.id}: hovered over ${target.label}.` + this.pauseNote(grant) };
+  }
+
+  private async dragTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    const from = this.targetIn(input, true);
+    if (input.to_ref !== undefined && input.to_selector !== undefined) {
+      throw new BrowserError("Give to_ref or to_selector, not both.", "bad_target", 400);
+    }
+    let to: { params: Record<string, unknown>; label: string };
+    if (input.to_ref !== undefined) {
+      const value = this.refIn(input.to_ref);
+      to = { params: { to_ref: value }, label: value };
+    } else if (typeof input.to_selector === "string" && input.to_selector.trim()) {
+      if (input.to_selector.length > 1000) throw new BrowserError("to_selector is too long", "bad_target", 400);
+      to = { params: { to_selector: input.to_selector }, label: input.to_selector };
+    } else {
+      throw new BrowserError("Give to_ref or to_selector for the drop target.", "bad_target", 400);
+    }
+    const steps = intIn(input.steps, 12, 2, 60);
+    const hold = intIn(input.hold_ms, 100, 0, 1000);
+    await this.sendToGrant(
+      grant,
+      "page.drag",
+      { ...from.params, ...to.params, steps, hold_ms: hold },
+      signal,
+    );
+    this.touch(grant);
+    return { output: `Page ${grant.id}: dragged ${from.label} to ${to.label}.` + this.pauseNote(grant) };
+  }
+
+  private modifiersIn(raw: unknown): string[] {
+    if (raw === undefined) return [];
+    if (!Array.isArray(raw)) {
+      throw new BrowserError("modifiers must be an array of alt, control, meta, shift", "bad_modifiers", 400);
+    }
+    const allowed = new Set(["alt", "control", "meta", "shift"]);
+    const out: string[] = [];
+    for (const item of raw) {
+      if (typeof item !== "string" || !allowed.has(item)) {
+        throw new BrowserError("modifiers must be alt, control, meta or shift", "bad_modifiers", 400);
+      }
+      if (!out.includes(item)) out.push(item);
+    }
+    return out;
+  }
+
+  private dialogIn(input: Record<string, unknown>): { dialog?: { action: "accept" | "dismiss"; prompt_text?: string } } {
+    if (input.dialog === undefined) return {};
+    if (!isObject(input.dialog)) throw new BrowserError("dialog must be an object", "bad_dialog", 400);
+    const action =
+      input.dialog.action === "accept" || input.dialog.action === "dismiss" ? input.dialog.action : undefined;
+    if (!action) throw new BrowserError('dialog.action must be "accept" or "dismiss"', "bad_dialog", 400);
+    if (input.dialog.prompt_text !== undefined && typeof input.dialog.prompt_text !== "string") {
+      throw new BrowserError("dialog.prompt_text must be a string", "bad_dialog", 400);
+    }
+    if (typeof input.dialog.prompt_text === "string" && input.dialog.prompt_text.length > 10_000) {
+      throw new BrowserError("dialog.prompt_text is too long", "bad_dialog", 400);
+    }
+    const promptText = typeof input.dialog.prompt_text === "string" ? input.dialog.prompt_text : undefined;
+    if (promptText !== undefined && action !== "accept") {
+      throw new BrowserError("prompt_text needs dialog.action accept", "bad_dialog", 400);
+    }
+    return { dialog: { action, ...(promptText !== undefined ? { prompt_text: promptText } : {}) } };
+  }
+
+  private dialogLine(result: unknown): string {
+    if (!isObject(result) || !isObject(result.dialog)) return "";
+    const dialog = result.dialog;
+    const type = textIn(dialog.type, "dialog", 30);
+    const message = textIn(dialog.message, "", 500);
+    const accepted = dialog.accepted === true;
+    const prompt = typeof dialog.prompt_text === "string" ? ` with ${JSON.stringify(dialog.prompt_text.slice(0, 200))}` : "";
+    return `\nJavaScript ${type}${message ? ` ${JSON.stringify(message)}` : ""}: ${accepted ? "accepted" : "dismissed"}${prompt}.`;
   }
 
   private pauseNote(grant: BrowserGrant): string {
@@ -1453,9 +1558,18 @@ export class BrowserBridge {
     const target = this.targetIn(input, true);
     if (typeof input.text !== "string") throw new BrowserError("text must be a string", "bad_text", 400);
     if (input.text.length > 100_000) throw new BrowserError("text is too long", "bad_text", 400);
-    await this.sendToGrant(grant, "page.fill", { ...target.params, text: input.text }, signal);
+    const result = await this.sendToGrant<Record<string, unknown>>(
+      grant,
+      "page.fill",
+      { ...target.params, text: input.text, ...this.dialogIn(input) },
+      signal,
+    );
     this.touch(grant);
-    return { output: `Page ${grant.id}: filled ${target.label} (${input.text.length} characters).` + this.pauseNote(grant) };
+    return {
+      output:
+        `Page ${grant.id}: filled ${target.label} (${input.text.length} characters).${this.dialogLine(result)}` +
+        this.pauseNote(grant),
+    };
   }
 
   private async pressTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
@@ -1464,10 +1578,14 @@ export class BrowserBridge {
     if (typeof input.key !== "string" || input.key.length === 0 || input.key.length > 40) {
       throw new BrowserError("key is required (for example Enter, Tab, or ctrl+a)", "bad_key", 400);
     }
-    const params: Record<string, unknown> = { key: input.key, ...this.targetIn(input, false).params };
-    await this.sendToGrant(grant, "page.press", params, signal);
+    const params: Record<string, unknown> = {
+      key: input.key,
+      ...this.targetIn(input, false).params,
+      ...this.dialogIn(input),
+    };
+    const result = await this.sendToGrant<Record<string, unknown>>(grant, "page.press", params, signal);
     this.touch(grant);
-    return { output: `Page ${grant.id}: pressed ${input.key}.` + this.pauseNote(grant) };
+    return { output: `Page ${grant.id}: pressed ${input.key}.${this.dialogLine(result)}` + this.pauseNote(grant) };
   }
 
   private async scrollTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
