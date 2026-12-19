@@ -3,7 +3,7 @@
 > **当前决定（2026-12-19）**：首次发版只走内部渠道——扩展随桌面应用安装，用户在 Chrome 里用「加载已解压的扩展程序」。Chrome Web Store 申请推迟到功能稳定后再做。下面第 3 节的商店文案、权限理由、隐私披露和测试步骤保留备用，不是现在的发版阻塞；商店草稿和它给的公钥（`extension/store-key.txt`）已经留下，本地扩展 ID 已固定。
 
 - **首发只给核心用户**：`browser` 插件保持 `default: "disabled"`；全新安装不列出 `browser_*` 工具、不响应插件路由，启用入口只在「设置 → 插件 → Chrome 浏览器」里由读者自己打开。开关的选择跨重启保留。
-- **内部渠道（已完成）**：扩展随桌面应用安装包发布。`build.rs` 编译时把 `extension/dist` 的每个文件通过 `include_bytes!` 嵌进 shell；程序启动时写到应用数据目录下的 `chrome-extension/`（默认 `~/.agent-strata/chrome-extension`，Windows 是 `%USERPROFILE%\.agent-strata\chrome-extension`）。设置 → 插件 → Chrome 浏览器 会显示路径、`打开扩展目录`、`复制路径`，并在插件运行时给出「加载已解压的扩展程序」三步。
+- **内部渠道（已完成）**：扩展随桌面应用安装包发布。`build.rs` 编译时把 `extension/dist` 的每个文件通过 `include_bytes!` 嵌进 shell；**进程启动时、Tauri 创建任何窗口之前**（`main()` 第一件事）就写到应用数据目录下的 `chrome-extension/`（默认 `~/.agent-strata/chrome-extension`，Windows 是 `%USERPROFILE%\.agent-strata\chrome-extension`），`setup` 和设置页的每次 `chrome_extension_folder` / `open_chrome_extension_folder` 调用会再幂等复验一次。`install()` 有进程内互斥锁，写完校验 `manifest.json` 存在，失败会返回错误而不是把空目录当成功；设置页显示的是失败的原始错误而不是一直停在「正在准备…」。设置 → 插件 → Chrome 浏览器 会显示路径、`打开扩展目录`、`复制路径`，并在插件运行时给出「加载已解压的扩展程序」三步。
 - **Chrome 应用商店（待上传）**：`bun run extension` 会同时在 `packages/plugin-browser/extension/` 输出可上传的 zip（文件在压缩包根部，不含外层目录）。本文下半部分是提交时所需的文案、权限理由、隐私披露和测试步骤。
 
 ## 1. 内部安装的机制
@@ -19,7 +19,7 @@ bun run extension
                             └─ BrowserSettings 的「安装 Chrome 扩展」区域
 ```
 
-- 写入是逐文件比较、临时文件 + rename 的：内容没变的文件不动；变了的整文件替换，Chrome 不会读到半个脚本。`install()` 有 Rust 用例（`cargo test` 里的 `chrome_extension::tests`）。
+- 写入是逐文件比较、临时文件 + rename 的：内容没变的文件不动；变了的整文件替换，Chrome 不会读到半个脚本。空目录会被补齐，缺文件（含 `manifest.json`）会被恢复；`install()` 有 Rust 用例（`cargo test` 里的 `chrome_extension::tests`，含空目录修复与并发调用）。
 - 目录放在**用户数据目录**而不是应用包内：Chrome 记住的是载入时的绝对路径，`tauri dev`、安装位置、macOS App Translocation 都会改变包内路径；稳定目录让 app 更新只需要在 `chrome://extensions` 点一次「重新加载」。
 - 未开商店 key 前，Chrome 用「绝对路径」推导 unpacked 扩展 ID。路径稳定 → 同一台机器上 ID 稳定，配对照常；不同机器 ID 不同也没有关系（每台机器各自配对）。拿到商店条目的公钥后按下节对齐成商店 ID。
 - 打包链：`.github/workflows/ci.yml` 的 check job 跑 `bun run extension`（顺带验证 zip）；rust job 和 `desktop-release.yml` 也各跑一次（`build.rs` 里还有兜底，单独跑 `cargo test` 也会自动构建）。

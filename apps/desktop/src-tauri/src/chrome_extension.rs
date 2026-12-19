@@ -1,10 +1,11 @@
 // The Chrome extension that ships inside the desktop app.
 //
 // The extension is built by `bun run extension` and its files are embedded at
-// compile time by build.rs. On start — and whenever the settings page asks —
-// the shell writes them to a stable per-user folder Chrome can load as an
-// unpacked extension. That is the internal distribution path: no store, no
-// download, no installer changes beyond this module.
+// compile time by build.rs. At process start — before any window exists — and
+// whenever the settings page asks, the shell writes them to a stable per-user
+// folder Chrome can load as an unpacked extension. That is the internal
+// distribution path: no store, no download, no installer changes beyond this
+// module.
 //
 // The folder is stable on purpose. Chrome remembers the absolute path of a
 // loaded unpacked extension, so moving it on every update would leave Chrome
@@ -13,8 +14,13 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 include!(concat!(env!("OUT_DIR"), "/extension_files.rs"));
+
+/// One writer at a time: process start and a settings-page command can both
+/// call `install`, and both writing the same `.tmp` file would race its rename.
+static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
 /// Where the shell materialises the extension for Chrome to load.
 ///
@@ -31,6 +37,10 @@ pub fn folder(data_dir: &Path) -> PathBuf {
 /// written to a sibling temp file and renamed over the old one, so Chrome
 /// never sees a half-written script.
 pub fn install(data_dir: &Path) -> std::io::Result<PathBuf> {
+    let _guard = INSTALL_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !EXTENSION_FILES.iter().any(|(relative, _)| *relative == "manifest.json") {
+        return Err(std::io::Error::other("the bundled Chrome extension has no manifest"));
+    }
     let dir = folder(data_dir);
     fs::create_dir_all(&dir)?;
     for (relative, bytes) in EXTENSION_FILES {
@@ -51,6 +61,12 @@ pub fn install(data_dir: &Path) -> std::io::Result<PathBuf> {
             let _ = fs::remove_file(&path);
         }
         fs::rename(&temp, &path)?;
+    }
+    // Never hand Chrome (or the settings page) a folder that cannot load.
+    if !dir.join("manifest.json").is_file() {
+        return Err(std::io::Error::other(
+            "the Chrome extension folder has no manifest after install",
+        ));
     }
     Ok(dir)
 }
@@ -81,6 +97,40 @@ mod tests {
         fs::write(dir.join("popup.html"), b"broken").expect("damage the copy");
         install(&data).expect("reinstall");
         assert!(fs::read_to_string(dir.join("popup.html")).expect("popup").contains("Strata Handoff"));
+
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn install_fills_an_empty_folder_and_survives_concurrent_callers() {
+        let data = std::env::temp_dir().join(format!("strata-chrome-ext-empty-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        // A folder left behind empty (the state a reader may have loaded in
+        // Chrome) is filled on the next call.
+        fs::create_dir_all(folder(&data)).expect("empty folder");
+        install(&data).expect("fill");
+        for (relative, bytes) in EXTENSION_FILES {
+            assert_eq!(
+                fs::read(folder(&data).join(relative)).expect("written file"),
+                *bytes,
+                "{relative} should match the embedded copy"
+            );
+        }
+        // A missing file is put back; concurrent installs must not corrupt it.
+        fs::remove_file(folder(&data).join("manifest.json")).expect("remove manifest");
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                let data = data.clone();
+                std::thread::spawn(move || install(&data).expect("concurrent install"))
+            })
+            .collect();
+        for handle in handles {
+            handle.join().expect("thread");
+        }
+        assert!(folder(&data).join("manifest.json").is_file());
+        assert!(fs::read_to_string(folder(&data).join("manifest.json"))
+            .expect("manifest")
+            .contains("\"manifest_version\": 3"));
 
         let _ = fs::remove_dir_all(&data);
     }

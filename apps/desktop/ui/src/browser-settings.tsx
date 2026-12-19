@@ -65,6 +65,7 @@ export function BrowserSettings(props: {
   const [busy, setBusy] = createSignal("");
   const [newTab, setNewTab] = createSignal("");
   const [extensionPath, setExtensionPath] = createSignal("");
+  const [extensionError, setExtensionError] = createSignal("");
   const [copied, setCopied] = createSignal(false);
   let loadToken = 0;
 
@@ -100,9 +101,15 @@ export function BrowserSettings(props: {
     if (props.disabled) return;
     if (!inDesktopShell()) return;
     let cancelled = false;
-    void chromeExtensionFolder().then((path) => {
-      if (!cancelled) setExtensionPath(path ?? "");
-    });
+    void chromeExtensionFolder()
+      .then((path) => {
+        if (cancelled) return;
+        setExtensionError("");
+        setExtensionPath(path ?? "");
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) setExtensionError(messageOf(reason));
+      });
     onCleanup(() => {
       cancelled = true;
     });
@@ -258,7 +265,11 @@ export function BrowserSettings(props: {
                 when={extensionPath()}
                 fallback={
                   <p class="text-2xs leading-4 text-muted-foreground">
-                    {inDesktopShell() ? t("plugin.browser.installLoading") : t("plugin.browser.installUnavailable")}
+                    {inDesktopShell()
+                      ? extensionError()
+                        ? t("plugin.browser.installFailed", { error: extensionError() })
+                        : t("plugin.browser.installLoading")
+                      : t("plugin.browser.installUnavailable")}
                   </p>
                 }
               >
@@ -268,7 +279,9 @@ export function BrowserSettings(props: {
                     type="button"
                     size="xs"
                     variant="outline"
-                    onClick={() => void openChromeExtensionFolder()}
+                  onClick={() =>
+                    void openChromeExtensionFolder().catch((reason: unknown) => setError(messageOf(reason)))
+                  }
                   >
                     {t("plugin.browser.installOpen")}
                   </Button>

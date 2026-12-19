@@ -499,6 +499,7 @@ export default {
   "plugin.browser.installStep2": "点「加载已解压的扩展程序」，选择下面的扩展目录。",
   "plugin.browser.installStep3": "点 Chrome 工具栏里的扩展图标，用上面的配对码连接。",
   "plugin.browser.installLoading": "正在准备扩展目录…",
+  "plugin.browser.installFailed": "扩展目录准备失败：{error}",
   "plugin.browser.installUnavailable": "扩展目录只在桌面应用中可用。网页端默认不能控制本机 Chrome。",
   "plugin.browser.installOpen": "打开扩展目录",
   "plugin.browser.installCopy": "复制路径",

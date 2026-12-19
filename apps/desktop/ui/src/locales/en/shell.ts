@@ -499,6 +499,7 @@ export default {
   "plugin.browser.installStep2": "Click “Load unpacked” and choose the extension folder below.",
   "plugin.browser.installStep3": "Click the extension icon in Chrome's toolbar and pair with the code above.",
   "plugin.browser.installLoading": "Preparing the extension folder…",
+  "plugin.browser.installFailed": "Could not prepare the extension folder: {error}",
   "plugin.browser.installUnavailable": "The extension folder is only available in the desktop app. The web UI cannot control Chrome on this machine by default.",
   "plugin.browser.installOpen": "Open extension folder",
   "plugin.browser.installCopy": "Copy path",

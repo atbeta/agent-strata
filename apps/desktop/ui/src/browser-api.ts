@@ -143,25 +143,20 @@ export async function revokeBrowserClient(id: string): Promise<void> {
 /**
  * The extension bundled with the desktop app, materialised in the app's data
  * directory for chrome://extensions → Load unpacked.
+ *
+ * Errors propagate: a folder that could not be prepared must not look like
+ * one that is still being prepared.
  */
 export async function chromeExtensionFolder(): Promise<string | undefined> {
   if (!inDesktopShell()) return undefined;
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<string>("chrome_extension_folder");
-  } catch {
-    return undefined;
-  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return await invoke<string>("chrome_extension_folder");
 }
 
 export async function openChromeExtensionFolder(): Promise<string | undefined> {
   if (!inDesktopShell()) return undefined;
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<string>("open_chrome_extension_folder");
-  } catch {
-    return undefined;
-  }
+  const { invoke } = await import("@tauri-apps/api/core");
+  return await invoke<string>("open_chrome_extension_folder");
 }
 
 /**
