@@ -16,9 +16,9 @@ function request(input: Record<string, unknown>): ToolCallRequest {
 }
 
 describe("worktree_delegate", () => {
-  test("asks before creating a worktree and explains the delegation boundary", () => {
+  test("follows the reader's posture for creating a worktree and explains the delegation boundary", () => {
     const tool = manifest.tools[0]!;
-    expect(tool.policy?.default).toBe("ask");
+    expect(tool.policy?.default).toBe("allow");
     expect(tool.description).toContain("user asks for isolated or parallel work");
     expect(tool.description).toContain("current session stays");
     expect(manifest.id).toBe("worktree");

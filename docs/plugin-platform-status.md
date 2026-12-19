@@ -68,7 +68,7 @@ bun run sidecar       # 65.0 MB, includes every builtin plugin
 
 3. **浏览器默认 headless、页面尺寸跟随右栏。** 原方案 §5.3 只说"面板是 `screencast` 类型化贡献"，没说浏览器窗口本身该不该可见；照字面实现成可见窗口是过度解读，且和面板重复。现在窗口是纯实现细节。代价：需要人工登录的站点要靠 `STRATA_BROWSER_PROFILE` 预先准备 profile。
 
-3. **`dev` 插件的 manifest `policy.default` 是 `allow`，不是 `ask`。** 方案 §5.2 写着 `dev_start` 默认 `ask`。按方案的合并语义（显式规则 > manifest floor > 其余），`ask` floor 会把**读者已经写 allow 规则**的命令也压回 ask，这与"读者显式规则仍生效"矛盾。真正的语义由 policy 引擎承担：`dev_start` 在 `SHELL_TOOLS` 里，命令照样被拆段分析，引擎的 floor 照样 ask。floor 只该"对没人表态的工具提高下限"，`echo_risky` 是它的测试用例。
+3. **`dev` 插件的 manifest `policy.default` 是 `allow`，不是 `ask`。** 方案 §5.2 写着 `dev_start` 默认 `ask`。按方案的合并语义（显式规则 > manifest floor > 其余），`ask` floor 会把**读者已经写 allow 规则**的命令也压回 ask，这与"读者显式规则仍生效"矛盾。真正的语义由 policy 引擎承担：`dev_start` 在 `SHELL_TOOLS` 里，命令照样被拆段分析，引擎的 floor 照样 ask。floor 只该"对没人表态的工具提高下限"，`echo_risky` 是它的测试用例。同样的理由，`sessions_create`/`send` 与 `worktree_delegate`（2026-12-19）也是 `allow` floor：它们只新建分支、目录或会话，不删不改现有工作区；`ask` floor 会让读者设了全局默认允许或会话自动放行之后仍被逐次询问。`ask` floor 只留给不可逆或越出本机的动作。
 
 4. **`Decision` 加了 `overridable`，没有加 `source`；规则多了 `plugin_id`。** 方案说"`rule_id` 的存在与否就是 provenance"。这对"是否命中规则"成立，但区分不了"文档 default 说了 allow"和"文档什么都没说所以默认 allow"——而 floor 只需要在后者生效。`overridable: true` 标在 default / 引擎 floor / auto stance 上，`floorDecision()` 只在它上面加严。
 

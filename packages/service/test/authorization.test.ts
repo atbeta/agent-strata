@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { allowTool, autoAccept, type Decision, type Policy } from "@agent-strata/policy";
 import type { ToolEntry } from "@agent-strata/plugin-sdk";
 import { manifest as sessionsManifest } from "@agent-strata/plugin-sessions";
+import { manifest as worktreeManifest } from "@agent-strata/plugin-worktree";
 import { createAuthorizer, judgeToolCall } from "../src/authorization";
 
 const policy = (defaultDecision: Policy["default"] = "ask", rules: Policy["rules"] = []): Policy => ({
@@ -67,6 +68,15 @@ describe("tool authorization", () => {
     expect(judgeToolCall(denied, entry("send"), {})).toMatchObject({ decision: "deny", rule_id: "no-send" });
     const wildcard = policy("ask", [{ id: "all-sessions", effect: "allow", tool: "sessions_*" }]);
     expect(judgeToolCall(wildcard, entry("create"), {})).toMatchObject({ decision: "allow", rule_id: "all-sessions" });
+  });
+
+  test("worktree_delegate follows the reader's posture like the session writes", () => {
+    const declared = worktreeManifest.tools.find((t) => t.name === "delegate")!;
+    const entry = tool({ plugin_id: "worktree", tool: "delegate", name: "worktree_delegate", policy: declared.policy });
+    expect(judgeToolCall(policy("ask"), entry, {}).decision).toBe("ask");
+    expect(judgeToolCall(policy("allow"), entry, {}).decision).toBe("allow");
+    expect(judgeToolCall(autoAccept(policy("ask")), entry, {}).decision).toBe("allow");
+    expect(judgeToolCall(policy("deny"), entry, {}).decision).toBe("deny");
   });
 
   test("denies without asking and audits the verdict", async () => {

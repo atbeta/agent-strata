@@ -36,7 +36,8 @@ export const manifest: PluginManifest = {
         "Use only when the user asks for isolated or parallel work. The current session stays in its",
         "original workspace. Returns the new session id, directory, branch and repository.",
         "",
-        "This creates a branch and directory and starts a session, so it requires permission by default.",
+        "This creates a branch and directory and starts a session. It follows the user's permission",
+        "posture: asked under the default, run directly when the user has allowed tools globally or for this session.",
         "Do not use it as a substitute for ordinary edits in the current workspace.",
       ].join("\n"),
       input: {
@@ -47,7 +48,7 @@ export const manifest: PluginManifest = {
         },
         required: ["task"],
       },
-      policy: { default: "ask", risk: "write" },
+      policy: { default: "allow", risk: "write" },
       timeout_ms: 120_000,
     },
   ],
