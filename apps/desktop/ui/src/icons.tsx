@@ -351,18 +351,28 @@ function glyphFor(name: Name, cls: string | undefined): JSX.Element {
         <path d="M8 12H3" />
       </Glyph>
     );
+  // Lucide `list-chevrons-down-up` (24 grid, verbatim): list lines paired with
+  // inward chevrons so the control reads as collapsing groups, not a bare X.
   if (name === "collapse-all")
     return (
       <Glyph class={cls} box="0 0 24 24" weight="2.25">
-        <path d="m7 20 5-5 5 5" />
-        <path d="m7 4 5 5 5-5" />
+        <path d="M3 5h8" />
+        <path d="M3 12h8" />
+        <path d="M3 19h8" />
+        <path d="m15 5 3 3 3-3" />
+        <path d="m15 19 3-3 3 3" />
       </Glyph>
     );
+  // Lucide `list-chevrons-up-down` (24 grid, verbatim): list lines paired with
+  // outward chevrons, mirroring `collapse-all`.
   if (name === "expand-all")
     return (
       <Glyph class={cls} box="0 0 24 24" weight="2.25">
-        <path d="m7 15 5 5 5-5" />
-        <path d="m7 9 5-5 5 5" />
+        <path d="M3 5h8" />
+        <path d="M3 12h8" />
+        <path d="M3 19h8" />
+        <path d="m15 8 3-3 3 3" />
+        <path d="m15 16 3 3 3-3" />
       </Glyph>
     );
   if (name === "arrow-left")
@@ -409,28 +419,28 @@ function glyphFor(name: Name, cls: string | undefined): JSX.Element {
         <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z" />
       </Glyph>
     );
-  // Lucide `archive` (24 grid, verbatim). Tags: index, backup, box, storage,
-  // records. OpenCode's own catalog draws the same box for the archive action.
+  // Lucide `inbox` (24 grid, verbatim): cleaner tray silhouette at 14px than
+  // the flat rectangular banker's box.
   if (name === "archive")
     return (
       <Glyph class={cls} box="0 0 24 24" weight="2.25">
-        <rect width="20" height="5" x="2" y="3" rx="1" />
-        <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" />
-        <path d="M10 12h4" />
+        <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+        <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
       </Glyph>
     );
-  // Lucide `file-archive` (24 grid, verbatim). Tags: document, zip, package.
-  // The fold chevron is already `collapse-all` (收起全部文件夹). A zip is the
-  // compressed file, and it is not that chevron.
+  // Lucide `fold-vertical` (24 grid, verbatim): two arrows pressing inward onto
+  // a dashed fold line — condensing conversation history into a summary.
   if (name === "compact")
     return (
       <Glyph class={cls} box="0 0 24 24" weight="2.25">
-        <path d="M13.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v11.5" />
-        <path d="M14 2v5a1 1 0 0 0 1 1h5" />
-        <path d="M8 12v-1" />
-        <path d="M8 18v-2" />
-        <path d="M8 7V6" />
-        <circle cx="8" cy="20" r="2" />
+        <path d="M12 8V2" />
+        <path d="m15 5-3 3-3-3" />
+        <path d="M12 22v-6" />
+        <path d="m15 19-3-3-3 3" />
+        <path d="M4 12H2" />
+        <path d="M10 12H8" />
+        <path d="M16 12h-2" />
+        <path d="M22 12h-2" />
       </Glyph>
     );
   if (name === "spark")

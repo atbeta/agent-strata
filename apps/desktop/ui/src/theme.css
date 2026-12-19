@@ -3974,51 +3974,49 @@ textarea {
 
 /* The compacting mark. Compaction is live work, but the compact glyph is also
    the static icon for the menu entry and the transcript divider — only the
-   active status wears this class. The zipper travels down the fold and the
-   sheet gives a small squeeze, so a reader can tell work is happening rather
-   than reading a static "compressed" document. Reduced motion keeps the glyph
-   still, the same glyph the text beside it explains. */
+   active status wears this class. The opposing arrows gently press toward the
+   center fold seam so a reader can tell work is happening; reduced motion
+   keeps the glyph still. */
 .compact-working {
-  transform-origin: 50% 55%;
+  transform-origin: 50% 50%;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .compact-working {
-    animation: compact-squeeze 1.6s ease-in-out infinite;
+  .compact-working > path:nth-child(1),
+  .compact-working > path:nth-child(2) {
+    animation: compact-press-down 1.4s ease-in-out infinite;
   }
   .compact-working > path:nth-child(3),
-  .compact-working > path:nth-child(4),
-  .compact-working > path:nth-child(5),
-  .compact-working > circle {
-    animation: compact-zip 1.2s ease-in-out infinite;
-  }
-  .compact-working > path:nth-child(5) {
-    animation-delay: 0s;
-  }
-  .compact-working > path:nth-child(3) {
-    animation-delay: 0.2s;
-  }
   .compact-working > path:nth-child(4) {
-    animation-delay: 0.4s;
+    animation: compact-press-up 1.4s ease-in-out infinite;
   }
-  .compact-working > circle {
-    animation-delay: 0.6s;
+  .compact-working > path:nth-child(n + 5) {
+    animation: compact-seam 1.4s ease-in-out infinite;
   }
 }
-@keyframes compact-squeeze {
+@keyframes compact-press-down {
   0%,
   100% {
-    transform: scaleY(1);
+    transform: translateY(0);
   }
   50% {
-    transform: scaleY(0.9);
+    transform: translateY(1.5px);
   }
 }
-@keyframes compact-zip {
+@keyframes compact-press-up {
   0%,
   100% {
-    opacity: 0.25;
+    transform: translateY(0);
   }
-  35% {
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+@keyframes compact-seam {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
     opacity: 1;
   }
 }

@@ -84,11 +84,11 @@ export function ArchivedSection(props: {
   return (
     <div class="shrink-0 border-t border-border px-2 py-1">
       <RowButton
-        class="h-6 items-center gap-1.5 px-1 text-2xs text-faint-foreground hover:text-muted-foreground"
+        class="h-7 items-center gap-2 px-1.5 text-2xs text-muted-foreground hover:text-foreground"
         aria-expanded={open()}
         onClick={() => setOpen((on) => !on)}
       >
-        <Icon name="archive" class="size-3 shrink-0 text-faint-foreground" />
+        <Icon name="archive" class="size-3.5 shrink-0 text-muted-foreground" />
         <span class="truncate">{t("sidebar.archived", { n: rows().length })}</span>
         <Icon
           name="chevron"

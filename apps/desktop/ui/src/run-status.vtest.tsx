@@ -99,12 +99,12 @@ test("a retry names its attempt", () => {
   dispose();
 });
 
-test("compacting is a zip, and archive stays the box", () => {
+test("compacting uses the vertical fold mark, distinct from archive and collapse-all", () => {
   expect(RUN_ICON.compacting).toBe("compact");
   const line = mount(statusOf({ compacting: true }));
   expect(line.host.textContent).toContain("正在压缩上下文");
-  expect(line.host.querySelector("svg")?.innerHTML).toContain("M14 2v5a1 1 0 0 0 1 1h5");
-  expect(line.host.querySelector("svg")?.innerHTML).not.toContain("m7 20 5-5 5 5");
+  expect(line.host.querySelector("svg")?.innerHTML).toContain("m15 5-3 3-3-3");
+  expect(line.host.querySelector("svg")?.innerHTML).not.toContain("M3 5h8");
   expect(line.host.querySelector("svg")?.classList.contains("compact-working")).toBe(true);
   line.dispose();
 
@@ -118,7 +118,7 @@ test("compacting is a zip, and archive stays the box", () => {
   // the reader that cannot see it.
   expect(host.querySelector(".rounded-sm")).toBeNull();
   expect(host.querySelector(".sr-only")?.textContent).toBe("压缩中");
-  expect(host.querySelector("svg")?.innerHTML).toContain("M14 2v5a1 1 0 0 0 1 1h5");
+  expect(host.querySelector("svg")?.innerHTML).toContain("m15 5-3 3-3-3");
   expect(host.querySelector("svg")?.classList.contains("compact-working")).toBe(true);
   dispose();
 
@@ -126,8 +126,8 @@ test("compacting is a zip, and archive stays the box", () => {
   document.body.append(shelf);
   const disposeShelf = render(() => <Icon name="archive" class="size-3.5" />, shelf);
   const drawn = shelf.querySelector("svg")?.innerHTML ?? "";
-  expect(drawn).toContain("M10 12h4");
-  expect(drawn).not.toContain("M14 2v5a1 1 0 0 0 1 1h5");
+  expect(drawn).toContain("22 12 16 12 14 15 10 15 8 12 2 12");
+  expect(drawn).not.toContain("m15 5-3 3-3-3");
   disposeShelf();
 });
 

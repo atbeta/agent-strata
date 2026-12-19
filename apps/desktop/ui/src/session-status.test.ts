@@ -170,11 +170,12 @@ describe("lists draw status through one primitive", () => {
     expect(theme).not.toContain("status-busy-chase");
   });
 
-  test("the compacting mark zips while it is live", () => {
+  test("the compacting mark presses inward while it is live", () => {
     const theme = read("theme.css");
     expect(theme).toContain(".compact-working");
-    expect(theme).toContain("@keyframes compact-squeeze");
-    expect(theme).toContain("@keyframes compact-zip");
+    expect(theme).toContain("@keyframes compact-press-down");
+    expect(theme).toContain("@keyframes compact-press-up");
+    expect(theme).toContain("@keyframes compact-seam");
     const mark = read("components/ui/session-status.tsx");
     expect(mark).toContain('s().kind === "compacting" && "compact-working"');
     const line = read("run-status.tsx");

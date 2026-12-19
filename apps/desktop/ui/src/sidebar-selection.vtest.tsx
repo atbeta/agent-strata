@@ -312,7 +312,7 @@ test("status changes keep a single icon beside the title and the time at the end
     [{ needs_input: true }, "session.status.needsInput", "M10.268 21"],
     [{ status: "error" }, "session.status.failed", 'y1="8"'],
     [{ retry: { attempt: 1, message: "wait" } }, "session.status.retrying", "M3 12a9"],
-    [{ compacting: true }, "session.status.compacting", "M14 2v5"],
+    [{ compacting: true }, "session.status.compacting", "m15 5-3 3-3-3"],
   ] as const) {
     setRows([{ ...row, ...state }]);
     expect(mark.querySelectorAll("svg")).toHaveLength(1);
