@@ -1249,10 +1249,33 @@ export async function connectOpencode(opts: {
       directory?: string,
       model?: { providerID: string; modelID: string },
     ) {
+      const dir = directory ?? opts.directory;
+      let chosen = model;
+      // OpenCode v1 requires providerID and modelID on /session/:id/summarize.
+      // When the caller leaves the model at the backend default, resolve the
+      // server's default connected model so compaction does not fail with 400.
+      if (!chosen && opts.apiVersion !== "v2") {
+        const listed = await readClient.provider.list({ directory: dir }).catch(() => undefined);
+        const data = listed?.data as
+          | {
+              all?: { id: string; models?: Record<string, { id?: string }> }[];
+              connected?: string[];
+              default?: Record<string, string>;
+            }
+          | undefined;
+        const connected = data?.connected ?? [];
+        for (const pid of connected) {
+          const mid = data?.default?.[pid] ?? Object.keys(data?.all?.find((p) => p.id === pid)?.models ?? {})[0];
+          if (mid) {
+            chosen = { providerID: pid, modelID: mid };
+            break;
+          }
+        }
+      }
       const r = await client.session.summarize({
         sessionID,
-        directory: directory ?? opts.directory,
-        ...(model ? { providerID: model.providerID, modelID: model.modelID } : {}),
+        directory: dir,
+        ...(chosen ? { providerID: chosen.providerID, modelID: chosen.modelID } : {}),
       });
       if (r.error) throw new Error(errorMessage(r.error));
     },

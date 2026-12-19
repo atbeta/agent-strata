@@ -675,6 +675,23 @@ export function normalizeV2Event(raw: unknown, pendingUsers: PendingUsers): Even
       },
     } as Event;
   }
+  if (
+    type === "session.compaction.started" ||
+    type === "session.compaction.ended" ||
+    type === "session.compaction.failed" ||
+    type === "session.next.compaction.started" ||
+    type === "session.next.compaction.ended"
+  ) {
+    const normalized = type.replace(/^session\.next\./, "session.");
+    return {
+      ...base,
+      type: normalized,
+      properties: {
+        ...data,
+        time: number(data.timestamp, number(envelope.created)),
+      },
+    } as Event;
+  }
   return base;
 }
 
@@ -1073,13 +1090,19 @@ export function createVersionedOpencodeClient(
         return { ...result, data: created ? legacySession(created) : undefined };
       },
       summarize: async (options: { sessionID: string; providerID?: string; modelID?: string }) => {
-        if (options.providerID || options.modelID) {
-          await client.v2.session.switchModel({
+        if (options.providerID && options.modelID) {
+          const switched = await client.v2.session.switchModel({
             sessionID: options.sessionID,
             model: { providerID: options.providerID, id: options.modelID } as never,
           });
+          if (switched.error) return switched;
         }
-        return client.v2.session.compact({ sessionID: options.sessionID });
+        // OpenCode v2.4+ requires a JSON object body on /compact (`id`/`delivery`
+        // are optional). The generated SDK helper omits the body and gets 400.
+        return request(`/api/session/${encodeURIComponent(options.sessionID)}/compact`, {
+          method: "POST",
+          body: {},
+        });
       },
       share: async () => ({ error: "share is not supported by OpenCode v2", response: new Response(null, { status: 404 }) }),
       unshare: async () => ({ error: "share is not supported by OpenCode v2", response: new Response(null, { status: 404 }) }),

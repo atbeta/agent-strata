@@ -23,6 +23,9 @@ export const OPENCODE_MAPPER_EVENT_TYPES: ReadonlySet<string> = new Set([
   "session.revert.cleared",
   "session.next.revert.staged",
   "session.next.revert.cleared",
+  "session.compaction.started",
+  "session.compaction.ended",
+  "session.compaction.failed",
   "message.updated",
   "message.removed",
   "message.part.updated",
@@ -131,6 +134,54 @@ export class OpencodeMapper extends TurnsRuntime {
    * agent never reached, taken back. Its state goes with it, so a frame that
    * was already on its way — a delivery, a late part — cannot put it back.
    */
+  /**
+   * OpenCode v2 emits dedicated compaction lifecycle frames rather than writing
+   * `session.time.compacting` or a legacy summary assistant message.
+   */
+  protected compactionLifecycle(evt: Event): EventInput[] | undefined {
+    const type = evt.type as string;
+    if (
+      type !== "session.compaction.started" &&
+      type !== "session.compaction.ended" &&
+      type !== "session.compaction.failed"
+    ) {
+      return undefined;
+    }
+    const props =
+      "properties" in evt && evt.properties && typeof evt.properties === "object"
+        ? (evt.properties as { sessionID?: unknown; messageID?: unknown; reason?: unknown; time?: unknown })
+        : undefined;
+    const sessionID = typeof props?.sessionID === "string" ? props.sessionID : undefined;
+    if (!sessionID) return [];
+    const ts = typeof props?.time === "number" && Number.isFinite(props.time) && props.time > 0
+      ? props.time
+      : Date.now();
+    const { s, out } = this.ensureSession(sessionID, ts);
+    if (type === "session.compaction.started") {
+      this.syncCompacting(s, out, { time: { compacting: ts, updated: ts } });
+      return out;
+    }
+    if (type === "session.compaction.ended") {
+      const messageId =
+        typeof props?.messageID === "string" && props.messageID
+          ? props.messageID
+          : evt.id || `compaction:${ts}`;
+      out.push(
+        this.ev(
+          s,
+          "session.compacted",
+          { message_id: messageId, auto: props?.reason === "auto" },
+          `opencode:${messageId}:compaction`,
+          sourceTime(ts),
+        ),
+      );
+      this.syncCompacting(s, out, { time: { updated: ts } });
+      return out;
+    }
+    this.syncCompacting(s, out, { time: { updated: ts } });
+    return out;
+  }
+
   protected messageRemoved(evt: Event): EventInput[] | undefined {
     if ((evt.type as string) !== "message.removed") return undefined;
     const props =
@@ -183,6 +234,8 @@ export class OpencodeMapper extends TurnsRuntime {
 
     const boundary = this.revertBoundary(evt);
     if (boundary) return boundary;
+    const compaction = this.compactionLifecycle(evt);
+    if (compaction) return compaction;
     const removed = this.messageRemoved(evt);
     if (removed) return removed;
 

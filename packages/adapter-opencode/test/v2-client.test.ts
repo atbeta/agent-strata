@@ -1151,3 +1151,116 @@ describe("v2 events the mapper does not know", () => {
     expect(named[0]).toContain("no mapping");
   });
 });
+
+describe("v2 session compaction", () => {
+  test("summarize sends a JSON object body to /api/session/:id/compact", async () => {
+    const calls: { url: string; method: string; contentType: string | null; body: string }[] = [];
+    const client = createVersionedOpencodeClient({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: (async (input: RequestInfo | URL) => {
+        const req = input instanceof Request ? input : new Request(input);
+        calls.push({
+          url: new URL(req.url).pathname,
+          method: req.method,
+          contentType: req.headers.get("content-type"),
+          body: await req.text(),
+        });
+        return new Response(JSON.stringify({ data: { id: "msg_c1" } }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as unknown as typeof fetch,
+    });
+
+    const result = await client.session.summarize({
+      sessionID: "ses_1",
+      providerID: "openai",
+      modelID: "gpt-5",
+    });
+    expect(result.error).toBeUndefined();
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /api/session/ses_1/model",
+      "POST /api/session/ses_1/compact",
+    ]);
+    const compact = calls[1]!;
+    expect(compact.contentType).toContain("application/json");
+    expect(JSON.parse(compact.body)).toEqual({});
+  });
+
+  test("compaction lifecycle frames drive live compacting state and session.compacted", () => {
+    const mapper = new OpencodeMapper();
+    const pending = new Map();
+    const started = normalizeV2Event(
+      {
+        id: "ev_start",
+        created: 1_700_000_001_000,
+        type: "session.compaction.started",
+        data: { sessionID: "ses_1", reason: "manual" },
+      },
+      pending,
+    )!;
+    const ended = normalizeV2Event(
+      {
+        id: "ev_end",
+        created: 1_700_000_002_000,
+        type: "session.compaction.ended",
+        data: { sessionID: "ses_1", reason: "manual", text: "summary" },
+      },
+      pending,
+    )!;
+    const startEvs = mapper.handle(started);
+    expect(startEvs.some((e) => e.type === "session.status" && (e.data as { state?: string }).state === "compacting")).toBe(true);
+
+    const endEvs = mapper.handle(ended);
+    expect(endEvs.some((e) => e.type === "session.compacted" && (e.data as { auto?: boolean }).auto === false)).toBe(true);
+    expect(endEvs.some((e) => e.type === "session.status" && (e.data as { state?: string }).state === "busy")).toBe(true);
+  });
+
+  test("v1 summarize resolves the server default model when the caller omits model", async () => {
+    const store = openStore(":memory:");
+    const enc = new TextEncoder();
+    const summarizeBodies: unknown[] = [];
+    const fakeFetch = async (input: RequestInfo | URL) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url);
+      if (url.pathname === "/global/event" || url.pathname === "/event") {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ type: "server.connected", properties: {} })}\n\n`));
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      if (url.pathname === "/provider") {
+        return Response.json({
+          all: [{ id: "openai", models: { "gpt-5": { id: "gpt-5" } } }],
+          connected: ["openai"],
+          default: { openai: "gpt-5" },
+        });
+      }
+      if (url.pathname === "/session/ses_v1/summarize" && req.method === "POST") {
+        summarizeBodies.push(await req.json());
+        return Response.json(true);
+      }
+      return Response.json([]);
+    };
+    const conn = await connectOpencode({
+      baseUrl: "http://fake",
+      apiVersion: "v1",
+      directory: "/repo",
+      sink: store,
+      fetch: fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+    });
+    try {
+      await conn.summarize("ses_v1");
+      expect(summarizeBodies).toEqual([{ providerID: "openai", modelID: "gpt-5" }]);
+    } finally {
+      conn.stop();
+      store.close();
+    }
+  });
+});
