@@ -70,12 +70,14 @@ export function BrowserSettings(props: {
   const [extensionPath, setExtensionPath] = createSignal("");
   const [extensionError, setExtensionError] = createSignal("");
   const [copied, setCopied] = createSignal(false);
+  const [pairingCopied, setPairingCopied] = createSignal(false);
   /** Undefined until the user toggles the install disclosure; defaults to open while disconnected. */
   const [installOpen, setInstallOpen] = createSignal<boolean | undefined>(undefined);
   const [now, setNow] = createSignal(Date.now());
   let installDetails: HTMLDetailsElement | undefined;
   let loadToken = 0;
   let lastStateJson = "";
+  let pairingCopyTimer: ReturnType<typeof setTimeout> | undefined;
 
   const isInstallOpen = () => installOpen() ?? !(state()?.connected ?? false);
 
@@ -141,6 +143,27 @@ export function BrowserSettings(props: {
       setTimeout(() => setCopied(false), 1500);
     }
   };
+
+  const formatPairingCode = (code: string): string => `${code.slice(0, 4)}-${code.slice(4)}`;
+
+  const copyPairingCode = async (code: string): Promise<void> => {
+    if (await copyText(formatPairingCode(code))) {
+      setPairingCopied(true);
+      clearTimeout(pairingCopyTimer);
+      pairingCopyTimer = setTimeout(() => setPairingCopied(false), 1500);
+    }
+  };
+
+  createEffect<string | undefined>((prev) => {
+    const next = state()?.pairingCode?.code;
+    if (prev !== next) {
+      clearTimeout(pairingCopyTimer);
+      setPairingCopied(false);
+    }
+    return next;
+  });
+
+  onCleanup(() => clearTimeout(pairingCopyTimer));
 
   createEffect(() => {
     if (props.disabled) return;
@@ -363,9 +386,30 @@ export function BrowserSettings(props: {
                     >
                       {(pairing) => (
                         <>
-                          <code class="rounded-md border border-border bg-background px-2.5 py-1 font-mono text-sm font-semibold tracking-widest">
-                            {pairing().code.slice(0, 4)}-{pairing().code.slice(4)}
-                          </code>
+                          <button
+                            type="button"
+                            class="group inline-flex cursor-pointer items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1 font-mono text-sm font-semibold tracking-widest text-foreground transition-colors hover:border-foreground/25 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            title={pairingCopied() ? t("plugin.browser.pairingCopied") : t("plugin.browser.pairingCopy")}
+                            aria-label={
+                              pairingCopied() ? t("plugin.browser.pairingCopied") : t("plugin.browser.pairingCopy")
+                            }
+                            onClick={() => void copyPairingCode(pairing().code)}
+                          >
+                            <span>{formatPairingCode(pairing().code)}</span>
+                            <Icon
+                              name={pairingCopied() ? "check" : "copy"}
+                              class={`size-3.5 shrink-0 transition-colors ${
+                                pairingCopied()
+                                  ? "text-emerald-500"
+                                  : "text-muted-foreground group-hover:text-foreground"
+                              }`}
+                            />
+                          </button>
+                          <Show when={pairingCopied()}>
+                            <span class="text-2xs text-emerald-600 dark:text-emerald-400">
+                              {t("plugin.browser.pairingCopied")}
+                            </span>
+                          </Show>
                           <span class="text-2xs tabular-nums text-muted-foreground">
                             {t("plugin.browser.pairingSecondsLeft", {
                               seconds: Math.max(0, Math.ceil((pairing().expiresAt - now()) / 1000)),

@@ -528,6 +528,8 @@ export default {
   "plugin.browser.pairingTitle": "Pair the Chrome extension",
   "plugin.browser.pairingHint": "Open the Agent Handoff extension in Chrome on this machine and paste this code. The code is valid for five minutes and can be used once.",
   "plugin.browser.pairingGenerate": "Generate pairing code",
+  "plugin.browser.pairingCopy": "Click to copy pairing code",
+  "plugin.browser.pairingCopied": "Copied",
   "plugin.browser.pairingSecondsLeft": "{seconds}s left",
   "plugin.browser.pairingCancel": "Cancel",
   "plugin.browser.clientLabel": "Chrome extension",

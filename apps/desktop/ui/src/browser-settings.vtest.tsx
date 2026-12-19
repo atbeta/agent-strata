@@ -295,3 +295,20 @@ test("expanding the install guide survives 2-second polling and unchanged list r
     vi.useRealTimers();
   }
 });
+
+test("clicking the pairing code copies it to the clipboard and shows feedback", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  const { host } = await mount(
+    initialState({ pairingCode: { code: "ABCD1234", expiresAt: Date.now() + 60_000 } }),
+  );
+  await vi.waitFor(() => expect(host.textContent).toContain("ABCD-1234"));
+  const copyButton = [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("ABCD-1234"));
+  expect(copyButton).toBeTruthy();
+  copyButton!.click();
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("ABCD-1234"));
+  await vi.waitFor(() => expect(host.textContent).toContain("已复制"));
+});

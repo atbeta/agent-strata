@@ -528,6 +528,8 @@ export default {
   "plugin.browser.pairingTitle": "配对 Chrome 扩展",
   "plugin.browser.pairingHint": "在本机 Chrome 点开 Agent Handoff 扩展，粘贴下面的配对码。配对码 5 分钟内有效，只能使用一次。",
   "plugin.browser.pairingGenerate": "生成配对码",
+  "plugin.browser.pairingCopy": "点击复制配对码",
+  "plugin.browser.pairingCopied": "已复制",
   "plugin.browser.pairingSecondsLeft": "剩余 {seconds} 秒",
   "plugin.browser.pairingCancel": "取消",
   "plugin.browser.clientLabel": "Chrome 扩展",
