@@ -317,7 +317,10 @@ export function SessionHeader(props: {
             aria-label={t("header.more")}
           >
             <Icon name="more" class="size-4" />
-            <McpAttentionMark tone={props.tools.attention()} />
+            {/* The More button only stands in for the tools button when that
+                button is folded into this menu; otherwise the mark belongs on
+                the tools button alone instead of lighting up both. */}
+            <McpAttentionMark tone={compact() && props.opencode ? props.tools.attention() : undefined} />
           </DropdownMenuTrigger>
           <DropdownMenuContent class="min-w-48">
             <Show when={props.terminalAvailable && compact()}>
