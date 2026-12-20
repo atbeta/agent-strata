@@ -172,11 +172,11 @@ export function ProjectLensMenu(props: { list: SessionListCtl; ws: WorkspaceCtl 
         >
           <TextField>
             <TextFieldInput
-              bare
-              size="sm"
+              size="xs"
+              type="search"
               value={lens().query}
-              onChange={(e) => props.list.setQuery(e.currentTarget.value)}
-              class="bg-background text-2xs"
+              onInput={(e) => props.list.setQuery(e.currentTarget.value)}
+              class="bg-background"
               placeholder={t("sidebar.project.filter.placeholder")}
               aria-label={t("sidebar.project.filter.label")}
               onKeyDown={(e) => e.stopPropagation()}
