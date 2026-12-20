@@ -386,9 +386,11 @@ export function BrowserSettings(props: {
                     >
                       {(pairing) => (
                         <>
-                          <button
+                          <Button
                             type="button"
-                            class="group inline-flex cursor-pointer items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1 font-mono text-sm font-semibold tracking-widest text-foreground transition-colors hover:border-foreground/25 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            size="sm"
+                            variant="outline"
+                            class="group h-auto gap-2 bg-background px-2.5 py-1 font-mono text-sm font-semibold tracking-widest text-foreground hover:border-foreground/25 hover:bg-muted/50"
                             title={pairingCopied() ? t("plugin.browser.pairingCopied") : t("plugin.browser.pairingCopy")}
                             aria-label={
                               pairingCopied() ? t("plugin.browser.pairingCopied") : t("plugin.browser.pairingCopy")
@@ -404,7 +406,7 @@ export function BrowserSettings(props: {
                                   : "text-muted-foreground group-hover:text-foreground"
                               }`}
                             />
-                          </button>
+                          </Button>
                           <Show when={pairingCopied()}>
                             <span class="text-2xs text-emerald-600 dark:text-emerald-400">
                               {t("plugin.browser.pairingCopied")}

@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { Tip } from "./tip";
@@ -101,6 +101,21 @@ function LensRow(props: {
  */
 export function ProjectLensMenu(props: { list: SessionListCtl; ws: WorkspaceCtl }) {
   const lens = () => props.list.lens();
+  const [draftQuery, setDraftQuery] = createSignal(lens().query);
+  let queryTimer: ReturnType<typeof setTimeout> | undefined;
+  createEffect(() => {
+    const external = lens().query;
+    if (external !== draftQuery() && !queryTimer) setDraftQuery(external);
+  });
+  onCleanup(() => clearTimeout(queryTimer));
+  const onQueryInput = (value: string) => {
+    setDraftQuery(value);
+    clearTimeout(queryTimer);
+    queryTimer = setTimeout(() => {
+      queryTimer = undefined;
+      props.list.setQuery(value);
+    }, 150);
+  };
 
   const groupOptions = (): Option[] => [
     { id: "project", label: t("sidebar.project.filter.byProject") },
@@ -174,8 +189,8 @@ export function ProjectLensMenu(props: { list: SessionListCtl; ws: WorkspaceCtl 
             <TextFieldInput
               size="xs"
               type="search"
-              value={lens().query}
-              onInput={(e) => props.list.setQuery(e.currentTarget.value)}
+              value={draftQuery()}
+              onInput={(e) => onQueryInput(e.currentTarget.value)}
               class="bg-background"
               placeholder={t("sidebar.project.filter.placeholder")}
               aria-label={t("sidebar.project.filter.label")}

@@ -402,6 +402,7 @@ export function App() {
   const [latestBackup, setLatestBackup] = createSignal<string | undefined>();
   const [corruptRestoreOpen, setCorruptRestoreOpen] = createSignal(false);
   const [corruptRestoring, setCorruptRestoring] = createSignal(false);
+  const [corruptRestoreErr, setCorruptRestoreErr] = createSignal("");
 
   const checkDbHealth = async () => {
     try {
@@ -1298,18 +1299,28 @@ export function App() {
           const name = latestBackup();
           if (!name) return;
           setCorruptRestoring(true);
+          setCorruptRestoreErr("");
           void restoreBackup(name)
             .then(() => {
               setCorruptRestoreOpen(false);
               location.reload();
             })
-            .catch(() => {
+            .catch((e) => {
               setCorruptRestoring(false);
-              setCorruptRestoreOpen(false);
+              setCorruptRestoreErr(explain(e, "error.maintenance"));
             });
         }}
-        onCancel={() => setCorruptRestoreOpen(false)}
-      />
+        onCancel={() => {
+          setCorruptRestoreErr("");
+          setCorruptRestoreOpen(false);
+        }}
+      >
+        <Show when={corruptRestoreErr()}>
+          <p role="alert" class="mt-2 text-xs text-destructive">
+            {corruptRestoreErr()}
+          </p>
+        </Show>
+      </ConfirmDialog>
       <Show when={import.meta.env.DEV}>
         <Suspense>
           <DevErrorBadge />

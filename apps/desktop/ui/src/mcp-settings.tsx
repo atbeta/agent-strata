@@ -48,6 +48,7 @@ interface DraftState {
   url: string;
   pairs: KvRow[];
   enabled: boolean;
+  timeout?: number;
 }
 
 const MCP_STATUS: Record<McpServerStatus["status"], MessageKey> = {
@@ -169,6 +170,8 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
     if (!list.some((c) => c.id === selectedConnId())) {
       setSelectedConnId(list[0]!.id);
       setSelectedWorkspace("");
+      setAuth(undefined);
+      setAuthCode("");
     }
   });
 
@@ -269,6 +272,7 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
       url: item.config.url ?? "",
       pairs: mapToPairs(item.config.type === "local" ? item.config.environment : item.config.headers),
       enabled: item.config.enabled,
+      timeout: item.config.timeout,
     });
   };
 
@@ -301,12 +305,14 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
                 command: cur.command.trim(),
                 ...(pairs ? { environment: pairs } : {}),
                 enabled: cur.enabled,
+                ...(cur.timeout !== undefined ? { timeout: cur.timeout } : {}),
               }
             : {
                 type: "remote",
                 url: cur.url.trim(),
                 ...(pairs ? { headers: pairs } : {}),
                 enabled: cur.enabled,
+                ...(cur.timeout !== undefined ? { timeout: cur.timeout } : {}),
               },
       });
       setDraft(undefined);
@@ -509,6 +515,8 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
                           setSelectedConnId(conn.id);
                           setSelectedWorkspace("");
                           setDraft(undefined);
+                          setAuth(undefined);
+                          setAuthCode("");
                         }}
                       >
                         {connectionName(conn)}

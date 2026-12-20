@@ -40,6 +40,21 @@ type ErrorStorage = Pick<Storage, "getItem" | "setItem">;
 type ErrorReporter = (entries: readonly LoggedError[]) => Promise<boolean>;
 
 let reporter: ErrorReporter | undefined;
+const REPORT_DEDUPE_MS = 5_000;
+const recentReports = new Map<string, number>();
+
+function shouldReportNow(logged: LoggedError): boolean {
+  const key = `${logged.kind}|${logged.where ?? ""}|${logged.message}`;
+  const prev = recentReports.get(key);
+  if (prev !== undefined && logged.at - prev < REPORT_DEDUPE_MS) return false;
+  recentReports.set(key, logged.at);
+  if (recentReports.size > 64) {
+    for (const [k, ts] of recentReports) {
+      if (logged.at - ts >= REPORT_DEDUPE_MS) recentReports.delete(k);
+    }
+  }
+  return true;
+}
 
 /** Register the local-service reporter (`POST /diagnostics/errors`). */
 export function setErrorReporter(fn: ErrorReporter | undefined): void {
@@ -124,7 +139,7 @@ export function recordError(
   writeRing(ERROR_LOG_KEY, [...readRing(ERROR_LOG_KEY, storage), logged], storage);
 
   // When an explicit custom storage is passed (unit tests), skip network reporting.
-  if (!storage) {
+  if (!storage && shouldReportNow(logged)) {
     if (reporter) {
       const send = reporter;
       void send([logged])
