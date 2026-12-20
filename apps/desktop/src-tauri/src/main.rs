@@ -1887,12 +1887,16 @@ fn main() {
             // every event the runtime offers — see the note at QUIT_CONFIRMED.
             // Replacing it is what puts Cmd+Q, the menu's Quit and the same
             // accelerator on equal footing with the window's close button: the
-            // item is a menu event here, not a termination there. Everything
-            // else on the menu is the predefined set the synthesized one
-            // carried, so the trade is invisible outside the Quit row.
+            // item is a menu event here, not a termination there.
+            //
+            // Keep the standard File, Edit, View and Window submenus alongside
+            // the application menu: on macOS, WKWebView relies on AppKit's
+            // Edit menu items to dispatch Cmd+V/C/X/A/Z/Shift+Z through the
+            // responder chain. Setting only `app_menu` disables keyboard
+            // paste, copy, cut, select-all and undo across every input.
             #[cfg(target_os = "macos")]
             {
-                use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+                use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu, WINDOW_SUBMENU_ID};
                 let quit_text = format!("Quit {}", brand::get().product_name);
                 let quit = MenuItem::with_id(app, QUIT_MENU_ID, quit_text, true, Some("CmdOrCtrl+Q"))?;
                 let app_menu = Submenu::with_items(
@@ -1911,7 +1915,48 @@ fn main() {
                         &quit,
                     ],
                 )?;
-                app.set_menu(Menu::with_items(app, &[&app_menu])?)?;
+                let file_menu = Submenu::with_items(
+                    app,
+                    "File",
+                    true,
+                    &[&PredefinedMenuItem::close_window(app, None)?],
+                )?;
+                let edit_menu = Submenu::with_items(
+                    app,
+                    "Edit",
+                    true,
+                    &[
+                        &PredefinedMenuItem::undo(app, None)?,
+                        &PredefinedMenuItem::redo(app, None)?,
+                        &PredefinedMenuItem::separator(app)?,
+                        &PredefinedMenuItem::cut(app, None)?,
+                        &PredefinedMenuItem::copy(app, None)?,
+                        &PredefinedMenuItem::paste(app, None)?,
+                        &PredefinedMenuItem::select_all(app, None)?,
+                    ],
+                )?;
+                let view_menu = Submenu::with_items(
+                    app,
+                    "View",
+                    true,
+                    &[&PredefinedMenuItem::fullscreen(app, None)?],
+                )?;
+                let window_menu = Submenu::with_id_and_items(
+                    app,
+                    WINDOW_SUBMENU_ID,
+                    "Window",
+                    true,
+                    &[
+                        &PredefinedMenuItem::minimize(app, None)?,
+                        &PredefinedMenuItem::maximize(app, None)?,
+                        &PredefinedMenuItem::separator(app)?,
+                        &PredefinedMenuItem::close_window(app, None)?,
+                    ],
+                )?;
+                app.set_menu(Menu::with_items(
+                    app,
+                    &[&app_menu, &file_menu, &edit_menu, &view_menu, &window_menu],
+                )?)?;
             }
 
             // `main` already wrote the bundled Chrome extension before any
@@ -2282,5 +2327,26 @@ mod tests {
         let body = &body[..end];
         assert!(body.contains("reap(&mut child)"), "failure still kills only the service:\n{body}");
         assert!(!body.contains("child.kill()"), "failure kept the single-process kill:\n{body}");
+    }
+
+    #[test]
+    fn macos_menu_keeps_edit_shortcuts() {
+        let src = include_str!("main.rs");
+        let start = src.find("#[cfg(target_os = \"macos\")]\n            {").expect("macos menu block");
+        let body = &src[start..];
+        let end = body.find("chrome_extension::install").expect("macos menu block end");
+        let body = &body[..end];
+        for item in [
+            "QUIT_MENU_ID",
+            "PredefinedMenuItem::undo",
+            "PredefinedMenuItem::redo",
+            "PredefinedMenuItem::cut",
+            "PredefinedMenuItem::copy",
+            "PredefinedMenuItem::paste",
+            "PredefinedMenuItem::select_all",
+            "&edit_menu",
+        ] {
+            assert!(body.contains(item), "macOS menu is missing {item}:\n{body}");
+        }
     }
 }
