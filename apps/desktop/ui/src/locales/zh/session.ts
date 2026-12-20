@@ -596,6 +596,11 @@ export default {
   "schedule.panel.target.newSession": "每次新建会话",
   "schedule.panel.target.newSessionShort": "新建会话",
   "schedule.panel.target.named": "指定会话",
+  "schedule.panel.model": "模型",
+  "schedule.panel.modelDefault": "默认模型",
+  "schedule.panel.modelDefaultHint": "使用 OpenCode 当前默认模型",
+  "schedule.panel.modelSearch": "搜索模型或提供商…",
+  "schedule.panel.modelNoMatch": "没有匹配的模型",
 
   // The weekday a weekly schedule fires on, in the reader's language.
   // The backend stores a number; only the word is translated here.

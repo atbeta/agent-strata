@@ -16,7 +16,7 @@
 import { randomBytes } from "node:crypto";
 import type { Logger, PluginEvent } from "@agent-strata/plugin-sdk";
 import type { SessionView } from "@agent-strata/projector";
-import { followingAt, type RunResult, type RunTrigger, type Schedule } from "./model";
+import { followingAt, type RunResult, type RunTrigger, type Schedule, type ScheduleModel } from "./model";
 import type { ScheduleRunsFile } from "./runs-file";
 import type { SchedulesFile } from "./schedules-file";
 
@@ -24,7 +24,7 @@ export interface ScheduleControl {
   connections(): { id: string; agent: string; canPrompt: boolean }[];
   connectionOf(sessionId: string): string | undefined;
   create(opts: { connectionId: string; title?: string; directory?: string }, signal?: AbortSignal): Promise<{ sessionId: string }>;
-  prompt(sessionId: string, text: string, opts?: { signal?: AbortSignal }): Promise<void>;
+  prompt(sessionId: string, text: string, opts?: { signal?: AbortSignal; model?: ScheduleModel }): Promise<void>;
 }
 
 export interface EngineDeps {
@@ -295,7 +295,13 @@ export class ScheduleEngine {
           );
           s.last_note = `new session ${created.sessionId}`;
           runOptions.sessionId = created.sessionId;
-          await this.operation(this.deps.control.prompt(created.sessionId, this.text(s, runOptions.runId!), { signal: controller.signal }), controller);
+          await this.operation(
+            this.deps.control.prompt(created.sessionId, this.text(s, runOptions.runId!), {
+              signal: controller.signal,
+              ...(s.model ? { model: s.model } : {}),
+            }),
+            controller,
+          );
         } else {
           // Re-checked: the session may have turned busy between the check
           // above and this prompt. A prompt that lands on a running turn is

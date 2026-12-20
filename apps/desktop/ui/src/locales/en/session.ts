@@ -597,6 +597,11 @@ export default {
   "schedule.panel.target.newSession": "A new session each time",
   "schedule.panel.target.newSessionShort": "New session",
   "schedule.panel.target.named": "Another session",
+  "schedule.panel.model": "Model",
+  "schedule.panel.modelDefault": "Default model",
+  "schedule.panel.modelDefaultHint": "Use OpenCode’s default model",
+  "schedule.panel.modelSearch": "Search models or providers…",
+  "schedule.panel.modelNoMatch": "No matching models",
 
   // The weekday a weekly schedule fires on, in the reader's language.
   // The backend stores a number; only the word is translated here.

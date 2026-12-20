@@ -7,8 +7,10 @@ import { MiniTabs } from "@/components/ui/mini-tabs";
 import { TextField, TextFieldInput, TextFieldLabel } from "@/components/ui/text-field";
 import { Icon } from "@/icons";
 import { cn } from "@/lib/utils";
-import { createSchedule, scheduleCandidates, updateSchedule, type ScheduleRow } from "./api";
+import { createSchedule, getJson, scheduleCandidates, updateSchedule, type OptionsResponse, type ScheduleRow } from "./api";
 import { t } from "./i18n";
+import { settled } from "./resource";
+import { ScheduleModelPicker } from "./schedule-model-picker";
 import { ScheduleWorkspacePicker } from "./schedule-workspace-picker";
 import { ScheduleDateTimeField } from "./schedule-date-time";
 import { ScheduleSessionPicker } from "./schedule-session-picker";
@@ -53,8 +55,17 @@ export function ScheduleForm(props: {
   );
   const [target, setTarget] = createSignal<Target>(initialTarget);
   const [sessionId, setSessionId] = createSignal(initialSession);
+  const [model, setModel] = createSignal(
+    source?.model ? `${source.model.providerID}/${source.model.modelID}` : "",
+  );
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
+
+  const [options] = createResource(
+    () => target() === "new",
+    (need) => (need ? getJson<OptionsResponse>("/options").catch(() => ({ models: [], agents: [] })) : { models: [], agents: [] }),
+  );
+  const models = () => settled(options)?.models ?? [];
 
   const workspaceOptions = createMemo(() => {
     const values = new Set(props.workspaces());
@@ -119,8 +130,10 @@ export function ScheduleForm(props: {
     if (target() === "named") {
       out.new_session = false;
       out.session_id = sessionId();
+      out.model = null;
     } else {
       out.new_session = true;
+      out.model = model() || null;
     }
     return out;
   };
@@ -281,6 +294,12 @@ export function ScheduleForm(props: {
           ]}
           onChange={(id) => setTarget(id as Target)}
         />
+        <Show when={target() === "new"}>
+          <TextField class="mt-3 gap-1.5">
+            <TextFieldLabel class="text-xs font-normal text-muted-foreground">{t("schedule.panel.model")}</TextFieldLabel>
+            <ScheduleModelPicker value={model()} models={models()} onChange={setModel} />
+          </TextField>
+        </Show>
         <Show when={target() === "named"}>
           <TextField class="mt-3 gap-1.5">
             <TextFieldLabel class="text-xs font-normal text-muted-foreground">{t("schedule.panel.sessionId")}</TextFieldLabel>

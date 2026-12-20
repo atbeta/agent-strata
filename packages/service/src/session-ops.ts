@@ -103,7 +103,13 @@ export function makeSessionControl(deps: SessionOpsDeps) {
     prompt: async (
       sessionId: string,
       text: string,
-      opts: { signal?: AbortSignal; messageId?: string; connectionId?: string; directory?: string } = {},
+      opts: {
+        signal?: AbortSignal;
+        messageId?: string;
+        connectionId?: string;
+        directory?: string;
+        model?: { providerID: string; modelID: string };
+      } = {},
     ) => {
       let conn: BackendDriver | undefined;
       if (opts.connectionId !== undefined) {
@@ -126,6 +132,7 @@ export function makeSessionControl(deps: SessionOpsDeps) {
       await sendPrompt(deps, sessionId, conn, native, [{ type: "text", text }], {
         signal: opts.signal,
         ...(opts.messageId ? { messageId: opts.messageId } : {}),
+        ...(opts.model ? { model: opts.model } : {}),
       });
     },
     archive: async (sessionId: string, archived: boolean) => {

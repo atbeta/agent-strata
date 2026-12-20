@@ -1700,6 +1700,7 @@ export interface ScheduleRow {
   /** the shape depends on the kind: at, every, daily, weekly */
   when: { kind: string } & Record<string, unknown>;
   target: { kind: string } & Record<string, unknown>;
+  model?: { providerID: string; modelID: string };
   next_at: string | null;
   last_run_at?: string;
   last_result?: string;

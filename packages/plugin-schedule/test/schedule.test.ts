@@ -926,6 +926,55 @@ describe("tools", () => {
     await p.shutdown();
   });
 
+  test("the application route stores, validates, and clears custom model on new_session schedules", async () => {
+    const { p } = await plugin();
+    const bad = await p.route!(
+      new Request("http://x", {
+        method: "POST",
+        body: JSON.stringify({
+          name: "bad-model",
+          prompt: "p",
+          workspace: WS,
+          daily: "09:00",
+          new_session: true,
+          model: "missing-slash",
+        }),
+      }),
+      "/schedules",
+    );
+    expect(bad!.status).toBe(400);
+
+    const created = await p.route!(
+      new Request("http://x", {
+        method: "POST",
+        body: JSON.stringify({
+          name: "daily-model",
+          prompt: "p",
+          workspace: WS,
+          daily: "09:00",
+          new_session: true,
+          model: "anthropic/claude-sonnet-4",
+        }),
+      }),
+      "/schedules",
+    );
+    expect(created!.status).toBe(200);
+    const createdBody = (await created!.json()) as { schedule: Schedule };
+    expect(createdBody.schedule.model).toEqual({ providerID: "anthropic", modelID: "claude-sonnet-4" });
+
+    const cleared = await p.route!(
+      new Request("http://x", {
+        method: "PUT",
+        body: JSON.stringify({ model: null }),
+      }),
+      `/schedules/${createdBody.schedule.id}`,
+    );
+    expect(cleared!.status).toBe(200);
+    const clearedBody = (await cleared!.json()) as { schedule: Schedule };
+    expect(clearedBody.schedule.model).toBeUndefined();
+    await p.shutdown();
+  });
+
   test("the application route names the session it acts for", async () => {
     const { p } = await plugin();
     const noSession = await p.route!(
@@ -1156,5 +1205,27 @@ describe("engine deadlines", () => {
       last_note: "schedule stopped",
     });
     expect(deps.file.load().find((row) => row.id === second.id)?.last_run_at).toBeUndefined();
+  });
+
+  test("new_session schedule forwards custom model to control.prompt", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sched-model-"));
+    const promptedModels: unknown[] = [];
+    const deps = engineDeps(dir, {
+      control: {
+        ...control(),
+        prompt: async (_sessionId, _text, opts) => {
+          promptedModels.push(opts?.model);
+        },
+      },
+    });
+    seed(dir, {
+      name: "model-run",
+      target: { kind: "new_session", connection_id: "c1" },
+      model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+    });
+    const engine = new ScheduleEngine(deps);
+    await engine.runDue(false);
+    await engine.stop();
+    expect(promptedModels).toEqual([{ providerID: "anthropic", modelID: "claude-sonnet-4" }]);
   });
 });

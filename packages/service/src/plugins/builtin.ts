@@ -102,7 +102,13 @@ export interface BuiltinOptions {
     prompt(
       sessionId: string,
       text: string,
-      opts?: { signal?: AbortSignal; messageId?: string; connectionId?: string; directory?: string },
+      opts?: {
+        signal?: AbortSignal;
+        messageId?: string;
+        connectionId?: string;
+        directory?: string;
+        model?: { providerID: string; modelID: string };
+      },
     ): Promise<void>;
     /** archive or restore a session (backend must support manage) */
     archive(sessionId: string, archived: boolean): Promise<void>;

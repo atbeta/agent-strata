@@ -16,6 +16,11 @@ export type Target =
   | { kind: "session"; session_id: string }
   | { kind: "new_session"; connection_id?: string };
 
+export interface ScheduleModel {
+  providerID: string;
+  modelID: string;
+}
+
 export type RunResult = "ok" | "skipped-busy" | "skipped-waiting" | "failed" | "missed" | "late";
 
 export type RunTrigger = "schedule" | "manual";
@@ -54,6 +59,8 @@ export interface Schedule {
   enabled: boolean;
   when: When;
   target: Target;
+  /** Optional model override when target is `new_session`. Omit for backend default. */
+  model?: ScheduleModel;
   /** computed; null for a finished one-shot */
   next_at: string | null;
   last_run_at?: string;

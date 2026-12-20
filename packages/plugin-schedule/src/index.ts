@@ -29,7 +29,7 @@ import type {
 } from "@agent-strata/plugin-sdk";
 import type { SessionView } from "@agent-strata/projector";
 import { ScheduleEngine, type ScheduleControl } from "./engine";
-import { describeWhen, firstAt, parseClock, parseWeekly, type Schedule, type When } from "./model";
+import { describeWhen, firstAt, parseClock, parseWeekly, type Schedule, type ScheduleModel, type When } from "./model";
 import { reconcileSchedulePermissions, type LivePermissions } from "./permissions";
 import { ScheduleRunsFile } from "./runs-file";
 import { SchedulesFile } from "./schedules-file";
@@ -100,6 +100,7 @@ export const manifest: PluginManifest = {
           session_id: { type: "string", description: "Target session; defaults to this session." },
           new_session: { type: "boolean", description: "Start a fresh session each fire instead." },
           connection_id: { type: "string", description: "For new_session: which backend connection; defaults to this session's." },
+          model: { type: "string", description: "For new_session: model as \"providerID/modelID\"; omit for backend default." },
           enabled: { type: "boolean", description: "Defaults to true." },
         },
         required: ["name", "prompt"],
@@ -147,6 +148,7 @@ export const manifest: PluginManifest = {
           session_id: { type: "string" },
           new_session: { type: "boolean" },
           connection_id: { type: "string" },
+          model: { type: "string" },
           enabled: { type: "boolean" },
         },
       },
@@ -337,11 +339,33 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
     }
   };
 
+  const parseModel = (raw: unknown): ScheduleModel | null | undefined | "invalid" => {
+    if (raw === undefined) return undefined;
+    if (raw === null) return null;
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      const slash = trimmed.indexOf("/");
+      if (slash <= 0 || slash === trimmed.length - 1) return "invalid";
+      const providerID = trimmed.slice(0, slash).trim();
+      const modelID = trimmed.slice(slash + 1).trim();
+      return providerID && modelID ? { providerID, modelID } : "invalid";
+    }
+    if (typeof raw === "object" && !Array.isArray(raw)) {
+      const obj = raw as { providerID?: unknown; modelID?: unknown };
+      const providerID = typeof obj.providerID === "string" ? obj.providerID.trim() : "";
+      const modelID = typeof obj.modelID === "string" ? obj.modelID.trim() : "";
+      return providerID && modelID ? { providerID, modelID } : "invalid";
+    }
+    return "invalid";
+  };
+
   const describe = (s: Schedule): string =>
     [
       `${s.id}  ${s.name}${s.enabled ? "" : "  (disabled)"}`,
       `  when: ${describeWhen(s.when)}${s.next_at ? `  next: ${s.next_at}` : ""}`,
       `  target: ${s.target.kind === "session" ? `session ${s.target.session_id}` : `new session${s.target.connection_id ? ` on ${s.target.connection_id}` : ""}`}`,
+      s.model ? `  model: ${s.model.providerID}/${s.model.modelID}` : undefined,
       `  created by: ${s.created_by}`,
       s.last_result ? `  last: ${s.last_result}${s.last_run_at ? ` at ${s.last_run_at}` : ""}${s.last_note ? ` — ${s.last_note}` : ""}` : undefined,
     ]
@@ -413,6 +437,9 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
       target = { kind: "session", session_id: targetSession };
     }
 
+    const parsedModel = parseModel(input.model);
+    if (parsedModel === "invalid") return { error: "model must be providerID/modelID" };
+
     const clash = find({ name });
     // The id is an internal handle. "taken by sch_…" does not say which
     // schedule it is, so the sentence stops at the name.
@@ -428,6 +455,7 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
       enabled: input.enabled !== false,
       when,
       target,
+      ...(target.kind === "new_session" && parsedModel ? { model: parsedModel } : {}),
       next_at: null,
     };
     schedule.next_at = isoOrNull(firstAt(when, Date.now()));
@@ -529,6 +557,8 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
     if (next.kind === "session" && !inScope(ownerId, next.session_id, workspace)) {
       return { error: "that session is not in this workspace" };
     }
+    const parsedModel = parseModel(input.model);
+    if (parsedModel === "invalid") return { error: "model must be providerID/modelID" };
 
     file.mutate((all) => {
       const cur = all.find((s) => s.id === target.id);
@@ -539,6 +569,11 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
       cur.workspace = workspace;
       cur.when = when;
       cur.target = next;
+      if (next.kind !== "new_session" || parsedModel === null) {
+        delete cur.model;
+      } else if (parsedModel !== undefined) {
+        cur.model = parsedModel;
+      }
       cur.next_at = enabled ? isoOrNull(firstAt(when, Date.now())) : null;
     });
     engine.rearm();

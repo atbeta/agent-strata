@@ -320,6 +320,19 @@ export function AutomationsView(props: {
                           <dd class="text-foreground/85">{whenText(row().when)}</dd>
                           <dt class="text-faint-foreground">{t("schedule.panel.sectionTarget")}</dt>
                           <dd class="min-w-0 truncate text-foreground/85"><ScheduleTarget row={row()} /></dd>
+                          <Show when={row().target.kind === "new_session" && row().model}>
+                            {(m) => (
+                              <>
+                                <dt class="text-faint-foreground">{t("schedule.panel.model")}</dt>
+                                <dd
+                                  class="min-w-0 truncate font-mono text-foreground/85"
+                                  title={`${m().providerID}/${m().modelID}`}
+                                >
+                                  {`${m().providerID}/${m().modelID}`}
+                                </dd>
+                              </>
+                            )}
+                          </Show>
                           <dt class="text-faint-foreground">{t("automation.workspace")}</dt>
                           <dd class="min-w-0 truncate font-mono text-muted-foreground" title={row().workspace}>{row().workspace || "—"}</dd>
                           <dt class="text-faint-foreground">{t("automation.next")}</dt>
