@@ -6,6 +6,7 @@ import { PathActions, resolveTarget, revealResolved, type PathApi } from "./path
 import { Code } from "./payload";
 import { RowButton } from "@/components/ui/row-button";
 import { Button } from "@/components/ui/button";
+import { Collapsible } from "@/components/ui/collapsible";
 import { MiniTabs } from "@/components/ui/mini-tabs";
 import { Icon } from "./icons";
 import { FileTypeIcon } from "./file-icon";
@@ -77,11 +78,11 @@ function Branch(props: {
           onClick={() => setOpen((v) => !v)}
         >
           <span aria-hidden="true" class="inline-flex size-4 shrink-0 items-center justify-center text-faint-foreground">
-            <Icon name={open() ? "chevron" : "chevron-right"} class="size-3.5" />
+            <Icon name="chevron" class={`size-3.5 transition-transform ${open() ? "" : "-rotate-90"}`} />
           </span>
           <span class="truncate">{props.path.split(/[/\\]/).filter(Boolean).at(-1)}</span>
         </RowButton>
-        <Show when={open()}>
+        <Collapsible open={open()}>
           <NodeList
             sessionId={props.sessionId}
             depth={props.depth}
@@ -92,7 +93,7 @@ function Branch(props: {
             onOpen={props.onOpen}
             focus={props.focus}
           />
-        </Show>
+        </Collapsible>
       </li>
     </Show>
   );

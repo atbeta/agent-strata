@@ -25,3 +25,5 @@ apps/desktop/ui/bench/results/
 
 # Chrome extension build output that is not part of dist/
 packages/plugin-browser/extension/*.zip
+
+.archify/

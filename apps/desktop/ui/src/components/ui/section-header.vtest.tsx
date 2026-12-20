@@ -50,7 +50,7 @@ test("a folder row reveals its fold arrow on hover in the same icon column", () 
   const host = mount(false);
   const button = host.querySelector("button")!;
   const chevron = [...button.querySelectorAll("svg")].find(
-    (svg) => svg.querySelector("path")?.getAttribute("d") === "M6.2 4 10 8l-3.8 4",
+    (svg) => svg.querySelector("path")?.getAttribute("d") === "M4 6.2 8 10l4-3.8",
   );
   const folder = [...button.querySelectorAll("svg")].find((svg) =>
     svg.querySelector("path")?.getAttribute("d")?.startsWith("M20 20a2 2 0 0 0 2-2V8"),
@@ -59,6 +59,7 @@ test("a folder row reveals its fold arrow on hover in the same icon column", () 
   expect(chevron).not.toBeNull();
   expect(chevron?.getAttribute("class")).toContain("opacity-0");
   expect(chevron?.getAttribute("class")).toContain("group-hover/hdr:opacity-100");
+  expect(chevron?.getAttribute("class")).toContain("-rotate-90");
   expect(folder?.getAttribute("class")).toContain("group-hover/hdr:opacity-0");
 });
 
@@ -68,6 +69,7 @@ test("an open folder's hover arrow points back down", () => {
     (svg) => svg.querySelector("path")?.getAttribute("d") === "M4 6.2 8 10l4-3.8",
   );
   expect(chevron?.getAttribute("class")).toContain("group-hover/hdr:opacity-100");
+  expect(chevron?.getAttribute("class")).not.toContain("-rotate-90");
 });
 
 test("a lane keeps its label shape rather than becoming a list row", () => {

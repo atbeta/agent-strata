@@ -20,6 +20,7 @@ import { stamp, t } from "./i18n";
 import { explain, fadeSignal } from "./errors";
 import { Icon } from "./icons";
 import { Button } from "@/components/ui/button";
+import { Collapsible } from "@/components/ui/collapsible";
 import { Switch } from "@/components/ui/switch";
 import { TextFieldInput } from "@/components/ui/text-field";
 import { Row, Segmented } from "./settings-blocks";
@@ -491,7 +492,7 @@ export function ManagedEngineRow(props: {
           </Show>
         </div>
 
-        <Show when={showPanel()}>
+        <Collapsible open={showPanel()}>
           <div class="divide-y divide-border/50 border-t border-border/55 bg-secondary/15 px-4">
             <Row
               label={t("settings.opencode.mode")}
@@ -621,7 +622,7 @@ export function ManagedEngineRow(props: {
               </Row>
             </Show>
           </div>
-        </Show>
+        </Collapsible>
       </div>
     </Show>
   );

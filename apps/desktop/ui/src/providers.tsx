@@ -18,6 +18,7 @@ import { settled } from "./resource";
 import type { ConnectionsCtl } from "./use-connections";
 import { connectionName } from "./connection-name";
 import { Button } from "@/components/ui/button";
+import { Collapsible } from "@/components/ui/collapsible";
 import { Tip } from "./tip";
 import { Picker } from "@/components/ui/picker";
 import {
@@ -437,27 +438,25 @@ function ProviderRow(props: {
         {(text) => <p role="alert" class="px-4 pt-1 text-2xs leading-4 text-destructive">{text()}</p>}
       </Show>
 
-      <Show when={props.open}>
-        <div id={panel()}>
-          <ProviderDetail
-            row={props.row}
-            method={props.method}
-            draft={props.draft}
-            inputs={props.inputs}
-            busy={props.busy}
-            flow={props.flow}
-            code={props.code}
-            onPick={props.onPick}
-            onDraft={props.onDraft}
-            onSave={props.onSave}
-            onInput={props.onInput}
-            onAuthorize={props.onAuthorize}
-            onCode={props.onCode}
-            onSubmitCode={props.onSubmitCode}
-            onCancelFlow={props.onCancelFlow}
-          />
-        </div>
-      </Show>
+      <Collapsible open={props.open} id={panel()}>
+        <ProviderDetail
+          row={props.row}
+          method={props.method}
+          draft={props.draft}
+          inputs={props.inputs}
+          busy={props.busy}
+          flow={props.flow}
+          code={props.code}
+          onPick={props.onPick}
+          onDraft={props.onDraft}
+          onSave={props.onSave}
+          onInput={props.onInput}
+          onAuthorize={props.onAuthorize}
+          onCode={props.onCode}
+          onSubmitCode={props.onSubmitCode}
+          onCancelFlow={props.onCancelFlow}
+        />
+      </Collapsible>
     </li>
   );
 }

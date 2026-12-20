@@ -27,7 +27,7 @@ describe("file browser icons", () => {
 
   test("directory and file rows share SVG icon columns", () => {
     const src = readFileSync(join(import.meta.dir, "files.tsx"), "utf8");
-    expect(src).toContain('name={open() ? "chevron" : "chevron-right"}');
+    expect(src).toContain('<Icon name="chevron"');
     expect(src).toContain("<FileTypeIcon name={node.name} />");
     expect(src).not.toContain('{open() ? "▾" : "▸"}');
   });

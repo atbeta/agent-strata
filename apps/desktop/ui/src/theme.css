@@ -3744,6 +3744,24 @@ textarea {
     margin-block-start: calc(var(--list-row-height) / 4);
   }
 
+  /* Smooth vertical disclosure (components/ui/collapsible.tsx). */
+  .collapse-grid {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+  .collapse-grid[data-open] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  .collapse-grid > .collapse-inner {
+    min-height: 0;
+    overflow: hidden;
+  }
+  .collapse-grid[data-open][data-settled] > .collapse-inner {
+    overflow: visible;
+  }
+
   /* Share the live outline's gutter with the dock. A split has one shared
      dock, so only a single or maximised transcript can set its inset. */
   [data-with-outline],
@@ -4507,6 +4525,31 @@ textarea {
       opacity: 0;
       transform: translateX(8px);
     }
+  }
+  /* Mirror of `.rail-in` for the left sidebar when unfolded by the user. */
+  .sidebar-in {
+    animation: sidebar-in var(--motion-base) var(--ease-out);
+  }
+  @keyframes sidebar-in {
+    from {
+      opacity: 0;
+      transform: translateX(-8px);
+    }
+  }
+  /* Vertical disclosure transitions: slightly longer ease-out when opening so
+     lists glide smoothly, snappier close when folding away. */
+  .collapse-grid {
+    transition:
+      grid-template-rows var(--motion-base) var(--ease-out),
+      opacity var(--motion-fast) var(--ease-in);
+  }
+  .collapse-grid[data-open] {
+    transition:
+      grid-template-rows var(--motion-slow) var(--ease-out),
+      opacity var(--motion-base) var(--ease-out);
+  }
+  [data-group] {
+    transition: margin-block-start var(--motion-base) var(--ease-out);
   }
   .message-actions-tools {
     transition: opacity var(--motion-fast) ease;

@@ -8,6 +8,7 @@ import { explain, fadeSignal } from "./errors";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { Button } from "@/components/ui/button";
+import { Collapsible } from "@/components/ui/collapsible";
 import { Tip } from "@/tip";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { RowButton } from "@/components/ui/row-button";
@@ -97,7 +98,7 @@ export function ArchivedSection(props: {
           }`}
         />
       </RowButton>
-      <Show when={open()}>
+      <Collapsible open={open()}>
         <ul class="mt-1 max-h-72 space-y-0.5 overflow-y-auto pr-0.5">
           <For each={rows()}>
             {(row) => {
@@ -175,7 +176,7 @@ export function ArchivedSection(props: {
         <Show when={error()}>
           <p class="px-1 pt-1 text-2xs text-destructive">{error()}</p>
         </Show>
-      </Show>
+      </Collapsible>
       <ConfirmDialog
         open={confirm() !== undefined}
         title={t("sidebar.session.deleteTitle", {

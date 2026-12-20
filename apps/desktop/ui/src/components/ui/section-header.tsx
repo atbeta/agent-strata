@@ -75,8 +75,11 @@ export function SectionHeader(props: {
             />
             <Show when={foldsOnIcon()}>
               <Icon
-                name={props.open ? "chevron" : "chevron-right"}
-                class="absolute inset-0 size-3.5 text-muted-foreground opacity-0 transition-opacity group-hover/hdr:opacity-100 group-focus-visible/hdr:opacity-100"
+                name="chevron"
+                class={cn(
+                  "absolute inset-0 size-3.5 text-muted-foreground opacity-0 transition-[opacity,transform] group-hover/hdr:opacity-100 group-focus-visible/hdr:opacity-100",
+                  !props.open && "-rotate-90",
+                )}
               />
             </Show>
           </span>

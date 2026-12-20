@@ -42,6 +42,7 @@ import { SessionListItem } from "./sidebar-row";
 import { ComparePick } from "./compare-pick";
 import { ArchivedSection } from "./archived-section";
 import { Button } from "@/components/ui/button";
+import { Collapsible } from "@/components/ui/collapsible";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { RowButton } from "@/components/ui/row-button";
 import { SectionHeader } from "@/components/ui/section-header";
@@ -165,6 +166,8 @@ export function Sidebar(props: {
       scroll it into view, then cleared. The overview's project rows use it. */
   focusDir?: () => string | undefined;
   clearFocusDir?: () => void;
+  /** Play the entrance slide when the user unfolds the sidebar (never on initial boot). */
+  entering?: boolean;
 }) {
   const list = () => props.list;
   const [sessionDelete, setSessionDelete] = createSignal<{ id: string; title: string; data: SessionData }>();
@@ -603,7 +606,7 @@ export function Sidebar(props: {
             ) : undefined
           }
         />
-        <Show when={open()}>
+        <Collapsible open={open()}>
           <For each={rowIds()}>
             {(id) => {
               // A row the group does not hold has nothing to draw. `prev!`
@@ -688,7 +691,7 @@ export function Sidebar(props: {
               {t("sidebar.project.loadCapped")}
             </p>
           </Show>
-        </Show>
+        </Collapsible>
       </section>
     );
   };
@@ -737,7 +740,10 @@ export function Sidebar(props: {
   return (
     <aside
       ref={bindSidebar}
-      class="relative flex shrink-0 flex-col border-r border-border bg-sidebar"
+      class={cn(
+        "relative flex shrink-0 flex-col border-r border-border bg-sidebar",
+        props.entering && "sidebar-in",
+      )}
       style={{ width: `${sidebarWidth()}px` }}
     >
       <div
@@ -1096,13 +1102,16 @@ export function Sidebar(props: {
                 <span class="shrink-0 text-2xs tabular-nums">
                   {worktreeGroups().length}
                 </span>
-                <Icon name={worktreesOpen() ? "chevron" : "chevron-right"} class="size-3 shrink-0" />
+                <Icon
+                  name="chevron"
+                  class={cn("size-3 shrink-0 transition-transform", !worktreesOpen() && "-rotate-90")}
+                />
               </RowButton>
-              <Show when={worktreesOpen()}>
+              <Collapsible open={worktreesOpen()}>
                 <div class="pl-1">
                   <For each={worktreeKeys()}>{renderGroup}</For>
                 </div>
-              </Show>
+              </Collapsible>
             </div>
           </Show>
         </Show>

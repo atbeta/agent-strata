@@ -295,9 +295,11 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = createSignal(
     canCollapseSidebar() ? readSidebarOpen() : true,
   );
+  const [sidebarEntering, setSidebarEntering] = createSignal(false);
   const toggleSidebar = () => {
     const next = !sidebarOpen();
     writeSidebarOpen(next);
+    setSidebarEntering(next);
     setSidebarOpen(next);
   };
   const openPalette = () => setPaletteOpen(true);
@@ -1098,6 +1100,7 @@ export function App() {
             onOpenFleet={openFleet}
             focusDir={focusDir}
             clearFocusDir={() => setFocusDir(undefined)}
+            entering={sidebarEntering()}
           />
         </Guarded>
       </Show>

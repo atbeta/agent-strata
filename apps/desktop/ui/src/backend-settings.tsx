@@ -12,6 +12,7 @@ import {
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { Button } from "@/components/ui/button";
+import { Collapsible } from "@/components/ui/collapsible";
 import { TextFieldInput } from "@/components/ui/text-field";
 import {
   DropdownMenu,
@@ -304,7 +305,7 @@ export function BackendSettings(props: { conns: ConnectionsCtl }) {
           </Show>
         </Card>
 
-        <Show when={showAddForm()}>
+        <Collapsible open={showAddForm()}>
           <Card class="mt-3">
             <div class="py-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
@@ -370,7 +371,7 @@ export function BackendSettings(props: { conns: ConnectionsCtl }) {
                           <span class="text-muted-foreground">{t("connect.form.authFilled")}</span>
                         </Show>
                       </Button>
-                      <Show when={authOpen()}>
+                      <Collapsible open={authOpen()}>
                         <p class="mt-1 text-2xs leading-4 text-muted-foreground">
                           {t("connect.form.authHint")}
                         </p>
@@ -403,7 +404,7 @@ export function BackendSettings(props: { conns: ConnectionsCtl }) {
                             />
                           </div>
                         </div>
-                      </Show>
+                      </Collapsible>
                     </div>
                     <Show when={remoteNotice()}>
                       <p class="flex items-start gap-1.5 text-2xs text-muted-foreground">
@@ -469,7 +470,7 @@ export function BackendSettings(props: { conns: ConnectionsCtl }) {
               </div>
             </div>
           </Card>
-        </Show>
+        </Collapsible>
       </Group>
 
       <Group label={t("settings.shell.group")}>

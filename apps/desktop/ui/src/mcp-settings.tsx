@@ -1,5 +1,6 @@
 import { createEffect, createResource, createSignal, For, Index, onCleanup, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
+import { Collapsible } from "@/components/ui/collapsible";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   DropdownMenu,
@@ -873,8 +874,8 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
                                 >
                                   <span>{inventoryLabel(info())}</span>
                                   <Icon
-                                    name={isExpanded() ? "chevron" : "chevron-right"}
-                                    class="size-3 shrink-0"
+                                    name="chevron"
+                                    class={`size-3 shrink-0 transition-transform ${isExpanded() ? "" : "-rotate-90"}`}
                                   />
                                 </Button>
                               )}
@@ -949,9 +950,10 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
                           </div>
                         </div>
 
-                        <Show when={isExpanded() && inv()}>
-                          {(info) => (
-                            <div class="mt-2.5 border-t border-border/50 pt-2.5">
+                        <Collapsible open={isExpanded() && Boolean(inv())}>
+                          <Show when={inv()}>
+                            {(info) => (
+                              <div class="mt-2.5 border-t border-border/50 pt-2.5">
                               <Show when={info().tools.length > 8}>
                                 <TextFieldInput
                                   size="xs"
@@ -1007,9 +1009,10 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
                                   </ul>
                                 </Show>
                               </Show>
-                            </div>
-                          )}
-                        </Show>
+                              </div>
+                            )}
+                          </Show>
+                        </Collapsible>
 
                         <Show when={auth()?.name === item.name ? auth() : undefined}>
                           {(a) => (
