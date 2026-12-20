@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createResource, createSignal, For, on, onCleanup, Show } from "solid-js";
 import {
   backendLabel,
   connectBackend,
@@ -16,6 +16,7 @@ import { explain, fadeSignal } from "./errors";
 import { shortStamp, t } from "./i18n";
 import { Icon } from "./icons";
 import { Tip } from "./tip";
+import { readDiagnosticErrors } from "./diagnostics-api";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -409,10 +410,31 @@ export function ConnectionsFooter(props: { conns: ConnectionsCtl }) {
   const headline = () => backendHeadline(c().phase());
   const headlineTone = () =>
     headline() === "failed" || headline() === "unreachable" ? "text-destructive" : "text-muted-foreground";
+  const [diagReason, setDiagReason] = createSignal<string | undefined>();
+  createEffect(
+    on(
+      () => [c().connected(), headline()] as const,
+      ([connected, h]) => {
+        if (connected || (h !== "failed" && h !== "unreachable")) {
+          setDiagReason(undefined);
+          return;
+        }
+        void readDiagnosticErrors({ code: "backend.unreachable", since: "24h" })
+          .then((res) => setDiagReason(res.errors[0]?.sample.message))
+          .catch(() => setDiagReason(undefined));
+      },
+    ),
+  );
+  const failureReason = () =>
+    c().connErr() ||
+    c().attempts?.().find((a) => a.phase === "failed" && a.error)?.error ||
+    diagReason();
   return (
     <div class="border-t border-border px-2">
-      <Show when={c().connErr() && !c().connected()}>
-        <p class="my-1 px-1.5 font-mono text-2xs text-destructive">{c().connErr()}</p>
+      <Show when={failureReason() && !c().connected()}>
+        <p class="my-1 truncate px-1.5 font-mono text-2xs text-destructive" title={failureReason()}>
+          {failureReason()}
+        </p>
       </Show>
       <div class="flex min-h-7 items-center gap-1">
         <div class="min-w-0 flex-1">

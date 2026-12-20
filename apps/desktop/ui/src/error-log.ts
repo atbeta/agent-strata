@@ -10,8 +10,10 @@
  * webview's own menu is suppressed).
  *
  * This is that trace. An uncaught error, an unhandled rejection and a boundary
- * catch all land in the console and in one bounded ring in storage, so the
- * record outlives the window that produced it.
+ * catch all land in the console, in one bounded ring in storage, and are
+ * forwarded to the local service (`POST /diagnostics/errors`). If the service
+ * is unreachable when a failure occurs, it stays in the pending queue in
+ * localStorage and is flushed on reconnect.
  */
 
 /** Where a record came from. */
@@ -28,11 +30,21 @@ export type LoggedError = {
 };
 
 export const ERROR_LOG_KEY = "strata.errors";
+const PENDING_ERROR_KEY = "strata.errors.pending";
 
 /** Newest wins; the ring is a record of recent failures, not a journal. */
 const KEEP = 20;
 
 type ErrorStorage = Pick<Storage, "getItem" | "setItem">;
+
+type ErrorReporter = (entries: readonly LoggedError[]) => Promise<boolean>;
+
+let reporter: ErrorReporter | undefined;
+
+/** Register the local-service reporter (`POST /diagnostics/errors`). */
+export function setErrorReporter(fn: ErrorReporter | undefined): void {
+  reporter = fn;
+}
 
 /** A failure as one line and, when there is one, its stack. Never throws. */
 export function describeError(err: unknown): { message: string; stack?: string } {
@@ -48,15 +60,40 @@ export function describeError(err: unknown): { message: string; stack?: string }
   }
 }
 
-/** The ring, oldest first. Unreadable storage reads as no record at all. */
-export function readLoggedErrors(storage?: ErrorStorage): LoggedError[] {
+function readRing(key: string, storage?: ErrorStorage): LoggedError[] {
   try {
-    const raw = (storage ?? localStorage).getItem(ERROR_LOG_KEY);
+    const raw = (storage ?? localStorage).getItem(key);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as LoggedError[]) : [];
   } catch {
     return [];
+  }
+}
+
+function writeRing(key: string, entries: LoggedError[], storage?: ErrorStorage): void {
+  try {
+    (storage ?? localStorage).setItem(key, JSON.stringify(entries.slice(-KEEP)));
+  } catch {
+    // Private mode, a full quota, a disabled store — nothing here may throw.
+  }
+}
+
+/** The ring, oldest first. Unreadable storage reads as no record at all. */
+export function readLoggedErrors(storage?: ErrorStorage): LoggedError[] {
+  return readRing(ERROR_LOG_KEY, storage);
+}
+
+/** Flush any UI errors queued while the local service was unavailable. */
+export async function flushPendingErrors(storage?: ErrorStorage): Promise<void> {
+  if (!reporter) return;
+  const pending = readRing(PENDING_ERROR_KEY, storage);
+  if (pending.length === 0) return;
+  try {
+    const ok = await reporter(pending);
+    if (ok) writeRing(PENDING_ERROR_KEY, [], storage);
+  } catch {
+    // Never re-record a failure of the error reporter itself.
   }
 }
 
@@ -82,13 +119,26 @@ export function recordError(
   } catch {
     // A window with no console still gets the storage record below.
   }
-  try {
-    const store = storage ?? localStorage;
-    const next = [...readLoggedErrors(store), logged].slice(-KEEP);
-    store.setItem(ERROR_LOG_KEY, JSON.stringify(next));
-  } catch {
-    // Private mode, a full quota, a disabled store — the console line is the
-    // whole record then, and nothing here may take the window down with it.
+  // Always keep the local fallback ring so diagnostic bundles include recent
+  // UI errors even if the service was restarted.
+  writeRing(ERROR_LOG_KEY, [...readRing(ERROR_LOG_KEY, storage), logged], storage);
+
+  // When an explicit custom storage is passed (unit tests), skip network reporting.
+  if (!storage) {
+    if (reporter) {
+      const send = reporter;
+      void send([logged])
+        .then((ok) => {
+          if (!ok) {
+            writeRing(PENDING_ERROR_KEY, [...readRing(PENDING_ERROR_KEY), logged]);
+          }
+        })
+        .catch(() => {
+          writeRing(PENDING_ERROR_KEY, [...readRing(PENDING_ERROR_KEY), logged]);
+        });
+    } else {
+      writeRing(PENDING_ERROR_KEY, [...readRing(PENDING_ERROR_KEY), logged]);
+    }
   }
   return logged;
 }

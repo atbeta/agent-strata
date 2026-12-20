@@ -361,8 +361,119 @@ fn wait_service_ready(port: u16, deadline: Duration) -> bool {
     }
 }
 
+const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+
+/// Rotate `service.log` to `service.log.1` when it reaches `max_bytes`.
+/// Keeps at most two files (`.log` and `.log.1`). Errors are ignored so a
+/// rotation glitch never blocks startup.
+fn rotate_log(path: &Path, max_bytes: u64) {
+    let Ok(meta) = fs::metadata(path) else { return };
+    if meta.len() < max_bytes {
+        return;
+    }
+    let mut rotated = path.as_os_str().to_os_string();
+    rotated.push(".1");
+    let backup = PathBuf::from(rotated);
+    let _ = fs::remove_file(&backup);
+    let _ = fs::rename(path, &backup);
+}
+
 fn open_log(path: &Path) -> Option<File> {
+    rotate_log(path, MAX_LOG_BYTES);
     OpenOptions::new().create(true).append(true).open(path).ok()
+}
+
+/// Append a structured shell-side error into `diagnostics/shell-errors.jsonl`.
+/// The local service ingests and clears this file at startup so shell failures
+/// join the same aggregated error record as service and UI errors.
+fn record_shell_error(data: &Path, code: &str, message: &str, kind: &str) {
+    let dir = data.join("diagnostics");
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join("shell-errors.jsonl");
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let line = serde_json::json!({
+        "code": code,
+        "message": message,
+        "kind": kind,
+        "at": at,
+    });
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+fn safe_backup_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.ends_with(".db")
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
+}
+
+/// Replace `events.db` (and its WAL/SHM companions) with `backups/<name>`,
+/// setting the current files aside as `*.broken-<stamp>` and rolling back if
+/// the copy fails so no data is ever lost.
+fn restore_backup_files_with<F>(
+    data: &Path,
+    name: &str,
+    stamp: &str,
+    copy_fn: F,
+) -> Result<String, String>
+where
+    F: FnOnce(&Path, &Path) -> std::io::Result<u64>,
+{
+    if !safe_backup_name(name) {
+        return Err("invalid backup name".into());
+    }
+    let backup_path = data.join("backups").join(name);
+    if !backup_path.is_file() {
+        return Err("backup file not found".into());
+    }
+    let db_path = data.join("events.db");
+    let moved_name = format!("events.db.broken-{stamp}");
+
+    let pairs: Vec<(PathBuf, PathBuf)> = [
+        ("events.db", format!("events.db.broken-{stamp}")),
+        ("events.db-wal", format!("events.db-wal.broken-{stamp}")),
+        ("events.db-shm", format!("events.db-shm.broken-{stamp}")),
+    ]
+    .into_iter()
+    .map(|(src, dst)| (data.join(src), data.join(dst)))
+    .collect();
+
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (src, dst) in &pairs {
+        if src.exists() {
+            if let Err(e) = fs::rename(src, dst) {
+                for (orig, aside) in moved.iter().rev() {
+                    let _ = fs::rename(aside, orig);
+                }
+                return Err(format!("could not move {} aside: {e}", src.display()));
+            }
+            moved.push((src.clone(), dst.clone()));
+        }
+    }
+
+    if let Err(e) = copy_fn(&backup_path, &db_path) {
+        let _ = fs::remove_file(&db_path);
+        for (orig, aside) in moved.iter().rev() {
+            let _ = fs::rename(aside, orig);
+        }
+        return Err(format!("could not copy backup into place: {e}"));
+    }
+
+    Ok(moved_name)
+}
+
+fn restore_backup_files(data: &Path, name: &str, stamp: &str) -> Result<String, String> {
+    restore_backup_files_with(data, name, stamp, |src, dst| fs::copy(src, dst))
 }
 
 /// Keep a file to its owner.
@@ -1115,6 +1226,7 @@ impl Sidecars {
             } else {
                 owner_only(&path);
             }
+            record_shell_error(&data, "shell.port_in_use", &detail, "env");
             return Err("portInUse".into());
         }
 
@@ -1318,6 +1430,7 @@ impl Sidecars {
                     };
                     eprintln!("agent-strata: {detail}");
                     log_note(&log, &detail);
+                    record_shell_error(&data, "shell.sidecar_start", &detail, "env");
                     reap(&mut child);
                     None
                 }
@@ -1565,6 +1678,33 @@ fn open_log_file() -> Result<String, String> {
     }
     open_path(&path).map_err(|e| format!("could not open {}: {e}", path.display()))?;
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// Restore `events.db` from a managed backup file while the service is stopped.
+/// Leaves the embedded OpenCode server untouched; rolls back and restarts the
+/// service if copying the backup fails.
+#[tauri::command]
+fn restore_backup(state: tauri::State<Sidecars>, name: String) -> Result<serde_json::Value, String> {
+    if !safe_backup_name(&name) {
+        return Err("invalid backup name".into());
+    }
+    let data = data_dir();
+    let backup_path = data.join("backups").join(&name);
+    if !backup_path.is_file() {
+        return Err("backup file not found".into());
+    }
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    state.stop_service();
+    let restored = restore_backup_files(&data, &name, &stamp);
+    let restart = state.bring_up();
+    match (restored, restart) {
+        (Ok(moved_aside), Ok(())) => Ok(serde_json::json!({
+            "ok": true,
+            "moved_aside": moved_aside,
+        })),
+        (Ok(_), Err(e)) => Err(format!("backup restored, but service failed to restart: {e}")),
+        (Err(e), _) => Err(e),
+    }
 }
 
 /// Open the OS notification pane. The desktop notification plugin does not
@@ -1847,6 +1987,7 @@ fn main() {
             retry_service,
             service_crash,
             open_log_file,
+            restore_backup,
             open_chrome_extension_folder,
             chrome_extension_folder,
             open_notification_settings,
@@ -2042,8 +2183,10 @@ fn main() {
 #[cfg(all(test, unix))]
 mod tests {
     use super::{
-        answer_login, auth_scan, open_log, reap, spawn, spawn_opencode_supervisor, Log, LoginPipe,
+        answer_login, auth_scan, open_log, reap, record_shell_error, restore_backup_files,
+        restore_backup_files_with, rotate_log, spawn, spawn_opencode_supervisor, Log, LoginPipe,
     };
+    use std::fs;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
@@ -2348,5 +2491,83 @@ mod tests {
         ] {
             assert!(body.contains(item), "macOS menu is missing {item}:\n{body}");
         }
+    }
+
+    #[test]
+    fn rotate_log_moves_oversized_file_and_keeps_small_file() {
+        let dir = std::env::temp_dir().join(format!("strata-rotate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("temp dir");
+        let log = dir.join("service.log");
+        let prev = dir.join("service.log.1");
+
+        // Under threshold: untouched.
+        fs::write(&log, b"small").expect("write small");
+        rotate_log(&log, 16);
+        assert_eq!(fs::read(&log).expect("read small"), b"small");
+        assert!(!prev.exists());
+
+        // At or over threshold: rotated to .1, overwriting any older .1.
+        fs::write(&prev, b"oldest").expect("write oldest");
+        fs::write(&log, b"0123456789abcdef").expect("write full");
+        rotate_log(&log, 16);
+        assert!(!log.exists());
+        assert_eq!(fs::read(&prev).expect("read rotated"), b"0123456789abcdef");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_backup_sets_current_files_aside_and_copies_backup() {
+        let dir = std::env::temp_dir().join(format!("strata-restore-ok-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("backups")).expect("backups dir");
+        fs::write(dir.join("events.db"), b"broken-db").expect("db");
+        fs::write(dir.join("events.db-wal"), b"broken-wal").expect("wal");
+        fs::write(dir.join("backups/events-20261220-090000.db"), b"good-backup").expect("backup");
+
+        let moved = restore_backup_files(&dir, "events-20261220-090000.db", "20261220-120000")
+            .expect("restore ok");
+        assert_eq!(moved, "events.db.broken-20261220-120000");
+        assert_eq!(fs::read(dir.join("events.db")).expect("new db"), b"good-backup");
+        assert!(!dir.join("events.db-wal").exists());
+        assert_eq!(
+            fs::read(dir.join("events.db.broken-20261220-120000")).expect("aside db"),
+            b"broken-db"
+        );
+        assert_eq!(
+            fs::read(dir.join("events.db-wal.broken-20261220-120000")).expect("aside wal"),
+            b"broken-wal"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_backup_rolls_back_when_copy_fails_and_rejects_bad_names() {
+        let dir = std::env::temp_dir().join(format!("strata-restore-fail-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("backups")).expect("backups dir");
+        fs::write(dir.join("events.db"), b"original-db").expect("db");
+        fs::write(dir.join("events.db-wal"), b"original-wal").expect("wal");
+        fs::write(dir.join("backups/good.db"), b"backup").expect("backup");
+
+        assert!(restore_backup_files(&dir, "../evil.db", "t1").is_err());
+        assert!(restore_backup_files(&dir, "not-a-db.txt", "t1").is_err());
+
+        let err = restore_backup_files_with(&dir, "good.db", "t2", |_src, dst| {
+            let _ = fs::write(dst, b"partial");
+            Err(std::io::Error::new(std::io::ErrorKind::Other, "disk full"))
+        });
+        assert!(err.is_err());
+        assert_eq!(fs::read(dir.join("events.db")).expect("restored orig"), b"original-db");
+        assert_eq!(fs::read(dir.join("events.db-wal")).expect("restored wal"), b"original-wal");
+        assert!(!dir.join("events.db.broken-t2").exists());
+
+        record_shell_error(&dir, "shell.port_in_use", "port 7700 busy", "env");
+        let recorded = fs::read_to_string(dir.join("diagnostics/shell-errors.jsonl")).expect("jsonl");
+        assert!(recorded.contains("shell.port_in_use"));
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

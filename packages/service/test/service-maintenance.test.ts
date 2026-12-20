@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startService, type RunningService } from "../src/index";
 import { ev } from "./service-harness";
 
-describe("store maintenance", () => {
+describe("store and diagnostics summary", () => {
   const withFileStore = async (
     run: (ctx: { dir: string; db: string; base: string; svc: RunningService }) => Promise<void>,
   ) => {
@@ -79,68 +79,29 @@ describe("store maintenance", () => {
     }
   });
 
-  test("the snapshot reports file sizes and the rebuildable/local split", async () => {
+  test("GET /diagnostics/summary reports db size, backups, and corruption state; legacy /maintenance routes are gone", async () => {
     await withFileStore(async ({ db, base, svc }) => {
       svc.store.append([
         ev("opencode:a", "session.started", { title: "A", workspace: "/a" }, "2026-01-01T00:00:00Z"),
         ev("opencode:a", "turn.user", { turn_id: "t1", content: [{ type: "text", text: "hello" }] }, "2026-01-01T00:00:01Z"),
         fact("opencode:a"),
       ]);
-      const got = (await fetch(`${base}/maintenance`).then((r) => r.json())) as {
-        db: { path: string; bytes: number; stats: Record<string, unknown> };
+      const got = (await fetch(`${base}/diagnostics/summary`).then((r) => r.json())) as {
+        db: { path: string; bytes: number };
         backups: unknown[];
-        legacy: unknown[];
+        db_corrupt: boolean;
+        large: boolean;
       };
       expect(got.db.path).toBe(db);
       expect(got.db.bytes).toBeGreaterThan(0);
-      expect(got.db.stats).toMatchObject({ sessions: 1, events: 3, rebuildable: { events: 2 }, local: { events: 1 } });
       expect(got.backups).toEqual([]);
-      expect(got.legacy).toEqual([]);
-    });
-  });
+      expect(got.db_corrupt).toBe(false);
+      expect(got.large).toBe(false);
 
-  test("a clean previews, then removes only rebuildable events", async () => {
-    await withFileStore(async ({ base, svc }) => {
-      svc.store.append([
-        ev("opencode:a", "session.started", { title: "A", workspace: "/a" }, "2026-01-01T00:00:00Z"),
-        ev("opencode:a", "turn.user", { turn_id: "t1", content: [{ type: "text", text: "hello" }] }, "2026-01-01T00:00:01Z"),
-        fact("opencode:a"),
-      ]);
-      const post = (body: unknown) =>
-        fetch(`${base}/maintenance/clean`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(body),
-        }).then((r) => r.json());
-
-      const preview = await post({ mode: "rebuildable", session_ids: ["opencode:a"] });
-      expect(preview.applied).toBe(false);
-      expect(preview.totals).toMatchObject({ sessions: 1, rebuildable: 2, local: 1 });
-      expect(preview.targets[0]).toMatchObject({ title: "A", rebuildable: 2, local: 1 });
-
-      const applied = await post({ mode: "rebuildable", session_ids: ["opencode:a"], apply: true });
-      expect(applied.deleted).toBe(2);
-      expect(svc.store.read({ session_id: "opencode:a" }).map((e) => e.type)).toEqual(["permission.requested"]);
-      expect(svc.store.listSessions()).toHaveLength(1);
-    });
-  });
-
-  test("a backup is listed and can be deleted", async () => {
-    await withFileStore(async ({ base, dir, svc }) => {
-      svc.store.append([ev("opencode:a", "session.started", { title: "A", workspace: "/a" }, "2026-01-01T00:00:00Z")]);
-      const after = (await fetch(`${base}/maintenance/backup`, { method: "POST" }).then((r) => r.json())) as {
-        backups: { name: string; bytes: number }[];
-      };
-      expect(after.backups).toHaveLength(1);
-      const name = after.backups[0]!.name;
-      expect(after.backups[0]!.bytes).toBeGreaterThan(0);
-      expect(existsSync(join(dir, "backups", name))).toBe(true);
-
-      const removed = (await fetch(`${base}/maintenance/backups/${encodeURIComponent(name)}`, { method: "DELETE" }).then((r) => r.json())) as {
-        backups: unknown[];
-      };
-      expect(removed.backups).toEqual([]);
-      expect(existsSync(join(dir, "backups", name))).toBe(false);
+      const old = await fetch(`${base}/maintenance`);
+      expect(old.status).toBe(404);
+      const oldClean = await fetch(`${base}/maintenance/clean`, { method: "POST" });
+      expect(oldClean.status).toBe(404);
     });
   });
 
@@ -163,21 +124,6 @@ describe("store maintenance", () => {
       expect(removed.status).toBe(200);
       expect(await removed.json()).toMatchObject({ ok: true, backend: false, local: 1 });
       expect(svc.store.read({ session_id: "opencode:a" })).toHaveLength(0);
-    });
-  });
-
-  test("legacy snapshots are visible and deletable; other names are not", async () => {
-    await withFileStore(async ({ base, dir }) => {
-      writeFileSync(join(dir, "events.db.bak-20260101-0000"), "old");
-      const listed = (await fetch(`${base}/maintenance`).then((r) => r.json())) as { legacy: { name: string; bytes: number }[] };
-      expect(listed.legacy.map((file) => file.name)).toContain("events.db.bak-20260101-0000");
-
-      const bad = await fetch(`${base}/maintenance/legacy/events.db`, { method: "DELETE" });
-      expect(bad.status).toBe(400);
-
-      const removed = await fetch(`${base}/maintenance/legacy/${encodeURIComponent("events.db.bak-20260101-0000")}`, { method: "DELETE" });
-      expect(removed.status).toBe(200);
-      expect(existsSync(join(dir, "events.db.bak-20260101-0000"))).toBe(false);
     });
   });
 });

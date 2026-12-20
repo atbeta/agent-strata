@@ -44,6 +44,10 @@ export class LiveOverlay {
     return (this.bySession.get(sessionId)?.size ?? 0) > 0;
   }
 
+  hasActive(): boolean {
+    return this.bySession.size > 0;
+  }
+
   /** The live messages numbered after the stored ones, so a projection applies them last. */
   events(sessionId: string, afterSeq: number): Event[] {
     const messages = this.bySession.get(sessionId);

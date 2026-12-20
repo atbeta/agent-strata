@@ -25,6 +25,7 @@ import { endpointShort, type ConnectionsCtl } from "./use-connections";
 import type { Connection, ConnectionAttempt } from "./api";
 import { sourceColor } from "./source-color";
 import { Tip } from "./tip";
+import { readDiagnosticErrors } from "./diagnostics-api";
 
 /** The tier a badge names, in the user's terms: where the machine is. */
 function tierWord(tier: Connection["tier"]): string {
@@ -138,6 +139,21 @@ export function BackendSettings(props: { conns: ConnectionsCtl }) {
   const pending = () =>
     c().attempts().filter((attempt) => !live().some((conn) => conn.baseUrl === attempt.endpoint));
   const [shellDefault, setShellDefault] = createSignal(readTerminalShell());
+  const [schemaDrift] = createResource(async () => {
+    try {
+      const res = await readDiagnosticErrors({ code: "schema.drift", since: "7d" });
+      return res.errors.filter((e) => e.count >= 3);
+    } catch {
+      return [];
+    }
+  });
+  const hasSchemaDrift = (conn: Connection) => {
+    if (conn.backend !== "opencode") return false;
+    const list = settled(schemaDrift) ?? [];
+    return list.some(
+      (entry) => !entry.sample.context?.backend || entry.sample.context.backend === conn.baseUrl,
+    );
+  };
   const [authOpen, setAuthOpen] = createSignal(false);
   const hasAuth = () => c().connUser() !== "" || c().connPass() !== "";
   const remoteNotice = () => {
@@ -212,6 +228,11 @@ export function BackendSettings(props: { conns: ConnectionsCtl }) {
                     </div>
                   </div>
                   {pluginsMissingLine(conn)}
+                  <Show when={hasSchemaDrift(conn)}>
+                    <p class="mt-2 text-2xs leading-4 text-muted-foreground">
+                      {t("settings.backends.schemaDrift")}
+                    </p>
+                  </Show>
                 </div>
               )}
             </For>

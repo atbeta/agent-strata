@@ -1,4 +1,4 @@
-import type { SessionData } from "./maintenance-api";
+import type { SessionData } from "./session-data-api";
 import { t } from "./i18n";
 
 /**

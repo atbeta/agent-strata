@@ -1,5 +1,5 @@
 import { Dialog as DialogPrimitive } from "@kobalte/core/dialog";
-import { Show } from "solid-js";
+import { Show, type JSX } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/icons";
 import { cn } from "@/lib/utils";
@@ -21,6 +21,8 @@ export function ConfirmDialog(props: {
   confirmLabel: string;
   cancelLabel: string;
   pending?: boolean;
+  confirmDisabled?: boolean;
+  children?: JSX.Element;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -59,6 +61,9 @@ export function ConfirmDialog(props: {
                 <DialogPrimitive.Description class="mt-1.5 text-sm leading-6 text-muted-foreground">
                   {props.description}
                 </DialogPrimitive.Description>
+                <Show when={props.children}>
+                  <div class="mt-3">{props.children}</div>
+                </Show>
               </div>
             </div>
             <div class="mt-5 flex shrink-0 flex-wrap justify-end gap-2">
@@ -81,7 +86,7 @@ export function ConfirmDialog(props: {
                 variant="destructive"
                 class="min-w-16"
                 aria-busy={props.pending}
-                disabled={props.pending}
+                disabled={props.pending || props.confirmDisabled}
                 onClick={() => props.onConfirm()}
               >
                 <Show when={props.pending}>

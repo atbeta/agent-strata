@@ -31,11 +31,22 @@ export function normalizeOpencodeEvent(raw: unknown): Event | undefined {
   return evt as unknown as Event;
 }
 
+export interface OpencodeStreamError {
+  code: string;
+  kind: "bug" | "env";
+  error: unknown;
+}
+
+function isZodError(err: unknown): boolean {
+  return Boolean(err && typeof err === "object" && (err as { name?: unknown }).name === "ZodError");
+}
+
 export async function runOpencodeStream(opts: {
   client: OpencodeClient;
   abort: AbortController;
   connectTimeout: number;
   onEvent?: (evt: Event) => void;
+  onError?: (entry: OpencodeStreamError) => void;
   handle: (evt: Event) => void;
   onReconnect: () => void;
   /** Testing seam: how long a stream may stay silent before it is called wedged. */
@@ -377,7 +388,7 @@ export async function runOpencodeStream(opts: {
         for (const sandbox of project.sandboxes ?? []) watchProject(sandbox);
       }
     } catch (err) {
-      console.error("opencode project list failed:", err);
+      if (!abort.signal.aborted) console.error("opencode project list failed:", err);
     }
     // A session can live in a directory no project was opened from.
     try {
@@ -386,7 +397,7 @@ export async function runOpencodeStream(opts: {
         if (session.directory) watchProject(session.directory);
       }
     } catch (err) {
-      console.error("opencode session list failed:", err);
+      if (!abort.signal.aborted) console.error("opencode session list failed:", err);
     }
     syncProjectStreams();
   };
@@ -450,7 +461,15 @@ export async function runOpencodeStream(opts: {
       try {
         await pump(current, seen, deadline?.promise);
       } catch (err) {
-        if (!abort.signal.aborted) console.error("opencode event stream error:", err);
+        if (!abort.signal.aborted) {
+          console.error("opencode event stream error:", err);
+          const zod = isZodError(err);
+          opts.onError?.({
+            code: zod ? "schema.drift" : "backend.unreachable",
+            kind: zod ? "bug" : "env",
+            error: err,
+          });
+        }
       }
       deadline?.cancel();
       if (abort.signal.aborted) return;
@@ -465,7 +484,14 @@ export async function runOpencodeStream(opts: {
         streamAbort.abort();
         current = quiet;
         pause = Math.min(pause * 2, 15_000);
-        if (!abort.signal.aborted) console.error("opencode event stream reconnect failed");
+        if (!abort.signal.aborted) {
+          console.error("opencode event stream reconnect failed");
+          opts.onError?.({
+            code: "backend.unreachable",
+            kind: "env",
+            error: new Error("opencode event stream reconnect failed"),
+          });
+        }
         continue;
       }
       pause = 1_000;

@@ -42,8 +42,11 @@ import {
 import { extensionRoute } from "./extension-route";
 import { providerRoute } from "./provider-auth";
 import { probeV2Plugin } from "./plugin-probe";
-import { availableBackupName, fileInfo, listBackups, listLegacy, maintenanceDirs } from "./maintenance";
-import { maintenanceRoute } from "./maintenance-routes";
+import { maintenanceDirs } from "./maintenance";
+import { createHousekeeping } from "./housekeeping";
+import { createErrorCollector } from "./diagnostics/collector";
+import { createRedactor } from "./diagnostics/redact";
+import { diagnosticsRoute } from "./diagnostics/routes";
 import { refused, shellCors } from "./shell-origin";
 import {
   clientAddress,
@@ -192,13 +195,48 @@ function noteCrash(db: string, detail: string): void {
 
 export function startService(opts: ServiceOpts = {}): RunningService {
   const dbPath = opts.db ?? ":memory:";
-  // A reason from a previous run is not this run's reason.
-  try {
-    if (dbPath && dbPath !== ":memory:") unlinkSync(join(dirname(dbPath), "service-crash.json"));
-  } catch {
-    // No note from before, or one that cannot be removed. Either way the
-    // next crash writes its own.
+  // STRATA_DESKTOP_DIR exists mostly for tests: without it a suite on a dev
+  // machine reads the real ~/.agent-strata — a running embedded server there
+  // is a real backend the reconcile would happily connect to.
+  const desktopDir = opts.desktopDir ?? process.env.STRATA_DESKTOP_DIR ?? join(homedir(), ".agent-strata");
+  const apiToken = readApiToken(opts);
+  const maintenanceDirsInfo = maintenanceDirs(opts.db, desktopDir);
+  const redactor = createRedactor({
+    literals: [apiToken, opts.autoConnectPassword, opts.webPassword],
+  });
+  const collector = createErrorCollector({
+    dir: maintenanceDirsInfo.dir,
+    redact: redactor,
+  });
+
+  // Ingest any shell-side errors or previous service crash before clearing the
+  // crash marker for this run.
+  collector.ingestShellErrors();
+  if (dbPath && dbPath !== ":memory:") {
+    const crashPath = join(dirname(dbPath), "service-crash.json");
+    try {
+      const crashRaw = readFileSync(crashPath, "utf8");
+      const crash = JSON.parse(crashRaw) as { detail?: string; at?: string };
+      if (crash?.detail) {
+        collector.record({
+          source: "service",
+          code: "service.crash",
+          kind: "bug",
+          error: new Error(crash.detail),
+          at: crash.at ? Date.parse(crash.at) || Date.now() : Date.now(),
+        });
+      }
+    } catch {
+      // No crash file from before.
+    }
+    try {
+      unlinkSync(crashPath);
+    } catch {
+      // No note from before, or one that cannot be removed. Either way the
+      // next crash writes its own.
+    }
   }
+
   // A promise nobody handled must not take the whole service down.
   //
   // Bun ends the process on an unhandled rejection, and this service has a
@@ -207,22 +245,28 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   // came back to a dead service and a red line, with nothing to say why. The
   // rejection is still an error and still goes in the log — it just does not
   // get to be the last thing the process does.
-  process.on("unhandledRejection", (reason) => {
+  const onUnhandledRejection = (reason: unknown) => {
     console.error("agent-strata service: unhandled rejection:", reason);
-  });
+    const isZod = Boolean(reason && typeof reason === "object" && (reason as { name?: unknown }).name === "ZodError");
+    collector.record({
+      source: "service",
+      error: reason,
+      ...(isZod ? { code: "schema.drift", kind: "bug" as const } : {}),
+    });
+  };
   // A real throw is different: the process cannot be trusted after one, so it
   // exits — but the reason is written down first, and the page asks the shell
   // to start it again.
-  process.on("uncaughtException", (error) => {
+  const onUncaughtException = (error: unknown) => {
     console.error("agent-strata service: uncaught exception:", error);
+    collector.record({ source: "service", code: "service.crash", kind: "bug", error });
+    collector.flush();
     noteCrash(dbPath, error instanceof Error ? error.message : String(error));
     process.exit(1);
-  });
-  // STRATA_DESKTOP_DIR exists mostly for tests: without it a suite on a dev
-  // machine reads the real ~/.agent-strata — a running embedded server there
-  // is a real backend the reconcile would happily connect to.
-  const desktopDir = opts.desktopDir ?? process.env.STRATA_DESKTOP_DIR ?? join(homedir(), ".agent-strata");
-  const apiToken = readApiToken(opts);
+  };
+  process.on("unhandledRejection", onUnhandledRejection);
+  process.on("uncaughtException", onUncaughtException);
+
   const web = resolveWeb(opts);
   const store = openStore(opts.db ?? ":memory:");
   let stopped = false;
@@ -323,7 +367,17 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     logger: {
       info: (message, data) => console.log(logLine(message, data)),
       warn: (message, data) => console.warn(logLine(message, data)),
-      error: (message, data) => console.error(logLine(message, data)),
+      error: (message, data) => {
+        const formatted = logLine(message, data);
+        console.error(formatted);
+        const match = /^\[plugin:([^\]]+)\]/.exec(message) ?? /\bplugin\s+([a-z0-9._-]+)\b/i.exec(message);
+        const pluginId = match?.[1];
+        collector.record({
+          source: pluginId ? `plugin:${pluginId}` : "service",
+          error: data instanceof Error ? data : new Error(formatted),
+          context: pluginId ? { plugin: pluginId } : undefined,
+        });
+      },
     },
     workspaceOf: (sessionId) => directoryOf(sessionId) ?? driverFor(sessionId)?.directory,
     resolveSession: (given) => resolveSessionId(given),
@@ -444,36 +498,14 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   const mcpTickets = createMcpTickets({
     baseUrl: () => `http://127.0.0.1:${server.port ?? 0}`,
   });
-  const maintenanceDirsInfo = maintenanceDirs(opts.db, desktopDir);
-  const maintenanceSnapshot = () => {
-    const dbPath = maintenanceDirsInfo.dbPath;
-    const dbFile = dbPath ? fileInfo(dbPath) : undefined;
-    const wal = dbPath ? fileInfo(`${dbPath}-wal`) : undefined;
-    const shm = dbPath ? fileInfo(`${dbPath}-shm`) : undefined;
-    return {
-      db: {
-        path: dbPath,
-        bytes: dbFile?.bytes ?? 0,
-        wal_bytes: wal?.bytes ?? 0,
-        shm_bytes: shm?.bytes ?? 0,
-        stats: store.stats(),
-      },
-      backups: listBackups(maintenanceDirsInfo.dir),
-      legacy: listLegacy(maintenanceDirsInfo.dir),
-    };
-  };
-  const backupBefore = (why: string): string | undefined => {
-    if (!maintenanceDirsInfo.dbPath) return undefined;
-    try {
-      mkdirSync(maintenanceDirsInfo.backupDir, { recursive: true });
-      const name = availableBackupName(maintenanceDirsInfo.dir);
-      store.backupTo(join(maintenanceDirsInfo.backupDir, name));
-      return name;
-    } catch (error) {
-      console.error(`could not back up before ${why}:`, error);
-      return undefined;
-    }
-  };
+  const activeSyncs = new Map<string, { done: number; total: number }>();
+  const housekeeping = createHousekeeping({
+    dbPath: maintenanceDirsInfo.dbPath,
+    dir: maintenanceDirsInfo.dir,
+    isBusy: () => live.hasActive() || activeSyncs.size > 0,
+    onCorrupt: () => broadcast({ type: "housekeeping.corrupt" }),
+    onError: (entry) => collector.record({ source: "service", ...entry }),
+  });
   store.subscribe((event) => {
     // A turn or a goal on disk is itself proof of use — the touched mark the
     // session carried while that was in flight can go. Anything weaker (a
@@ -547,7 +579,6 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     append: (events, writeOpts) => appendStored(events, { ...writeOpts, origin }),
     replaceSession: (sessionId, events, replace) => replaceStored(sessionId, events, replace, origin),
   });
-  const activeSyncs = new Map<string, { done: number; total: number }>();
   const pendingSyncs = new Set<string>();
   /** the origin each connection writes its sessions under — the server identity a sync reconciles against */
   const driverOrigins = new Map<string, string>();
@@ -839,6 +870,13 @@ export function startService(opts: ServiceOpts = {}): RunningService {
       phase: "failed",
       error: message.slice(0, 240),
     });
+    collector.record({
+      source: `adapter:${body.backend ?? "opencode"}`,
+      code: "backend.unreachable",
+      kind: "env",
+      error,
+      context: { backend: endpoint },
+    });
   };
   const finishAttempt = (endpoint: string) => {
     attempts.delete(endpoint);
@@ -963,6 +1001,24 @@ export function startService(opts: ServiceOpts = {}): RunningService {
         onQuestion: permissionRequests.onQuestion,
         onSettled: permissionRequests.settleAsk,
         onQuestionSettled: permissionRequests.settleQuestion,
+        onError: (entry) => {
+          let backendVersion: string | undefined;
+          try {
+            const rt = JSON.parse(readFileSync(join(desktopDir, "opencode-runtime.json"), "utf8")) as {
+              version?: string;
+            };
+            backendVersion = rt.version;
+          } catch {
+            // runtime metadata may be absent
+          }
+          collector.record({
+            source: "adapter:opencode",
+            code: entry.code,
+            kind: entry.kind,
+            error: entry.error,
+            context: { backend: body.baseUrl, backendVersion },
+          });
+        },
       });
     } else if (backend === "acp") {
       if (!body.command) throw new Error("command required");
@@ -1207,16 +1263,21 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     });
     if (session) return session;
 
-    const maintenance = await maintenanceRoute(req, path, {
-      store,
-      dirs: maintenanceDirsInfo,
-      snapshot: maintenanceSnapshot,
-      backupBefore,
-      sessionView,
-      views,
-      broadcast,
+    const diagnostics = await diagnosticsRoute(req, url, {
+      dir: maintenanceDirsInfo.dir,
+      desktopDir,
+      collector,
+      housekeeping,
+      connections: () =>
+        [...conns.values()].map((c) => ({
+          id: c.id,
+          name: c.name,
+          backend: c.backend,
+          baseUrl: c.baseUrl,
+          status: "connected",
+        })),
     });
-    if (maintenance) return maintenance;
+    if (diagnostics) return diagnostics;
 
     const events = await eventRoute(req, path, { store, views, live, sessionView, subscribers, activeSyncs });
     if (events) return events;
@@ -1446,6 +1507,14 @@ export function startService(opts: ServiceOpts = {}): RunningService {
       }
       let res: Response;
       const started = performance.now();
+      if (
+        req.method !== "GET" &&
+        req.method !== "HEAD" &&
+        req.method !== "OPTIONS" &&
+        url.pathname !== "/diagnostics/errors"
+      ) {
+        housekeeping.noteActivity();
+      }
       try {
         const upgraded = terminalUpgrade(req, url, server as Parameters<typeof terminalUpgrade>[2], ownedTerminal);
         if (upgraded === "upgraded") return undefined;
@@ -1453,6 +1522,14 @@ export function startService(opts: ServiceOpts = {}): RunningService {
         if (plugin === "upgraded") return undefined;
         res = upgraded ?? plugin ?? (await route(req, url));
       } catch (error) {
+        console.error(`route ${req.method} ${url.pathname} failed:`, error);
+        const isZod = Boolean(error && typeof error === "object" && (error as { name?: unknown }).name === "ZodError");
+        collector.record({
+          source: "service",
+          error,
+          ...(isZod ? { code: "schema.drift", kind: "bug" as const } : {}),
+          context: { route: `${req.method} ${url.pathname}` },
+        });
         res = json({ error: String(error) }, 500);
       }
       // A request that waits seconds for its response is the event loop being
@@ -1496,6 +1573,10 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     stop: () => {
       if (stopped) return;
       stopped = true;
+      process.off("unhandledRejection", onUnhandledRejection);
+      process.off("uncaughtException", onUncaughtException);
+      housekeeping.stop();
+      collector.flush();
       clearTimeout(reconcileTimer);
       clearInterval(reconcilePoll);
       unwatchFile(statusFile, onStatusChange);

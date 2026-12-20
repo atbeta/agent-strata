@@ -1,9 +1,13 @@
 import { createResource, createSignal, Show } from "solid-js";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { APP_NAME } from "./app-name";
 import {
   disableNotify,
   enableNotify,
+  openNotificationSettings,
   readNotify,
+  sendTestNotification,
   type NotifyKind,
 } from "./notify";
 import { readThinkingOpen, saveThinkingOpen } from "./thinking";
@@ -18,7 +22,7 @@ import {
 } from "./run-status-pref";
 import { readConfirmQuit, saveConfirmQuit } from "./quit-confirm";
 import { inDesktopShell } from "./shell";
-import { fadeSignal } from "./errors";
+import { explain, fadeSignal } from "./errors";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { Card, Group, Row, Segmented } from "./settings-blocks";
@@ -34,6 +38,29 @@ export function NotificationSettings() {
   const [notifyDone, setNotifyDone] = createSignal(readNotify("done"));
   const [notifyQuestion, setNotifyQuestion] = createSignal(readNotify("question"));
   const [notifyErr, setNotifyErr] = fadeSignal<{ kind: NotifyKind; text: string } | undefined>(undefined);
+  const [testNote, setTestNote] = fadeSignal("");
+  const [testErr, setTestErr] = fadeSignal("");
+
+  const testNotification = async () => {
+    setTestErr("");
+    setTestNote("");
+    try {
+      await sendTestNotification();
+      setTestNote(t("notify.test.sent"));
+    } catch (e) {
+      setTestErr(explain(e, "error.notification"));
+    }
+  };
+
+  const openNotifySettings = async () => {
+    setTestErr("");
+    setTestNote("");
+    try {
+      await openNotificationSettings();
+    } catch (e) {
+      setTestErr(explain(e, "error.notifySettings"));
+    }
+  };
 
   const toggleNotify = async (kind: NotifyKind) => {
     const on = kind === "done" ? notifyDone() : notifyQuestion();
@@ -142,6 +169,44 @@ export function NotificationSettings() {
         <Card>
           {notifyRow("done", notifyDone)}
           {notifyRow("question", notifyQuestion)}
+          <Show when={inDesktopShell()}>
+            <Row
+              label={t("notify.test.label")}
+              hint={t("notify.test.hint", { app: APP_NAME })}
+              note={
+                <Show when={testNote() || testErr()}>
+                  <p
+                    role={testErr() ? "alert" : "status"}
+                    class={`mt-1.5 flex items-center gap-1.5 text-2xs ${
+                      testErr() ? "text-destructive" : "text-muted-foreground"
+                    }`}
+                  >
+                    <Icon name={testErr() ? "alert" : "check"} class="size-3 shrink-0" />
+                    {testErr() || testNote()}
+                  </p>
+                </Show>
+              }
+            >
+              <div class="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void testNotification()}
+                >
+                  {t("notify.test.send")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void openNotifySettings()}
+                >
+                  {t("notify.test.systemSettings")}
+                </Button>
+              </div>
+            </Row>
+          </Show>
         </Card>
       </Group>
       <SoundSettings />

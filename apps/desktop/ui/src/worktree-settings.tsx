@@ -4,7 +4,7 @@ import { TextFieldInput } from "@/components/ui/text-field";
 import { explain } from "./errors";
 import { t } from "./i18n";
 import { Icon } from "./icons";
-import { readWorktreeRoot, setWorktreeRoot } from "./maintenance-api";
+import { readWorktreeRoot, setWorktreeRoot } from "./worktree-api";
 import { Card, Row, Segmented } from "./settings-blocks";
 import { inDesktopShell } from "./shell";
 

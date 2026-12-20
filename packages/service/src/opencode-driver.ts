@@ -3,6 +3,7 @@ import {
   OPENCODE_MAPPER_VERSION,
   type OnAsk,
   type OnQuestion,
+  type OpencodeStreamError,
   type Sink,
 } from "@agent-strata/adapter-opencode";
 import type { PolicySource } from "@agent-strata/policy";
@@ -28,6 +29,7 @@ export async function connectOpencodeDriver(opts: {
   onQuestion?: OnQuestion;
   onSettled?: (requestId: string, decision: "allow" | "deny") => void;
   onQuestionSettled?: (requestId: string) => void;
+  onError?: (entry: OpencodeStreamError) => void;
 }): Promise<BackendDriver> {
   let syncing: Promise<number> | undefined;
   const conn = await connectOpencode({
@@ -45,6 +47,7 @@ export async function connectOpencodeDriver(opts: {
     onQuestion: opts.onQuestion,
     onSettled: opts.onSettled,
     onQuestionSettled: opts.onQuestionSettled,
+    onError: opts.onError,
   });
   const id = `${PREFIX}${opts.baseUrl}`;
   return {

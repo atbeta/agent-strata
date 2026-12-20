@@ -20,7 +20,7 @@ import { explain, fadeSignal } from "./errors";
 import { copyText } from "./clipboard";
 import { readStoredIds, writeStoredIds } from "./stored-ids";
 import { archivedDeleteWarning } from "./archived-warning";
-import { deleteSession, readSessionData, type SessionData } from "./maintenance-api";
+import { deleteSession, readSessionData, type SessionData } from "./session-data-api";
 import { TopLeftControls } from "./chrome";
 import type { SessionListCtl, SidebarGroup } from "./use-session-list";
 import { ProjectLensMenu } from "./project-lens";

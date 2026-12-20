@@ -22,6 +22,11 @@ describe("settings sections", () => {
     expect(SETTINGS_SECTIONS.some((section) => (section.id as string) === "opencode")).toBe(false);
   });
 
+  test("the old maintenance address opens the about page", () => {
+    expect(settingsSection("maintenance")).toBe("about");
+    expect(SETTINGS_SECTIONS.some((section) => (section.id as string) === "maintenance")).toBe(false);
+  });
+
   test("an id that is not registered yet still lands in settings, on the first block", () => {
     expect(settingsPath("/settings/later")).toEqual({ section: "later" });
     expect(settingsSection("later")).toBe(SETTINGS_SECTIONS[0].id);

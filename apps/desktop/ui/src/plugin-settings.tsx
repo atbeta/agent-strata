@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Switch } from "@/components/ui/switch";
@@ -32,6 +32,8 @@ import {
 import { PluginSettingsComponent } from "./plugin-settings-registry";
 import { handleRovingKey } from "./roving-key";
 import { Card, Group, Row, Segmented } from "./settings-blocks";
+import { readDiagnosticErrors } from "./diagnostics-api";
+import { settled } from "./resource";
 
 const STATE_KEYS: Record<PluginSummary["state"], MessageKey> = {
   disabled: "settings.plugins.state.disabled",
@@ -65,6 +67,21 @@ export function PluginSettings(props: {
   const [savingId, setSavingId] = createSignal("");
   const [detailTab, setDetailTab] = createSignal<DetailTab>("capabilities");
   const [justDisabled, setJustDisabled] = createSignal<Record<string, boolean>>({});
+  const [pluginErrors] = createResource(async () => {
+    try {
+      const res = await readDiagnosticErrors({ kind: "bug", since: "7d" });
+      const byId: Record<string, string> = {};
+      for (const entry of res.errors) {
+        if (!entry.source.startsWith("plugin:")) continue;
+        const id = entry.source.slice("plugin:".length);
+        if (!byId[id]) byId[id] = entry.sample.message;
+      }
+      return byId;
+    } catch {
+      return {} as Record<string, string>;
+    }
+  });
+  const pluginBugSummary = (id: string) => settled(pluginErrors)?.[id];
   let confirmTimer: ReturnType<typeof setTimeout> | undefined;
   const undoTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -324,6 +341,16 @@ export function PluginSettings(props: {
                               >
                                 {pluginDisplaySummary(plugin.id, plugin.summary ?? plugin.description)}
                               </span>
+                              <Show when={pluginBugSummary(plugin.id)}>
+                                {(msg) => (
+                                  <span
+                                    class="mt-0.5 block truncate font-mono text-2xs leading-4 text-destructive"
+                                    title={msg()}
+                                  >
+                                    {msg()}
+                                  </span>
+                                )}
+                              </Show>
                             </span>
                           </Button>
                           <Switch

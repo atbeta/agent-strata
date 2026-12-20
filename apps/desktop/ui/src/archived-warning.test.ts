@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { archivedDeleteWarning } from "./archived-warning";
-import type { SessionData } from "./maintenance-api";
+import type { SessionData } from "./session-data-api";
 
 const data = (over: Partial<SessionData> = {}): SessionData => ({
   session_id: "a",

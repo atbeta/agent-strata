@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, on, onCleanup, onMount, Show, untrack } from "solid-js";
+import { createEffect, createResource, createSignal, lazy, on, onCleanup, onMount, Show, Suspense, untrack } from "solid-js";
 import {
   apiFetch,
   createWorktree,
@@ -24,7 +24,7 @@ import { commandForChord, registerCommand } from "./commands";
 import { CommandPalette } from "./palette";
 import { SessionSwitcher } from "./switcher";
 import { PageShell, TopLeftControls, WindowCaptionBar } from "./chrome";
-import { applyPlatform, canCollapseSidebar, usesCustomCaption } from "./shell";
+import { applyPlatform, canCollapseSidebar, inDesktopShell, usesCustomCaption } from "./shell";
 import { readSidebarOpen, writeSidebarOpen } from "./sidebar-visibility";
 import { t } from "./i18n";
 import { isStreamingSnapshot } from "./live";
@@ -52,6 +52,15 @@ import { StartupGate } from "./startup-gate";
 import { useStartup } from "./use-startup";
 import { ImageViewerHost } from "./image-viewer";
 import { ConfirmDialog } from "./components/ui/confirm-dialog";
+import { Button } from "./components/ui/button";
+import { Icon } from "./icons";
+import {
+  exportDiagnosticBundle,
+  postDiagnosticErrors,
+  readDiagnosticsSummary,
+  restoreBackup,
+} from "./diagnostics-api";
+import { flushPendingErrors, setErrorReporter } from "./error-log";
 import { confirmQuit, installQuitListener } from "./quit-confirm";
 import {
   changesSessionList,
@@ -63,6 +72,8 @@ import {
 } from "./sync-events";
 import { createDebouncer } from "./debounce";
 import { folderConnection } from "./folder-connection";
+
+const DevErrorBadge = import.meta.env.DEV ? lazy(() => import("./dev-error-badge")) : () => null;
 
 export function App() {
   const [route, setRoute] = createSignal<Route>(parseHash(), { equals: sameRoute });
@@ -387,8 +398,30 @@ export function App() {
    *  signal is the dedupe as well: a second Cmd+Q while the question is up
    *  sets the same true again, and nothing doubles. */
   const [quitAsked, setQuitAsked] = createSignal(false);
+  const [dbCorrupt, setDbCorrupt] = createSignal(false);
+  const [latestBackup, setLatestBackup] = createSignal<string | undefined>();
+  const [corruptRestoreOpen, setCorruptRestoreOpen] = createSignal(false);
+  const [corruptRestoring, setCorruptRestoring] = createSignal(false);
+
+  const checkDbHealth = async () => {
+    try {
+      const summary = await readDiagnosticsSummary();
+      setDbCorrupt(summary.db_corrupt);
+      setLatestBackup(summary.backups[0]?.name);
+    } catch {
+      // ignore if service is restarting
+    }
+  };
+
+  createEffect(() => {
+    if (!boot.ready()) return;
+    void flushPendingErrors();
+    void checkDbHealth();
+  });
 
   onMount(() => {
+    setErrorReporter(postDiagnosticErrors);
+    onCleanup(() => setErrorReporter(undefined));
     const onHash = () => setRoute(parseHash());
     window.addEventListener("hashchange", onHash);
     // The shell emits when a quit needs the reader's yes; outside the desktop
@@ -599,6 +632,11 @@ export function App() {
       }
       if (type === "plugins.changed") {
         void refreshPlugins();
+        return;
+      }
+      if (type === "housekeeping.corrupt") {
+        setDbCorrupt(true);
+        void checkDbHealth();
         return;
       }
       const behindSync = conns.syncTicks().size > 0;
@@ -993,6 +1031,41 @@ export function App() {
         }
       >
       <>
+      <Show when={dbCorrupt()}>
+        <div
+          role="alert"
+          class="flex shrink-0 items-center justify-between gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive"
+        >
+          <span class="flex min-w-0 items-center gap-2">
+            <Icon name="alert" class="size-3.5 shrink-0" />
+            <span class="truncate">{t("diagnostics.corrupt.banner")}</span>
+          </span>
+          <Show
+            when={inDesktopShell() && latestBackup()}
+            fallback={
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                class="shrink-0 border-destructive/40 text-destructive hover:bg-destructive/10"
+                onClick={() => void exportDiagnosticBundle().catch(() => {})}
+              >
+                {t("diagnostics.corrupt.export")}
+              </Button>
+            }
+          >
+            <Button
+              type="button"
+              size="xs"
+              variant="destructive"
+              class="shrink-0"
+              onClick={() => setCorruptRestoreOpen(true)}
+            >
+              {t("diagnostics.corrupt.restore")}
+            </Button>
+          </Show>
+        </div>
+      </Show>
       <div class="flex min-h-0 flex-1">
       <Show when={sidebarOpen()} fallback={<SessionActionAlert list={list} floating />}>
         {/* Its own guard: the list is the part that used to freeze, and a
@@ -1213,6 +1286,35 @@ export function App() {
         onCancel={() => switcher.setSwitchOpen(false)}
       />
       <ImageViewerHost />
+      <ConfirmDialog
+        open={corruptRestoreOpen()}
+        title={t("settings.data.restoreTitle")}
+        description={t("settings.data.restoreBody")}
+        confirmLabel={t("settings.data.restoreConfirm")}
+        cancelLabel={t("confirm.cancel")}
+        pending={corruptRestoring()}
+        confirmDisabled={!latestBackup()}
+        onConfirm={() => {
+          const name = latestBackup();
+          if (!name) return;
+          setCorruptRestoring(true);
+          void restoreBackup(name)
+            .then(() => {
+              setCorruptRestoreOpen(false);
+              location.reload();
+            })
+            .catch(() => {
+              setCorruptRestoring(false);
+              setCorruptRestoreOpen(false);
+            });
+        }}
+        onCancel={() => setCorruptRestoreOpen(false)}
+      />
+      <Show when={import.meta.env.DEV}>
+        <Suspense>
+          <DevErrorBadge />
+        </Suspense>
+      </Show>
       </>
       </Show>
       {/* Outside the boot gate: a quit attempted on the startup screen is

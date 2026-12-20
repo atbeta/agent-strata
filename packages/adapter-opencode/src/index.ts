@@ -9,7 +9,7 @@ import { createSessionImport, listRootSessions } from "./import";
 import { createIngestor } from "./ingest";
 import { singleFlight } from "./single-flight";
 import { OpencodeMapper } from "./map";
-import { OpencodeApiMismatch, runOpencodeStream } from "./stream";
+import { OpencodeApiMismatch, runOpencodeStream, type OpencodeStreamError } from "./stream";
 import type { OnAsk, OnQuestion, OpencodePromptPart, OpencodeSyncGuard, Sink } from "./types";
 
 export type { OnAsk, OnQuestion, OpencodePromptPart, OpencodeSyncGuard, Sink } from "./types";
@@ -23,7 +23,7 @@ export {
   snapshotEvents,
 } from "./map";
 export { createIngestor } from "./ingest";
-export { normalizeOpencodeEvent, runOpencodeStream } from "./stream";
+export { normalizeOpencodeEvent, runOpencodeStream, type OpencodeStreamError } from "./stream";
 
 /**
  * Providers the model picker may offer.
@@ -167,6 +167,7 @@ export async function connectOpencode(opts: {
   onSettled?: (requestId: string, decision: "allow" | "deny") => void;
   onQuestionSettled?: (requestId: string) => void;
   onEvent?: (evt: Event) => void;
+  onError?: (entry: OpencodeStreamError) => void;
   connectTimeoutMs?: number;
   /** How long prompt_async may take to accept. It returns once the run has started. */
   promptAcceptMs?: number;
@@ -302,7 +303,7 @@ export async function connectOpencode(opts: {
   // has its reader cancelled, and any later retried fetch hangs so the
   // abandoned generator goes inert instead of reconnecting forever.
   const rawFetch = opts.fetch ?? globalThis.fetch;
-  let openReader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  const openReaders = new Set<ReadableStreamDefaultReader<Uint8Array>>();
   const abortingFetch = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     if (abort.signal.aborted) {
@@ -339,15 +340,38 @@ export async function connectOpencode(opts: {
       }
       if (!res.body) return res;
       const real = res.body.getReader();
-      openReader = real;
+      if (!timed) openReaders.add(real);
       const body = new ReadableStream<Uint8Array>({
         async pull(ctrl) {
-          const { done, value } = await real.read();
-          if (done) ctrl.close();
-          else ctrl.enqueue(value);
+          try {
+            const { done, value } = await real.read();
+            if (done) {
+              openReaders.delete(real);
+              ctrl.close();
+            } else {
+              ctrl.enqueue(value);
+            }
+          } catch (err) {
+            openReaders.delete(real);
+            // The SDK's SSE client cancels its reader inside an abort listener
+            // without awaiting or catching the returned promise. Closing the
+            // event stream cleanly when its signal aborts prevents an errored
+            // pipe from turning that unawaited cancel into an unhandled
+            // AbortError rejection.
+            if (!timed && signal.aborted) {
+              try {
+                ctrl.close();
+              } catch {
+                // Stream may already be closed or cancelled.
+              }
+              return;
+            }
+            throw err;
+          }
         },
         cancel() {
-          void real.cancel();
+          openReaders.delete(real);
+          void real.cancel().catch(() => {});
         },
       });
       return new Response(body, {
@@ -366,11 +390,14 @@ export async function connectOpencode(opts: {
     }
   };
   abort.signal.addEventListener("abort", () => {
-    try {
-      void openReader?.cancel().catch(() => {});
-    } catch {
-      // reader may already be released
+    for (const reader of openReaders) {
+      try {
+        void reader.cancel().catch(() => {});
+      } catch {
+        // reader may already be released
+      }
     }
+    openReaders.clear();
   });
   const clientConfig = {
     baseUrl: opts.baseUrl,
@@ -517,6 +544,7 @@ export async function connectOpencode(opts: {
     abort,
     connectTimeout,
     onEvent: opts.onEvent,
+    onError: opts.onError,
     handle: (evt) => {
       const sid = (evt.properties as { sessionID?: unknown } | undefined)?.sessionID;
       if (typeof sid === "string") {

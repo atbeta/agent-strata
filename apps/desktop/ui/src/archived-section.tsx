@@ -1,7 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { folderLabel, type SessionRow } from "./api";
 import type { SessionListCtl } from "./use-session-list";
-import { deleteSession, readSessionData, unarchiveSession, type SessionData } from "./maintenance-api";
+import { deleteSession, readSessionData, unarchiveSession, type SessionData } from "./session-data-api";
 import { displayTitle } from "./session-title";
 import { relTime } from "./fleet";
 import { explain, fadeSignal } from "./errors";

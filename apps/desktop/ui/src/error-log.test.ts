@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { ERROR_LOG_KEY, describeError, readLoggedErrors, recordError } from "./error-log";
+import {
+  ERROR_LOG_KEY,
+  describeError,
+  flushPendingErrors,
+  readLoggedErrors,
+  recordError,
+  setErrorReporter,
+} from "./error-log";
 
 /** A storage that answers, and one that refuses everything. */
 function fakeStorage(initial?: string) {
@@ -75,5 +82,31 @@ describe("the ring", () => {
   test("a storage that refuses never throws out of recordError", () => {
     expect(() => recordError({ kind: "error", error: new Error("boom") }, refusingStorage)).not.toThrow();
     expect(readLoggedErrors(refusingStorage)).toEqual([]);
+  });
+
+  test("flushPendingErrors sends queued errors once a reporter succeeds and clears them", async () => {
+    const store = new Map<string, string>();
+    store.set(
+      "strata.errors.pending",
+      JSON.stringify([{ at: 1000, kind: "error", message: "Error: offline boom" }]),
+    );
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+    };
+    const sent: unknown[] = [];
+    setErrorReporter(async (entries) => {
+      sent.push(...entries);
+      return true;
+    });
+    try {
+      await flushPendingErrors(storage);
+      expect(sent).toHaveLength(1);
+      expect(JSON.parse(store.get("strata.errors.pending") ?? "[]")).toEqual([]);
+    } finally {
+      setErrorReporter(undefined);
+    }
   });
 });

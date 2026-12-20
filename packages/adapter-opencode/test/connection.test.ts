@@ -42,6 +42,56 @@ describe("connectOpencode lifecycle", () => {
     store.close();
   });
 
+  test("stop() on an SSE stream whose underlying fetch rejects with AbortError emits no unhandledRejection", async () => {
+    const { connectOpencode } = await import("../src/index");
+    const enc = new TextEncoder();
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => {
+      rejections.push(reason);
+    };
+    process.on("unhandledRejection", onRejection);
+    try {
+      const fakeFetch = async (input: Request | URL | string, init?: RequestInit) => {
+        const sig = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        let sent = false;
+        const body = new ReadableStream<Uint8Array>({
+          pull(ctrl) {
+            if (!sent) {
+              sent = true;
+              ctrl.enqueue(enc.encode('data: {"type":"server.connected","properties":{}}\n\n'));
+              return;
+            }
+            return new Promise<void>((_resolve, reject) => {
+              const fail = () => reject(new DOMException("The operation was aborted.", "AbortError"));
+              if (sig?.aborted) fail();
+              else sig?.addEventListener("abort", fail, { once: true });
+            });
+          },
+          cancel() {
+            return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+          },
+        });
+        return new Response(body, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        });
+      };
+      const store = openStore(":memory:");
+      const conn = await connectOpencode({
+        baseUrl: "http://fake",
+        sink: store,
+        fetch: fakeFetch as typeof fetch,
+        connectTimeoutMs: 5_000,
+      });
+      conn.stop();
+      await Bun.sleep(50);
+      expect(rejections).toEqual([]);
+      store.close();
+    } finally {
+      process.off("unhandledRejection", onRejection);
+    }
+  });
+
   test("a request that stays quiet for minutes is not cut by Bun's idle timeout", async () => {
     const { connectOpencode } = await import("../src/index");
     let fetchInit: RequestInit | undefined;

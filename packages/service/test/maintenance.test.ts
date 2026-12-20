@@ -5,9 +5,9 @@ import { join } from "node:path";
 import {
   availableBackupName,
   backupName,
+  countBrokenCopies,
   fileInfo,
   listBackups,
-  listLegacy,
   maintenanceDirs,
   safeName,
 } from "../src/maintenance";
@@ -21,23 +21,18 @@ describe("maintenance files", () => {
     expect(safeName("")).toBe(false);
   });
 
-  test("managed backups are listed newest first, legacy snapshots by size", () => {
+  test("managed backups are listed newest first and broken copies are counted", () => {
     const dir = mkdtempSync(join(tmpdir(), "strata-maint-"));
     try {
       mkdirSync(join(dir, "backups"));
       writeFileSync(join(dir, "backups", "events-b.db"), "bbbb");
       writeFileSync(join(dir, "backups", "events-a.db"), "aa");
-      writeFileSync(join(dir, "events.db.bak-20260101-0000"), "x".repeat(20));
-      writeFileSync(join(dir, "events.db-wal.bak-20260101-0000"), "x".repeat(10));
+      writeFileSync(join(dir, "events.db.broken-20260101-0000"), "corrupt");
       writeFileSync(join(dir, "events.db"), "live");
 
       expect(listBackups(dir).map((b) => b.name).sort()).toEqual(["events-a.db", "events-b.db"]);
       expect(listBackups(dir).every((b) => b.bytes > 0)).toBe(true);
-      expect(listLegacy(dir).map((f) => f.name)).toEqual([
-        "events.db.bak-20260101-0000",
-        "events.db-wal.bak-20260101-0000",
-      ]);
-      expect(listLegacy(dir)[0]!.bytes).toBe(20);
+      expect(countBrokenCopies(dir)).toBe(1);
       expect(fileInfo(join(dir, "missing"))).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });

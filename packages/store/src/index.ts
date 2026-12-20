@@ -263,7 +263,7 @@ export interface Store {
 
   /** Counts and content bytes, split by what a rebuild can reproduce. */
   stats(): StoreStats;
-  /** Per-session split, for a purge preview. Omit ids to count every session. */
+  /** Per-session split (retained for the standalone database trimming tool). Omit ids to count every session. */
   classCounts(session_ids?: string[]): SessionClassStats[];
   /** Sessions that carry a session.deleted event, however old. */
   deletedSessions(): string[];
@@ -278,6 +278,7 @@ export interface Store {
   /**
    * Remove only what an import can rebuild, keeping permissions, questions,
    * status and goals. A session left with no events is removed as a whole.
+   * Retained for the standalone database trimming tool (no longer exposed via HTTP).
    */
   deleteRebuildable(session_ids: string[]): number;
   /** A compact copy of the live database. `:memory:` stores can be saved too. */
@@ -1790,6 +1791,13 @@ export function openStore(path: string | ":memory:"): Store {
 
     close() {
       closed = true;
+      if (path !== ":memory:") {
+        try {
+          db.exec("PRAGMA optimize");
+        } catch {
+          // Best-effort query planner stats on clean shutdown.
+        }
+      }
       db.close();
     },
   };

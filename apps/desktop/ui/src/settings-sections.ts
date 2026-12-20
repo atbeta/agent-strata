@@ -16,7 +16,6 @@ export const SETTINGS_SECTIONS = [
   { id: "skills", label: "settings.section.skills", icon: "scroll-text" },
   { id: "plugins", label: "settings.section.plugins", icon: "plug" },
   { id: "permission", label: "settings.section.permission", icon: "shield" },
-  { id: "maintenance", label: "settings.section.maintenance", icon: "wrench" },
   { id: "about", label: "settings.section.about", icon: "info" },
 ] as const satisfies readonly { id: string; label: MessageKey; icon: Name }[];
 
@@ -39,7 +38,10 @@ export function settingsPath(
 }
 
 /** Sections that were folded into another; their old addresses still land somewhere sensible. */
-const MOVED: Record<string, SettingsSectionId> = { opencode: "backends" };
+const MOVED: Record<string, SettingsSectionId> = {
+  opencode: "backends",
+  maintenance: "about",
+};
 
 export function settingsSection(segment: string | undefined): SettingsSectionId {
   const id = (segment && MOVED[segment]) ?? segment;

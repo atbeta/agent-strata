@@ -1,5 +1,49 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
+
+export interface BackendDbInfo {
+  backend: "opencode";
+  path: string;
+  bytes: number;
+}
+
+/**
+ * Detect a local OpenCode database so the Data settings screen can surface its
+ * size, location, and backup advice without touching or backing up the
+ * backend's own source-of-truth store.
+ */
+export function detectOpencodeDb(opts?: {
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+  platform?: NodeJS.Platform;
+}): BackendDbInfo | undefined {
+  const env = opts?.env ?? process.env;
+  const home = opts?.home ?? homedir();
+  const platform = opts?.platform ?? process.platform;
+  const candidates: string[] = [];
+  if (env.XDG_DATA_HOME) {
+    candidates.push(join(env.XDG_DATA_HOME, "opencode", "opencode.db"));
+  }
+  if (home) {
+    candidates.push(join(home, ".local", "share", "opencode", "opencode.db"));
+  }
+  if (platform === "win32" && env.LOCALAPPDATA) {
+    candidates.push(join(env.LOCALAPPDATA, "opencode", "opencode.db"));
+  }
+  for (const candidate of new Set(candidates)) {
+    const main = fileInfo(candidate);
+    if (!main) continue;
+    const wal = fileInfo(`${candidate}-wal`)?.bytes ?? 0;
+    const shm = fileInfo(`${candidate}-shm`)?.bytes ?? 0;
+    return {
+      backend: "opencode",
+      path: candidate,
+      bytes: main.bytes + wal + shm,
+    };
+  }
+  return undefined;
+}
 
 export interface FileInfo {
   name: string;
@@ -34,26 +78,16 @@ export function listBackups(dir: string): FileInfo[] {
     .sort((a, b) => b.modified_at - a.modified_at);
 }
 
-/**
- * Snapshots left by hand, next to the live database. They are not part of the
- * app's own backup set, but they are the largest thing in most profiles and a
- * maintenance screen that cannot see them is not answering the disk question.
- */
-export function listLegacy(dir: string): FileInfo[] {
-  let names: string[];
+/** Count `events.db.broken-*` files set aside during backup restores (for diagnostic bundles). */
+export function countBrokenCopies(dir: string): number {
   try {
-    names = readdirSync(dir);
+    return readdirSync(dir).filter((name) => name.startsWith("events.db.broken-")).length;
   } catch {
-    return [];
+    return 0;
   }
-  return names
-    .filter((name) => name !== "backups" && name.includes(".bak") && name === basename(name))
-    .map((name) => fileInfo(join(dir, name), name))
-    .filter((info): info is FileInfo => info !== undefined)
-    .sort((a, b) => b.bytes - a.bytes);
 }
 
-/** Stored names never carry a path; deleting one cannot escape its directory. */
+/** Stored names never carry a path; deleting or restoring one cannot escape its directory. */
 export function safeName(name: string): boolean {
   return name.length > 0 && name === basename(name) && name !== "." && name !== ".." && !name.includes("\0");
 }

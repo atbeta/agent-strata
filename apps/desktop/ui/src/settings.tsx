@@ -1,14 +1,11 @@
 import { createEffect, createMemo, createResource, createSignal, For, on, Show } from "solid-js";
 import { APP_NAME, BRAND, SOURCE_URL, brandText } from "./app-name";
-import { readOpencodeLaunch } from "./api";
 import { openOpencodeLog } from "./opencode-runtime";
-import { copyText } from "./clipboard";
 import { settled } from "./resource";
 import { inDesktopShell } from "./shell";
 import { logoutWeb, webSession } from "./web-auth";
 import { LOCALES, LOCALE_LABEL, locale, setLocale, t, type Locale } from "./i18n";
 import { explain, fadeSignal } from "./errors";
-import { readLoggedErrors } from "./error-log";
 import { Icon } from "./icons";
 import {
   readDensity,
@@ -26,7 +23,6 @@ import {
   type Theme,
   type ThemeId,
 } from "./theme";
-import { openNotificationSettings, sendTestNotification } from "./notify";
 import { contentW, setContentWidth } from "./session-chrome";
 import { CONTENT_W_DEFAULT, CONTENT_W_MAX, CONTENT_W_MIN } from "./content-width";
 import {
@@ -57,9 +53,10 @@ import type { ConnectionsCtl } from "./use-connections";
 import { connectionName } from "./connection-name";
 import { PolicyEditor } from "./policy";
 import { ProviderSettings } from "./providers";
-import { MaintenanceSettings } from "./maintenance";
 import { PluginSettings } from "./plugin-settings";
 import { SkillSettings } from "./skill-settings";
+import { DataSettings } from "./data-settings";
+import { exportDiagnosticBundle } from "./diagnostics-api";
 import { SETTINGS_SECTIONS, settingsSection } from "./settings-sections";
 import { handleRovingKey } from "./roving-key";
 import { ShapePicker } from "./shape-picker";
@@ -301,10 +298,8 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
   const [density, setDensity] = createSignal<Density>(readDensity());
   const [diagNote, setDiagNote] = fadeSignal("");
   const [diagErr, setDiagErr] = fadeSignal("");
-  const [diagKey, setDiagKey] = createSignal("");
+  const [exporting, setExporting] = createSignal(false);
   const [fonts, setFonts] = createSignal<FontChoice>(readFonts());
-  // What the diagnostics report reads; the engine itself is managed with the servers.
-  const [launch] = createResource(readOpencodeLaunch);
   const [webRequired] = createResource(async () => (inDesktopShell() ? false : (await webSession()).required));
 
   const patchFonts = (patch: Partial<FontChoice>) => {
@@ -313,35 +308,12 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
     saveFonts(next);
   };
 
-  const launchData = () => (launch.error ? undefined : launch());
   const unreachedBackends = () =>
     (settled(props.conns.conns)?.connections ?? [])
       .filter((conn) => conn.plugins === false)
       .map((conn) => connectionName(conn));
-  const testNotification = async () => {
-    setDiagKey("notify");
-    setDiagErr("");
-    setDiagNote("");
-    try {
-      await sendTestNotification();
-      setDiagNote(t("settings.about.testSent"));
-    } catch (e) {
-      setDiagErr(explain(e, "error.notification"));
-    }
-  };
-  const openNotifySettings = async () => {
-    setDiagKey("notify");
-    setDiagErr("");
-    setDiagNote("");
-    try {
-      await openNotificationSettings();
-    } catch (e) {
-      setDiagErr(explain(e, "error.notifySettings"));
-    }
-  };
 
   const openLog = async () => {
-    setDiagKey("log");
     setDiagErr("");
     setDiagNote("");
     try {
@@ -353,50 +325,18 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
     }
   };
 
-  /** Feedback for the row that produced it — log opened, report copied,
-   *  notification sent. */
-  const diagLine = (key: string) => (
-    <Show when={diagKey() === key && (diagNote() || diagErr())}>
-      <p
-        role={diagErr() ? "alert" : "status"}
-        class={`mt-1.5 flex items-center gap-1.5 text-2xs ${
-          diagErr() ? "text-destructive" : "text-muted-foreground"
-        }`}
-      >
-        <Icon name={diagErr() ? "alert" : "check"} class="size-3 shrink-0" />
-        {diagErr() || diagNote()}
-      </p>
-    </Show>
-  );
-
-  const copyDiagnostics = async () => {
-    setDiagKey("report");
+  const exportBundle = async () => {
+    setExporting(true);
     setDiagErr("");
     setDiagNote("");
-    const report = launchData()?.runtime;
-    const lines = [
-      `${APP_NAME} v${__APP_VERSION__}`,
-      `mode: ${launchData()?.mode ?? "—"}`,
-      `state: ${launchData()?.state ?? "—"}`,
-      `url: ${launchData()?.url ?? "—"}`,
-      `opencode: ${report?.bin ?? "—"}`,
-      `version: ${report?.version ?? "—"}`,
-      `source: ${report?.source ?? "—"}`,
-      `error: ${report?.error ?? "—"}`,
-      `checked_at: ${report?.checked_at ? new Date(report.checked_at * 1000).toISOString() : "—"}`,
-    ];
-    const uiErrors = readLoggedErrors().slice(-5).reverse();
-    if (uiErrors.length === 0) {
-      lines.push("ui_errors: —");
-    } else {
-      lines.push("ui_errors:");
-      for (const entry of uiErrors) {
-        const where = entry.where ? ` (${entry.where})` : "";
-        lines.push(`  ${new Date(entry.at).toISOString()} ${entry.kind}${where} ${entry.message.slice(0, 300)}`);
-      }
+    try {
+      const bundle = await exportDiagnosticBundle();
+      setDiagNote(t("settings.about.bundleExported", { name: bundle.name }));
+    } catch (e) {
+      setDiagErr(explain(e, "error.action"));
+    } finally {
+      setExporting(false);
     }
-    if (await copyText(lines.join("\n"))) setDiagNote(t("settings.about.diagnosticsCopied"));
-    else setDiagErr(t("error.copy"));
   };
 
   const pickScheme = (next: ColorScheme) => {
@@ -677,10 +617,6 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
       <PolicyEditor />
       </Show>
 
-      <Show when={section() === "maintenance"}>
-        <MaintenanceSettings />
-      </Show>
-
       <Show when={section() === "about"}>
       {/* The caption bar already carries the mark, but only at 24px and only
           when the window draws its own title bar. This is the one surface that
@@ -735,75 +671,46 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
           </Show>
         </Card>
       </Group>
-      <Group
-        label={t("settings.about.diagnostics")}
-        hint={
-          t("settings.about.diagnosticsHint") +
-          (inDesktopShell() ? "" : ` ${t("settings.about.desktopOnly")}`)
-        }
-      >
+      <DataSettings />
+      <Group label={t("settings.about.reportGroup")}>
         <Card>
           <Row
-            label={t("settings.about.log")}
-            hint={t("settings.about.logHint")}
-            note={diagLine("log")}
-          >
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={!inDesktopShell()}
-              onClick={() => void openLog()}
-            >
-              {t("settings.about.openLog")}
-            </Button>
-          </Row>
-          <Row
-            label={t("settings.about.report")}
-            note={diagLine("report")}
-          >
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => void copyDiagnostics()}
-            >
-              {t("settings.about.copyDiagnostics")}
-            </Button>
-          </Row>
-          {/* What the reader can act on, in the build they are holding: a
-              packaged app notifies under its own name, and a missing banner is
-              almost always the system permission. A dev build borrows the
-              launching process's identity — build-time trivia that is not worth
-              a row in the About pane. */}
-          <Row
-            label={t("settings.about.notifications")}
-            hint={
-              inDesktopShell()
-                ? t("settings.about.notifyHint", { app: APP_NAME })
-                : undefined
+            label={t("settings.about.reportHint")}
+            note={
+              <Show when={diagNote() || diagErr()}>
+                <p
+                  role={diagErr() ? "alert" : "status"}
+                  class={`mt-1.5 flex items-center gap-1.5 text-2xs ${
+                    diagErr() ? "text-destructive" : "text-muted-foreground"
+                  }`}
+                >
+                  <Icon name={diagErr() ? "alert" : "check"} class="size-3 shrink-0" />
+                  {diagErr() || diagNote()}
+                </p>
+              </Show>
             }
-            note={diagLine("notify")}
           >
             <div class="flex justify-end gap-2">
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={!inDesktopShell()}
-                onClick={() => void testNotification()}
+                disabled={exporting()}
+                aria-busy={exporting()}
+                onClick={() => void exportBundle()}
               >
-                {t("settings.about.testNotification")}
+                {exporting() ? t("settings.about.exporting") : t("settings.about.exportBundle")}
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={!inDesktopShell()}
-                onClick={() => void openNotifySettings()}
-              >
-                {t("settings.about.notificationSettings")}
-              </Button>
+              <Show when={inDesktopShell()}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void openLog()}
+                >
+                  {t("settings.about.openLog")}
+                </Button>
+              </Show>
             </div>
           </Row>
         </Card>
