@@ -22,6 +22,7 @@ import {
 } from "./run-status-pref";
 import { readConfirmQuit, saveConfirmQuit } from "./quit-confirm";
 import { inDesktopShell } from "./shell";
+import { settled } from "./resource";
 import { explain, fadeSignal } from "./errors";
 import { t } from "./i18n";
 import { Icon } from "./icons";
@@ -154,7 +155,7 @@ export function NotificationSettings() {
           <Show when={inDesktopShell()}>
             <Row label={t("settings.quitConfirm.title")} hint={t("settings.quitConfirm.hint")}>
               <Switch
-                checked={confirmQuit() ?? false}
+                checked={settled(confirmQuit) ?? false}
                 aria-label={t("settings.quitConfirm.title")}
                 onChange={(next) => {
                   setConfirmQuit(next);

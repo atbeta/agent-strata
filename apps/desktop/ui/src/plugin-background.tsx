@@ -1,6 +1,7 @@
 import { createEffect, createResource, onCleanup, Show } from "solid-js";
 import { readBackgroundImage, readBackgroundSpec } from "./background-api";
 import { backgroundContribution, registryVersion } from "./plugin-registry";
+import { settled } from "./resource";
 
 const MAX_BACKGROUND_PIXELS = 40_000_000;
 
@@ -16,7 +17,7 @@ export function PluginBackground(props: { onActive?: (active: boolean) => void }
     },
     ({ contribution }) => readBackgroundSpec(contribution.plugin, contribution.resource),
   );
-  const currentSpec = () => (backgroundContribution() ? spec() : undefined);
+  const currentSpec = () => (backgroundContribution() ? settled(spec) : undefined);
   const [image] = createResource(
     () => {
       const contribution = backgroundContribution();
@@ -28,7 +29,7 @@ export function PluginBackground(props: { onActive?: (active: boolean) => void }
     },
     ({ plugin, resource }) => loadImage(plugin, resource, () => disposed),
   );
-  const visibleImage = () => (backgroundContribution() ? image() : undefined);
+  const visibleImage = () => (backgroundContribution() ? settled(image) : undefined);
 
   createEffect(() => {
     const next = visibleImage();

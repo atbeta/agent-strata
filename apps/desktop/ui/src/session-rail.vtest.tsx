@@ -1,0 +1,112 @@
+import { afterEach, expect, test, vi } from "vitest";
+import { render } from "solid-js/web";
+import type { SessionView } from "./api";
+import type { DevProcesses } from "./dev-processes";
+import { Guarded } from "./error-boundary";
+import { FileBrowser } from "./files";
+import { setLocale } from "./i18n";
+import { SessionRail } from "./session-rail";
+
+let dispose: (() => void) | undefined;
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  vi.unstubAllGlobals();
+  document.body.innerHTML = "";
+});
+
+const emptyView: SessionView = {
+  session_id: "opencode:s1",
+  backend: "opencode",
+  title: "Demo",
+  workspace: "/repo",
+  turns: [],
+  files_changed: [],
+  busy: false,
+  status: "completed",
+  orphans: [],
+  pending_permissions: [],
+  pending_questions: [],
+  totals: {
+    input: 0,
+    output: 0,
+    reasoning: 0,
+    cache_read: 0,
+    cache_write: 0,
+    cost_usd: 0,
+    tool_calls: 0,
+    tool_errors: 0,
+    permissions_denied: 0,
+  },
+};
+
+const emptyDev = {
+  processes: Object.assign(() => [], { error: undefined, loading: false }),
+  running: () => [],
+  count: () => 0,
+  commands: () => [],
+  stop: async () => {},
+  forget: async () => {},
+  refetch: async () => [],
+} as unknown as DevProcesses;
+
+test("SessionRail does not crash the main error boundary when readVcsDiff throws Failed to fetch", async () => {
+  setLocale("zh");
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(
+    () => (
+      <Guarded scope="main">
+        <SessionRail
+          sessionId={() => "opencode:s1"}
+          view={() => emptyView}
+          opencode={() => true}
+          open={() => true}
+          tab={() => "changes"}
+          onSelectTab={() => {}}
+          onClose={() => {}}
+          onJumpToTurn={() => {}}
+          onCite={() => {}}
+          vcs={() => ({ branch: "main" })}
+          dev={emptyDev}
+        />
+      </Guarded>
+    ),
+    host,
+  );
+
+  // Switch review source to git so readVcsDiff runs and rejects with TypeError: Failed to fetch
+  const gitTab = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("未提交"));
+  expect(gitTab).toBeDefined();
+  gitTab!.click();
+
+  await vi.waitFor(() => expect(host.textContent).toContain("重试"));
+  expect(host.textContent).not.toContain("这一块出错了");
+});
+
+test("FileBrowser does not crash the main error boundary when listFiles throws Failed to fetch", async () => {
+  setLocale("zh");
+  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")));
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(
+    () => (
+      <Guarded scope="main">
+        <FileBrowser sessionId="opencode:s1" />
+      </Guarded>
+    ),
+    host,
+  );
+
+  await vi.waitFor(() => expect(host.textContent).toContain("无法读取"));
+  expect(host.textContent).not.toContain("这一块出错了");
+});

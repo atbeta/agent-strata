@@ -13,6 +13,7 @@ import { filePreview } from "./file-preview";
 import { openImage } from "./image-viewer";
 import { Md } from "./md";
 import { EmptyState } from "@/components/ui/empty-state";
+import { settled } from "./resource";
 
 const PREVIEW_LIMIT = 200_000;
 
@@ -50,6 +51,7 @@ function Branch(props: {
     () => (open() ? props.path : false),
     (path) => listFiles(props.sessionId, path).then((list) => sortNodes(list ?? [])),
   );
+  const kidNodes = () => (kids.error ? [] : (settled(kids) ?? []));
 
   return (
     <Show
@@ -58,7 +60,7 @@ function Branch(props: {
         <NodeList
           sessionId={props.sessionId}
           depth={0}
-          nodes={kids() ?? []}
+          nodes={kidNodes()}
           loading={kids.loading}
           error={kids.error}
           selected={props.selected}
@@ -83,7 +85,7 @@ function Branch(props: {
           <NodeList
             sessionId={props.sessionId}
             depth={props.depth}
-            nodes={kids() ?? []}
+            nodes={kidNodes()}
             loading={kids.loading}
             error={kids.error}
             selected={props.selected}
@@ -213,9 +215,10 @@ export function FileBrowser(props: {
     },
     (key) => readFileBody(key.id, key.path),
   );
+  const bodyValue = () => (body.error ? undefined : settled(body));
   const preview = createMemo(() => {
     const node = selected();
-    const value = body();
+    const value = bodyValue();
     return node && value ? filePreview(node.name, value) : undefined;
   });
   const binaryPreview = createMemo(() => {
@@ -243,7 +246,7 @@ export function FileBrowser(props: {
   };
 
   const text = () => {
-    const value = body();
+    const value = bodyValue();
     if (!value || value.type !== "text") return "";
     return value.content.length > PREVIEW_LIMIT ? value.content.slice(0, PREVIEW_LIMIT) : value.content;
   };
@@ -320,7 +323,7 @@ export function FileBrowser(props: {
                   <Show when={body.error}>
                     <p class="text-xs text-destructive">{t("files.readErr")}</p>
                   </Show>
-                  <Show when={!body.loading && !body.error && !body()}>
+                  <Show when={!body.loading && !body.error && !bodyValue()}>
                     <p class="text-xs text-muted-foreground">{t("files.emptyBody")}</p>
                   </Show>
                   <Show when={!body.loading && binaryPreview()}>
@@ -364,9 +367,9 @@ export function FileBrowser(props: {
                   </Show>
                   <Show
                     when={
-                      body()?.type === "text" &&
+                      bodyValue()?.type === "text" &&
                       (preview()?.kind === "code" || mode() === "source") &&
-                      (body()?.content.length ?? 0) > PREVIEW_LIMIT
+                      (bodyValue()?.content.length ?? 0) > PREVIEW_LIMIT
                     }
                   >
                     <p class="mt-2 text-xs text-muted-foreground">{t("files.truncated")}</p>

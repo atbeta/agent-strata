@@ -670,7 +670,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
             </Show>
           </Row>
 
-          <Show when={webRequired()}>
+          <Show when={settled(webRequired)}>
             <Row label={t("web.signOut")} hint={t("web.signOutHint")}>
               <Button type="button" size="sm" variant="outline" onClick={() => void logoutWeb()}>
                 {t("web.signOutAction")}

@@ -13,6 +13,7 @@ import type { DevProcesses } from "./dev-processes";
 import { t } from "./i18n";
 import { FileBrowser } from "./files";
 import { ReviewPane } from "./review";
+import { settled } from "./resource";
 import { clampRailWidth, railWidthLimit, readRailWidth, writeRailWidth, RAIL_MIN } from "./rail-width";
 import { inDesktopShell } from "./shell";
 import type { SidePanelTab } from "./right-pane";
@@ -128,7 +129,7 @@ export function SessionRail(props: {
   const changeCount = () =>
     !props.opencode() || effectiveSource() === "session"
       ? props.view().files_changed.length
-      : (reviewDiff() ?? []).filter((file) => file.file).length;
+      : (settled(reviewDiff) ?? []).filter((file) => file.file).length;
   const files = () => props.view().files_changed;
   const emptyNote = () =>
     effectiveSource() === "branch"
@@ -375,10 +376,10 @@ export function SessionRail(props: {
                         }
                       >
                         <Show
-                          when={(reviewDiff() ?? []).some((file) => file.file)}
+                          when={(settled(reviewDiff) ?? []).some((file) => file.file)}
                           fallback={<EmptyState icon="branch" class="flex-1" title={emptyNote()} />}
                         >
-                          <ReviewPane files={reviewDiff() ?? []} layout={reviewLayout()} onComment={props.onCite} />
+                          <ReviewPane files={settled(reviewDiff) ?? []} layout={reviewLayout()} onComment={props.onCite} />
                         </Show>
                       </Show>
                     </div>

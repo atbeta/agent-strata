@@ -5,6 +5,7 @@ import { explain } from "./errors";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { readWorktreeRoot, setWorktreeRoot } from "./worktree-api";
+import { settled } from "./resource";
 import { Card, Row, Segmented } from "./settings-blocks";
 import { inDesktopShell } from "./shell";
 
@@ -21,9 +22,9 @@ export function WorktreeSettings() {
   const [browserCustom, setBrowserCustom] = createSignal(false);
   const [draft, setDraft] = createSignal<string>();
   const [feedback, setFeedback] = createSignal<{ ok: boolean; text: string }>();
-  const configured = () => info()?.worktreeRoot ?? "";
+  const configured = () => settled(info)?.worktreeRoot ?? "";
   const custom = () => Boolean(configured()) || (!inDesktopShell() && browserCustom());
-  const shownPath = () => configured() || info()?.createsIn || configured();
+  const shownPath = () => configured() || settled(info)?.createsIn || configured();
 
   const save = async (path: string) => {
     setBusy(true);
@@ -73,7 +74,7 @@ export function WorktreeSettings() {
       return;
     }
     setBrowserCustom(true);
-    setDraft(configured() || info()?.createsIn || "");
+    setDraft(configured() || settled(info)?.createsIn || "");
   };
 
   return (

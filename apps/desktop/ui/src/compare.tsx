@@ -21,6 +21,7 @@ import { serviceUnreachableDescription, serviceUnreachableTitle } from "./servic
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { RowButton } from "@/components/ui/row-button";
+import { settled } from "./resource";
 
 function Delta(props: { value: number | null; unit?: string; money?: boolean; duration?: boolean }) {
   const text = () => {
@@ -179,7 +180,7 @@ export function CompareView(props: { a: string; b: string; sessions: SessionRow[
         when={cmp.error}
         fallback={
           <Show
-            when={cmp()}
+            when={settled(cmp)}
             fallback={<EmptyState icon="loading" title={t("compare.loading")} />}
           >
             {(c) => {
