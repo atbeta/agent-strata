@@ -14,6 +14,7 @@ export const SETTINGS_SECTIONS = [
   { id: "backends", label: "settings.section.backends", icon: "server" },
   { id: "models", label: "settings.section.models", icon: "cube" },
   { id: "skills", label: "settings.section.skills", icon: "scroll-text" },
+  { id: "mcp", label: "settings.section.mcp", icon: "mcp" },
   { id: "plugins", label: "settings.section.plugins", icon: "plug" },
   { id: "permission", label: "settings.section.permission", icon: "shield" },
   { id: "about", label: "settings.section.about", icon: "info" },

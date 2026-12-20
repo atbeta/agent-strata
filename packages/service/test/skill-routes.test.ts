@@ -28,6 +28,7 @@ async function setup(local = true) {
     {
       "/skill": () => Response.json(active),
       "/command": () => Response.json([]),
+      "/global/dispose": () => Response.json(true),
       "/project": () => Response.json([{ id: "project", name: "repo", worktree: workspace, sandboxes: [] }]),
     },
     undefined,
@@ -142,6 +143,7 @@ describe("skill management routes", () => {
     });
     expect(globalCreate.status).toBe(200);
     expect(readFileSync(join(app.config, "skills", "global-note", "SKILL.md"), "utf8")).toContain("Global body");
+    expect(upstream!.seen.some((entry) => entry.path === "/global/dispose")).toBe(true);
     expect(upstream!.seen.some((entry) => entry.path === "/command")).toBe(true);
   });
 

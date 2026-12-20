@@ -163,6 +163,7 @@ export default {
   "mcp.status.needs_auth": "Needs sign-in",
   "mcp.status.needs_client_registration": "Needs registration",
   "mcp.add": "Add a server",
+  "mcp.manageInSettings": "Manage in Settings",
   "mcp.add.name": "Name",
   "mcp.add.command": "Local command",
   "mcp.add.url": "Remote URL",

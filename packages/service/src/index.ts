@@ -75,6 +75,7 @@ import { sessionRoute } from "./session-routes";
 import { searchRoute } from "./search-routes";
 import { delegateWorktree } from "./worktree-delegate";
 import { skillRoute } from "./skill-routes";
+import { mcpManageRoute } from "./mcp-routes";
 import { eventRoute } from "./event-routes";
 import { desktopRoute } from "./desktop-routes";
 import { workspaceRoute } from "./workspace-routes";
@@ -1314,13 +1315,25 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     });
     if (connection) return connection;
 
+    const hasRunningSessions = (connectionId: string): boolean =>
+      store.runningSessions().some((row) => conns.driverFor(row.session_id)?.id === connectionId);
+
     const skills = await skillRoute(req, path, {
       connections: conns,
       desktopDir,
       opencodeConfigDir: opts.opencodeConfigDir,
       knownDirs,
+      hasRunningSessions,
     });
     if (skills) return skills;
+
+    const mcpManage = await mcpManageRoute(req, path, {
+      connections: conns,
+      opencodeConfigDir: opts.opencodeConfigDir,
+      knownDirs,
+      hasRunningSessions,
+    });
+    if (mcpManage) return mcpManage;
 
     const policy = await policyRoute(req, path, {
       runtime: policyRuntime,

@@ -622,6 +622,10 @@ export function SessionDetail(props: {
       void tools.reloadSkills();
     };
     window.addEventListener("strata-skills-changed", onSkills);
+    const onMcp = () => {
+      void tools.reloadTools();
+    };
+    window.addEventListener("strata-mcp-changed", onMcp);
     const poll = setInterval(() => {
       if (replayPos() !== null) return;
       // This is the fallback for a dropped stream message, not the main path —
@@ -804,6 +808,7 @@ export function SessionDetail(props: {
       es?.close();
       window.removeEventListener("strata-connections", onConns);
       window.removeEventListener("strata-skills-changed", onSkills);
+      window.removeEventListener("strata-mcp-changed", onMcp);
     });
   });
 

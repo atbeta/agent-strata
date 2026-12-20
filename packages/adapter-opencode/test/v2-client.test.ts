@@ -1263,4 +1263,55 @@ describe("v2 session compaction", () => {
       store.close();
     }
   });
+
+  test("v2 MCP operations pass location[directory] on connect, disconnect, add, and auth", async () => {
+    const store = openStore(":memory:");
+    const enc = new TextEncoder();
+    const seen: string[] = [];
+    const fakeFetch = async (input: RequestInfo | URL) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const url = new URL(req.url);
+      if (url.pathname === "/api/event") {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ id: "1", type: "server.connected", data: {} })}\n\n`));
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      if (url.pathname.includes("/mcp")) {
+        seen.push(`${req.method} ${url.pathname}${url.search}`);
+        if (url.pathname.endsWith("/auth")) {
+          return Response.json({ authorizationUrl: "https://auth.example.com" });
+        }
+        return Response.json({ ok: true });
+      }
+      return Response.json({ data: [] });
+    };
+    const conn = await connectOpencode({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      directory: "/repo",
+      sink: store,
+      fetch: fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+    });
+    try {
+      await conn.mcpAdd("docs", { type: "remote", url: "https://docs.example/mcp" }, "/ws/app");
+      await conn.mcpConnect("docs", "/ws/app");
+      await conn.mcpDisconnect("docs", "/ws/app");
+      await conn.mcpAuthStart("docs", "/ws/app", new AbortController().signal);
+      expect(seen).toEqual([
+        "POST /api/mcp?location%5Bdirectory%5D=%2Fws%2Fapp",
+        "POST /api/experimental/mcp/docs/connect?location%5Bdirectory%5D=%2Fws%2Fapp",
+        "POST /api/experimental/mcp/docs/disconnect?location%5Bdirectory%5D=%2Fws%2Fapp",
+        "POST /api/mcp/docs/auth?location%5Bdirectory%5D=%2Fws%2Fapp",
+      ]);
+    } finally {
+      conn.stop();
+      store.close();
+    }
+  });
 });

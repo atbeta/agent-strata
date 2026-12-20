@@ -241,9 +241,9 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
     if (current) setEditor({ ...current, ...patch });
   };
 
-  const changed = (reloaded: boolean, message: string) => {
+  const changed = (reloaded: boolean, deferred: boolean | undefined, message: string) => {
     window.dispatchEvent(new Event("strata-skills-changed"));
-    setNote(reloaded ? message : t("skills.reloadUnconfirmed"));
+    setNote(deferred ? t("skills.deferred") : reloaded ? message : t("skills.reloadUnconfirmed"));
   };
 
   const save = async () => {
@@ -267,7 +267,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
         draft.mode === "create"
           ? await createManagedSkill(draft.connectionId, draft.workspace, draft.scope, draft.id.trim(), body)
           : await updateManagedSkill(draft.key!, draft.connectionId, draft.workspace, body);
-      changed(result.reloaded, t(draft.mode === "create" ? "skills.created" : "skills.saved"));
+      changed(result.reloaded, result.deferred, t(draft.mode === "create" ? "skills.created" : "skills.saved"));
       setEditor(undefined);
       setEditorOriginal("");
       await refetchSkills();
@@ -289,7 +289,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
         content: skill.content,
         autoInvoke,
       });
-      changed(result.reloaded, t("skills.saved"));
+      changed(result.reloaded, result.deferred, t("skills.saved"));
       await refetchSkills();
     } catch (cause) {
       setError(explain(cause, "error.skillWrite"));
@@ -305,7 +305,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
     setError("");
     try {
       const result = await deleteManagedSkill(skill.key, connectionId(), workspace());
-      changed(result.reloaded, t("skills.deleted"));
+      changed(result.reloaded, result.deferred, t("skills.deleted"));
       location.hash = "/settings/skills";
       setPendingDelete(undefined);
       setEditor(undefined);
@@ -345,7 +345,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
                 disabled={!connectionId() || targets.loading || listing.loading}
                 onClick={() => void refresh()}
               >
-                <Icon name="replay" class="size-3.5" />
+                <Icon name="refresh" class="size-3.5" />
               </Button>
             </Tip>
             <Button

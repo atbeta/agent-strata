@@ -13,6 +13,7 @@ describe("settings sections", () => {
     expect(settingsPath("/settings/notifications")).toEqual({ section: "notifications" });
     expect(settingsSection("notifications")).toBe("notifications");
     expect(settingsSection("plugins")).toBe("plugins");
+    expect(settingsSection("mcp")).toBe("mcp");
     expect(settingsSection("skills")).toBe("skills");
     expect(settingsSection("permission")).toBe("permission");
   });

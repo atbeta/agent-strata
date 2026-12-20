@@ -806,14 +806,14 @@ export async function createManagedSkill(
   scope: "global" | "project",
   id: string,
   draft: SkillDraft,
-): Promise<{ reloaded: boolean }> {
+): Promise<{ reloaded: boolean; deferred?: boolean }> {
   const res = await apiFetch("/skills", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ connection, workspace, scope, id, ...draft }),
   });
   await throwOnError(res);
-  return (await res.json()) as { reloaded: boolean };
+  return (await res.json()) as { reloaded: boolean; deferred?: boolean };
 }
 
 export async function updateManagedSkill(
@@ -821,31 +821,37 @@ export async function updateManagedSkill(
   connection: string,
   workspace: string,
   draft: SkillDraft,
-): Promise<{ reloaded: boolean }> {
+): Promise<{ reloaded: boolean; deferred?: boolean }> {
   const res = await apiFetch(`/skills/${encodeURIComponent(key)}?${skillsQuery(connection, workspace)}`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(draft),
   });
   await throwOnError(res);
-  return (await res.json()) as { reloaded: boolean };
+  return (await res.json()) as { reloaded: boolean; deferred?: boolean };
 }
 
 export async function deleteManagedSkill(
   key: string,
   connection: string,
   workspace: string,
-): Promise<{ reloaded: boolean }> {
+): Promise<{ reloaded: boolean; deferred?: boolean }> {
   const res = await apiFetch(`/skills/${encodeURIComponent(key)}?${skillsQuery(connection, workspace)}`, {
     method: "DELETE",
   });
   await throwOnError(res);
-  return (await res.json()) as { reloaded: boolean };
+  return (await res.json()) as { reloaded: boolean; deferred?: boolean };
 }
 
 export async function addMcp(
   sessionId: string,
-  server: { name: string; command?: string; url?: string },
+  server: {
+    name: string;
+    command?: string;
+    url?: string;
+    environment?: Record<string, string>;
+    headers?: Record<string, string>;
+  },
 ): Promise<void> {
   await throwOnError(
     await apiFetch(`/sessions/${encodeURIComponent(sessionId)}/mcp`, {

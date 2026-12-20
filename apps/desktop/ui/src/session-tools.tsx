@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, For, Index, Show } from "solid-js";
 import {
   addMcp,
   beginMcpLogin,
@@ -140,6 +140,9 @@ export function useMcpTools(args: {
     setSkills(undefined);
     setMcpBusy(undefined);
     setMcpAdding(false);
+    setMcpPairs([]);
+    setMcpPairsOpen(false);
+    setMcpReveal(false);
     setMcpNote(undefined);
     setMcpAddErr("");
     setMcpAuth(undefined);
@@ -202,6 +205,9 @@ export function useMcpTools(args: {
   const [mcpKind, setMcpKind] = createSignal<"command" | "url">("url");
   const [mcpName, setMcpName] = createSignal("");
   const [mcpValue, setMcpValue] = createSignal("");
+  const [mcpPairs, setMcpPairs] = createSignal<{ key: string; value: string }[]>([]);
+  const [mcpPairsOpen, setMcpPairsOpen] = createSignal(false);
+  const [mcpReveal, setMcpReveal] = createSignal(false);
   const [mcpAdding, setMcpAdding] = createSignal(false);
   const [mcpAddErr, setMcpAddErr] = fadeSignal("");
 
@@ -226,11 +232,25 @@ export function useMcpTools(args: {
     const token = actions.begin(sessionId);
     setMcpAdding(true);
     setMcpAddErr("");
+    const pairs: Record<string, string> = {};
+    for (const row of mcpPairs()) {
+      const k = row.key.trim();
+      if (k) pairs[k] = row.value;
+    }
+    const hasPairs = Object.keys(pairs).length > 0;
     try {
-      await addMcp(sessionId, kind === "command" ? { name, command: value } : { name, url: value });
+      await addMcp(
+        sessionId,
+        kind === "command"
+          ? { name, command: value, ...(hasPairs ? { environment: pairs } : {}) }
+          : { name, url: value, ...(hasPairs ? { headers: pairs } : {}) },
+      );
       if (!actions.isCurrent(token)) return;
       setMcpName("");
       setMcpValue("");
+      setMcpPairs([]);
+      setMcpPairsOpen(false);
+      setMcpReveal(false);
       setMcpAddOpen(false);
       await loadTools(false);
     } catch (err) {
@@ -321,6 +341,7 @@ export function useMcpTools(args: {
     skills,
     skillsAvailable: () => skillsSupported() === true,
     reloadSkills: () => loadTools(false),
+    reloadTools: () => loadTools(false),
     mcpBusy,
     mcpNote,
     mcpAddOpen,
@@ -331,6 +352,12 @@ export function useMcpTools(args: {
     setMcpName,
     mcpValue,
     setMcpValue,
+    mcpPairs,
+    setMcpPairs,
+    mcpPairsOpen,
+    setMcpPairsOpen,
+    mcpReveal,
+    setMcpReveal,
     mcpAdding,
     mcpAddErr,
     setMcpAddErr,
@@ -356,22 +383,13 @@ export function McpPanel(props: {
   const m = () => props.tools;
   const showForm = () => mcpShowAddForm(m().toolsReady(), m().mcpServers().length, m().mcpAddOpen());
   const problem = () => mcpAddProblem(m().mcpKind(), m().mcpName(), m().mcpValue());
-  let addForm: HTMLFormElement | undefined;
-  createEffect(() => {
-    if (!m().mcpAddOpen()) return;
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        addForm?.scrollIntoView({ block: "nearest" });
-      });
-    });
-  });
   return (
     <div
       ref={props.bindPanel}
-      class="surface-popover absolute right-4 top-11 z-30 w-80 max-w-[calc(100%-2rem)] overflow-hidden rounded-lg bg-popover"
+      class="surface-popover absolute right-4 top-11 z-30 flex max-h-[min(36rem,calc(100vh-5rem))] w-80 max-w-[calc(100%-2rem)] flex-col overflow-hidden rounded-lg bg-popover"
     >
-      <div class="max-h-80 overflow-y-auto px-2 pb-3 pt-2">
-        <h2 class="flex items-center gap-1.5 px-1.5 text-2xs font-medium text-muted-foreground">
+      <div class="shrink-0 px-3.5 pb-1.5 pt-2.5">
+        <h2 class="flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
           <Icon name="mcp" class="size-4 shrink-0" />
           <span>{t("mcp.title")}</span>
           <Show when={m().mcpServers().length > 0}>
@@ -380,11 +398,14 @@ export function McpPanel(props: {
             </span>
           </Show>
         </h2>
-        <Show when={mcpShowLoading(m().toolsReady(), m().mcpServers().length)}>
-          <p class="mt-1.5 px-1.5 text-xs text-muted-foreground">{t("mcp.loading")}</p>
-        </Show>
-        <Show when={m().mcpServers().length > 0}>
-          <ul class="mt-1">
+      </div>
+      <Show when={mcpShowLoading(m().toolsReady(), m().mcpServers().length) || m().mcpServers().length > 0}>
+        <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+          <Show when={mcpShowLoading(m().toolsReady(), m().mcpServers().length)}>
+            <p class="mt-0.5 px-1.5 text-xs text-muted-foreground">{t("mcp.loading")}</p>
+          </Show>
+          <Show when={m().mcpServers().length > 0}>
+            <ul>
             <For each={m().mcpServers()}>
               {([name, server]) => {
                 const busy = () => m().mcpBusy() === name;
@@ -502,94 +523,217 @@ export function McpPanel(props: {
               }}
             </For>
           </ul>
-        </Show>
-        <Show when={!showForm() && m().mcpServers().length > 0}>
-          <div class="mt-2 border-t border-border px-1.5 pt-2">
-            <Button type="button" size="xs" variant="quiet" class="px-0" onClick={() => m().setMcpAddOpen(true)}>
-              {t("mcp.add")}
-            </Button>
-          </div>
-        </Show>
-        <Show when={showForm()}>
-          <form
-            ref={(el) => {
-              addForm = el;
+          </Show>
+        </div>
+      </Show>
+      <Show when={!showForm() && m().mcpServers().length > 0}>
+        <div class="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3.5 py-2">
+          <Button type="button" size="xs" variant="quiet" class="px-0" onClick={() => m().setMcpAddOpen(true)}>
+            {t("mcp.add")}
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="quiet"
+            class="px-0 text-muted-foreground"
+            onClick={() => {
+              location.hash = "/settings/mcp";
             }}
-            class={`px-1.5 ${m().mcpServers().length > 0 ? "mt-2 border-t border-border pt-2" : "mt-2"}`}
-            onSubmit={(e) => void m().submitMcp(e)}
           >
-            <div class="text-2xs font-medium text-muted-foreground">{t("mcp.add")}</div>
-            <TextFieldInput
-              size="xs"
-              value={m().mcpName()}
-              aria-label={t("mcp.add.name")}
-              placeholder={t("mcp.add.name")}
-              class="mt-1.5"
-              onInput={(e) => {
-                m().setMcpName(e.currentTarget.value);
-                m().setMcpAddErr("");
-              }}
-            />
-            <MiniTabs
-              kind="radio"
-              label={t("mcp.add")}
-              value={m().mcpKind()}
-              onChange={(id) => {
-                m().setMcpKind(id as "url" | "command");
-                m().setMcpAddErr("");
-              }}
-              options={[
-                { id: "url", label: t("mcp.add.url") },
-                { id: "command", label: t("mcp.add.command") },
-              ]}
-              class="mt-1.5 gap-1"
-            />
-            <TextFieldInput
-              size="xs"
-              mono
-              value={m().mcpValue()}
-              aria-label={t(m().mcpKind() === "command" ? "mcp.add.command" : "mcp.add.url")}
-              placeholder={t(m().mcpKind() === "command" ? "mcp.add.command.placeholder" : "mcp.add.url.placeholder")}
-              class="mt-1.5"
-              onInput={(e) => {
-                m().setMcpValue(e.currentTarget.value);
-                m().setMcpAddErr("");
-              }}
-            />
-            <p class="mt-1.5 text-2xs">
-              <Show
-                when={problem()}
-                fallback={<span class="text-muted-foreground">{t("mcp.add.hint")}</span>}
-              >
-                {(reason) => <span class="text-status-error">{t(ADD_PROBLEM[reason()])}</span>}
-              </Show>
-            </p>
-            <Show when={m().mcpAddErr()}>
-              <p class="mt-1 text-2xs text-status-error">{m().mcpAddErr()}</p>
-            </Show>
-            <div class="mt-1.5 flex items-center gap-1">
+            {t("mcp.manageInSettings")}
+          </Button>
+        </div>
+      </Show>
+      <Show when={showForm()}>
+        <form
+          class={`shrink-0 px-3.5 pb-3 pt-2.5 ${m().mcpServers().length > 0 ? "border-t border-border" : ""}`}
+          onSubmit={(e) => void m().submitMcp(e)}
+        >
+          <div class="text-2xs font-medium text-muted-foreground">{t("mcp.add")}</div>
+          <TextFieldInput
+            size="xs"
+            value={m().mcpName()}
+            aria-label={t("mcp.add.name")}
+            placeholder={t("mcp.add.name")}
+            class="mt-1.5"
+            onInput={(e) => {
+              m().setMcpName(e.currentTarget.value);
+              m().setMcpAddErr("");
+            }}
+          />
+          <MiniTabs
+            kind="radio"
+            label={t("mcp.add")}
+            value={m().mcpKind()}
+            onChange={(id) => {
+              m().setMcpKind(id as "url" | "command");
+              m().setMcpPairs([]);
+              m().setMcpPairsOpen(false);
+              m().setMcpReveal(false);
+              m().setMcpAddErr("");
+            }}
+            options={[
+              { id: "url", label: t("mcp.add.url") },
+              { id: "command", label: t("mcp.add.command") },
+            ]}
+            class="mt-1.5 gap-1"
+          />
+          <TextFieldInput
+            size="xs"
+            mono
+            value={m().mcpValue()}
+            aria-label={t(m().mcpKind() === "command" ? "mcp.add.command" : "mcp.add.url")}
+            placeholder={t(m().mcpKind() === "command" ? "mcp.add.command.placeholder" : "mcp.add.url.placeholder")}
+            class="mt-1.5"
+            onInput={(e) => {
+              m().setMcpValue(e.currentTarget.value);
+              m().setMcpAddErr("");
+            }}
+          />
+          <div class="mt-1.5">
+            <div class="flex items-center justify-between gap-1">
               <Button
-                type="submit"
+                type="button"
                 size="xs"
-                variant="outline"
-                disabled={
-                  m().mcpAdding() || !m().mcpName().trim() || !m().mcpValue().trim() || problem() !== undefined
-                }
+                variant="quiet"
+                class="h-5 gap-1 px-0 text-2xs"
+                onClick={() => {
+                  const next = !m().mcpPairsOpen();
+                  m().setMcpPairsOpen(next);
+                  if (next && m().mcpPairs().length === 0) {
+                    m().setMcpPairs([{ key: "", value: "" }]);
+                  }
+                }}
               >
-                {t(m().mcpAdding() ? "mcp.add.adding" : "mcp.add.submit")}
+                <Icon name={m().mcpPairsOpen() ? "chevron" : "chevron-right"} class="size-3" />
+                {t(m().mcpKind() === "command" ? "settings.mcp.env" : "settings.mcp.headers")}
+                <Show when={m().mcpPairs().filter((r) => r.key.trim()).length > 0}>
+                  <span class="font-mono text-faint-foreground">
+                    ({m().mcpPairs().filter((r) => r.key.trim()).length})
+                  </span>
+                </Show>
               </Button>
-              <Show when={m().mcpServers().length > 0}>
-                <Button type="button" size="xs" variant="quiet" onClick={() => m().setMcpAddOpen(false)}>
-                  {t("mcp.add.cancel")}
-                </Button>
+              <Show when={m().mcpPairsOpen()}>
+                <div class="flex items-center gap-1">
+                  <Show when={m().mcpPairs().length > 0}>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="quiet"
+                      class="h-5 px-1 text-2xs"
+                      onClick={() => m().setMcpReveal((v) => !v)}
+                    >
+                      {t(m().mcpReveal() ? "settings.mcp.hideValues" : "settings.mcp.showValues")}
+                    </Button>
+                  </Show>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="quiet"
+                    class="h-5 gap-0.5 px-1 text-2xs"
+                    onClick={() => m().setMcpPairs([...m().mcpPairs(), { key: "", value: "" }])}
+                  >
+                    <Icon name="plus" class="size-2.5" />
+                    {t("settings.mcp.addPair")}
+                  </Button>
+                </div>
               </Show>
             </div>
-          </form>
-        </Show>
-      </div>
+            <Show when={m().mcpPairsOpen() && m().mcpPairs().length > 0}>
+              <div class="mt-1.5 max-h-28 space-y-1 overflow-y-auto">
+                <Index each={m().mcpPairs()}>
+                  {(row, idx) => (
+                    <div class="flex items-center gap-1">
+                      <TextFieldInput
+                        size="xs"
+                        mono
+                        class="w-24 placeholder:text-muted-foreground/60"
+                        placeholder={m().mcpKind() === "command" ? "API_KEY" : "Header"}
+                        value={row().key}
+                        onInput={(e) => {
+                          const value = e.currentTarget.value;
+                          m().setMcpPairs(
+                            m().mcpPairs().map((p, i) => (i === idx ? { ...p, key: value } : p)),
+                          );
+                        }}
+                      />
+                      <TextFieldInput
+                        size="xs"
+                        mono
+                        type={m().mcpReveal() ? "text" : "password"}
+                        class="min-w-0 flex-1 placeholder:text-muted-foreground/60"
+                        placeholder={m().mcpKind() === "command" ? "value" : "Bearer ..."}
+                        value={row().value}
+                        onInput={(e) => {
+                          const value = e.currentTarget.value;
+                          m().setMcpPairs(
+                            m().mcpPairs().map((p, i) => (i === idx ? { ...p, value } : p)),
+                          );
+                        }}
+                      />
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="icon"
+                        aria-label={t("settings.mcp.removePair")}
+                        onClick={() => {
+                          const next = m().mcpPairs().filter((_, i) => i !== idx);
+                          m().setMcpPairs(next);
+                          if (next.length === 0) m().setMcpPairsOpen(false);
+                        }}
+                      >
+                        <Icon name="x" class="size-3" />
+                      </Button>
+                    </div>
+                  )}
+                </Index>
+              </div>
+            </Show>
+          </div>
+          <p class="mt-1.5 text-2xs">
+            <Show
+              when={problem()}
+              fallback={<span class="text-muted-foreground">{t("mcp.add.hint")}</span>}
+            >
+              {(reason) => <span class="text-status-error">{t(ADD_PROBLEM[reason()])}</span>}
+            </Show>
+          </p>
+          <Show when={m().mcpAddErr()}>
+            <p class="mt-1 text-2xs text-status-error">{m().mcpAddErr()}</p>
+          </Show>
+          <div class="mt-1.5 flex items-center gap-1">
+            <Button
+              type="submit"
+              size="xs"
+              variant="outline"
+              disabled={
+                m().mcpAdding() || !m().mcpName().trim() || !m().mcpValue().trim() || problem() !== undefined
+              }
+            >
+              {t(m().mcpAdding() ? "mcp.add.adding" : "mcp.add.submit")}
+            </Button>
+            <Show when={m().mcpServers().length > 0}>
+              <Button type="button" size="xs" variant="quiet" onClick={() => m().setMcpAddOpen(false)}>
+                {t("mcp.add.cancel")}
+              </Button>
+            </Show>
+            <Button
+              type="button"
+              size="xs"
+              variant="quiet"
+              class="ml-auto px-0 text-muted-foreground"
+              onClick={() => {
+                location.hash = "/settings/mcp";
+              }}
+            >
+              {t("mcp.manageInSettings")}
+            </Button>
+          </div>
+        </form>
+      </Show>
       <Show when={props.lsp?.() !== undefined}>
         <div
-          class={`border-t border-border px-3.5 py-2 text-2xs ${
+          class={`shrink-0 border-t border-border px-3.5 py-2 text-2xs ${
             props.lsp!()!.some((s) => s.status === "error") ? "text-destructive" : "text-muted-foreground"
           }`}
         >

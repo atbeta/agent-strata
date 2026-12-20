@@ -235,7 +235,9 @@ export interface BackendDriver {
   /** OpenCode keeps this server until that process stops. */
   mcpAdd?(
     name: string,
-    config: { type: "local"; command: string[] } | { type: "remote"; url: string },
+    config:
+      | { type: "local"; command: string[]; environment?: Record<string, string>; enabled?: boolean; timeout?: number }
+      | { type: "remote"; url: string; headers?: Record<string, string>; enabled?: boolean; timeout?: number },
     directory?: string,
   ): Promise<void>;
   mcpAuthStart?(

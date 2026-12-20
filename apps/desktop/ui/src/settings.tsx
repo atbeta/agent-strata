@@ -55,7 +55,9 @@ import { PolicyEditor } from "./policy";
 import { ProviderSettings } from "./providers";
 import { PluginSettings } from "./plugin-settings";
 import { SkillSettings } from "./skill-settings";
+import { McpSettings } from "./mcp-settings";
 import { DataSettings } from "./data-settings";
+import { InterfaceBackgroundSettings } from "./interface-background-settings";
 import { exportDiagnosticBundle } from "./diagnostics-api";
 import { SETTINGS_SECTIONS, settingsSection } from "./settings-sections";
 import { handleRovingKey } from "./roving-key";
@@ -421,7 +423,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
         </nav>
       </div>
 
-      <div class={`w-full min-w-0 flex-1 ${section() === "plugins" ? "max-w-5xl" : section() === "skills" ? "max-w-4xl" : "max-w-2xl"}`}>
+      <div class={`w-full min-w-0 flex-1 ${section() === "plugins" ? "max-w-5xl" : section() === "skills" || section() === "mcp" ? "max-w-4xl" : "max-w-2xl"}`}>
         {/* The page's visible name is the caption bar's. This keeps the
             document outline intact without a second one on screen. */}
         <h1 class="sr-only">{t("settings.title")}</h1>
@@ -584,6 +586,8 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
         </Card>
       </Group>
 
+      <InterfaceBackgroundSettings />
+
       </Show>
 
       <Show when={section() === "notifications"}>
@@ -597,6 +601,10 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
 
       <Show when={section() === "skills"}>
         <SkillSettings conns={props.conns} skillId={props.skill} />
+      </Show>
+
+      <Show when={section() === "mcp"}>
+        <McpSettings conns={props.conns} />
       </Show>
 
       <Show when={section() === "models"}>

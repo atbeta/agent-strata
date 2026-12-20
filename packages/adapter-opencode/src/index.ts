@@ -260,7 +260,9 @@ export async function connectOpencode(opts: {
   mcpDisconnect: (name: string, directory?: string) => Promise<void>;
   mcpAdd: (
     name: string,
-    config: { type: "local"; command: string[] } | { type: "remote"; url: string },
+    config:
+      | { type: "local"; command: string[]; environment?: Record<string, string>; enabled?: boolean; timeout?: number }
+      | { type: "remote"; url: string; headers?: Record<string, string>; enabled?: boolean; timeout?: number },
     directory?: string,
   ) => Promise<void>;
   mcpAuthStart: (
@@ -768,10 +770,11 @@ export async function connectOpencode(opts: {
   const mcpAuthFetch = (path: string, directory: string | undefined, signal: AbortSignal, body?: unknown) => {
     const q = new URLSearchParams();
     const dir = directory ?? opts.directory;
-    if (dir) q.set("directory", dir);
+    if (dir) q.set(opts.apiVersion === "v2" ? "location[directory]" : "directory", dir);
     const timeout = AbortSignal.timeout(300_000);
+    const qs = q.toString();
     return rawFetch(
-      new Request(`${opts.baseUrl.replace(/\/+$/, "")}${opts.apiVersion === "v2" ? "/api" : ""}${path}?${q}`, {
+      new Request(`${opts.baseUrl.replace(/\/+$/, "")}${opts.apiVersion === "v2" ? "/api" : ""}${path}${qs ? `?${qs}` : ""}`, {
         method: "POST",
         headers: {
           ...(opts.username !== undefined || opts.password !== undefined
@@ -1129,7 +1132,9 @@ export async function connectOpencode(opts: {
     },
     async mcpAdd(
       name: string,
-      config: { type: "local"; command: string[] } | { type: "remote"; url: string },
+      config:
+        | { type: "local"; command: string[]; environment?: Record<string, string>; enabled?: boolean; timeout?: number }
+        | { type: "remote"; url: string; headers?: Record<string, string>; enabled?: boolean; timeout?: number },
       directory?: string,
     ) {
       const added = await client.mcp.add({ name, config, directory: directory ?? opts.directory });

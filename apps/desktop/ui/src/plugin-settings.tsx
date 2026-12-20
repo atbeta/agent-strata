@@ -85,8 +85,10 @@ export function PluginSettings(props: {
   let confirmTimer: ReturnType<typeof setTimeout> | undefined;
   const undoTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-  // Automation is app chrome; its builtin runtime is not a second management surface.
-  const plugins = () => pluginSummaries().filter((plugin) => plugin.id !== "schedule");
+  // Automation is app chrome, and custom background lives under Interface —
+  // neither belongs in Built-in Capabilities.
+  const plugins = () =>
+    pluginSummaries().filter((plugin) => plugin.id !== "schedule" && plugin.id !== "background");
   const selected = () => plugins().find((plugin) => plugin.id === props.pluginId);
   const hasSettings = (plugin: PluginSummary) => Boolean(plugin.settings || plugin.ui?.settings?.component);
   const settingValue = (plugin: PluginSummary, key: string): unknown =>
@@ -97,7 +99,13 @@ export function PluginSettings(props: {
     const plugin = selected();
     if (!plugin || plugin.id === detailPluginId) return;
     detailPluginId = plugin.id;
-    setDetailTab(hasSettings(plugin) ? "settings" : "capabilities");
+    setDetailTab(
+      hasSettings(plugin)
+        ? "settings"
+        : pluginDisplayGuide(plugin.id).length > 0
+          ? "guide"
+          : "capabilities",
+    );
   });
 
   const setSetting = (plugin: PluginSummary, key: string, value: string) => {

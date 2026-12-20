@@ -25,6 +25,7 @@ export const OPENCODE_EXTENSION_PATHS: ReadonlySet<string> = new Set([
   "/path",
   // the backend's own tool table — what the capability probe reads
   "/experimental/tool/ids",
+  "/experimental/resource",
   // v2's plugin catalogue — what the capability probe reads there
   "/plugin",
 ]);

@@ -1213,12 +1213,24 @@ export function createVersionedOpencodeClient(
     },
     mcp: {
       ...client.mcp,
-      connect: async (options: { name: string }) =>
-        request(`/api/experimental/mcp/${encodeURIComponent(options.name)}/connect`, { method: "POST", body: {} }),
-      disconnect: async (options: { name: string }) =>
-        request(`/api/experimental/mcp/${encodeURIComponent(options.name)}/disconnect`, { method: "POST", body: {} }),
-      add: async (options: { name: string; config: unknown }) =>
-        request("/api/mcp", { method: "POST", body: { name: options.name, config: options.config } }),
+      connect: async (options: { name: string; directory?: string }) => {
+        const q = options.directory ? `?${new URLSearchParams({ "location[directory]": options.directory })}` : "";
+        return request(`/api/experimental/mcp/${encodeURIComponent(options.name)}/connect${q}`, {
+          method: "POST",
+          body: {},
+        });
+      },
+      disconnect: async (options: { name: string; directory?: string }) => {
+        const q = options.directory ? `?${new URLSearchParams({ "location[directory]": options.directory })}` : "";
+        return request(`/api/experimental/mcp/${encodeURIComponent(options.name)}/disconnect${q}`, {
+          method: "POST",
+          body: {},
+        });
+      },
+      add: async (options: { name: string; config: unknown; directory?: string }) => {
+        const q = options.directory ? `?${new URLSearchParams({ "location[directory]": options.directory })}` : "";
+        return request(`/api/mcp${q}`, { method: "POST", body: { name: options.name, config: options.config } });
+      },
     },
   };
   return compatible as unknown as OpencodeClient;

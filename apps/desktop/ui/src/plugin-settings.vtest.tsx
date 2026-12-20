@@ -91,11 +91,21 @@ function mount(pluginId?: string, plugins: PluginSummary[] = [sessions, memory])
   return { host, seen };
 }
 
-test("the app-owned scheduler does not have a second plugin management entry", async () => {
+test("the app-owned scheduler and interface background do not appear in Built-in Capabilities", async () => {
   setLocale("zh");
-  const { host } = mount(undefined, [schedule, sessions]);
+  const background: PluginSummary = {
+    id: "background",
+    name: "Custom background",
+    version: "1.0.0",
+    state: "disabled",
+    provides: [],
+    tools: [],
+    resources: [],
+  };
+  const { host } = mount(undefined, [schedule, background, sessions]);
   await vi.waitFor(() => expect(host.textContent).toContain("会话管理"));
   expect(host.textContent).not.toContain("定时任务");
+  expect(host.textContent).not.toContain("自定义背景");
 });
 
 test("the directory leads to a deep-linked detail, with restart kept under About", async () => {
@@ -119,10 +129,10 @@ test("the directory leads to a deep-linked detail, with restart kept under About
   setPluginId("sessions");
   await vi.waitFor(() => expect(host.querySelector("[data-plugin-detail='sessions']")).toBeTruthy());
   expect(host.textContent).toContain("v1.0.0");
-  expect(host.textContent).not.toContain("重启插件将释放");
+  expect(host.textContent).not.toContain("重启将释放");
   const about = [...host.querySelectorAll("button")].find((button) => button.textContent === "关于");
   about!.click();
-  expect(host.textContent).toContain("重启插件将释放");
+  expect(host.textContent).toContain("重启将释放");
 });
 
 test("schema settings still save as a patch through the existing host API", async () => {
@@ -133,7 +143,7 @@ test("schema settings still save as a patch through the existing host API", asyn
   global!.click();
   const save = await vi.waitFor(() => {
     const button = [...host.querySelectorAll("button")].find((item) =>
-      item.textContent?.includes("保存并重启插件"),
+      item.textContent?.includes("保存并重启"),
     );
     expect(button).toBeTruthy();
     return button!;
@@ -144,8 +154,8 @@ test("schema settings still save as a patch through the existing host API", asyn
   });
   const write = seen.find((entry) => entry.url.includes("/plugins/sessions/settings"));
   expect(write?.body).toEqual({ values: { scope: "global" } });
-  await vi.waitFor(() => expect(host.textContent).toContain("设置已保存，插件已重启。"));
-  expect(host.textContent).not.toContain("保存并重启插件");
+  await vi.waitFor(() => expect(host.textContent).toContain("设置已保存并已重启。"));
+  expect(host.textContent).not.toContain("保存并重启");
   expect(host.querySelector("[role='status']")?.textContent).toContain("设置已保存");
 });
 
@@ -195,9 +205,9 @@ test("enabling a plugin names the backends its tools and guards do not reach", a
   dispose = render(() => <PluginSettings unreached={unreached()} />, host);
   await vi.waitFor(() => expect(host.textContent).toContain("检索历史会话，另开独立会话"));
   // every backend carries the shim: nothing is the exception, nothing is said
-  expect(host.textContent).not.toContain("不支持插件");
+  expect(host.textContent).not.toContain("未接入内置能力");
   setUnreached(["192.168.5.101:14198"]);
-  await vi.waitFor(() => expect(host.textContent).toContain("192.168.5.101:14198 不支持插件"));
+  await vi.waitFor(() => expect(host.textContent).toContain("192.168.5.101:14198 未接入内置能力"));
 });
 
 test("plugins with structured documentation expose a Guide tab beside Settings", async () => {

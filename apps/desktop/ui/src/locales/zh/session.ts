@@ -163,6 +163,7 @@ export default {
   "mcp.status.needs_auth": "需要登录",
   "mcp.status.needs_client_registration": "需要注册",
   "mcp.add": "添加服务器",
+  "mcp.manageInSettings": "在设置中管理",
   "mcp.add.name": "名称",
   "mcp.add.command": "本地命令",
   "mcp.add.url": "远程地址",

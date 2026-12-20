@@ -478,8 +478,8 @@ export async function sessionRoute(
       return Response.json({ ok: true });
     } catch (error) {
       const secret = parsed.config.type === "remote"
-        ? { url: parsed.config.url }
-        : { command: parsed.config.command };
+        ? { url: parsed.config.url, secrets: parsed.config.headers }
+        : { command: parsed.config.command, secrets: parsed.config.environment };
       return Response.json({ error: safeMcpError(error, secret) }, { status: 502 });
     }
   }

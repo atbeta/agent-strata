@@ -20,6 +20,7 @@ interface SkillDeps {
   desktopDir: string;
   opencodeConfigDir?: string;
   knownDirs(connectionId?: string): Promise<Map<string, { directory: string; name?: string }>>;
+  hasRunningSessions?(connectionId: string): boolean;
 }
 
 interface SkillContext {
@@ -113,16 +114,25 @@ function input(body: Record<string, unknown>, current?: SkillRecord): SkillInput
   };
 }
 
-async function reloaded(ctx: SkillContext): Promise<boolean> {
+async function reloaded(
+  ctx: SkillContext,
+  hasRunning: boolean,
+): Promise<{ reloaded: boolean; deferred: boolean }> {
+  if (hasRunning) {
+    return { reloaded: false, deferred: true };
+  }
   try {
+    if (ctx.connection.extension?.reloadPlugins) {
+      await ctx.connection.extension.reloadPlugins();
+    }
     const responses = await Promise.all([
       ctx.connection.extension!.get("/skill", new URLSearchParams(), ctx.workspace),
       ctx.connection.extension!.get("/command", new URLSearchParams(), ctx.workspace),
     ]);
     for (const res of responses) await res.body?.cancel();
-    return responses.every((res) => res.ok);
+    return { reloaded: responses.every((res) => res.ok), deferred: false };
   } catch {
-    return false;
+    return { reloaded: false, deferred: false };
   }
 }
 
@@ -186,7 +196,13 @@ export async function skillRoute(
       if (!root) throw new SkillError("this skill location is read-only", 403, "skill_readonly");
       const id = typeof body?.id === "string" ? body.id.trim() : "";
       const location = createSkill(root, id, input(body ?? {}));
-      return Response.json({ ok: true, key: skillKey(connectionId, resolve(location)), reloaded: await reloaded(ctx) });
+      const sync = await reloaded(ctx, deps.hasRunningSessions?.(ctx.connection.id) ?? false);
+      return Response.json({
+        ok: true,
+        key: skillKey(connectionId, resolve(location)),
+        reloaded: sync.reloaded,
+        ...(sync.deferred ? { deferred: true } : {}),
+      });
     }
 
     const match = path.match(/^\/skills\/([a-f0-9]{32})$/);
@@ -202,7 +218,12 @@ export async function skillRoute(
         if (!body) throw new SkillError("JSON body required", 400, "body_invalid");
         updateSkill(record, input(body, record));
       }
-      return Response.json({ ok: true, reloaded: await reloaded(result.ctx) });
+      const sync = await reloaded(result.ctx, deps.hasRunningSessions?.(result.ctx.connection.id) ?? false);
+      return Response.json({
+        ok: true,
+        reloaded: sync.reloaded,
+        ...(sync.deferred ? { deferred: true } : {}),
+      });
     }
 
     if (path === "/skills" || match) return Response.json({ error: "method not allowed" }, { status: 405 });

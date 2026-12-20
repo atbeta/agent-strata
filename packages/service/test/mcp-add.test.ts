@@ -31,5 +31,34 @@ describe("mcp add body", () => {
     const url = "https://mcp.example/secret-token";
     expect(safeMcpError(new Error(`refused ${url}`), { url })).toBe("mcp add failed");
     expect(safeMcpError(new Error("connection refused"), { url })).toBe("connection refused");
+    expect(safeMcpError(new Error("bad token sk-123456"), { secrets: { Authorization: "sk-123456" } })).toBe(
+      "mcp add failed",
+    );
+  });
+
+  test("optional environment and headers are validated and forwarded", () => {
+    expect(
+      mcpAddRequest({
+        name: "files",
+        command: "npx -y @scope/pkg",
+        environment: { API_KEY: "secret", "  ": "ignored" },
+      }),
+    ).toEqual({
+      name: "files",
+      config: { type: "local", command: ["npx", "-y", "@scope/pkg"], environment: { API_KEY: "secret" } },
+    });
+    expect(
+      mcpAddRequest({
+        name: "docs",
+        url: "https://mcp.example/rpc",
+        headers: { Authorization: "Bearer tok" },
+      }),
+    ).toEqual({
+      name: "docs",
+      config: { type: "remote", url: "https://mcp.example/rpc", headers: { Authorization: "Bearer tok" } },
+    });
+    expect(mcpAddRequest({ name: "docs", url: "https://mcp.example/rpc", headers: "nope" })).toEqual({
+      error: "invalid headers",
+    });
   });
 });
