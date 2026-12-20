@@ -91,10 +91,10 @@ export function useConnections(opts: {
   });
 
   const [connErr, setConnErr] = fadeSignal("");
-  const [connUrl, setConnUrl] = createSignal("http://127.0.0.1:4096");
+  const [connUrl, setConnUrl] = createSignal("");
   const [connName, setConnName] = createSignal("");
   const [connKind, setConnKind] = createSignal<"opencode" | "acp">("opencode");
-  const [connCmd, setConnCmd] = createSignal("opencode acp");
+  const [connCmd, setConnCmd] = createSignal("");
   const [connUser, setConnUser] = createSignal("");
   const [connPass, setConnPass] = createSignal("");
   const [connecting, setConnecting] = createSignal(false);
@@ -132,11 +132,18 @@ export function useConnections(opts: {
             },
       );
       chooseNewConn(id);
+      setConnUrl("");
+      setConnCmd("");
+      setConnName("");
+      setConnUser("");
+      setConnPass("");
       refetchConns();
       opts.onChanged();
       window.dispatchEvent(new Event("strata-connections"));
+      return true;
     } catch (e) {
       setConnErr(explain(e, kind === "acp" ? "error.acp" : "error.connect"));
+      return false;
     } finally {
       setConnecting(false);
     }

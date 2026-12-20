@@ -510,7 +510,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
             <span class="text-2xs text-muted-foreground">{t("settings.font.ui")}</span>
             <span class="truncate text-sm">{t("settings.font.sample")}</span>
             <span class="text-2xs text-muted-foreground">{t("settings.font.code")}</span>
-            <pre class="code-content overflow-x-auto font-mono text-xs whitespace-pre">{PREVIEW_CODE}</pre>
+            <pre class="code-content overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre">{PREVIEW_CODE}</pre>
           </div>
 
           <Row label={t("settings.font.ui")}>

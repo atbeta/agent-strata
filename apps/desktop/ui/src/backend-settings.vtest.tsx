@@ -31,11 +31,11 @@ function ctl(connections: Connection[]) {
       setConnUser: () => {},
       connPass: () => "",
       setConnPass: () => {},
-      connCmd: () => "opencode acp",
+      connCmd: () => "",
       setConnCmd: () => {},
       connErr: () => "",
       connecting: () => false,
-      connect: async () => {},
+      connect: async () => true,
       disconnect: async () => {},
       forget: () => {},
       chooseNewConn: () => {},
@@ -83,36 +83,57 @@ const running = {
   runtime: { source: "path", bin: "/opt/homebrew/bin/opencode", version: "1.14.2" },
 };
 
-test("the engine is the foundation apart from the servers, and the tiers say what a server cannot do", async () => {
+async function openEngineConfig(host: HTMLElement) {
+  const btn = await vi.waitFor(() => {
+    const found = [...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) =>
+      b.textContent?.includes(t("settings.engine.configure")),
+    );
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  btn.click();
+  return btn;
+}
+
+async function openAddForm(host: HTMLElement) {
+  const btn = await vi.waitFor(() => {
+    const found = [...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) =>
+      b.textContent?.includes(t("settings.backends.add")),
+    );
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  btn.click();
+  return btn;
+}
+
+test("managed OpenCode and external servers share one unified list without empty-server confusion", async () => {
   launchIs(running);
   const { ctl: c } = ctl([engine, remote, localServer]);
   const host = document.createElement("div");
   document.body.appendChild(host);
   dispose = render(() => <BackendSettings conns={c} />, host);
   await vi.waitFor(() => expect(host.textContent).toContain(t("settings.opencode.state.running")));
-  expect(host.textContent).toContain(t("settings.engine.title"));
-  // the servers list does not repeat the engine
-  expect(host.textContent).not.toContain("127.0.0.1:4096");
-  const serversGroup = [...host.querySelectorAll("section,div")].filter((el) =>
-    el.textContent?.includes(t("settings.backends.connected")),
-  );
-  expect(serversGroup.length).toBeGreaterThan(0);
 
-  // tiers, not lifecycles: the remote server is marked remote with its
-  // capability line; the loopback one is this machine with none of that
+  // Unified list carries the managed badge alongside external tiers
+  expect(host.textContent).toContain(t("settings.backends.list"));
+  expect(host.textContent).toContain(t("settings.engine.managedBadge"));
+  expect(host.textContent).toContain("1.14.2");
   expect(host.textContent).toContain(t("connect.tier.remote"));
-  expect(host.textContent).toContain(t("settings.backends.pluginsMissing"));
   expect(host.textContent).toContain(t("connect.tier.local"));
-  // exactly one missing-plugin line — the probed-capable servers carry none
+  // Managed engine is not duplicated as an external URL row
+  expect(host.textContent).not.toContain("127.0.0.1:4096");
+  // Exactly one missing-plugin line (remote server only)
   const missingLines = host.textContent!.split(t("settings.backends.pluginsMissing")).length - 1;
   expect(missingLines).toBe(1);
-  // the engine's lifecycle is right here, not a page away
-  expect(host.querySelector(`[aria-label="${t("settings.opencode.mode")}"]`)).not.toBeNull();
-  expect(host.querySelector(`[role="radio"][aria-checked="true"]`)?.textContent).toBe("v1");
+  // Add form stays folded until requested
+  expect(host.querySelector("#connect-url")).toBeNull();
+  // Engine lifecycle details stay folded until Configure is clicked
+  expect(host.querySelector(`[aria-label="${t("settings.opencode.mode")}"]`)).toBeNull();
   expect(host.textContent).toContain(t("settings.opencode.restart"));
 });
 
-test("switching the API major saves v2 and keeps the rest of the launch mode", async () => {
+test("switching protocol version inside Configure saves v2 and shows restart notice only after change", async () => {
   let current = { ...running };
   let saved: Record<string, unknown> | undefined;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -128,6 +149,12 @@ test("switching the API major saves v2 and keeps the rest of the launch mode", a
   const host = document.createElement("div");
   document.body.appendChild(host);
   dispose = render(() => <BackendSettings conns={c} />, host);
+  await vi.waitFor(() => expect(host.textContent).toContain(t("settings.opencode.state.running")));
+  await openEngineConfig(host);
+
+  expect(host.textContent).not.toContain(t("settings.opencode.restartRequired"));
+  expect(host.textContent).not.toContain(t("settings.opencode.apply"));
+
   const v2 = await vi.waitFor(() => {
     const found = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent === "v2");
     expect(found).toBeTruthy();
@@ -135,30 +162,24 @@ test("switching the API major saves v2 and keeps the rest of the launch mode", a
   });
   v2.click();
   await vi.waitFor(() => expect(saved).toEqual({ mode: "embed", apiVersion: "v2" }));
-  expect(host.textContent).not.toContain(t("settings.opencode.desktopOnly"));
+  expect(host.textContent).toContain(t("settings.opencode.restartRequired"));
 });
 
-test("the executable is folded away, with its version on the fold, until it is asked for", async () => {
+test("the executable path stays folded behind Configure until asked for", async () => {
   launchIs(running);
   const { ctl: c } = ctl([engine]);
   const host = document.createElement("div");
   document.body.appendChild(host);
   dispose = render(() => <BackendSettings conns={c} />, host);
-  const fold = await vi.waitFor(() => {
-    const found = [...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) =>
-      b.textContent?.includes(t("settings.engine.details")),
-    );
-    expect(found).toBeTruthy();
-    return found!;
-  });
-  expect(fold.textContent).toContain("1.14.2");
+  await vi.waitFor(() => expect(host.textContent).toContain("1.14.2"));
   expect(host.textContent).not.toContain("/opt/homebrew/bin/opencode");
-  fold.click();
+
+  const fold = await openEngineConfig(host);
   await vi.waitFor(() => expect(host.textContent).toContain("/opt/homebrew/bin/opencode"));
   expect(fold.getAttribute("aria-expanded")).toBe("true");
 });
 
-test("a missing executable is not folded away", async () => {
+test("a missing executable auto-expands the managed engine config", async () => {
   launchIs({ mode: "embed", state: "missing", runtime: { source: "missing" } });
   const { ctl: c } = ctl([]);
   const host = document.createElement("div");
@@ -166,10 +187,10 @@ test("a missing executable is not folded away", async () => {
   dispose = render(() => <BackendSettings conns={c} />, host);
   await vi.waitFor(() => expect(host.textContent).toContain(t("settings.opencode.chooseBin")));
   expect(host.textContent).toContain(t("settings.opencode.missing"));
-  expect(host.textContent).not.toContain(t("settings.engine.details"));
 });
 
 test("a local server the probe found without the plugin says so, though it is this machine", async () => {
+  launchIs(running);
   const bare: Connection = { ...localServer, plugins: false };
   const { ctl: c } = ctl([engine, bare]);
   const host = document.createElement("div");
@@ -180,21 +201,21 @@ test("a local server the probe found without the plugin says so, though it is th
   expect(host.textContent).toContain(t("settings.backends.pluginsMissing"));
 });
 
-test("an engine switched off reads as the setting, not an outage", async () => {
+test("an engine switched off stays quiet in the list with no start or restart button", async () => {
   launchIs({ mode: "external", state: "external" });
   const { ctl: c } = ctl([remote]);
   const host = document.createElement("div");
   document.body.appendChild(host);
   dispose = render(() => <BackendSettings conns={c} />, host);
-  await vi.waitFor(() => expect(host.textContent).toContain(t("settings.opencode.modeOff")));
-  // nothing to start, restart or locate while it is off
+  await vi.waitFor(() => expect(host.textContent).toContain(t("settings.opencode.state.external")));
   const buttons = [...host.querySelectorAll("button")].map((b) => b.textContent?.trim());
   expect(buttons).not.toContain(t("settings.opencode.start"));
   expect(buttons).not.toContain(t("settings.opencode.restart"));
-  expect(host.textContent).not.toContain(t("settings.engine.details"));
+  await openEngineConfig(host);
+  expect(host.textContent).toContain(t("settings.opencode.modeOff"));
 });
 
-test("an engine that should be running but is not shows its state and a way to start it", async () => {
+test("an engine that should be running but is stopped shows its state and a Start action", async () => {
   launchIs({ mode: "embed", state: "stopped" });
   const { ctl: c } = ctl([remote]);
   const host = document.createElement("div");
@@ -205,23 +226,27 @@ test("an engine that should be running but is not shows its state and a way to s
 });
 
 test("a remote server the probe found the plugin tools on carries no warning line", async () => {
+  launchIs(running);
   const capableRemote: Connection = { ...remote, plugins: true };
   const { ctl: c } = ctl([engine, capableRemote]);
   const host = document.createElement("div");
   document.body.appendChild(host);
   dispose = render(() => <BackendSettings conns={c} />, host);
   await vi.waitFor(() => expect(host.textContent).toContain(t("connect.tier.remote")));
-  // geography still says remote, but detection overrules the inference: the
-  // agent there genuinely has the tools, so nothing is to be warned about
   expect(host.textContent).not.toContain(t("settings.backends.pluginsMissing"));
 });
 
-test("the add form warns about a remote address before it is connected", async () => {
+test("the add form opens on demand and warns about a remote address before connecting", async () => {
+  launchIs(running);
   const { ctl: c, setConnUrl } = ctl([engine]);
   const host = document.createElement("div");
   document.body.appendChild(host);
   dispose = render(() => <BackendSettings conns={c} />, host);
-  await vi.waitFor(() => expect(host.textContent).toContain(t("settings.backends.add")));
+  await vi.waitFor(() => expect(host.textContent).toContain(t("settings.opencode.state.running")));
+  expect(host.querySelector("#connect-url")).toBeNull();
+
+  await openAddForm(host);
+  await vi.waitFor(() => expect(host.querySelector("#connect-url")).not.toBeNull());
   expect(host.textContent).not.toContain(t("connect.remoteNotice"));
   setConnUrl("http://192.168.5.101:14198");
   await vi.waitFor(() => expect(host.textContent).toContain(t("connect.remoteNotice")));
@@ -233,6 +258,8 @@ async function authFold(conns: ConnectionsCtl) {
   const host = document.createElement("div");
   document.body.appendChild(host);
   dispose = render(() => <BackendSettings conns={conns} />, host);
+  await vi.waitFor(() => expect(host.textContent).toContain(t("settings.opencode.state.running")));
+  await openAddForm(host);
   const fold = await vi.waitFor(() => {
     const found = [...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) =>
       b.textContent?.includes(t("connect.form.auth")),
@@ -243,7 +270,7 @@ async function authFold(conns: ConnectionsCtl) {
   return { fold, host };
 }
 
-test("the access pair is folded away, and says what it is not once asked for", async () => {
+test("the access pair is folded away inside the add form, and says what it is not once asked for", async () => {
   launchIs(running);
   const { ctl: c } = ctl([engine]);
   const { fold, host } = await authFold(c);

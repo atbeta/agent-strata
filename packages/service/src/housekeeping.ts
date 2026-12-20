@@ -208,7 +208,13 @@ export function createHousekeeping(opts: HousekeepingOpts): HousekeepingControll
         return;
       }
       if (!worker) {
-        worker = new Worker(new URL("./housekeeping-worker.ts", import.meta.url).href);
+        // In `bun build --compile`, `new Worker("./housekeeping-worker.ts")`
+        // resolves the bundled worker inside `/$bunfs/root/`; when running
+        // uncompiled (`bun` / tests from arbitrary cwd), `import.meta.url`
+        // resolves relative to this module.
+        worker = import.meta.url.includes("/$bunfs/")
+          ? new Worker("./housekeeping-worker.ts")
+          : new Worker(new URL("./housekeeping-worker.ts", import.meta.url).href);
         (worker as unknown as { unref?: () => void }).unref?.();
       }
       const w = worker;

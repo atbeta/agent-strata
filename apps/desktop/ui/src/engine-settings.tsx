@@ -2,6 +2,7 @@ import { createEffect, createResource, createSignal, Show } from "solid-js";
 import {
   readOpencodeLaunch,
   saveOpencodeMode,
+  type Connection,
   type OpencodeApiVersion,
   type OpencodeLaunchMode,
   type OpencodeRuntime,
@@ -21,23 +22,30 @@ import { Icon } from "./icons";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { TextFieldInput } from "@/components/ui/text-field";
-import { Card, Group, Row, Segmented } from "./settings-blocks";
+import { Row, Segmented } from "./settings-blocks";
 import { runtimeErrorText } from "./runtime-error";
+import { sourceColor } from "./source-color";
 import { Tip } from "./tip";
 import type { ConnectionsCtl } from "./use-connections";
 
 /**
- * The OpenCode the app starts on this machine: whether it does, how it is
- * doing, and the binary behind it.
+ * The app-managed OpenCode engine, rendered as the first peer row inside the
+ * unified Connections card rather than in a separate section above it.
  *
- * It sits at the top of the page that lists the servers because it is one of
- * them — the one the app runs itself. Turning it off is the same picture with
- * one server fewer, not a different mode of the app.
+ * Lifecycle, API version, and binary path fold cleanly under the row's
+ * Configure toggle — staying out of the way when healthy, and opening
+ * automatically if the executable is missing or errored.
  */
-export function EngineSettings(props: { conns: ConnectionsCtl }) {
+export function ManagedEngineRow(props: {
+  conns: ConnectionsCtl;
+  hasSchemaDrift?: (conn: Connection) => boolean;
+  onPresence?: (shown: boolean) => void;
+}) {
   const [launch, { refetch: refetchLaunch }] = createResource(readOpencodeLaunch);
   const [mode, setMode] = createSignal<OpencodeLaunchMode>("embed");
+  const [initialMode, setInitialMode] = createSignal<OpencodeLaunchMode>("embed");
   const [apiVersion, setApiVersion] = createSignal<OpencodeApiVersion>("v1");
+  const [initialApiVersion, setInitialApiVersion] = createSignal<OpencodeApiVersion>("v1");
   const [runtime, setRuntime] = createSignal<OpencodeRuntime>();
   const [runtimeBusy, setRuntimeBusy] = createSignal(false);
   const [runtimeErr, setRuntimeErr] = fadeSignal("");
@@ -48,17 +56,33 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
   const [loginUser, setLoginUser] = createSignal("");
   const [loginPass, setLoginPass] = createSignal("");
   const [loginBusy, setLoginBusy] = createSignal(false);
-  const [details, setDetails] = createSignal(false);
+  const [settingsOpen, setSettingsOpen] = createSignal(false);
 
   const launchData = () => (launch.error ? undefined : launch());
   const live = () => settled(props.conns.conns)?.connections ?? [];
   /** The connection the shell's own server answers on, once the service has made it. */
   const engineConnection = () => live().find((conn) => conn.placement === "embed");
-  // The binary is upkeep, folded away — until something about it is wrong,
-  // when it is the thing to look at.
+
+  // Hide the managed-engine row in web deployments where no desktop shell owns
+  // an embedded OpenCode process (`state === "unmanaged"` or missing endpoint).
+  const shown = () => {
+    if (inDesktopShell()) return true;
+    if (launch.loading) return true;
+    const data = launchData();
+    if (!data || data.state === "unmanaged") return false;
+    return true;
+  };
+  createEffect(() => {
+    props.onPresence?.(shown());
+  });
+
   const binaryTrouble = () =>
-    runtime()?.source === "missing" || runtime()?.error !== undefined || runtimeErr() !== "";
-  const showDetails = () => details() || binaryTrouble();
+    hydrated() &&
+    mode() !== "external" &&
+    (runtime()?.source === "missing" || runtime()?.error !== undefined || runtimeErr() !== "");
+  const showPanel = () => settingsOpen() || binaryTrouble();
+  const modeDirty = () => hydrated() && mode() !== initialMode();
+  const apiVersionDirty = () => hydrated() && apiVersion() !== initialApiVersion();
 
   const runtimeSource = () => {
     switch (runtime()?.source) {
@@ -77,23 +101,24 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
     }
   };
   const runtimeTone = () => {
+    if (hydrated() && mode() === "external") return "bg-muted-foreground/40";
     switch (launchData()?.state) {
       case "running":
         return "bg-status-active";
       case "missing":
       case "stopped":
+      case "authFailed":
         return "bg-status-error";
       case "starting":
       case "restarting":
       case "authRequired":
         return "bg-status-cancelled";
-      case "authFailed":
-        return "bg-status-error";
       default:
-        return "bg-status-pending";
+        return "bg-muted-foreground/40";
     }
   };
   const runtimeState = () => {
+    if (hydrated() && mode() === "external") return t("settings.opencode.state.external");
     switch (launchData()?.state) {
       case "starting":
         return t("settings.opencode.state.starting");
@@ -117,6 +142,7 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
         return "—";
     }
   };
+
   const checkRuntime = async () => {
     setRuntimeBusy(true);
     setRuntimeErr("");
@@ -172,8 +198,6 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
     setRestartArmed(false);
     try {
       await restartOpencode();
-      // The supervisor reacts on its next five-second beat, then the new
-      // server has to become healthy. Poll rather than claiming success.
       for (let i = 0; i < 30; i += 1) {
         await new Promise((resolve) => setTimeout(resolve, 500));
         const next = await readOpencodeLaunch();
@@ -181,8 +205,6 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
           setRuntime(next.runtime);
           await refetchLaunch();
           setRuntimeNote(t("settings.opencode.restarted"));
-          // The service connects from the status file on its own; give it a
-          // moment, then let the server list show the row it made.
           props.conns.refetchConns();
           setTimeout(() => props.conns.refetchConns(), 2_500);
           return;
@@ -190,8 +212,6 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
         if (next.state === "missing" || next.state === "stopped") {
           throw new Error(t("settings.opencode.restartFailed"));
         }
-        // A parked login prompt is a terminal answer for the wait, not a slow
-        // one — stop so the form below becomes the thing to do next.
         if (next.state === "authRequired" || next.state === "authFailed") {
           await refetchLaunch();
           return;
@@ -222,9 +242,6 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
     setRuntimeNote("");
     try {
       await opencodeLogin(username, password);
-      // The fork checks the pair itself: a refusal flips the launch state to
-      // authFailed within a moment, a good one ends in running — and the
-      // service connects off the status file on its own.
       for (let i = 0; i < 30; i += 1) {
         await new Promise((resolve) => setTimeout(resolve, 500));
         const next = await readOpencodeLaunch();
@@ -254,7 +271,10 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
     const data = launchData();
     if (data) {
       setMode(data.mode);
-      setApiVersion(data.apiVersion ?? "v1");
+      setInitialMode(data.mode);
+      const ver = data.apiVersion ?? "v1";
+      setApiVersion(ver);
+      setInitialApiVersion(ver);
       setRuntime(data.runtime);
       setHydrated(true);
     } else if (launch.error) {
@@ -270,8 +290,6 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
     setSaveErr("");
     try {
       await saveOpencodeMode(next);
-      // The saved mode decides what the state row offers — start for embed,
-      // nothing external — so it cannot be left showing the previous choice.
       await refetchLaunch();
     } catch (e) {
       setMode(previous);
@@ -298,93 +316,33 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
   const parked = () => launchData()?.state === "authRequired" || launchData()?.state === "authFailed";
 
   return (
-    <Group label={t("settings.engine.title")} hint={t("settings.engine.hint")}>
-      <Card>
-        {/* The saved mode is a lifecycle answer — does the app start its own
-            OpenCode — not a place: a server the reader runs on this machine
-            is as local as the engine. An on/off switch keeps it from reading
-            as a second local/remote pair. */}
-        <Row
-          label={t("settings.opencode.mode")}
-          hint={mode() === "embed" ? t("settings.opencode.modeOn") : t("settings.opencode.modeOff")}
-          note={
-            <>
-              <p class="mt-1.5 text-2xs leading-4 text-muted-foreground">{t("settings.opencode.apply")}</p>
-              <Show when={saveErr()}>
-                <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-destructive">
-                  <Icon name="alert" class="size-3 shrink-0" />
-                  {saveErr()}
-                </p>
+    <Show when={shown()}>
+      <div>
+        <div class="px-4 py-3">
+          <div class="flex flex-col gap-2.5 @min-[560px]/main:flex-row @min-[560px]/main:items-center @min-[560px]/main:gap-3">
+            <div class="flex shrink-0 items-center gap-2.5">
+              <span aria-hidden="true" class={`size-1.5 shrink-0 rounded-full ${runtimeTone()}`} />
+              <Show when={engineConnection()?.color !== undefined}>
+                <span
+                  class="h-3.5 w-[3px] shrink-0 rounded-full"
+                  style={{ "background-color": sourceColor(engineConnection()!.color!) }}
+                  data-source-color={engineConnection()!.color}
+                />
               </Show>
-            </>
-          }
-        >
-          <Switch
-            checked={mode() === "embed"}
-            aria-label={t("settings.opencode.mode")}
-            onChange={(on) => void pickMode(on ? "embed" : "external")}
-          />
-        </Row>
+              <span class="text-sm font-medium">OpenCode</span>
+              <span class="whitespace-nowrap rounded-sm bg-secondary/60 px-1.5 py-0.5 text-2xs text-muted-foreground">
+                {t("settings.engine.managedBadge")}
+              </span>
+            </div>
 
-        {/* Keyed on the chosen mode rather than the running one, so switching
-            it on shows where its binary will come from. `mode` reads "embed"
-            until the saved choice arrives; waiting for it keeps an engine that
-            is off from flashing these rows on open. */}
-        <Show when={hydrated() && mode() !== "external"}>
-          <Row
-            label={t("settings.opencode.apiVersion")}
-            hint={t("settings.opencode.apiVersionHint")}
-          >
-            <Segmented
-              label={t("settings.opencode.apiVersion")}
-              value={apiVersion()}
-              options={[
-                { id: "v1", label: "v1" },
-                { id: "v2", label: "v2" },
-              ]}
-              onChange={(next) => void pickApiVersion(next as OpencodeApiVersion)}
-            />
-          </Row>
-          <Row
-            label={t("settings.opencode.state")}
-            note={
-              <>
-                <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
-                  <span aria-hidden="true" class={`size-1.5 shrink-0 rounded-full ${runtimeTone()}`} />
-                  {runtimeState()}
-                </p>
-                <Show when={runtimeNote()}>
-                  <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
-                    <Icon name="check" class="size-3 shrink-0" />
-                    {runtimeNote()}
-                  </p>
-                </Show>
-                <Show when={engineConnection()?.plugins === false}>
-                  <p class="mt-1.5 flex items-start gap-1.5 text-2xs leading-4 text-muted-foreground">
-                    <Icon name="alert" class="mt-0.5 size-3 shrink-0" />
-                    {t("settings.opencode.pluginsMissing")}
-                  </p>
-                </Show>
-                <Show when={launchData()?.state === "missing"}>
-                  <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
-                    <Icon name="alert" class="size-3 shrink-0" />
-                    {t("settings.opencode.missing")}{" "}
-                    <a
-                      href="https://opencode.ai"
-                      target="_blank"
-                      rel="noreferrer"
-                      class="underline decoration-border underline-offset-2 transition-colors hover:text-foreground"
-                    >
-                      {t("settings.opencode.install")}
-                    </a>
-                  </p>
-                </Show>
-              </>
-            }
-          >
-            <div class="flex flex-wrap items-center justify-end gap-2">
-              {/* Which server a new session lands on is the reader's choice,
-                  and the engine is one of the choices. */}
+            <span class="min-w-0 truncate text-2xs text-muted-foreground @min-[560px]/main:flex-1">
+              {runtimeState()}
+              <Show when={mode() !== "external" && runtime()?.version}>
+                <span class="font-mono"> · v{runtime()!.version}</span>
+              </Show>
+            </span>
+
+            <div class="flex shrink-0 flex-wrap items-center gap-2">
               <Show when={engineConnection() && live().length > 1 ? engineConnection() : undefined}>
                 {(conn) => (
                   <Show
@@ -403,12 +361,8 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
                   </Show>
                 )}
               </Show>
-              {/* The supervisor starts what it does not already run, so one
-                  action covers start and restart. While a login prompt is
-                  parked the form below is the way forward — restarting would
-                  only re-park. Armed reads as danger: the next press
-                  interrupts a running session. */}
-              <Show when={!parked()}>
+
+              <Show when={hydrated() && mode() !== "external" && !parked()}>
                 <Tip
                   label={
                     launchData()?.state === "running" ? t("settings.opencode.restartHint") : ""
@@ -429,167 +383,246 @@ export function EngineSettings(props: { conns: ConnectionsCtl }) {
                   </Button>
                 </Tip>
               </Show>
-            </div>
-          </Row>
 
-          {/* The forked CLI gates every command on a domain login while it has
-              no credentials saved; the answer goes down the parked child's
-              stdin, so the form only exists while that prompt is up. */}
-          <Show when={parked()}>
+              <Button
+                type="button"
+                size="sm"
+                variant="quiet"
+                class="gap-1"
+                aria-expanded={showPanel()}
+                onClick={() => setSettingsOpen((open) => !open)}
+              >
+                {t("settings.engine.configure")}
+                <Icon
+                  name="chevron"
+                  class={`size-2.5 transition-transform ${showPanel() ? "" : "-rotate-90"}`}
+                />
+              </Button>
+            </div>
+          </div>
+
+          <Show when={runtimeNote()}>
+            <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
+              <Icon name="check" class="size-3 shrink-0" />
+              {runtimeNote()}
+            </p>
+          </Show>
+          <Show when={saveErr()}>
+            <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-destructive">
+              <Icon name="alert" class="size-3 shrink-0" />
+              {saveErr()}
+            </p>
+          </Show>
+          <Show when={engineConnection()?.plugins === false}>
+            <p class="mt-1.5 flex items-start gap-1.5 text-2xs leading-4 text-muted-foreground">
+              <Icon name="alert" class="mt-0.5 size-3 shrink-0" />
+              {t("settings.opencode.pluginsMissing")}
+            </p>
+          </Show>
+          <Show when={engineConnection() && props.hasSchemaDrift?.(engineConnection()!)}>
+            <p class="mt-1.5 text-2xs leading-4 text-muted-foreground">
+              {t("settings.backends.schemaDrift")}
+            </p>
+          </Show>
+          <Show when={hydrated() && mode() !== "external" && launchData()?.state === "missing"}>
+            <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
+              <Icon name="alert" class="size-3 shrink-0" />
+              {t("settings.opencode.missing")}{" "}
+              <a
+                href="https://opencode.ai"
+                target="_blank"
+                rel="noreferrer"
+                class="underline decoration-border underline-offset-2 transition-colors hover:text-foreground"
+              >
+                {t("settings.opencode.install")}
+              </a>
+            </p>
+          </Show>
+
+          <Show when={hydrated() && mode() !== "external" && parked()}>
+            <div class="mt-3 border-t border-border/50 pt-3">
+              <Row
+                label={t("settings.opencode.login")}
+                hint={t("settings.opencode.loginHint")}
+                note={
+                  <Show when={launchData()?.state === "authFailed"}>
+                    <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-destructive">
+                      <Icon name="alert" class="size-3 shrink-0" />
+                      {t("settings.opencode.loginFailed")}
+                    </p>
+                  </Show>
+                }
+              >
+                <div class="flex w-full flex-col items-stretch gap-2">
+                  <TextFieldInput
+                    size="sm"
+                    value={loginUser()}
+                    onInput={(e) => setLoginUser(e.currentTarget.value)}
+                    class="bg-background"
+                    placeholder={t("settings.opencode.loginUser")}
+                    aria-label={t("settings.opencode.loginUser")}
+                    autocomplete="username"
+                  />
+                  <TextFieldInput
+                    size="sm"
+                    type="password"
+                    value={loginPass()}
+                    onInput={(e) => setLoginPass(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void submitLogin();
+                    }}
+                    class="bg-background"
+                    placeholder={t("settings.opencode.loginPass")}
+                    aria-label={t("settings.opencode.loginPass")}
+                    autocomplete="current-password"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={loginBusy() || !loginUser().trim() || !loginPass() || !inDesktopShell()}
+                    onClick={() => void submitLogin()}
+                  >
+                    {loginBusy() ? t("settings.opencode.loginBusy") : t("settings.opencode.loginSubmit")}
+                  </Button>
+                </div>
+              </Row>
+            </div>
+          </Show>
+        </div>
+
+        <Show when={showPanel()}>
+          <div class="divide-y divide-border/50 border-t border-border/55 bg-secondary/15 px-4">
             <Row
-              label={t("settings.opencode.login")}
-              hint={t("settings.opencode.loginHint")}
+              label={t("settings.opencode.mode")}
+              hint={mode() === "embed" ? t("settings.opencode.modeOn") : t("settings.opencode.modeOff")}
               note={
-                <Show when={launchData()?.state === "authFailed"}>
-                  <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-destructive">
-                    <Icon name="alert" class="size-3 shrink-0" />
-                    {t("settings.opencode.loginFailed")}
+                <Show when={modeDirty()}>
+                  <p class="mt-1.5 text-2xs leading-4 text-muted-foreground">
+                    {t("settings.opencode.apply")}
                   </p>
                 </Show>
               }
             >
-              <div class="flex w-full flex-col items-stretch gap-2">
-                <TextFieldInput
-                  size="sm"
-                  value={loginUser()}
-                  onInput={(e) => setLoginUser(e.currentTarget.value)}
-                  class="bg-background"
-                  placeholder={t("settings.opencode.loginUser")}
-                  aria-label={t("settings.opencode.loginUser")}
-                  autocomplete="username"
-                />
-                <TextFieldInput
-                  size="sm"
-                  type="password"
-                  value={loginPass()}
-                  onInput={(e) => setLoginPass(e.currentTarget.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") void submitLogin();
-                  }}
-                  class="bg-background"
-                  placeholder={t("settings.opencode.loginPass")}
-                  aria-label={t("settings.opencode.loginPass")}
-                  autocomplete="current-password"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={loginBusy() || !loginUser().trim() || !loginPass() || !inDesktopShell()}
-                  onClick={() => void submitLogin()}
-                >
-                  {loginBusy() ? t("settings.opencode.loginBusy") : t("settings.opencode.loginSubmit")}
-                </Button>
-              </div>
+              <Switch
+                checked={mode() === "embed"}
+                aria-label={t("settings.opencode.mode")}
+                onChange={(on) => void pickMode(on ? "embed" : "external")}
+              />
             </Row>
-          </Show>
 
-          <Show when={!binaryTrouble()}>
-            <Button
-              type="button"
-              variant="quiet"
-              size="xs"
-              class="my-1.5 -ml-2 gap-1.5"
-              aria-expanded={details()}
-              onClick={() => setDetails((open) => !open)}
-            >
-              <Icon name="chevron" class={`size-2.5 transition-transform ${details() ? "" : "-rotate-90"}`} />
-              {t("settings.engine.details")}
-              <span class="font-mono">{runtime()?.version ?? ""}</span>
-            </Button>
-          </Show>
-          <Show when={showDetails()}>
-            {/* Doctor's verdict sits next to the binary it belongs to: the path
-                as a chip, then one quiet line with the version and when it was
-                last verified. */}
-            <Row
-              label={t("settings.opencode.bin")}
-              hint={`${t("settings.opencode.source")}: ${runtimeSource()}`}
-              note={
-                <>
-                  <p class="mt-1.5 max-w-full">
-                    <code
-                      class="block max-w-full truncate rounded-sm bg-secondary/70 px-1.5 py-0.5 font-mono text-2xs text-foreground"
-                      title={runtime()?.bin ?? ""}
-                    >
-                      {runtime()?.bin ?? (runtime() ? t("settings.opencode.binMissing") : "—")}
-                    </code>
-                  </p>
-                  <Show when={runtime()}>
-                    <p class="mt-1.5 text-2xs text-muted-foreground">
-                      {t("settings.opencode.version")} <span class="font-mono">{runtime()?.version ?? "—"}</span>
-                      <Show when={runtime()?.checked_at}>
-                        {" · "}
-                        {t("settings.opencode.checkedAt", { at: stamp(runtime()!.checked_at! * 1000) })}
-                      </Show>
+            <Show when={hydrated() && mode() !== "external"}>
+              <Row
+                label={t("settings.opencode.apiVersion")}
+                hint={t("settings.opencode.apiVersionHint")}
+                note={
+                  <Show when={apiVersionDirty()}>
+                    <p class="mt-1.5 text-2xs leading-4 text-muted-foreground">
+                      {t("settings.opencode.restartRequired")}
                     </p>
                   </Show>
-                  <Show when={!inDesktopShell()}>
-                    <p class="mt-1.5 flex items-center gap-1.5 text-2xs leading-4 text-muted-foreground">
-                      {t("settings.opencode.desktopOnly")}
+                }
+              >
+                <Segmented
+                  label={t("settings.opencode.apiVersion")}
+                  value={apiVersion()}
+                  options={[
+                    { id: "v1", label: "v1" },
+                    { id: "v2", label: "v2" },
+                  ]}
+                  onChange={(next) => void pickApiVersion(next as OpencodeApiVersion)}
+                />
+              </Row>
+
+              <Row
+                label={t("settings.opencode.bin")}
+                hint={`${t("settings.opencode.source")}: ${runtimeSource()}`}
+                note={
+                  <>
+                    <p class="mt-1.5 max-w-full">
+                      <code
+                        class="block max-w-full truncate rounded-sm bg-secondary/70 px-1.5 py-0.5 font-mono text-2xs text-foreground"
+                        title={runtime()?.bin ?? ""}
+                      >
+                        {runtime()?.bin ?? (runtime() ? t("settings.opencode.binMissing") : "—")}
+                      </code>
                     </p>
-                  </Show>
-                  <Show when={runtime()?.source === "env"}>
-                    <p class="mt-1.5 text-2xs leading-4 text-muted-foreground">{t("settings.opencode.envHint")}</p>
-                  </Show>
-                  <Show when={runtimeErr()}>
-                    <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-destructive">
-                      <Icon name="alert" class="size-3 shrink-0" />
-                      {runtimeErr()}
-                    </p>
-                  </Show>
-                  <Show when={runtime()?.error}>
-                    <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-destructive">
-                      <Icon name="alert" class="size-3 shrink-0" />
-                      {runtimeErrorText(runtime()?.error)}
-                    </p>
-                  </Show>
-                </>
-              }
-            >
-              {/* Choosing a binary carries the weight; checking again and
-                  clearing the override are upkeep, an icon with its name in a
-                  tooltip. */}
-              <div class="flex flex-wrap items-center justify-end gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={runtimeBusy() || !inDesktopShell()}
-                  onClick={() => void pickRuntime()}
-                >
-                  {t("settings.opencode.chooseBin")}
-                </Button>
-                <Tip label={t("settings.opencode.check")}>
+                    <Show when={runtime()}>
+                      <p class="mt-1.5 text-2xs text-muted-foreground">
+                        {t("settings.opencode.version")}{" "}
+                        <span class="font-mono">{runtime()?.version ?? "—"}</span>
+                        <Show when={runtime()?.checked_at}>
+                          {" · "}
+                          {t("settings.opencode.checkedAt", { at: stamp(runtime()!.checked_at! * 1000) })}
+                        </Show>
+                      </p>
+                    </Show>
+                    <Show when={!inDesktopShell()}>
+                      <p class="mt-1.5 flex items-center gap-1.5 text-2xs leading-4 text-muted-foreground">
+                        {t("settings.opencode.desktopOnly")}
+                      </p>
+                    </Show>
+                    <Show when={runtime()?.source === "env"}>
+                      <p class="mt-1.5 text-2xs leading-4 text-muted-foreground">
+                        {t("settings.opencode.envHint")}
+                      </p>
+                    </Show>
+                    <Show when={runtimeErr()}>
+                      <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-destructive">
+                        <Icon name="alert" class="size-3 shrink-0" />
+                        {runtimeErr()}
+                      </p>
+                    </Show>
+                    <Show when={runtime()?.error}>
+                      <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-destructive">
+                        <Icon name="alert" class="size-3 shrink-0" />
+                        {runtimeErrorText(runtime()?.error)}
+                      </p>
+                    </Show>
+                  </>
+                }
+              >
+                <div class="flex flex-wrap items-center justify-end gap-2">
                   <Button
                     type="button"
-                    size="icon-sm"
-                    variant="outline"
-                    aria-label={t("settings.opencode.check")}
+                    size="sm"
                     disabled={runtimeBusy() || !inDesktopShell()}
-                    onClick={() => void checkRuntime()}
+                    onClick={() => void pickRuntime()}
                   >
-                    <Icon name="replay" class="size-3.5" />
+                    {t("settings.opencode.chooseBin")}
                   </Button>
-                </Tip>
-                <Show when={runtime()?.source === "setting"}>
-                  <Tip label={t("settings.opencode.clearBin")}>
+                  <Tip label={t("settings.opencode.check")}>
                     <Button
                       type="button"
                       size="icon-sm"
                       variant="outline"
-                      aria-label={t("settings.opencode.clearBin")}
+                      aria-label={t("settings.opencode.check")}
                       disabled={runtimeBusy() || !inDesktopShell()}
-                      onClick={() => void clearRuntime()}
+                      onClick={() => void checkRuntime()}
                     >
-                      <Icon name="x" class="size-3.5" />
+                      <Icon name="replay" class="size-3.5" />
                     </Button>
                   </Tip>
-                </Show>
-              </div>
-            </Row>
-          </Show>
+                  <Show when={runtime()?.source === "setting"}>
+                    <Tip label={t("settings.opencode.clearBin")}>
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="outline"
+                        aria-label={t("settings.opencode.clearBin")}
+                        disabled={runtimeBusy() || !inDesktopShell()}
+                        onClick={() => void clearRuntime()}
+                      >
+                        <Icon name="x" class="size-3.5" />
+                      </Button>
+                    </Tip>
+                  </Show>
+                </div>
+              </Row>
+            </Show>
+          </div>
         </Show>
-      </Card>
-    </Group>
+      </div>
+    </Show>
   );
 }

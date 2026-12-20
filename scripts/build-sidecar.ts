@@ -116,8 +116,10 @@ console.log(`building sidecar for ${triple} -> ${outfile}`);
 // bun rejects it on any other target, so it cannot just stay in the command.
 const hideConsole = triple.includes("windows") ? ["--windows-hide-console"] : [];
 // cli.ts, not index.ts: index starts only when import.meta.main is set, and
-// the Windows compile target leaves that flag false.
-await $`bun build --compile ${hideConsole} ./packages/service/src/cli.ts --outfile ${outfile}`;
+// the Windows compile target leaves that flag false. housekeeping-worker.ts is
+// passed alongside it so `new Worker("./housekeeping-worker.ts")` resolves
+// inside `/$bunfs/root/` at runtime.
+await $`bun build --compile ${hideConsole} ./packages/service/src/cli.ts ./packages/service/src/housekeeping-worker.ts --outfile ${outfile}`;
 
 const size = statSync(outfile).size;
 console.log(`built ${outfile} (${(size / 1e6).toFixed(1)} MB)`);

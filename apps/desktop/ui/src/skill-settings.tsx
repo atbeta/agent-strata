@@ -493,7 +493,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
                       onInput={(event) => setQuery(event.currentTarget.value)}
                       placeholder={t("skills.search")}
                       aria-label={t("skills.search")}
-                      class="min-w-0 flex-1 bg-card"
+                      class="bg-card"
                     />
                     <Segmented
                       label={t("skills.filter.scope")}
