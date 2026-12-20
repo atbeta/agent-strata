@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
-import { mkdirSync, renameSync, unlinkSync } from "node:fs";
+import { mkdirSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
 import { REBUILDABLE_EVENT_TYPES } from "@agent-strata/schema";
+import { renameSyncWithRetry } from "./fs-retry";
 
 export type HousekeepingTask =
   | { type: "quick_check"; dbPath: string }
@@ -245,7 +246,7 @@ function backupNonRebuildable(srcPath: string, targetPath: string): { path: stri
 
     dst.close();
     src.close();
-    renameSync(tmpPath, targetPath);
+    renameSyncWithRetry(tmpPath, targetPath);
     return { path: targetPath };
   } catch (error) {
     try {

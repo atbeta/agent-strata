@@ -7,6 +7,7 @@ import { openStore } from "@agent-strata/store";
 import { detectOpencodeDb } from "../src/maintenance";
 import {
   createHousekeeping,
+  isCompiledBunUrl,
   pickBackupsToDelete,
   readHousekeepingState,
   type BackupEntry,
@@ -263,5 +264,13 @@ describe("housekeeping scheduler", () => {
       hk.stop();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("isCompiledBunUrl recognises Unix /$bunfs/ and Windows /~BUN/ compiled paths", () => {
+    expect(isCompiledBunUrl("file:///$bunfs/root/packages/service/src/housekeeping.ts")).toBe(true);
+    expect(isCompiledBunUrl("file:///B:/~BUN/root/packages/service/src/housekeeping.ts")).toBe(true);
+    expect(isCompiledBunUrl("B:\\~BUN\\root\\packages\\service\\src\\housekeeping.ts")).toBe(true);
+    expect(isCompiledBunUrl("file:///Users/alice/agent-strata/packages/service/src/housekeeping.ts")).toBe(false);
+    expect(isCompiledBunUrl("file:///C:/Users/alice/my~bundle/src/housekeeping.ts")).toBe(false);
   });
 });

@@ -3,11 +3,11 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  renameSync,
   statSync,
   unlinkSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import { renameSyncWithRetry } from "../fs-retry";
 import { fingerprint } from "./fingerprint";
 import { createRedactor } from "./redact";
 
@@ -178,7 +178,7 @@ function rotateShards(baseFile: string, maxBytes: number, maxShards: number): vo
         // ignore
       }
       try {
-        renameSync(src, dst);
+        renameSyncWithRetry(src, dst);
       } catch {
         // ignore
       }

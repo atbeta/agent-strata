@@ -4,7 +4,6 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   statSync,
   unlinkSync,
@@ -12,6 +11,7 @@ import {
 } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { YAML } from "bun";
+import { renameSyncWithRetry } from "./fs-retry";
 import { pathInside } from "./path-inside";
 import { canonical } from "./worktree";
 
@@ -380,7 +380,7 @@ function atomicWrite(file: string, content: string): void {
   const temp = join(dirname(file), `.${basename(file)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
   try {
     writeFileSync(temp, content, { encoding: "utf8", flag: "wx" });
-    renameSync(temp, file);
+    renameSyncWithRetry(temp, file);
   } finally {
     rmSync(temp, { force: true });
   }

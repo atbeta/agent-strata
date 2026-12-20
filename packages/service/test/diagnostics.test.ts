@@ -106,6 +106,9 @@ describe("diagnostics fingerprint", () => {
     expect(firstAppFrame("Error\n    at internal (node:internal/foo:1:1)\n    at run (/repo/packages/service/src/a.ts:10:2)")).toBe(
       "packages/service/src/a.ts:10:2",
     );
+    expect(firstAppFrame("Error\n    at run (/$bunfs/root/worker.js:42:7)")).toBe("worker.js:42:7");
+    expect(firstAppFrame("Error\n    at run (B:\\~BUN\\root\\worker.js:42:7)")).toBe("worker.js:42:7");
+    expect(firstAppFrame("Error\n    at run (file:///B:/~BUN/root/sub/worker.js:42:7)")).toBe("sub/worker.js:42:7");
   });
 });
 

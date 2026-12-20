@@ -52,7 +52,7 @@ export function firstAppFrame(stack?: string): string {
     // Strip leading path up to repo roots (`packages/`, `apps/`, `src/`) or basename.
     const repoMatch = /(?:^|\/)((?:packages|apps|src)\/.+)$/.exec(normalized);
     if (repoMatch) return repoMatch[1]!;
-    const bunfsMatch = /\/\$bunfs\/root\/(.+)$/.exec(normalized);
+    const bunfsMatch = /(?:^|\/)(?:\$bunfs|~bun)\/root\/(.+)$/i.exec(normalized);
     if (bunfsMatch) return bunfsMatch[1]!;
     const parts = normalized.split("/");
     return parts[parts.length - 1] ?? normalized;

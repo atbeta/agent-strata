@@ -10,6 +10,7 @@ import {
   validateMcpConfig,
 } from "../src/mcp-config";
 import { mcpManageRoute } from "../src/mcp-routes";
+import { renameSyncWithRetry } from "../src/fs-retry";
 import type { ConnectionRegistry } from "../src/connection-registry";
 
 describe("mcp-config JSONC lossless editing", () => {
@@ -369,5 +370,75 @@ describe("mcpManageRoute HTTP endpoints", () => {
     } finally {
       rmSync(configDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("renameSyncWithRetry (Windows transient lock handling)", () => {
+  test("retries transient EPERM/EBUSY/EACCES errors with backoff and succeeds", () => {
+    const codes = ["EPERM", "EBUSY"];
+    let attempts = 0;
+    const sleeps: number[] = [];
+
+    renameSyncWithRetry("a.tmp", "a.jsonc", {
+      retries: 3,
+      baseDelayMs: 25,
+      rename: () => {
+        attempts++;
+        const code = codes.shift();
+        if (code) {
+          const err = new Error(`mock ${code}`) as NodeJS.ErrnoException;
+          err.code = code;
+          throw err;
+        }
+      },
+      sleep: (ms) => sleeps.push(ms),
+    });
+
+    expect(attempts).toBe(3);
+    expect(sleeps).toEqual([25, 50]);
+  });
+
+  test("rethrows immediately on non-transient errors without sleeping", () => {
+    let attempts = 0;
+    const sleeps: number[] = [];
+
+    expect(() =>
+      renameSyncWithRetry("a.tmp", "a.jsonc", {
+        retries: 3,
+        baseDelayMs: 25,
+        rename: () => {
+          attempts++;
+          const err = new Error("missing") as NodeJS.ErrnoException;
+          err.code = "ENOENT";
+          throw err;
+        },
+        sleep: (ms) => sleeps.push(ms),
+      }),
+    ).toThrow("missing");
+
+    expect(attempts).toBe(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  test("rethrows after exhausting retries on persistent EPERM", () => {
+    let attempts = 0;
+    const sleeps: number[] = [];
+
+    expect(() =>
+      renameSyncWithRetry("a.tmp", "a.jsonc", {
+        retries: 2,
+        baseDelayMs: 10,
+        rename: () => {
+          attempts++;
+          const err = new Error("locked") as NodeJS.ErrnoException;
+          err.code = "EPERM";
+          throw err;
+        },
+        sleep: (ms) => sleeps.push(ms),
+      }),
+    ).toThrow("locked");
+
+    expect(attempts).toBe(3);
+    expect(sleeps).toEqual([10, 20]);
   });
 });

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { renameSyncWithRetry } from "./fs-retry";
 import { dirname, join } from "node:path";
 import { applyEdits, modify, parse, type ParseError } from "jsonc-parser";
 
@@ -281,7 +282,7 @@ function writeAtomic(file: string, content: string): void {
   const tmp = `${file}.strata-tmp-${process.pid}-${Date.now()}`;
   try {
     writeFileSync(tmp, content, "utf8");
-    renameSync(tmp, file);
+    renameSyncWithRetry(tmp, file);
   } catch (error) {
     try {
       unlinkSync(tmp);

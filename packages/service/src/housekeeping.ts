@@ -162,6 +162,16 @@ function defaultFreeDiskBytes(dir: string): number | undefined {
   }
 }
 
+const COMPILED_BUN_URL_RE = /(?:^|[/\\])(?:\$bunfs|~bun)(?:[/\\]|$)/i;
+
+/**
+ * Detect whether `import.meta.url` points into Bun's compiled virtual
+ * filesystem (`/$bunfs/root/...` on Unix, `B:/~BUN/root/...` on Windows).
+ */
+export function isCompiledBunUrl(url: string): boolean {
+  return COMPILED_BUN_URL_RE.test(url);
+}
+
 export function createHousekeeping(opts: HousekeepingOpts): HousekeepingController {
   const stateFile = join(opts.dir, "diagnostics", "housekeeping.json");
   const backupDir = join(opts.dir, "backups");
@@ -219,10 +229,11 @@ export function createHousekeeping(opts: HousekeepingOpts): HousekeepingControll
       }
       if (!worker) {
         // In `bun build --compile`, `new Worker("./housekeeping-worker.ts")`
-        // resolves the bundled worker inside `/$bunfs/root/`; when running
+        // resolves the bundled worker inside Bun's virtual filesystem
+        // (`/$bunfs/root/` on Unix, `B:/~BUN/root/` on Windows); when running
         // uncompiled (`bun` / tests from arbitrary cwd), `import.meta.url`
         // resolves relative to this module.
-        worker = import.meta.url.includes("/$bunfs/")
+        worker = isCompiledBunUrl(import.meta.url)
           ? new Worker("./housekeeping-worker.ts")
           : new Worker(new URL("./housekeeping-worker.ts", import.meta.url).href);
         (worker as unknown as { unref?: () => void }).unref?.();
