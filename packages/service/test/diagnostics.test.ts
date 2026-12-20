@@ -42,18 +42,43 @@ describe("diagnostics redact", () => {
     expect(redact('{"clientSecret":"shh","accessKey":"AKIA1234"}')).toBe(
       '{"clientSecret":"[REDACTED]","accessKey":"[REDACTED]"}',
     );
-    expect(
-      redactValue(
-        { clientSecret: "s1", accessKey: "k1", privateKey: "p1", credential: "c1", safe: "ok" },
-        redact,
-      ),
-    ).toEqual({
+    expect(redact("githubToken: ghp_abcdef123456 maxToken: 4096")).toBe("githubToken: [REDACTED] maxToken: 4096");
+    const redactedObj = redactValue(
+      {
+        clientSecret: "s1",
+        accessKey: "k1",
+        privateKey: "p1",
+        credential: "c1",
+        authToken: "t1",
+        githubToken: "ghp_abcdef123456",
+        stripeToken: "sk_live_123",
+        inputTokens: 1234,
+        outputTokens: 567,
+        tokens: 1801,
+        safe: "ok",
+      },
+      redact,
+    );
+    expect(redactedObj).toEqual({
       clientSecret: "[REDACTED]",
       accessKey: "[REDACTED]",
       privateKey: "[REDACTED]",
       credential: "[REDACTED]",
+      authToken: "[REDACTED]",
+      githubToken: "[REDACTED]",
+      stripeToken: "[REDACTED]",
+      inputTokens: 1234,
+      outputTokens: 567,
+      tokens: 1801,
       safe: "ok",
     });
+
+    // Double redaction must be idempotent (never produce `[REDACTED]]`) and keep token counters intact.
+    const once = redact(JSON.stringify(redactedObj));
+    expect(once).not.toContain("[REDACTED]]");
+    expect(once).toContain('"inputTokens":1234');
+    expect(once).toContain('"outputTokens":567');
+    expect(redact(once)).toBe(once);
   });
 
   test("leaves ordinary diagnostic text untouched", () => {

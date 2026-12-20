@@ -181,31 +181,20 @@ export function createHousekeeping(opts: HousekeepingOpts): HousekeepingControll
   let running = false;
   let stopped = false;
   let worker: Worker | undefined;
-  let terminating: Promise<void> | undefined;
+  let workerBusy = false;
   let nextReqId = 1;
 
   const persist = () => writeHousekeepingState(stateFile, state);
 
   const terminateWorker = () => {
     if (!worker) return;
-    const w = worker;
-    worker = undefined;
     try {
-      const res = w.terminate() as unknown;
-      if (res && typeof (res as Promise<unknown>).then === "function") {
-        const pending: Promise<void> = (res as Promise<unknown>)
-          .then(
-            () => {},
-            () => {},
-          )
-          .finally(() => {
-            if (terminating === pending) terminating = undefined;
-          });
-        terminating = pending;
-      }
+      worker.terminate();
     } catch {
       // ignore
     }
+    worker = undefined;
+    workerBusy = false;
   };
 
   const runTask = async <T extends HousekeepingTaskResult>(
@@ -215,12 +204,17 @@ export function createHousekeeping(opts: HousekeepingOpts): HousekeepingControll
     if (!useWorker) {
       return executeHousekeepingTask(task) as T;
     }
-    if (terminating) {
-      await terminating;
-    }
     return await new Promise<T>((resolve, reject) => {
       if (stopped) {
         reject(new Error("housekeeping stopped"));
+        return;
+      }
+      // Bun's Worker.terminate() returns void and cannot interrupt an in-flight
+      // synchronous native SQLite call (such as VACUUM). Refusing to spawn a
+      // second worker until the previous native call actually finishes prevents
+      // zombie lock holders from stacking up against the database.
+      if (workerBusy) {
+        reject(new Error(`housekeeping worker still busy; skipped ${task.type}`));
         return;
       }
       if (!worker) {
@@ -236,33 +230,39 @@ export function createHousekeeping(opts: HousekeepingOpts): HousekeepingControll
       const w = worker;
       const id = nextReqId++;
       let settled = false;
+      workerBusy = true;
+
+      const detach = () => {
+        clearTimeout(timer);
+        w.removeEventListener("message", onMessage as EventListener);
+        w.removeEventListener("error", onError as EventListener);
+      };
+
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
-        cleanup();
-        terminateWorker();
+        // Intentionally keep `workerBusy = true` and listeners attached so we
+        // learn when the native SQLite operation finally finishes and releases
+        // its lock before allowing another task onto this worker.
         reject(new Error(`housekeeping task ${task.type} timed out after ${timeoutMs}ms`));
       }, timeoutMs);
       (timer as unknown as { unref?: () => void }).unref?.();
 
       const onMessage = (event: MessageEvent<{ id: number; ok: boolean; result?: T; error?: string }>) => {
-        if (event.data?.id !== id || settled) return;
+        if (event.data?.id !== id) return;
+        workerBusy = false;
+        detach();
+        if (settled) return;
         settled = true;
-        cleanup();
         if (event.data.ok) resolve(event.data.result as T);
         else reject(new Error(event.data.error ?? `housekeeping task ${task.type} failed`));
       };
       const onError = (event: ErrorEvent) => {
+        detach();
+        terminateWorker();
         if (settled) return;
         settled = true;
-        cleanup();
-        terminateWorker();
         reject(new Error(event.message || `housekeeping worker error on ${task.type}`));
-      };
-      const cleanup = () => {
-        clearTimeout(timer);
-        w.removeEventListener("message", onMessage as EventListener);
-        w.removeEventListener("error", onError as EventListener);
       };
       w.addEventListener("message", onMessage as EventListener);
       w.addEventListener("error", onError as EventListener);

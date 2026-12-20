@@ -592,9 +592,9 @@ export function openStore(path: string | ":memory:"): Store {
       try {
         return run.immediate();
       } catch (err) {
-        if (attempt >= 3 || !isSqliteBusy(err)) throw err;
+        if (attempt >= 1 || !isSqliteBusy(err)) throw err;
         if (typeof Bun !== "undefined" && typeof Bun.sleepSync === "function") {
-          Bun.sleepSync(100 * (attempt + 1));
+          Bun.sleepSync(50);
         }
       }
     }

@@ -416,6 +416,9 @@ export async function mcpManageRoute(
     const toggleMatch = path.match(/^\/mcp\/manage\/([^/]+)\/(connect|disconnect)$/);
     if (toggleMatch && req.method === "POST") {
       const name = decodeURIComponent(toggleMatch[1]!);
+      if (!validMcpName(name)) {
+        throw new McpConfigError("invalid MCP server name", 400, "mcp_name");
+      }
       const action = toggleMatch[2] as "connect" | "disconnect";
       const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
       const connectionId = typeof body?.connection === "string" ? body.connection : "";
@@ -440,6 +443,9 @@ export async function mcpManageRoute(
     const authMatch = path.match(/^\/mcp\/manage\/([^/]+)\/auth(\/callback)?$/);
     if (authMatch && req.method === "POST") {
       const name = decodeURIComponent(authMatch[1]!);
+      if (!validMcpName(name)) {
+        throw new McpConfigError("invalid MCP server name", 400, "mcp_name");
+      }
       const isCallback = Boolean(authMatch[2]);
       const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
       const connectionId = typeof body?.connection === "string" ? body.connection : "";

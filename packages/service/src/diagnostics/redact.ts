@@ -13,6 +13,18 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const SECRET_KEY_RE =
+  /(?:password|passwd|secret|api[-_]?key|access[-_]?key|private[-_]?key|credential|authorization|cookie|bearer)/i;
+const SECRET_TOKEN_KEY_RE = /token$/i;
+
+function isSecretKey(key: string): boolean {
+  return SECRET_KEY_RE.test(key) || SECRET_TOKEN_KEY_RE.test(key);
+}
+
+function alreadyRedacted(value: string): boolean {
+  return value === "[REDACTED]" || value === "[REDACTED_KEY]";
+}
+
 export function createRedactor(opts: RedactorOptions = {}): (input: string) => string {
   const home = opts.homeDir ?? process.env.HOME ?? process.env.USERPROFILE ?? "";
   const homeRe =
@@ -33,10 +45,13 @@ export function createRedactor(opts: RedactorOptions = {}): (input: string) => s
 
     // 2. Basic/Bearer/plain Authorization headers and standalone Bearer tokens.
     out = out.replace(
-      /(\bauthorization["']?\s*[:=]\s*["']?(?:(?:bearer|basic)\s+)?)[^\s"',;}\]]+/gi,
-      "$1[REDACTED]",
+      /(\bauthorization["']?\s*[:=]\s*["']?(?:(?:bearer|basic)\s+)?)(\[REDACTED(?:_KEY)?\]|[^\s"',;}\]]+)/gi,
+      (match, prefix: string, val: string) => (alreadyRedacted(val) ? match : `${prefix}[REDACTED]`),
     );
-    out = out.replace(/(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, "$1[REDACTED]");
+    out = out.replace(
+      /(\bBearer\s+)(\[REDACTED(?:_KEY)?\]|[A-Za-z0-9._~+/=-]{8,})/g,
+      (match, prefix: string, val: string) => (alreadyRedacted(val) ? match : `${prefix}[REDACTED]`),
+    );
 
     // 3. URL embedded credentials: scheme://user:pass@host -> scheme://[REDACTED]@host
     out = out.replace(
@@ -44,10 +59,14 @@ export function createRedactor(opts: RedactorOptions = {}): (input: string) => s
       "$1[REDACTED]@",
     );
 
-    // 4. Key-value secrets in query strings, env dumps, JSON fields (including compound names like clientSecret, accessKey, privateKey).
+    // 4. Key-value secrets in query strings, env dumps, JSON fields (idempotent, spares numeric token counts).
     out = out.replace(
-      /(\b[a-z0-9_-]*(?:password|passwd|secret|api[-_]?key|access[-_]?key|private[-_]?key|credential|auth[-_]?token|token|cookie)["']?\s*[:=]\s*["']?)[^\s&"',;}\]]+/gi,
-      "$1[REDACTED]",
+      /(\b[a-z0-9_-]*(?:password|passwd|secret|api[-_]?key|access[-_]?key|private[-_]?key|credential|cookie|token)(["']?\s*[:=]\s*["']?))(\[REDACTED(?:_KEY)?\]|[^\s&"',;}\]]+)/gi,
+      (match, prefix: string, _sep: string, val: string) => {
+        if (alreadyRedacted(val)) return match;
+        if (/token["']?\s*[:=]/i.test(prefix) && /^\d+$/.test(val)) return match;
+        return `${prefix}[REDACTED]`;
+      },
     );
 
     // 5. Common API key shapes (OpenAI / Anthropic / similar `sk-...` tokens).
@@ -69,7 +88,7 @@ export function redactValue(value: unknown, redact: (text: string) => string): u
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      if (/(password|passwd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credential|authorization|cookie|bearer)/i.test(k)) {
+      if (typeof v === "string" && isSecretKey(k)) {
         out[k] = "[REDACTED]";
       } else {
         out[k] = redactValue(v, redact);

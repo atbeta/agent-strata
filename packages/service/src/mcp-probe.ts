@@ -156,6 +156,7 @@ async function probeStreamableHttp(
       method: "POST",
       headers: reqHeaders,
       body: JSON.stringify(body),
+      redirect: "error",
       signal,
     });
     const nextSession = res.headers.get("mcp-session-id") ?? sessionId;
@@ -199,6 +200,7 @@ async function probeStreamableHttp(
       await fetchFn(url, {
         method: "DELETE",
         headers: { ...baseHeaders, "mcp-session-id": sessionId },
+        redirect: "error",
         signal: AbortSignal.timeout(1_000),
       })
         .then((r) => r.body?.cancel())
@@ -220,6 +222,7 @@ async function probeLegacySse(
     const res = await fetchFn(url, {
       method: "GET",
       headers: { ...baseHeaders, accept: "text/event-stream" },
+      redirect: "error",
       signal: ctl.signal,
     });
     if (!res.ok || !res.body) return undefined;
@@ -305,6 +308,7 @@ async function probeLegacySse(
         method: "POST",
         headers: { ...baseHeaders, "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+        redirect: "error",
         signal: ctl.signal,
       });
       await postRes.body?.cancel().catch(() => {});
@@ -326,6 +330,7 @@ async function probeLegacySse(
       method: "POST",
       headers: { ...baseHeaders, "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized", params: {} }),
+      redirect: "error",
       signal: ctl.signal,
     })
       .then((r) => r.body?.cancel())

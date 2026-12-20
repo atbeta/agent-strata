@@ -433,11 +433,11 @@ where
     if !safe_backup_name(name) {
         return Err("invalid backup name".into());
     }
-    let backup_path = data.join("backups").join(name);
+    let db_dir = db_path.parent().unwrap_or(data);
+    let backup_path = db_dir.join("backups").join(name);
     if !backup_path.is_file() {
         return Err("backup file not found".into());
     }
-    let db_dir = db_path.parent().unwrap_or(data);
     let db_name = db_path
         .file_name()
         .and_then(|s| s.to_str())
@@ -1733,15 +1733,16 @@ fn restore_backup(state: tauri::State<Sidecars>, name: String) -> Result<serde_j
         return Err("invalid backup name".into());
     }
     let data = data_dir();
-    let backup_path = data.join("backups").join(&name);
-    if !backup_path.is_file() {
-        return Err("backup file not found".into());
-    }
     let db_path = std::env::var("STRATA_DB")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| data.join("events.db"));
+    let db_dir = db_path.parent().unwrap_or(&data);
+    let backup_path = db_dir.join("backups").join(&name);
+    if !backup_path.is_file() {
+        return Err("backup file not found".into());
+    }
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f").to_string();
     state.stop_service();
     let restored = restore_backup_files_to_db(&data, &db_path, &name, &stamp, |src, dst| {

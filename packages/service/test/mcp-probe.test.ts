@@ -14,6 +14,7 @@ describe("mcp-probe", () => {
     process.env.STRATA_TEST_MCP_TOKEN = "tok-99";
     try {
       const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+        expect(init?.redirect).toBe("error");
         const req = input instanceof Request ? input : new Request(input, init);
         const auth = req.headers.get("authorization");
         if (auth) authHeaders.push(auth);
