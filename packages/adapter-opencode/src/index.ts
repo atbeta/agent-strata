@@ -1125,10 +1125,12 @@ export async function connectOpencode(opts: {
       );
     },
     async mcpConnect(name: string, directory?: string) {
-      await client.mcp.connect({ name, directory: directory ?? opts.directory });
+      const res = await client.mcp.connect({ name, directory: directory ?? opts.directory });
+      if (res?.error) throw new Error(errorMessage(res.error));
     },
     async mcpDisconnect(name: string, directory?: string) {
-      await client.mcp.disconnect({ name, directory: directory ?? opts.directory });
+      const res = await client.mcp.disconnect({ name, directory: directory ?? opts.directory });
+      if (res?.error) throw new Error(errorMessage(res.error));
     },
     async mcpAdd(
       name: string,

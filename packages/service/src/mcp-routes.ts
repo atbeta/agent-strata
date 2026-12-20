@@ -271,12 +271,18 @@ export async function mcpManageRoute(
         }
       }
 
+      const PROBE_CONCURRENCY = 4;
+      let cursor = 0;
+      const runWorker = async () => {
+        while (cursor < targets.length) {
+          const current = targets[cursor++]!;
+          if (!force && inventory[current.name]?.source === "probe") continue;
+          const probed = await probeRemoteMcp(connection.id, current.name, current.config, { force });
+          if (probed) inventory[current.name] = probed;
+        }
+      };
       await Promise.all(
-        targets.map(async ({ name, config }) => {
-          if (!force && inventory[name]?.source === "probe") return;
-          const probed = await probeRemoteMcp(connection.id, name, config, { force });
-          if (probed) inventory[name] = probed;
-        }),
+        Array.from({ length: Math.min(PROBE_CONCURRENCY, targets.length) }, () => runWorker()),
       );
 
       return Response.json({ inventory });

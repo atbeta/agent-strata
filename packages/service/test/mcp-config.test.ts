@@ -115,6 +115,13 @@ describe("mcp-config JSONC lossless editing", () => {
         enabled: true,
       }),
     ).toThrow();
+    expect(() =>
+      upsertMcpInFile(join(tmpdir(), "never-written.json"), "__proto__", {
+        type: "remote",
+        url: "https://ok.example",
+        enabled: true,
+      }),
+    ).toThrow();
   });
 });
 

@@ -575,9 +575,30 @@ export function openStore(path: string | ":memory:"): Store {
     }
   }
 
+  const isSqliteBusy = (err: unknown): boolean => {
+    if (!err || typeof err !== "object") return false;
+    const code = (err as { code?: unknown }).code;
+    if (code === "SQLITE_BUSY" || code === "SQLITE_LOCKED") return true;
+    const msg = err instanceof Error ? err.message : String(err);
+    return /database is locked|SQLITE_BUSY/i.test(msg);
+  };
+
   // A deferred read-to-write upgrade in WAL returns SQLITE_BUSY immediately;
   // taking the write lock up front is what lets busy_timeout do its job.
-  const writeTransaction = <T,>(fn: () => T): (() => T) => () => db.transaction(fn).immediate();
+  // Retry briefly if a background maintenance write briefly outlasts busy_timeout.
+  const writeTransaction = <T,>(fn: () => T): (() => T) => () => {
+    const run = db.transaction(fn);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return run.immediate();
+      } catch (err) {
+        if (attempt >= 3 || !isSqliteBusy(err)) throw err;
+        if (typeof Bun !== "undefined" && typeof Bun.sleepSync === "function") {
+          Bun.sleepSync(100 * (attempt + 1));
+        }
+      }
+    }
+  };
 
   const listeners = new Set<(e: Event) => void>();
 

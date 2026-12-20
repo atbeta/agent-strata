@@ -31,11 +31,12 @@ export function createRedactor(opts: RedactorOptions = {}): (input: string) => s
       out = out.replace(re, "[REDACTED]");
     }
 
-    // 2. Basic/Bearer/plain Authorization headers (text or JSON).
+    // 2. Basic/Bearer/plain Authorization headers and standalone Bearer tokens.
     out = out.replace(
       /(\bauthorization["']?\s*[:=]\s*["']?(?:(?:bearer|basic)\s+)?)[^\s"',;}\]]+/gi,
       "$1[REDACTED]",
     );
+    out = out.replace(/(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}/g, "$1[REDACTED]");
 
     // 3. URL embedded credentials: scheme://user:pass@host -> scheme://[REDACTED]@host
     out = out.replace(
@@ -43,9 +44,9 @@ export function createRedactor(opts: RedactorOptions = {}): (input: string) => s
       "$1[REDACTED]@",
     );
 
-    // 4. Key-value secrets in query strings, env dumps, JSON fields.
+    // 4. Key-value secrets in query strings, env dumps, JSON fields (including compound names like clientSecret, accessKey, privateKey).
     out = out.replace(
-      /(\b(?:password|passwd|secret|api[-_]?key|access[-_]?token|refresh[-_]?token|auth[-_]?token|token)["']?\s*[:=]\s*["']?)[^\s&"',;}\]]+/gi,
+      /(\b[a-z0-9_-]*(?:password|passwd|secret|api[-_]?key|access[-_]?key|private[-_]?key|credential|auth[-_]?token|token|cookie)["']?\s*[:=]\s*["']?)[^\s&"',;}\]]+/gi,
       "$1[REDACTED]",
     );
 
@@ -68,7 +69,7 @@ export function redactValue(value: unknown, redact: (text: string) => string): u
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      if (/^(password|passwd|secret|token|api[-_]?key|authorization)$/i.test(k)) {
+      if (/(password|passwd|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credential|authorization|cookie|bearer)/i.test(k)) {
         out[k] = "[REDACTED]";
       } else {
         out[k] = redactValue(v, redact);

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { inflateRawSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createRedactor } from "../src/diagnostics/redact";
+import { createRedactor, redactValue } from "../src/diagnostics/redact";
 import { fingerprint, firstAppFrame, normalizeMessage } from "../src/diagnostics/fingerprint";
 import { classifyError, createErrorCollector } from "../src/diagnostics/collector";
 import { startService } from "../src/index";
@@ -38,6 +38,22 @@ describe("diagnostics redact", () => {
     expect(redact("http://opencode:my-pass-99@127.0.0.1:4096/event")).toBe("http://[REDACTED]@127.0.0.1:4096/event");
     expect(redact("url?token=abc123&password=xyz")).toBe("url?token=[REDACTED]&password=[REDACTED]");
     expect(redact("key sk-proj1234567890abcdef123456")).toBe("key [REDACTED_KEY]");
+    expect(redact("failed with Bearer eyJhbGciOiJIUzI1NiJ9.payload")).toBe("failed with Bearer [REDACTED]");
+    expect(redact('{"clientSecret":"shh","accessKey":"AKIA1234"}')).toBe(
+      '{"clientSecret":"[REDACTED]","accessKey":"[REDACTED]"}',
+    );
+    expect(
+      redactValue(
+        { clientSecret: "s1", accessKey: "k1", privateKey: "p1", credential: "c1", safe: "ok" },
+        redact,
+      ),
+    ).toEqual({
+      clientSecret: "[REDACTED]",
+      accessKey: "[REDACTED]",
+      privateKey: "[REDACTED]",
+      credential: "[REDACTED]",
+      safe: "ok",
+    });
   });
 
   test("leaves ordinary diagnostic text untouched", () => {

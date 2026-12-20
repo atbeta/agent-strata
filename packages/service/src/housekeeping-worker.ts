@@ -62,10 +62,14 @@ function tableColumns(db: Database, name: string): Set<string> {
  * The backend (e.g. OpenCode) is the source of truth for conversation
  * transcripts, and FTS is derived from events. Leaving `session_rev` empty and
  * `sessions.mapper = NULL` ensures that restoring this backup immediately
- * recovers every local-only fact while backend sync automatically repopulates
- * transcripts on top of them.
+ * Back up all non-rebuildable data into a fresh SQLite file:
+ * - For OpenCode (which owns its own durable DB and resyncs transcripts), only
+ *   local-only events (`type NOT IN REBUILDABLE_EVENT_TYPES`) are copied so the
+ *   backup stays compact.
+ * - For backends with no upstream resync (such as ACP), the full event stream
+ *   is preserved so restoring a backup never loses ACP transcripts.
  */
-function backupLocalOnly(srcPath: string, targetPath: string): { path: string } {
+function backupNonRebuildable(srcPath: string, targetPath: string): { path: string } {
   mkdirSync(dirname(targetPath), { recursive: true });
   const tmpPath = `${targetPath}.tmp`;
   try {
@@ -121,24 +125,14 @@ function backupLocalOnly(srcPath: string, targetPath: string): { path: string } 
     `);
 
     const marks = REBUILDABLE_EVENT_TYPES.map(() => "?").join(",");
-    const localEvents = hasTable(src, "events")
-      ? (src
-          .query(
-            `SELECT id, session_id, seq, ts, type, backend, body
-             FROM events
-             WHERE type NOT IN (${marks})
-             ORDER BY session_id, seq`,
-          )
-          .all(...REBUILDABLE_EVENT_TYPES) as {
-          id: string;
-          session_id: string;
-          seq: number;
-          ts: string;
-          type: string;
-          backend: string;
-          body: string;
-        }[])
-      : [];
+    const eventsQuery = hasTable(src, "events")
+      ? src.query(
+          `SELECT id, session_id, seq, ts, type, backend, body
+           FROM events
+           WHERE type NOT IN (${marks}) OR backend != 'opencode'
+           ORDER BY session_id, seq`,
+        )
+      : undefined;
 
     const sessionMeta = new Map<
       string,
@@ -206,20 +200,31 @@ function backupLocalOnly(srcPath: string, targetPath: string): { path: string } 
       for (const row of metaRows) {
         insertMeta.run(row.k, row.v);
       }
-      for (const ev of localEvents) {
-        insertEvent.run(ev.id, ev.session_id, ev.seq, ev.ts, ev.type, ev.backend, ev.body);
-        const agg = bySession.get(ev.session_id);
-        if (!agg) {
-          bySession.set(ev.session_id, {
-            backend: ev.backend,
-            minTs: ev.ts,
-            maxTs: ev.ts,
-            maxSeq: ev.seq,
-          });
-        } else {
-          if (ev.ts < agg.minTs) agg.minTs = ev.ts;
-          if (ev.ts > agg.maxTs) agg.maxTs = ev.ts;
-          if (ev.seq > agg.maxSeq) agg.maxSeq = ev.seq;
+      if (eventsQuery) {
+        const iter = eventsQuery.iterate(...REBUILDABLE_EVENT_TYPES) as IterableIterator<{
+          id: string;
+          session_id: string;
+          seq: number;
+          ts: string;
+          type: string;
+          backend: string;
+          body: string;
+        }>;
+        for (const ev of iter) {
+          insertEvent.run(ev.id, ev.session_id, ev.seq, ev.ts, ev.type, ev.backend, ev.body);
+          const agg = bySession.get(ev.session_id);
+          if (!agg) {
+            bySession.set(ev.session_id, {
+              backend: ev.backend,
+              minTs: ev.ts,
+              maxTs: ev.ts,
+              maxSeq: ev.seq,
+            });
+          } else {
+            if (ev.ts < agg.minTs) agg.minTs = ev.ts;
+            if (ev.ts > agg.maxTs) agg.maxTs = ev.ts;
+            if (ev.seq > agg.maxSeq) agg.maxSeq = ev.seq;
+          }
         }
       }
       for (const [sessionId, agg] of bySession) {
@@ -271,7 +276,7 @@ function backupLocalOnly(srcPath: string, targetPath: string): { path: string } 
  */
 export function executeHousekeepingTask(task: HousekeepingTask): HousekeepingTaskResult {
   if (task.type === "backup") {
-    return backupLocalOnly(task.dbPath, task.targetPath);
+    return backupNonRebuildable(task.dbPath, task.targetPath);
   }
   const db = new Database(task.dbPath);
   try {

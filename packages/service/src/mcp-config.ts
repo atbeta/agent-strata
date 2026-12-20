@@ -35,8 +35,10 @@ export class McpConfigError extends Error {
   }
 }
 
+const RESERVED_NAMES = new Set(["__proto__", "constructor", "prototype"]);
+
 export function validMcpName(name: string): boolean {
-  return NAME_RE.test(name) && !name.includes("..");
+  return NAME_RE.test(name) && !name.includes("..") && !RESERVED_NAMES.has(name);
 }
 
 export function splitShellArgs(input: string): string[] | undefined {

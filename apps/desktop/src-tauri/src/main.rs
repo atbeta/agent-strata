@@ -420,8 +420,9 @@ fn safe_backup_name(name: &str) -> bool {
 /// Replace `events.db` (and its WAL/SHM companions) with `backups/<name>`,
 /// setting the current files aside as `*.broken-<stamp>` and rolling back if
 /// the copy fails so no data is ever lost.
-fn restore_backup_files_with<F>(
+fn restore_backup_files_to_db<F>(
     data: &Path,
+    db_path: &Path,
     name: &str,
     stamp: &str,
     copy_fn: F,
@@ -436,16 +437,26 @@ where
     if !backup_path.is_file() {
         return Err("backup file not found".into());
     }
-    let db_path = data.join("events.db");
-    let moved_name = format!("events.db.broken-{stamp}");
+    let db_dir = db_path.parent().unwrap_or(data);
+    let db_name = db_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("events.db");
+    let moved_name = format!("{db_name}.broken-{stamp}");
 
     let pairs: Vec<(PathBuf, PathBuf)> = [
-        ("events.db", format!("events.db.broken-{stamp}")),
-        ("events.db-wal", format!("events.db-wal.broken-{stamp}")),
-        ("events.db-shm", format!("events.db-shm.broken-{stamp}")),
+        (db_name.to_string(), format!("{db_name}.broken-{stamp}")),
+        (
+            format!("{db_name}-wal"),
+            format!("{db_name}-wal.broken-{stamp}"),
+        ),
+        (
+            format!("{db_name}-shm"),
+            format!("{db_name}-shm.broken-{stamp}"),
+        ),
     ]
     .into_iter()
-    .map(|(src, dst)| (data.join(src), data.join(dst)))
+    .map(|(src, dst)| (db_dir.join(src), db_dir.join(dst)))
     .collect();
 
     let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
@@ -461,17 +472,50 @@ where
         }
     }
 
-    if let Err(e) = copy_fn(&backup_path, &db_path) {
-        let _ = fs::remove_file(&db_path);
+    if let Err(e) = copy_fn(&backup_path, db_path) {
+        let _ = fs::remove_file(db_path);
         for (orig, aside) in moved.iter().rev() {
             let _ = fs::rename(aside, orig);
         }
         return Err(format!("could not copy backup into place: {e}"));
     }
 
+    // Keep at most 3 `.broken-*` snapshots so repeated restores never exhaust disk.
+    let prefix = format!("{db_name}.broken-");
+    if let Ok(entries) = fs::read_dir(db_dir) {
+        let mut stamps: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let fname = entry.file_name().to_str()?.to_string();
+                fname.strip_prefix(&prefix).map(|s| s.to_string())
+            })
+            .collect();
+        stamps.sort();
+        if stamps.len() > 3 {
+            for old in &stamps[..stamps.len() - 3] {
+                for suffix in ["", "-wal", "-shm"] {
+                    let _ = fs::remove_file(db_dir.join(format!("{db_name}{suffix}.broken-{old}")));
+                }
+            }
+        }
+    }
+
     Ok(moved_name)
 }
 
+fn restore_backup_files_with<F>(
+    data: &Path,
+    name: &str,
+    stamp: &str,
+    copy_fn: F,
+) -> Result<String, String>
+where
+    F: FnOnce(&Path, &Path) -> std::io::Result<u64>,
+{
+    restore_backup_files_to_db(data, &data.join("events.db"), name, stamp, copy_fn)
+}
+
+#[allow(dead_code)]
 fn restore_backup_files(data: &Path, name: &str, stamp: &str) -> Result<String, String> {
     restore_backup_files_with(data, name, stamp, |src, dst| fs::copy(src, dst))
 }
@@ -1693,9 +1737,16 @@ fn restore_backup(state: tauri::State<Sidecars>, name: String) -> Result<serde_j
     if !backup_path.is_file() {
         return Err("backup file not found".into());
     }
-    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let db_path = std::env::var("STRATA_DB")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data.join("events.db"));
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S-%3f").to_string();
     state.stop_service();
-    let restored = restore_backup_files(&data, &name, &stamp);
+    let restored = restore_backup_files_to_db(&data, &db_path, &name, &stamp, |src, dst| {
+        fs::copy(src, dst)
+    });
     let restart = state.bring_up();
     match (restored, restart) {
         (Ok(moved_aside), Ok(())) => Ok(serde_json::json!({

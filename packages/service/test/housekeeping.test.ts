@@ -72,6 +72,22 @@ describe("housekeeping scheduler", () => {
       ev("opencode:a", "session.started", { title: "Important", workspace: "/repo" }, "2026-01-01T00:00:00Z"),
       ev("opencode:a", "turn.user", { turn_id: "t1", content: [{ type: "text", text: "huge transcript" }] }, "2026-01-01T00:00:01Z"),
       ev("opencode:a", "permission.requested", { request_id: "p1", tool: "bash", input: { command: "ls" } }, "2026-01-01T00:00:02Z"),
+      {
+        id: "acp-start-1",
+        session_id: "acp:b",
+        ts: "2026-01-01T00:00:03Z",
+        source: { backend: "acp", native_id: "b" },
+        type: "session.started",
+        data: { title: "ACP Session", workspace: "/repo" },
+      },
+      {
+        id: "acp-turn-1",
+        session_id: "acp:b",
+        ts: "2026-01-01T00:00:04Z",
+        source: { backend: "acp", native_id: "b" },
+        type: "turn.user",
+        data: { turn_id: "t2", content: [{ type: "text", text: "keep my ACP transcript" }] },
+      },
     ], { origin: "http://127.0.0.1:4096" });
     store.markRevision("opencode:a", 42);
     store.markMapper("opencode:a", "v1");
@@ -100,23 +116,29 @@ describe("housekeeping scheduler", () => {
       const backupFile = join(dir, "backups", st.last_backup!.name);
       expect(existsSync(backupFile)).toBe(true);
 
-      // Verify the backup keeps only local-only events, preserves session metadata,
-      // resets mapper & session_rev so backend sync rebuilds transcripts on restore,
-      // and leaves FTS empty.
+      // Verify OpenCode sessions keep only local-only events (transcripts rebuild
+      // from OpenCode's DB) while non-rebuildable ACP sessions keep their full
+      // transcript events intact.
       const raw = new Database(backupFile, { readonly: true });
-      const types = (raw.query("SELECT type FROM events").all() as { type: string }[]).map((r) => r.type);
-      expect(types).toEqual(["permission.requested"]);
+      const ocTypes = (
+        raw.query("SELECT type FROM events WHERE session_id = 'opencode:a'").all() as { type: string }[]
+      ).map((r) => r.type);
+      expect(ocTypes).toEqual(["permission.requested"]);
+      const acpTypes = (
+        raw.query("SELECT type FROM events WHERE session_id = 'acp:b' ORDER BY seq").all() as { type: string }[]
+      ).map((r) => r.type);
+      expect(acpTypes).toEqual(["session.started", "turn.user"]);
       const revs = raw.query("SELECT * FROM session_rev").all();
       expect(revs).toEqual([]);
       const ftsCount = (raw.query("SELECT COUNT(*) AS n FROM events_fts").get() as { n: number }).n;
       expect(ftsCount).toBe(0);
       raw.close();
 
-      // Restored backup must open cleanly with openStore and preserve session title/origin.
+      // Restored backup must open cleanly with openStore and preserve both sessions.
       const restored = openStore(backupFile);
       const sessions = restored.listSessions();
-      expect(sessions).toHaveLength(1);
-      expect(sessions[0]).toMatchObject({
+      expect(sessions).toHaveLength(2);
+      expect(sessions.find((s) => s.session_id === "opencode:a")).toMatchObject({
         session_id: "opencode:a",
         title: "Important",
         workspace: "/repo",
@@ -125,6 +147,7 @@ describe("housekeeping scheduler", () => {
       });
       expect(restored.originOrder()).toEqual(["http://127.0.0.1:4096"]);
       expect(restored.read({ session_id: "opencode:a" }).map((e) => e.type)).toEqual(["permission.requested"]);
+      expect(restored.read({ session_id: "acp:b" }).map((e) => e.type)).toEqual(["session.started", "turn.user"]);
       restored.close();
 
       const summary = hk.summary();

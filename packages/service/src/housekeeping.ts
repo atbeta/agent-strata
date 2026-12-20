@@ -181,18 +181,31 @@ export function createHousekeeping(opts: HousekeepingOpts): HousekeepingControll
   let running = false;
   let stopped = false;
   let worker: Worker | undefined;
+  let terminating: Promise<void> | undefined;
   let nextReqId = 1;
 
   const persist = () => writeHousekeepingState(stateFile, state);
 
   const terminateWorker = () => {
     if (!worker) return;
+    const w = worker;
+    worker = undefined;
     try {
-      worker.terminate();
+      const res = w.terminate() as unknown;
+      if (res && typeof (res as Promise<unknown>).then === "function") {
+        const pending: Promise<void> = (res as Promise<unknown>)
+          .then(
+            () => {},
+            () => {},
+          )
+          .finally(() => {
+            if (terminating === pending) terminating = undefined;
+          });
+        terminating = pending;
+      }
     } catch {
       // ignore
     }
-    worker = undefined;
   };
 
   const runTask = async <T extends HousekeepingTaskResult>(
@@ -201,6 +214,9 @@ export function createHousekeeping(opts: HousekeepingOpts): HousekeepingControll
   ): Promise<T> => {
     if (!useWorker) {
       return executeHousekeepingTask(task) as T;
+    }
+    if (terminating) {
+      await terminating;
     }
     return await new Promise<T>((resolve, reject) => {
       if (stopped) {

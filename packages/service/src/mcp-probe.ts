@@ -16,10 +16,24 @@ export interface McpInventory {
 
 const PROBE_TIMEOUT_MS = 5_000;
 const CACHE_TTL_MS = 5 * 60_000;
+const MAX_CACHE_ENTRIES = 64;
 const MAX_TOOLS = 500;
 const MAX_DESC_LEN = 2_000;
 
 const probeCache = new Map<string, McpInventory>();
+
+function setCachedInventory(key: string, inv: McpInventory): void {
+  const now = Date.now();
+  for (const [k, v] of probeCache) {
+    if (now - v.probedAt > CACHE_TTL_MS) probeCache.delete(k);
+  }
+  while (probeCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = probeCache.keys().next().value;
+    if (oldest === undefined) break;
+    probeCache.delete(oldest);
+  }
+  probeCache.set(key, inv);
+}
 
 export function clearMcpProbeCache(): void {
   probeCache.clear();
@@ -265,7 +279,16 @@ async function probeLegacySse(
       new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2_500)),
     ]);
     if (!rawEndpoint) return undefined;
-    const postUrl = new URL(rawEndpoint, url).toString();
+    const baseOrigin = new URL(url).origin;
+    let resolvedEndpoint: URL;
+    try {
+      resolvedEndpoint = new URL(rawEndpoint, url);
+    } catch {
+      return undefined;
+    }
+    // Never forward configured auth/custom headers to a different origin (SSRF / token leak guard).
+    if (resolvedEndpoint.origin !== baseOrigin) return undefined;
+    const postUrl = resolvedEndpoint.toString();
 
     const callSse = async (id: number, method: string, params: Record<string, unknown>) => {
       const wait = new Promise<Record<string, unknown> | undefined>((resolve) => {
@@ -372,7 +395,7 @@ export async function probeRemoteMcp(
       source: "probe",
       probedAt: Date.now(),
     };
-    probeCache.set(cacheKey(connectionId, name, config), inv);
+    setCachedInventory(cacheKey(connectionId, name, config), inv);
     return inv;
   } catch {
     return undefined;
