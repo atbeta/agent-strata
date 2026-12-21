@@ -8,6 +8,8 @@ import {
   onCleanup,
   onMount,
   Show,
+  type Accessor,
+  type JSX,
 } from "solid-js";
 import {
   abortSession,
@@ -23,6 +25,7 @@ import {
   streamUrl,
   type Connection,
   type OptionsResponse,
+  type SessionView,
 } from "./api";
 import { userMessageText } from "./transcript-format";
 import { isDevEvent } from "./sync-events";
@@ -76,6 +79,24 @@ import { SessionSchedules, sessionScheduleRows } from "./session-schedules";
 import { nextScheduleRow } from "./schedule-summary";
 import { scheduleFacts } from "./schedule-format";
 import type { SchedulesController } from "./use-schedules";
+
+/** Keep the view reactive across warm switches. On a cold switch, Show removes
+ * the old UI immediately, but a queued read of its props can still finish with
+ * that mount's last view. Never pass Show's short-lived accessor downstream. */
+function SessionViewGate(props: {
+  when: SessionView | false | undefined;
+  fallback?: JSX.Element;
+  children: (view: Accessor<SessionView>) => JSX.Element;
+}) {
+  return (
+    <Show when={props.when} fallback={props.fallback}>
+      {(initial) => {
+        const view = createMemo<SessionView>((last) => props.when || last, initial());
+        return props.children(view);
+      }}
+    </Show>
+  );
+}
 
 export function SessionDetail(props: {
   id: string;
@@ -908,7 +929,7 @@ export function SessionDetail(props: {
   return (
     <div class="flex h-full min-h-0">
       <div class="@container/session relative flex min-w-0 flex-1 flex-col">
-        <Show
+        <SessionViewGate
           when={displayed()}
           fallback={
             <div class="flex h-full min-h-0 flex-col">
@@ -1227,7 +1248,7 @@ export function SessionDetail(props: {
               </Show>
             </>
           )}
-        </Show>
+        </SessionViewGate>
         <Show when={terminalOn() && terminalEnabled()}>
           <TerminalPane sessionId={props.id} onEmpty={() => setTerminalOn(false)} />
         </Show>
@@ -1244,7 +1265,7 @@ export function SessionDetail(props: {
           />
         )}
       </Show>
-      <Show when={!traceBlock() && displayed()}>
+      <SessionViewGate when={!traceBlock() && displayed()}>
         {(v) => (
           <SessionRail
             sessionId={() => props.id}
@@ -1263,7 +1284,7 @@ export function SessionDetail(props: {
             vcs={vcs}
           />
         )}
-      </Show>
+      </SessionViewGate>
       <Show when={props.schedules}>
         {(controller) => (
           <SessionSchedules

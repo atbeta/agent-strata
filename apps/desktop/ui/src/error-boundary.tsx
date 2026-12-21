@@ -1,4 +1,4 @@
-import { createEffect, ErrorBoundary, on, type JSX } from "solid-js";
+import { createEffect, ErrorBoundary, on, onCleanup, type JSX } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { t } from "./i18n";
 import { describeError, recordError } from "./error-log";
@@ -35,6 +35,15 @@ function CrashPanel(props: { scope: GuardScope; error: unknown; onRetry: () => v
   );
 }
 
+// Solid throws a string for a late Show accessor read. The boundary receives
+// an Error with different messages in the release and development runtimes.
+function staleShowRead(error: unknown): boolean {
+  return error instanceof Error && (
+    error.message === "Stale read from <Show>." ||
+    error.message.startsWith("Attempting to access a stale value from <Show> ")
+  );
+}
+
 /**
  * A boundary that keeps one failure from freezing the window.
  *
@@ -51,15 +60,31 @@ function CrashPanel(props: { scope: GuardScope; error: unknown; onRetry: () => v
  * runs. The subtree is disposed and replaced by the panel; `reset` rebuilds it,
  * which is also the only cure for a binding that has already gone dead.
  */
-export function Guarded(props: { scope: GuardScope; resetOn?: () => unknown; children: JSX.Element }) {
+export function Guarded(props: { scope: GuardScope; page?: string; resetOn?: () => unknown; children: JSX.Element }) {
+  let retried: { route: unknown } | undefined;
   return (
     <ErrorBoundary
       fallback={(error, reset) => {
         // Written here rather than in an effect: this is the one moment the
         // failure is known, and an effect under an errored boundary is exactly
         // the thing that has just stopped being notified.
-        recordError({ kind: "boundary", error, where: props.scope });
+        const where = props.page ? `${props.scope}/${props.page}` : props.scope;
+        recordError({ kind: "boundary", error, where });
         if (props.resetOn) createEffect(on(props.resetOn, () => reset(), { defer: true }));
+        if (props.scope === "main" && staleShowRead(error)) {
+          const route = props.resetOn?.();
+          if (!retried || retried.route !== route) {
+            // Let the invalidating update finish before rebuilding the page.
+            // A second failure on this route must stop at the manual retry.
+            retried = { route };
+            let cancelled = false;
+            onCleanup(() => { cancelled = true; });
+            queueMicrotask(() => {
+              if (!cancelled) reset();
+            });
+            return null;
+          }
+        }
         return <CrashPanel scope={props.scope} error={error} onRetry={reset} />;
       }}
     >

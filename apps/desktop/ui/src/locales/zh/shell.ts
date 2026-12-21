@@ -855,7 +855,7 @@ export default {
   "settings.runStatus.mode.silent": "仅在等待时",
   "settings.runStatus.mode.always": "始终",
   "settings.runStatus.stall.title": "等待提示时间",
-  "settings.runStatus.stall.hint": "连续 {n} 秒没有进度更新时，会话末尾会显示等待提示。任务会继续运行。",
+  "settings.runStatus.stall.hint": "连续 {n} 秒没有进度更新时，会话末尾会显示等待提示。",
   "settings.quitConfirm.title": "退出前确认",
   "settings.quitConfirm.hint": "关闭窗口或退出应用前请求确认，以免中断本机引擎的任务。",
   "quit.confirm.title": "确定退出应用？",

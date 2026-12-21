@@ -855,7 +855,7 @@ export default {
   "settings.runStatus.mode.silent": "Only when waiting",
   "settings.runStatus.mode.always": "Always",
   "settings.runStatus.stall.title": "Wait indicator delay",
-  "settings.runStatus.stall.hint": "After {n} seconds without a progress update, a wait indicator appears below the last message. The task keeps running.",
+  "settings.runStatus.stall.hint": "After {n} seconds without a progress update, a wait indicator appears below the last message.",
   "settings.quitConfirm.title": "Confirm before quitting",
   "settings.quitConfirm.hint": "Ask before closing the window or quitting to avoid interrupting local tasks.",
   "quit.confirm.title": "Quit the app?",

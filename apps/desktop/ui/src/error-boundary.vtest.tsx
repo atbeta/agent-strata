@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal, Show } from "solid-js";
 import { render } from "solid-js/web";
 import { Guarded } from "./error-boundary";
 import { readLoggedErrors } from "./error-log";
@@ -115,4 +115,86 @@ test("changing resetOn rebuilds the crashed subtree; an unrelated update does no
   await vi.waitFor(() => expect(host.querySelector("[data-boom]")).toBeTruthy());
   expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(host.querySelector("[data-boom]")?.textContent).toBe("boom 2");
+});
+
+test("a late Show read is logged and the page recovers without displaying the crash panel", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const [visible, setVisible] = createSignal(true);
+  const [tick, setTick] = createSignal(0);
+  const host = document.body.appendChild(document.createElement("div"));
+  function Page() {
+    // Simulate a sibling computation retaining the accessor past unmount.
+    let read: (() => string) | undefined;
+    createMemo(() => {
+      if (tick()) read?.();
+    });
+    return (
+      <Show when={visible() && "active"} fallback={<span>ready {tick()}</span>}>
+        {(value) => {
+          read = value;
+          return <span>{value()}</span>;
+        }}
+      </Show>
+    );
+  }
+  dispose = render(
+    () => <Guarded scope="main" page="session"><Page /></Guarded>,
+    host,
+  );
+  expect(host.textContent).toBe("active");
+  setVisible(false);
+  setTick(1);
+  expect(readLoggedErrors()[0]?.message).toContain("<Show>");
+  expect(readLoggedErrors()[0]?.where).toBe("main/session");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  await Promise.resolve();
+  setTick(2);
+  expect(host.textContent).toBe("ready 2");
+  expect(readLoggedErrors()).toHaveLength(1);
+});
+
+test("the release Show error retries only once per route, then leaves manual recovery available", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const [route, setRoute] = createSignal("one");
+  const host = document.body.appendChild(document.createElement("div"));
+  let attempts = 0;
+  let broken = true;
+  function Page() {
+    attempts++;
+    if (broken) throw new Error("Stale read from <Show>.");
+    return <span>{route()}</span>;
+  }
+  dispose = render(
+    () => <Guarded scope="main" resetOn={route}><Page /></Guarded>,
+    host,
+  );
+  await Promise.resolve();
+  expect(attempts).toBe(2);
+  expect(host.querySelector('[role="alert"]')).toBeTruthy();
+  setRoute("two");
+  await Promise.resolve();
+  expect(attempts).toBe(4);
+  broken = false;
+  host.querySelector("button")!.click();
+  expect(host.textContent).toBe("two");
+});
+
+test("leaving before the scheduled retry does not mount the page twice", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const [route, setRoute] = createSignal("one");
+  const host = document.body.appendChild(document.createElement("div"));
+  let attempts = 0;
+  function Page() {
+    attempts++;
+    if (route() === "one") throw new Error("Stale read from <Show>.");
+    return <span>{route()}</span>;
+  }
+  dispose = render(
+    () => <Guarded scope="main" resetOn={route}><Page /></Guarded>,
+    host,
+  );
+  setRoute("two");
+  await Promise.resolve();
+  expect(attempts).toBe(2);
+  expect(host.textContent).toBe("two");
 });

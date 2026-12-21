@@ -8,6 +8,9 @@ import { PlanStrip } from "./plan-strip";
 import { writePlanChoice } from "./plan-progress";
 import { SessionRail } from "./session-rail";
 import { SessionDetail } from "./session-detail";
+import * as sessionHeader from "./session-header";
+import * as sessionRail from "./session-rail";
+import { rememberView } from "./view-cache";
 import { SessionEmpty } from "./session-empty";
 import { DisclosureContext } from "./disclosure";
 import { Segmented } from "./settings-blocks";
@@ -783,6 +786,43 @@ test("SessionDetail mounts — the view that crashed on a forward-referenced res
   // is under test — a setup-time throw would escape render() and fail this.
   render(() => <SessionDetail id={row.summary.session_id} sessions={[row]} onNewSession={() => {}} />, host);
   expect(host.innerHTML.length).toBeGreaterThan(0);
+});
+
+test("switching to an uncached session leaves late header and rail reads safe", () => {
+  const first = emptySessionView("opencode:warm-a", "opencode");
+  const second = emptySessionView("opencode:warm-b", "opencode");
+  first.title = "Warm A";
+  second.title = "Warm B";
+  rememberView(first.session_id, first);
+  rememberView(second.session_id, second);
+  const [id, navigate] = createSignal(first.session_id);
+  const header = vi.spyOn(sessionHeader, "SessionHeader");
+  const rail = vi.spyOn(sessionRail, "SessionRail");
+  const host = document.createElement("div");
+  const dispose = render(
+    () => <SessionDetail id={id()} sessions={[]} onNewSession={() => {}} />,
+    host,
+  );
+  try {
+    // A queued computation may still hold the props of the departing branch.
+    const heading = header.mock.calls[0]![0];
+    const panel = rail.mock.calls[0]![0];
+    expect(heading.view.session_id).toBe(first.session_id);
+    navigate(second.session_id);
+    expect(heading.view.session_id).toBe(second.session_id);
+    expect(panel.view().session_id).toBe(second.session_id);
+    navigate("opencode:cold");
+    expect(host.textContent).not.toContain("Warm B");
+    expect(heading.view.session_id).toBe(second.session_id);
+    expect(panel.view().session_id).toBe(second.session_id);
+    navigate(first.session_id);
+    expect(host.textContent).toContain("Warm A");
+    expect(panel.view().session_id).toBe(second.session_id);
+  } finally {
+    dispose();
+    header.mockRestore();
+    rail.mockRestore();
+  }
 });
 
 test("an assistant failure summarizes locally and keeps raw details inside closed disclosure", () => {
