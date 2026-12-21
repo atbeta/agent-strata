@@ -10,7 +10,7 @@
 // CHROME_PATH overrides the Chrome binary; on a machine without Chrome this
 // exits 0 with a skip line so it can sit beside the ordinary suite.
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeEvent, type EventInput } from "@agent-strata/schema";
@@ -247,6 +247,8 @@ async function main(): Promise<void> {
         document.getElementById("nav-out").textContent = "nav-two-clicked";
       };
     </script></body></html>`;
+  let origin = "";
+  let otherOrigin = "";
   const site = Bun.serve({
     port: 0,
     fetch(req) {
@@ -262,12 +264,35 @@ async function main(): Promise<void> {
       if (path === "/delayed") return html(pageDelayed);
       if (path === "/covered") return html(pageCovered);
       if (path === "/interactions") return html(pageInteractions);
+      if (path === "/nested-frame") {
+        return html(`<!doctype html><html><head><title>Nested Cross-Site Frame</title></head><body>
+          <h3>Nested 127.0.0.1 Frame</h3>
+          <div id="nested-marker">nested-oopif-ok</div>
+        </body></html>`);
+      }
+      if (path === "/same-origin-frame") {
+        return html(`<!doctype html><html><head><title>Same-Origin Frame</title></head><body>
+          <h2>Same Origin Subframe</h2>
+          <button id="same-toast-btn">Emit Local Toast</button>
+          <div id="same-toast-host"></div>
+          <script>
+            document.getElementById("same-toast-btn").addEventListener("click", () => {
+              const el = document.createElement("div");
+              el.setAttribute("role", "alert");
+              el.className = "el-message";
+              el.textContent = "Same-origin iframe toast";
+              document.getElementById("same-toast-host").append(el);
+              setTimeout(() => el.remove(), 220);
+            });
+          </script></body></html>`);
+      }
       if (path === "/upload") {
         return html(`<!doctype html><html><head><title>Upload</title></head><body>
           <h1>Upload</h1>
           <input id="txt-only" type="file" accept=".txt" style="display:none">
           <div id="txt-out">none</div>
-          <iframe id="oopif" name="remote-frame" src="${otherOrigin}/iframe" style="width:420px;height:260px;border:4px solid #333;margin-top:40px"></iframe>
+          <iframe id="same-origin" name="local-frame" src="/same-origin-frame" style="width:420px;height:120px;border:2px solid #555;margin-top:16px"></iframe>
+          <iframe id="oopif" name="remote-frame" src="${otherOrigin}/iframe" style="width:420px;height:260px;border:4px solid #333;margin-top:24px"></iframe>
           <script>
             document.getElementById("txt-only").addEventListener("change", (e) => {
               const names = Array.from(e.target.files).map((f) => f.name + ":" + f.size).join(",");
@@ -295,6 +320,7 @@ async function main(): Promise<void> {
           <div id="scroll-box"><div id="scroll-inner">Scrollable content</div></div>
           <div id="shot-box">Snapshot Card</div>
           <button id="toast-btn">Trigger Toast</button>
+          <button id="dup-toast-btn">Trigger Duplicate Toasts</button>
           <div id="toast-host"></div>
           <script>
             document.getElementById("text-btn").addEventListener("click", () => {
@@ -316,6 +342,18 @@ async function main(): Promise<void> {
               document.getElementById("toast-host").append(el);
               setTimeout(() => el.remove(), 220);
             });
+            document.getElementById("dup-toast-btn").addEventListener("click", () => {
+              const push = () => {
+                const el = document.createElement("div");
+                el.setAttribute("role", "alert");
+                el.className = "el-message";
+                el.textContent = "Repeated notice";
+                document.getElementById("toast-host").append(el);
+                setTimeout(() => el.remove(), 300);
+              };
+              push();
+              setTimeout(push, 100);
+            });
           </script></body></html>`);
       }
       if (path === "/phase3") {
@@ -329,6 +367,8 @@ async function main(): Promise<void> {
             <input id="f-name" placeholder="Full name">
             <select id="f-role"><option value="dev">Developer</option><option value="pm">Manager</option></select>
             <input id="f-agree" type="checkbox">
+            <input id="f-radio-a" name="plan" type="radio" value="a" checked>
+            <input id="f-radio-b" name="plan" type="radio" value="b">
             <input id="f-file" type="file" style="display:none">
           </form>
           <div id="form-out">empty</div>
@@ -340,14 +380,32 @@ async function main(): Promise<void> {
               const names = Array.from(e.dataTransfer.files).map((f) => f.name).join(",");
               document.getElementById("drop-out").textContent = "dropped:" + names;
             });
+            // Simulate React 18 controlled checkbox & radio: state only updates
+            // from click events; a bare programmatic el.checked + change without
+            // click is reverted on the next render tick.
+            let controlledAgree = false;
+            let controlledPlan = "a";
+            const agreeEl = document.getElementById("f-agree");
+            const radioA = document.getElementById("f-radio-a");
+            const radioB = document.getElementById("f-radio-b");
             const sync = () => {
+              agreeEl.checked = controlledAgree;
+              radioA.checked = controlledPlan === "a";
+              radioB.checked = controlledPlan === "b";
               const name = document.getElementById("f-name").value;
               const role = document.getElementById("f-role").value;
-              const agree = document.getElementById("f-agree").checked;
               const files = Array.from(document.getElementById("f-file").files).map((f) => f.name).join(",");
-              document.getElementById("form-out").textContent = [name, role, agree, files].join("|");
+              document.getElementById("form-out").textContent = [name, role, controlledAgree, controlledPlan, files].join("|");
             };
-            for (const id of ["f-name", "f-role", "f-agree", "f-file"]) {
+            agreeEl.addEventListener("click", () => {
+              controlledAgree = agreeEl.checked;
+              sync();
+            });
+            radioB.addEventListener("click", () => {
+              if (radioB.checked) controlledPlan = "b";
+              sync();
+            });
+            for (const id of ["f-name", "f-role", "f-agree", "f-radio-b", "f-file"]) {
               document.getElementById(id).addEventListener("change", sync);
               document.getElementById(id).addEventListener("input", sync);
             }
@@ -372,6 +430,7 @@ async function main(): Promise<void> {
           <input id="child-files" type="file" multiple style="display:none">
           <div id="child-out">idle</div>
           <div id="child-files-out">no-files</div>
+          <iframe id="nested-oopif" name="nested-frame" src="${origin}/nested-frame" style="width:260px;height:60px;border:1px solid #666"></iframe>
           <script>
             localStorage.setItem("oopif_marker", "from-other-origin");
             document.getElementById("child-btn").addEventListener("click", () => {
@@ -386,8 +445,10 @@ async function main(): Promise<void> {
       return new Response(pageOther, { headers: { "content-type": "text/html" } });
     },
   });
-  const origin = `http://127.0.0.1:${site.port}`;
-  const otherOrigin = `http://127.0.0.1:${otherSite.port}`;
+  origin = `http://127.0.0.1:${site.port}`;
+  // Use `localhost` (not `127.0.0.1`) so Chrome's Site Isolation performs a
+  // real cross-site OOPIF process swap (including Page.frameDetached reason="swap").
+  otherOrigin = `http://localhost:${otherSite.port}`;
 
   // Seed a session whose recorded origin makes it a local one.
   writeFileSync(
@@ -903,16 +964,36 @@ async function main(): Promise<void> {
     const asNode = await callTool("evaluate_script", { page, expression: "document.querySelector('h1')" });
     check(!asNode.is_error && asNode.output.includes("h1"), "an element result is described, not serialised", asNode.output);
 
-    // Phase 1: Cross-origin OOPIF frames, file uploads (top + OOPIF), and tab activation.
+    // Phase 1: Cross-site OOPIF frames (127.0.0.1 -> localhost -> nested 127.0.0.1),
+    // file uploads (top + OOPIF), and tab activation.
     await callTool("navigate_page", { page, url: `${origin}/upload` });
     const framesRes = await until(
-      "OOPIF child frame to appear in list_frames",
+      "cross-site OOPIF and nested OOPIF child frames to appear in list_frames",
       () => callTool("list_frames", { page }),
-      (r) => !r.is_error && r.output.includes(`${otherOrigin}/iframe`) && r.output.includes("cross-origin"),
+      (r) =>
+        !r.is_error &&
+        r.output.includes(`${otherOrigin}/iframe`) &&
+        r.output.includes("cross-origin") &&
+        r.output.includes(`${origin}/nested-frame`),
       8000,
     );
-    check(framesRes.output.includes("f0") && framesRes.output.includes("f1"), "browser_list_frames enumerates top and cross-origin OOPIF", framesRes.output);
-    const oopifAlias = framesRes.output.match(/- (f\d+) \([^)]*cross-origin[^)]*\)/)?.[1] ?? "f1";
+    check(
+      framesRes.output.includes("f0") &&
+        framesRes.output.includes(`${otherOrigin}/iframe`) &&
+        framesRes.output.includes(`${origin}/nested-frame`),
+      "browser_list_frames enumerates top, same-origin subframe, cross-site OOPIF, and nested OOPIF",
+      framesRes.output,
+    );
+    const oopifAlias = framesRes.output.match(/- (f\d+) \([^)]*cross-origin[^)]*\)[^\n]*\/iframe\b/)?.[1] ?? "f1";
+    const nestedAlias = framesRes.output.match(/- (f\d+) \([^\n]*\/nested-frame\b/)?.[1];
+    if (nestedAlias) {
+      const nestedText = await callTool("read_text", { page, frame: nestedAlias });
+      check(
+        !nestedText.is_error && nestedText.output.includes("nested-oopif-ok"),
+        "read_text(frame) reads inside nested cross-site OOPIF (127.0.0.1 -> localhost -> 127.0.0.1)",
+        nestedText.output,
+      );
+    }
 
     const oopifOrigin = await callTool("evaluate_script", {
       page,
@@ -952,6 +1033,38 @@ async function main(): Promise<void> {
     const topUploaded = await callTool("wait_for", { page, text: "uploaded:hello.txt:", timeout_ms: 2000 });
     check(topUploaded.output.includes("Condition met"), "top-level hidden file input fires change with File[]", topUploaded.output);
 
+    const clearedFiles = await callTool("set_files", { page, selector: "#txt-only", paths: [] });
+    check(!clearedFiles.is_error && clearedFiles.output.includes("cleared"), "set_files(paths: []) reports cleared", clearedFiles.output);
+    const afterClearCount = await callTool("evaluate_script", {
+      page,
+      expression: "document.querySelector('#txt-only').files.length",
+    });
+    check(
+      !afterClearCount.is_error && afterClearCount.output.trim().endsWith("0"),
+      "set_files(paths: []) actually empties input.files in the DOM",
+      afterClearCount.output,
+    );
+
+    // Same-origin iframe transient toast attribution (must be attributed to subframe alias, not f0).
+    const sameOriginAlias = framesRes.output.match(/- (f\d+) \([^)]*same-origin[^)]*\)/)?.[1];
+    check(!!sameOriginAlias && sameOriginAlias !== "f0", "browser_list_frames includes same-origin subframe alias", framesRes.output);
+    if (sameOriginAlias) {
+      await callTool("click_element", { page, frame: sameOriginAlias, selector: "#same-toast-btn" });
+      await sleep(320);
+      const subEvents = await callTool("text_events", { page, frame: sameOriginAlias });
+      check(
+        !subEvents.is_error && subEvents.output.includes("Same-origin iframe toast"),
+        "text_events(frame) attributes same-origin iframe toast to its subframe alias",
+        subEvents.output,
+      );
+      const mainEvents = await callTool("text_events", { page, frame: "f0" });
+      check(
+        !mainEvents.is_error && !mainEvents.output.includes("Same-origin iframe toast"),
+        "same-origin iframe toast is not misattributed to f0",
+        mainEvents.output,
+      );
+    }
+
     if (childFileRef) {
       const oopifUpload = await callTool("set_files", { page, ref: childFileRef, paths: [txtFile, pngFile] });
       check(!oopifUpload.is_error && oopifUpload.output.includes("hello.txt") && oopifUpload.output.includes("sample.png"), "set_files attaches multiple files inside cross-origin OOPIF", oopifUpload.output);
@@ -977,6 +1090,17 @@ async function main(): Promise<void> {
     // Phase 2: Disambiguated snapshot + tree, text/force click, container scroll,
     // transient toast capture, reload response body cache, and element JPEG screenshot.
     await callTool("navigate_page", { page, url: `${origin}/phase2` });
+    // Verify main-frame navigation cleared previous document's iframes (no ghost frames).
+    const afterNavFrames = await callTool("list_frames", { page });
+    check(
+      !afterNavFrames.is_error &&
+        afterNavFrames.output.includes("(1):") &&
+        !afterNavFrames.output.includes(`${otherOrigin}/iframe`) &&
+        !afterNavFrames.output.includes("/nested-frame") &&
+        !afterNavFrames.output.includes("/same-origin-frame"),
+      "browser_list_frames leaves no ghost frames (including nested OOPIFs) after main-frame navigation",
+      afterNavFrames.output,
+    );
     const p2Snap = await callTool("snapshot_page", { page });
     check(
       !p2Snap.is_error &&
@@ -1016,6 +1140,17 @@ async function main(): Promise<void> {
       textEvs.output,
     );
 
+    // Two identical toasts within 500ms must both be recorded (no global 500ms dedup).
+    await callTool("click_element", { page, selector: "#dup-toast-btn" });
+    await sleep(450);
+    const dupEvs = await callTool("text_events", { page, kinds: ["alert", "toast"] });
+    const dupMatches = (dupEvs.output.match(/Repeated notice/g) ?? []).length;
+    check(
+      !dupEvs.is_error && dupMatches >= 2,
+      "browser_text_events preserves identical toasts emitted within 500ms",
+      dupEvs.output,
+    );
+
     const elemJpeg = await callTool("take_screenshot", { page, selector: "#shot-box", format: "jpeg", quality: 75 });
     const jpegBytes = elemJpeg.attachments?.[0]?.data ? Buffer.from(elemJpeg.attachments[0].data, "base64") : Buffer.alloc(0);
     check(
@@ -1051,7 +1186,7 @@ async function main(): Promise<void> {
       (r) => !r.is_error && r.output.includes(`${otherOrigin}/iframe`),
       8000,
     );
-    const p3Oopif = p3Frames.output.match(/- (f\d+) \([^)]*cross-origin[^)]*\)/)?.[1] ?? "f1";
+    const p3Oopif = p3Frames.output.match(/- (f\d+) \([^)]*cross-origin[^)]*\)[^\n]*\/iframe\b/)?.[1] ?? "f1";
     await callTool("evaluate_script", {
       page,
       frame: p3Oopif,
@@ -1084,18 +1219,88 @@ async function main(): Promise<void> {
     const dropOk = await callTool("wait_for", { page, text: "dropped:hello.txt", timeout_ms: 2000 });
     check(dropOk.output.includes("Condition met"), "dropzone receives File[] from browser_drop_files", dropOk.output);
 
-    const batched = await callTool("fill_form", {
+    const batched = await callTool("fill_form_fields", {
       page,
       fields: [
         { selector: "#f-name", value: "Grace Hopper" },
         { selector: "#f-role", value: "Manager" },
         { selector: "#f-agree", value: true },
+        { selector: "#f-radio-b", value: true },
         { selector: "#f-file", paths: [txtFile] },
       ],
     });
-    check(!batched.is_error && batched.output.includes("filled 4"), "browser_fill_form fills mixed text/select/checkbox/file fields in one call", batched.output);
-    const formOk = await callTool("wait_for", { page, text: "Grace Hopper|pm|true|hello.txt", timeout_ms: 2000 });
-    check(formOk.output.includes("Condition met"), "all 4 batched form fields fired change events", formOk.output);
+    check(!batched.is_error && batched.output.includes("filled 5"), "browser_fill_form_fields fills mixed text/select/controlled-checkbox/radio/file fields in one call", batched.output);
+    const formOk = await callTool("wait_for", { page, text: "Grace Hopper|pm|true|b|hello.txt", timeout_ms: 2000 });
+    check(formOk.output.includes("Condition met"), "all 5 batched form fields fired real click/change events (React-controlled compatible)", formOk.output);
+
+    // Verify end-to-end OpenCode v2 tool exposure (catches silent reserved-name
+    // drops like browser_frames / browser_fill_form that direct API calls miss).
+    const opencodeBin = Bun.which("opencode");
+    if (opencodeBin) {
+      const tableRes = (await (await api("/plugins/tools")).json()) as { tools?: { name: string }[] };
+      const expectedBrowser = (tableRes.tools ?? [])
+        .map((t) => t.name)
+        .filter((n) => n.startsWith("browser_"))
+        .sort();
+      let seenBrowser: string[] | undefined;
+      const mockLLM = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        async fetch(req) {
+          const body = (await req.json().catch(() => null)) as { tools?: Array<{ function?: { name?: string }; name?: string }> } | null;
+          if (!seenBrowser && body && Array.isArray(body.tools)) {
+            seenBrowser = body.tools
+              .map((t) => t?.function?.name || t?.name || "")
+              .filter((n) => n.startsWith("browser_"))
+              .sort();
+          }
+          return new Response("data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
+        },
+      });
+      const ocCfg = join(work, "opencode-cfg");
+      mkdirSync(join(ocCfg, "plugin"), { recursive: true });
+      copyFileSync(join(ROOT, "plugins/strata-shim-v2.ts"), join(ocCfg, "plugin/strata-shim-v2.ts"));
+      writeFileSync(
+        join(ocCfg, "opencode.json"),
+        JSON.stringify({
+          providers: {
+            mock: {
+              name: "Mock",
+              package: "@ai-sdk/openai-compatible",
+              settings: { baseURL: `http://127.0.0.1:${mockLLM.port}/v1`, apiKey: "test" },
+              models: { "mock-model": { name: "Mock Model", capabilities: { toolcall: true } } },
+            },
+          },
+          model: "mock/mock-model",
+        }),
+      );
+      const ocProc = Bun.spawn(
+        [opencodeBin, "run", "--standalone", "--model", "mock/mock-model", "hi"],
+        {
+          cwd: work,
+          stdout: "ignore",
+          stderr: "pipe",
+          env: {
+            ...process.env,
+            OPENCODE_CONFIG_DIR: ocCfg,
+            STRATA_SERVICE_URL: base,
+            STRATA_API_TOKEN: TOKEN,
+          },
+        },
+      );
+      try {
+        for (let i = 0; i < 80 && !seenBrowser; i++) await sleep(100);
+      } finally {
+        ocProc.kill();
+        mockLLM.stop();
+      }
+      const missingInOpenCode = expectedBrowser.filter((n) => !(seenBrowser ?? []).includes(n));
+      check(
+        seenBrowser !== undefined && missingInOpenCode.length === 0 && seenBrowser.length === expectedBrowser.length,
+        `OpenCode exposes all ${expectedBrowser.length} browser_* tools to the model (none silently dropped)`,
+        missingInOpenCode.length > 0 ? `missing: ${missingInOpenCode.join(", ")}` : `seen=${seenBrowser?.length ?? 0}`,
+      );
+    }
 
     // Put the reader's tab back where the stop-all checks below expect it.
     await callTool("navigate_page", { page, url: `${otherOrigin}/` });

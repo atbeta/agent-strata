@@ -61,7 +61,7 @@ Strata Handoff connects Chrome to the Agent Strata desktop app on the same compu
 · No Chrome tab-group chip is added. A controlled tab is shown by a small dot on the extension's own toolbar badge and in its popup page list.
 · Navigation to another origin stays in the same tab grant; reloading invalidates old element references.
 · Stop from Chrome's popup or right-click menu. Stop takes effect in the extension even if the desktop app is not responding; tabs stay open.
-· Incognito windows, browser-internal pages, file uploads and arbitrary JavaScript execution are not supported.
+· Local file uploads (explicit paths only) and in-page script execution are available through Agent Strata's tools on authorized tabs; incognito windows and browser-internal pages are not supported.
 · Data stays on this machine: the extension talks only to Strata's local service (loopback WebSocket). No analytics, no ads, no third-party servers.
 
 Requires the Agent Strata desktop app (free) for pairing. Without it the extension does nothing.
@@ -75,7 +75,7 @@ Requires the Agent Strata desktop app (free) for pairing. Without it the extensi
 ### 3.2 权限理由（Permission justification，逐项粘贴）
 
 - **debugger**
-  `The extension only uses chrome.debugger on a tab the user has explicitly handed to Agent Strata (Chrome right-click → Hand to Agent Strata, or the extension popup / settings page). That authorization is per tab and shared by the local sessions the user runs; there is no session picker or permission checkbox. On that tab it reads the accessibility structure, captures screenshots, reads console/network diagnostics, and dispatches real mouse/keyboard input for the agent. It never attaches to a tab the user did not hand over. It detaches when the user stops/releases the page, disables the plugin, or on disconnect. Stop in Chrome takes effect in the extension even if the desktop app is unreachable. Without debugger these operations are not possible for a tab the user chose to share.`
+  `The extension only uses chrome.debugger on a tab the user has explicitly handed to Agent Strata (Chrome right-click → Hand to Agent Strata, or the extension popup / settings page). That authorization is per tab and shared by the local sessions the user runs; there is no session picker or permission checkbox. On that tab it reads the accessibility structure, captures screenshots, reads console/network diagnostics, attaches explicit local files to file inputs/drop zones, runs requested page scripts, and dispatches real mouse/keyboard input for the agent. It never attaches to a tab the user did not hand over. It detaches when the user stops/releases the page, disables the plugin, or on disconnect. Stop in Chrome takes effect in the extension even if the desktop app is unreachable. Without debugger these operations are not possible for a tab the user chose to share.`
 - **tabs**
   `Lists the titles and URLs of the user's normal http(s) tabs so the reader (only the reader; not the AI) can choose which tab to hand over. Incognito and chrome:// pages are excluded. An agent only ever sees tabs the reader has handed to Agent Strata; such a tab is shared by the local sessions that pass the local-only session gate.`
 - **storage**
@@ -93,7 +93,7 @@ Requires the Agent Strata desktop app (free) for pairing. Without it the extensi
 - **说明文字（Data usage）**：
 
 ```text
-The extension processes tab titles/URLs to show the tab picker, and page content the user explicitly grants (page structure, screenshots, console messages, network summaries). It sends this only to the Agent Strata service on the same computer over a loopback WebSocket. The desktop app stores it in the local session record and, when the user runs a conversation, includes it in that conversation's context for the AI model provider the user has configured. The developer does not receive or sell this data, and does not use it for advertising, analytics or any unrelated purpose. Password-field values and request headers/bodies are never collected.
+The extension processes tab titles/URLs to show the tab picker, and page content the user explicitly grants (page structure, transient UI notices, screenshots, console messages, and network summaries/details). When requested on an authorized tab, network request/response headers (which may include cookies) and text/JSON response bodies (cached in memory up to 512 KB per item) can be read, and explicit local files named by the user's session can be attached to file inputs or drop zones on that page. It sends page diagnostics only to the Agent Strata service on the same computer over a loopback WebSocket. The desktop app stores tool results in the local session record and, when the user runs a conversation, includes them in that conversation's context for the AI model provider the user has configured. The developer does not receive or sell this data, and does not use it for advertising, analytics or any unrelated purpose. Password-field values are never collected.
 ```
 
 - 隐私政策里要跟这里说的是同一件事（下面这份文件可直接发布）。

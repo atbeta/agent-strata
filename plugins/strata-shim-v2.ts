@@ -308,8 +308,12 @@ export default {
             if (typeof tool.tool !== "string") continue
             try {
               editor.add(addedTool(tool))
-            } catch {
-              // A name this server already owns is skipped. The rest still register.
+            } catch (err) {
+              // A name this server already owns (or an unsupported schema) is
+              // skipped so the remaining tools still register, but surface the
+              // skip in server logs instead of hiding it silently.
+              const reason = err && typeof err === "object" && "message" in err ? String(err.message) : String(err)
+              console.warn("[strata-shim-v2] skipped tool " + tool.name + ": " + reason)
             }
           }
         })

@@ -395,7 +395,7 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
     "[class*='toast' i]", "[class*='snackbar' i]"
   ].join(",");
   const ALL_SEL = ALERT_SEL + "," + LIVE_SEL + "," + TOAST_SEL;
-  const recent = new Map();
+  const lastByEl = new WeakMap();
   const classify = (el) => {
     if (!el || !el.matches) return null;
     if (el.matches(ALERT_SEL)) return "alert";
@@ -403,31 +403,28 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
     if (el.matches(TOAST_SEL)) return "toast";
     return null;
   };
-  const emit = (el, kind) => {
+  const emit = (el, kind, fromAttr, batchSeen) => {
     if (!el || typeof window.__strataTextEvent !== "function") return;
+    if (batchSeen && batchSeen.has(el)) return;
     const text = (el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
     if (!text || text.length > 1000) return;
     const now = Date.now();
-    const key = kind + "\\0" + text;
-    const prev = recent.get(key);
-    if (prev && now - prev < 500) return;
-    recent.set(key, now);
-    if (recent.size > 100) {
-      for (const [k, ts] of recent) {
-        if (now - ts > 5000) recent.delete(k);
-      }
-    }
+    const prev = lastByEl.get(el);
+    if (fromAttr && prev && prev.kind === kind && prev.text === text) return;
+    if (!fromAttr && prev && prev.kind === kind && prev.text === text && now - prev.ts < 50) return;
+    if (batchSeen) batchSeen.add(el);
+    lastByEl.set(el, { kind, text, ts: now });
     try {
       window.__strataTextEvent(JSON.stringify({ kind, text, ts: now, url: location.href }));
     } catch {}
   };
-  const inspect = (node) => {
+  const inspect = (node, fromAttr, batchSeen) => {
     const el = node && node.nodeType === 1 ? node : node && node.parentElement ? node.parentElement : null;
     if (!el || !el.closest) return;
     const host = el.closest(ALL_SEL);
     if (host) {
       const kind = classify(host);
-      if (kind) emit(host, kind);
+      if (kind) emit(host, kind, fromAttr, batchSeen);
       return;
     }
     if (el.querySelectorAll) {
@@ -435,7 +432,7 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
       for (let i = 0; i < hits.length && i < 10; i++) {
         const hit = hits[i];
         const kind = classify(hit);
-        if (kind) emit(hit, kind);
+        if (kind) emit(hit, kind, fromAttr, batchSeen);
       }
     }
   };
@@ -443,13 +440,14 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
     const root = document.documentElement || document.body;
     if (!root) return;
     const observer = new MutationObserver((records) => {
+      const batchSeen = new Set();
       for (const rec of records) {
         if (rec.type === "characterData") {
-          inspect(rec.target);
+          inspect(rec.target, false, batchSeen);
         } else if (rec.type === "attributes") {
-          inspect(rec.target);
+          inspect(rec.target, true, batchSeen);
         } else if (rec.addedNodes && rec.addedNodes.length > 0) {
-          for (const added of rec.addedNodes) inspect(added);
+          for (const added of rec.addedNodes) inspect(added, false, batchSeen);
         }
       }
     });
@@ -523,9 +521,19 @@ export function setCheckedExpression(target: Target, checked: boolean): string {
   if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
     if (el.checked !== WANT) {
       el.focus();
-      el.checked = WANT;
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
+      // Native click fires the full browser click -> input -> change sequence
+      // required by React controlled checkboxes/radios (which track value via
+      // _valueTracker and synthesize onChange from click).
+      if (el.type === "checkbox" || WANT === true) {
+        el.click();
+      }
+      if (el.checked !== WANT) {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "checked");
+        if (setter && setter.set) setter.set.call(el, WANT);
+        else el.checked = WANT;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }
     }
     return { ok: true, doc: found.doc, checked: el.checked };
   }

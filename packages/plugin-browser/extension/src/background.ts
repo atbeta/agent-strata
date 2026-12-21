@@ -112,6 +112,10 @@ interface ChildSessionInfo {
   targetId: string;
   url: string;
   mainFrameId?: string;
+  parentSessionId?: string;
+  navEpoch: number;
+  ready: boolean;
+  attaching?: Promise<void>;
 }
 
 interface ResolvedFrame {
@@ -151,8 +155,12 @@ interface TabRuntime {
   /** Stable short aliases per tab: CDP frameId -> "f1", "f2", ... */
   frameAliasById: Map<string, string>;
   frameAliasSeq: number;
+  /** Monotonic counter bumped on each main-frame navigation commit. */
+  navEpoch: number;
   /** Default execution contexts per frame: `${sessionId ?? ""}:${frameId}` -> executionContextId. */
   defaultContexts: Map<string, number>;
+  /** Reverse lookup for events carrying executionContextId: `${sessionId ?? ""}:${contextId}` -> frameId. */
+  contextFrames: Map<string, string>;
   /** Passively captured transient toasts, aria-live announcements, alerts, and dialogs. */
   textEvents: TextEventEntry[];
   textEventSeq: number;
@@ -319,7 +327,9 @@ function runtimeFor(tabId: number): TabRuntime {
       childSessions: new Map(),
       frameAliasById: new Map(),
       frameAliasSeq: 0,
+      navEpoch: 0,
       defaultContexts: new Map(),
+      contextFrames: new Map(),
       textEvents: [],
       textEventSeq: 0,
       responseCache: new Map(),
@@ -827,7 +837,7 @@ async function attachDebugger(tabId: number, stillWanted: () => boolean): Promis
         waitForDebuggerOnStart: false,
         flatten: true,
       }).catch(() => {});
-      await installTextObserver(tabId);
+      await installTextObserver(tabId, runtime);
       void updateBadge();
     } catch (error) {
       await detachTab(tabId);
@@ -1019,10 +1029,27 @@ function pushTextEvent(
   if (runtime.textEvents.length > 200) runtime.textEvents.shift();
 }
 
-async function installTextObserver(tabId: number, sessionId?: string): Promise<void> {
+async function installTextObserver(tabId: number, runtime?: TabRuntime, sessionId?: string): Promise<void> {
   await cdp(tabId, "Runtime.addBinding", { name: "__strataTextEvent" }, sessionId).catch(() => {});
   await cdp(tabId, "Page.addScriptToEvaluateOnNewDocument", { source: TEXT_OBSERVER_SCRIPT }, sessionId).catch(() => {});
   await cdp(tabId, "Runtime.evaluate", { expression: TEXT_OBSERVER_SCRIPT }, sessionId).catch(() => {});
+  if (!runtime) return;
+  // Also inject into any same-origin subframes that were already loaded before attach.
+  const prefix = `${sessionId ?? ""}:`;
+  for (const [key, contextId] of runtime.defaultContexts) {
+    if (!key.startsWith(prefix)) continue;
+    await cdp(tabId, "Runtime.evaluate", { expression: TEXT_OBSERVER_SCRIPT, contextId }, sessionId).catch(() => {});
+  }
+}
+
+function aliasForFrameId(runtime: TabRuntime, frameId: string): string {
+  if (runtime.mainFrameId && frameId === runtime.mainFrameId) return "f0";
+  let alias = runtime.frameAliasById.get(frameId);
+  if (!alias) {
+    alias = `f${++runtime.frameAliasSeq}`;
+    runtime.frameAliasById.set(frameId, alias);
+  }
+  return alias;
 }
 
 function frameAliasForSession(runtime: TabRuntime, sessionId: string | undefined): string {
@@ -1030,12 +1057,19 @@ function frameAliasForSession(runtime: TabRuntime, sessionId: string | undefined
   const child = runtime.childSessions.get(sessionId);
   const fid = child?.mainFrameId ?? child?.targetId;
   if (!fid) return "f0";
-  let alias = runtime.frameAliasById.get(fid);
-  if (!alias) {
-    alias = `f${++runtime.frameAliasSeq}`;
-    runtime.frameAliasById.set(fid, alias);
+  return aliasForFrameId(runtime, fid);
+}
+
+function frameAliasForContext(
+  runtime: TabRuntime,
+  sessionId: string | undefined,
+  executionContextId: number | undefined,
+): string {
+  if (typeof executionContextId === "number") {
+    const fid = runtime.contextFrames.get(`${sessionId ?? ""}:${executionContextId}`);
+    if (fid) return aliasForFrameId(runtime, fid);
   }
-  return alias;
+  return frameAliasForSession(runtime, sessionId);
 }
 
 function headerRecord(value: unknown): Record<string, string> | undefined {
@@ -1113,35 +1147,83 @@ async function attachChildSession(
   sessionId: string,
   targetId: string,
   url: string,
+  parentSessionId?: string,
 ): Promise<void> {
-  const info: ChildSessionInfo = { sessionId, targetId, url, mainFrameId: targetId || undefined };
+  const info: ChildSessionInfo = {
+    sessionId,
+    targetId,
+    url,
+    mainFrameId: targetId || undefined,
+    ...(parentSessionId ? { parentSessionId } : {}),
+    navEpoch: runtime.navEpoch,
+    ready: false,
+  };
+  const task = (async () => {
+    try {
+      await cdp(tabId, "Page.enable", {}, sessionId);
+      const tree = await cdp(tabId, "Page.getFrameTree", {}, sessionId).catch(() => ({}) as Record<string, unknown>);
+      const frame = isObject(tree.frameTree) && isObject(tree.frameTree.frame) ? tree.frameTree.frame : undefined;
+      if (frame && typeof frame.id === "string") info.mainFrameId = frame.id;
+      if (frame && typeof frame.url === "string") info.url = frame.url;
+      await cdp(tabId, "Runtime.enable", {}, sessionId);
+      await cdp(tabId, "DOM.enable", {}, sessionId);
+      await cdp(tabId, "Log.enable", {}, sessionId).catch(() => {});
+      await cdp(tabId, "Network.enable", {}, sessionId).catch(() => {});
+      await cdp(
+        tabId,
+        "Target.setAutoAttach",
+        { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
+        sessionId,
+      ).catch(() => {});
+      await installTextObserver(tabId, runtime, sessionId);
+    } catch {
+      // Subframe navigated away or closed while attaching; drop if still registered.
+      if (runtime.childSessions.get(sessionId) === info) {
+        removeChildSession(runtime, sessionId);
+      }
+    } finally {
+      info.ready = true;
+      info.attaching = undefined;
+    }
+  })();
+  info.attaching = task;
   runtime.childSessions.set(sessionId, info);
-  try {
-    await cdp(tabId, "Page.enable", {}, sessionId);
-    const tree = await cdp(tabId, "Page.getFrameTree", {}, sessionId).catch(() => ({}) as Record<string, unknown>);
-    const frame = isObject(tree.frameTree) && isObject(tree.frameTree.frame) ? tree.frameTree.frame : undefined;
-    if (frame && typeof frame.id === "string") info.mainFrameId = frame.id;
-    if (frame && typeof frame.url === "string") info.url = frame.url;
-    await cdp(tabId, "Runtime.enable", {}, sessionId);
-    await cdp(tabId, "DOM.enable", {}, sessionId);
-    await cdp(tabId, "Log.enable", {}, sessionId).catch(() => {});
-    await cdp(tabId, "Network.enable", {}, sessionId).catch(() => {});
-    await cdp(
-      tabId,
-      "Target.setAutoAttach",
-      { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
-      sessionId,
-    ).catch(() => {});
-    await installTextObserver(tabId, sessionId);
-  } catch {
-    // Subframe may have navigated away or closed while attaching.
-  }
+  await task;
 }
 
 function clearContextsForSession(runtime: TabRuntime, sessionKey: string): void {
   const prefix = `${sessionKey}:`;
   for (const key of [...runtime.defaultContexts.keys()]) {
     if (key.startsWith(prefix)) runtime.defaultContexts.delete(key);
+  }
+  for (const key of [...runtime.contextFrames.keys()]) {
+    if (key.startsWith(prefix)) runtime.contextFrames.delete(key);
+  }
+}
+
+function removeChildSession(runtime: TabRuntime, sessionId: string, visited = new Set<string>()): void {
+  if (visited.has(sessionId)) return;
+  visited.add(sessionId);
+  for (const [sid, info] of [...runtime.childSessions.entries()]) {
+    if (info.parentSessionId === sessionId) removeChildSession(runtime, sid, visited);
+  }
+  const removed = runtime.childSessions.get(sessionId);
+  runtime.childSessions.delete(sessionId);
+  clearContextsForSession(runtime, sessionId);
+  if (removed?.mainFrameId) runtime.refDocs.delete(removed.mainFrameId);
+}
+
+function removeChildSessionsOfParent(runtime: TabRuntime, parentSessionId: string): void {
+  for (const [sid, info] of [...runtime.childSessions.entries()]) {
+    if (info.parentSessionId === parentSessionId) removeChildSession(runtime, sid);
+  }
+}
+
+function clearStaleChildSessions(runtime: TabRuntime, beforeEpoch: number): void {
+  for (const [sid, info] of [...runtime.childSessions.entries()]) {
+    if (info.navEpoch < beforeEpoch && info.ready) {
+      removeChildSession(runtime, sid);
+    }
   }
 }
 
@@ -1163,31 +1245,30 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     if (childSid && targetInfo.type === "iframe") {
       const targetId = typeof targetInfo.targetId === "string" ? targetInfo.targetId : "";
       const url = typeof targetInfo.url === "string" ? targetInfo.url : "";
-      void attachChildSession(tabId, runtime, childSid, targetId, url);
+      void attachChildSession(tabId, runtime, childSid, targetId, url, sessionId);
     }
     return;
   }
   if (method === "Target.detachedFromTarget") {
     const childSid = typeof data.sessionId === "string" ? data.sessionId : "";
-    if (childSid) {
-      const removed = runtime.childSessions.get(childSid);
-      runtime.childSessions.delete(childSid);
-      clearContextsForSession(runtime, childSid);
-      if (removed?.mainFrameId) runtime.refDocs.delete(removed.mainFrameId);
-    }
+    if (childSid) removeChildSession(runtime, childSid);
     return;
   }
   if (method === "Runtime.executionContextCreated") {
     const ctx = isObject(data.context) ? data.context : {};
     const aux = isObject(ctx.auxData) ? ctx.auxData : {};
-    if (aux.isDefault === true && typeof aux.frameId === "string" && typeof ctx.id === "number") {
-      runtime.defaultContexts.set(`${sessionKey}:${aux.frameId}`, ctx.id);
+    if (typeof aux.frameId === "string" && typeof ctx.id === "number") {
+      runtime.contextFrames.set(`${sessionKey}:${ctx.id}`, aux.frameId);
+      if (aux.isDefault === true) {
+        runtime.defaultContexts.set(`${sessionKey}:${aux.frameId}`, ctx.id);
+      }
     }
     return;
   }
   if (method === "Runtime.executionContextDestroyed") {
     const destroyedId = typeof data.executionContextId === "number" ? data.executionContextId : -1;
     const prefix = `${sessionKey}:`;
+    runtime.contextFrames.delete(`${sessionKey}:${destroyedId}`);
     for (const [key, id] of [...runtime.defaultContexts.entries()]) {
       if (key.startsWith(prefix) && id === destroyedId) runtime.defaultContexts.delete(key);
     }
@@ -1205,7 +1286,8 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
           parsed.kind === "alert" || parsed.kind === "aria-live" || parsed.kind === "dialog" ? parsed.kind : "toast";
         const text = typeof parsed.text === "string" ? parsed.text : "";
         const ts = typeof parsed.ts === "number" && Number.isFinite(parsed.ts) ? parsed.ts : Date.now();
-        pushTextEvent(runtime, kind, text, frameAliasForSession(runtime, sessionId), ts);
+        const execCtxId = typeof data.executionContextId === "number" ? data.executionContextId : undefined;
+        pushTextEvent(runtime, kind, text, frameAliasForContext(runtime, sessionId, execCtxId), ts);
       } catch {}
     }
     return;
@@ -1222,6 +1304,22 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     done?.(typeof data.stream === "string" ? data.stream : undefined);
     return;
   }
+  if (method === "Page.frameDetached") {
+    // A cross-site OOPIF process swap fires Page.frameDetached with
+    // reason="swap" on the parent session right after Target.attachedToTarget
+    // hands the frame to its new child session. Never treat a swap as removal.
+    if (data.reason !== "remove") return;
+    const detachedFrameId = typeof data.frameId === "string" ? data.frameId : "";
+    if (detachedFrameId) {
+      runtime.refDocs.delete(detachedFrameId);
+      for (const [sid, info] of [...runtime.childSessions.entries()]) {
+        if (info.mainFrameId === detachedFrameId || info.targetId === detachedFrameId) {
+          removeChildSession(runtime, sid);
+        }
+      }
+    }
+    return;
+  }
   if (method === "Page.frameNavigated") {
     const frame = isObject(data.frame) ? data.frame : undefined;
     if (!frame) return;
@@ -1231,12 +1329,26 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
       if (child && frame.parentId === undefined) {
         if (typeof frame.id === "string") child.mainFrameId = frame.id;
         if (typeof frame.url === "string") child.url = frame.url;
+        removeChildSessionsOfParent(runtime, sessionId);
       }
       return;
     }
     if (frame.parentId !== undefined) return;
+    runtime.navEpoch += 1;
     runtime.refDocs.clear();
+    clearStaleChildSessions(runtime, runtime.navEpoch);
     if (typeof frame.id === "string") runtime.mainFrameId = frame.id;
+    // Drop stale subframe execution contexts from the previous top document.
+    for (const key of [...runtime.defaultContexts.keys()]) {
+      if (key.startsWith(":") && key !== `:${runtime.mainFrameId ?? ""}`) {
+        runtime.defaultContexts.delete(key);
+      }
+    }
+    for (const [key, fid] of [...runtime.contextFrames.entries()]) {
+      if (key.startsWith(":") && fid !== runtime.mainFrameId) {
+        runtime.contextFrames.delete(key);
+      }
+    }
     if (typeof frame.url === "string") {
       onMainFrameNavigated(tabId, frame.url, typeof frame.unreachableUrl === "string" ? frame.unreachableUrl : undefined);
     }
@@ -1271,7 +1383,8 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   if (method === "Runtime.consoleAPICalled") {
     const level = typeof data.type === "string" ? data.type : "log";
     const args = Array.isArray(data.args) ? data.args : [];
-    pushConsole(runtime, level, args.map(argumentText).join(" "), frameAliasForSession(runtime, sessionId));
+    const execCtxId = typeof data.executionContextId === "number" ? data.executionContextId : undefined;
+    pushConsole(runtime, level, args.map(argumentText).join(" "), frameAliasForContext(runtime, sessionId, execCtxId));
     return;
   }
   if (method === "Runtime.exceptionThrown") {
@@ -1283,7 +1396,8 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
         : typeof details.text === "string"
           ? details.text
           : "Uncaught exception";
-    pushConsole(runtime, "error", text, frameAliasForSession(runtime, sessionId));
+    const execCtxId = typeof details.executionContextId === "number" ? details.executionContextId : undefined;
+    pushConsole(runtime, "error", text, frameAliasForContext(runtime, sessionId, execCtxId));
     return;
   }
   if (method === "Log.entryAdded") {
@@ -1512,6 +1626,66 @@ function matchesAccept(filePath: string, acceptRaw: string): boolean {
 }
 
 /**
+ * Attach or clear files on an `<input type="file">` handle and verify via DOM read-back.
+ *
+ * Chrome's `DOM.setFileInputFiles({ files: [] })` does not reliably clear an
+ * already-populated input (nor emit input/change), so an empty list explicitly
+ * clears `input.value` + `DataTransfer` in page context and verifies `files.length === 0`.
+ */
+async function applyFileInput(
+  tabId: number,
+  frame: ResolvedFrame,
+  objectId: string,
+  files: string[],
+): Promise<Array<{ name?: string; size?: number; type?: string }>> {
+  if (files.length === 0) {
+    await cdp(
+      tabId,
+      "Runtime.callFunctionOn",
+      {
+        objectId,
+        returnByValue: true,
+        functionDeclaration: `function() {
+          this.value = "";
+          if (this.files && this.files.length > 0 && typeof DataTransfer !== "undefined") {
+            try { this.files = new DataTransfer().files; } catch {}
+          }
+          this.dispatchEvent(new Event("input", { bubbles: true }));
+          this.dispatchEvent(new Event("change", { bubbles: true }));
+        }`,
+      },
+      frame.sessionId,
+    );
+  } else {
+    await cdp(tabId, "DOM.setFileInputFiles", { objectId, files }, frame.sessionId);
+  }
+  const readBack = await cdp(
+    tabId,
+    "Runtime.callFunctionOn",
+    {
+      objectId,
+      returnByValue: true,
+      functionDeclaration: `function() {
+        const list = this.files ? Array.from(this.files) : [];
+        return list.map((f) => ({ name: f.name, size: f.size, type: f.type }));
+      }`,
+    },
+    frame.sessionId,
+  );
+  const attached =
+    isObject(readBack.result) && Array.isArray(readBack.result.value)
+      ? (readBack.result.value as Array<{ name?: string; size?: number; type?: string }>)
+      : [];
+  if (files.length === 0 && attached.length > 0) {
+    throw new PageError("CLEAR_FAILED", "Chrome did not clear the file input; files are still attached");
+  }
+  if (files.length > 0 && attached.length === 0) {
+    throw new PageError("UPLOAD_FAILED", "Chrome did not attach the file(s); check file permissions and path");
+  }
+  return attached;
+}
+
+/**
  * Enumerate every frame in the tab (top frame, same-origin subframes, and
  * cross-origin OOPIF child sessions). Assigns stable `f0` / `f1` / ... aliases.
  */
@@ -1564,21 +1738,27 @@ async function listFrames(tabId: number, runtime: TabRuntime): Promise<ResolvedF
   if (isObject(topTree.frameTree)) {
     recordTree(topTree.frameTree, undefined, true);
   }
-  for (const [sid, info] of runtime.childSessions) {
+  // Briefly await any in-flight child session attaches so a concurrent
+  // listFrames call neither misses nor prunes a newly-swapped OOPIF.
+  const pendingAttaches = [...runtime.childSessions.values()]
+    .map((info) => info.attaching)
+    .filter((p): p is Promise<void> => p !== undefined);
+  if (pendingAttaches.length > 0) {
+    await Promise.race([Promise.allSettled(pendingAttaches), sleep(500)]);
+  }
+  const deadSessions: string[] = [];
+  for (const [sid, info] of [...runtime.childSessions.entries()]) {
     const childTree = await cdp(tabId, "Page.getFrameTree", {}, sid).catch(() => undefined);
     if (childTree && isObject(childTree.frameTree)) {
       recordTree(childTree.frameTree, sid, true);
-    } else if (info.mainFrameId && !byId.has(info.mainFrameId)) {
-      order.push(info.mainFrameId);
-      byId.set(info.mainFrameId, {
-        frameId: info.mainFrameId,
-        url: info.url,
-        name: "",
-        sessionId: sid,
-        isSessionRoot: true,
-      });
+    } else if (info.ready) {
+      // Never synthesize a ghost frame from cached metadata when a ready child
+      // session is dead or detached — prune it instead. Keep still-attaching
+      // sessions for the next round.
+      deadSessions.push(sid);
     }
   }
+  for (const sid of deadSessions) removeChildSession(runtime, sid);
 
   if (order.length === 0) {
     const fallbackId = runtime.mainFrameId ?? "main";
@@ -1599,18 +1779,34 @@ async function listFrames(tabId: number, runtime: TabRuntime): Promise<ResolvedF
   runtime.mainFrameId = mainId;
   const mainOrigin = originOf(byId.get(mainId)?.url ?? "");
 
-  const aliasOf = (frameId: string): string => {
-    if (frameId === mainId) return "f0";
-    let alias = runtime.frameAliasById.get(frameId);
-    if (!alias) {
-      alias = `f${++runtime.frameAliasSeq}`;
-      runtime.frameAliasById.set(frameId, alias);
+  // Only include frames whose parent chain reaches mainId; drop any detached
+  // or stale OOPIF sessions from a prior document and prune them.
+  const reachable = new Set<string>([mainId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const id of order) {
+      if (reachable.has(id)) continue;
+      const parentId = byId.get(id)?.parentFrameId;
+      if (parentId && reachable.has(parentId)) {
+        reachable.add(id);
+        grew = true;
+      }
     }
-    return alias;
-  };
+  }
+  const liveSessions = new Set<string>();
+  for (const id of reachable) {
+    const sid = byId.get(id)?.sessionId;
+    if (sid) liveSessions.add(sid);
+  }
+  for (const [sid, info] of [...runtime.childSessions.entries()]) {
+    if (!liveSessions.has(sid) && info.ready) removeChildSession(runtime, sid);
+  }
 
-  // Keep f0 first, followed by remaining frames in tree order.
-  const orderedIds = [mainId, ...order.filter((id) => id !== mainId)];
+  const aliasOf = (frameId: string): string => aliasForFrameId(runtime, frameId);
+
+  // Keep f0 first, followed by remaining reachable frames in tree order.
+  const orderedIds = [mainId, ...order.filter((id) => id !== mainId && reachable.has(id))];
   return orderedIds.map((id) => {
     const raw = byId.get(id)!;
     const alias = aliasOf(id);
@@ -1655,9 +1851,9 @@ async function resolveTargetFrame(
     if (byUrl.length === 1) return byUrl[0]!;
     if (byUrl.length > 1) {
       const choices = byUrl.map((f) => `${f.alias} (${f.url})`).join(", ");
-      throw new PageError("AMBIGUOUS_FRAME", `frame "${spec}" matches multiple frames: ${choices}. Pass an exact alias from browser_frames.`);
+      throw new PageError("AMBIGUOUS_FRAME", `frame "${spec}" matches multiple frames: ${choices}. Pass an exact alias from browser_list_frames.`);
     }
-    throw new PageError("NO_SUCH_FRAME", `no frame matches "${spec}". Call browser_frames to list available frames.`);
+    throw new PageError("NO_SUCH_FRAME", `no frame matches "${spec}". Call browser_list_frames to list available frames.`);
   };
 
   if (specRaw && refParsed?.frameAlias) {
@@ -2258,8 +2454,10 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const fps = typeof sample?.fps === "number" ? sample.fps : 0;
       const maxGapMs = typeof sample?.maxGapMs === "number" ? sample.maxGapMs : 0;
       return {
-        beforeVisibility: before.active ? before.visibilityState : "background",
+        beforeVisibility: before.visibilityState,
+        beforeActive: before.active,
         afterVisibility,
+        afterActive: after.active,
         fps,
         maxGapMs,
         throttled: !after.active || afterVisibility !== "visible" || fps < 10,
@@ -2312,25 +2510,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
         isObject(evalRes.result) && typeof evalRes.result.objectId === "string" ? evalRes.result.objectId : undefined;
       if (!objectId) throw new PageError("BAD_TARGET", "could not resolve the file input element");
       try {
-        await cdp(tabId, "DOM.setFileInputFiles", { objectId, files }, frame.sessionId);
-        const readBack = await cdp(
-          tabId,
-          "Runtime.callFunctionOn",
-          {
-            objectId,
-            returnByValue: true,
-            functionDeclaration: `function() {
-              const list = this.files ? Array.from(this.files) : [];
-              return list.map((f) => ({ name: f.name, size: f.size, type: f.type }));
-            }`,
-          },
-          frame.sessionId,
-        );
-        const attached =
-          isObject(readBack.result) && Array.isArray(readBack.result.value) ? readBack.result.value : [];
-        if (files.length > 0 && attached.length === 0) {
-          throw new PageError("UPLOAD_FAILED", "Chrome did not attach the file(s); check file permissions and path");
-        }
+        const attached = await applyFileInput(tabId, frame, objectId, files);
         return { ok: true, frame: frame.alias, files: attached };
       } finally {
         await cdp(tabId, "Runtime.releaseObject", { objectId }, frame.sessionId).catch(() => {});
@@ -2418,7 +2598,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
                 : undefined;
             if (!objectId) throw new PageError("BAD_TARGET", "could not resolve the file input element");
             try {
-              await cdp(tabId, "DOM.setFileInputFiles", { objectId, files }, frame.sessionId);
+              await applyFileInput(tabId, frame, objectId, files);
             } finally {
               await cdp(tabId, "Runtime.releaseObject", { objectId }, frame.sessionId).catch(() => {});
             }
@@ -2506,7 +2686,8 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const out: Record<string, unknown> = {
         ...(value as Record<string, unknown>),
         frame: frame.alias,
-        visibilityState: throttle.active ? visibilityState : "background",
+        visibilityState,
+        tabActive: throttle.active,
         ...(throttled ? { throttled: true } : {}),
         ...(tree ? { tree } : {}),
       };
@@ -2735,7 +2916,8 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       return {
         ok: true,
         docChanged: typeof after === "string" && after !== before,
-        visibilityState: throttle.active ? throttle.visibilityState : "background",
+        visibilityState: throttle.visibilityState,
+        tabActive: throttle.active,
         ...(throttle.throttled ? { throttled: true } : {}),
         ...dialogResult,
       };
@@ -3125,7 +3307,8 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
         data: shot.data,
         mime,
         frame: frame.alias,
-        visibilityState: throttle.active ? throttle.visibilityState : "background",
+        visibilityState: throttle.visibilityState,
+        tabActive: throttle.active,
         ...(throttle.throttled ? { throttled: true } : {}),
       };
     }
@@ -3232,7 +3415,14 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
               }
             }
           } catch (error) {
-            responseBodyError = chromeError(error).slice(0, 300);
+            const rawErr = chromeError(error);
+            if (/No resource with given identifier|No data found for resource/i.test(rawErr)) {
+              responseBodyError = isCacheableTextResponse(entry)
+                ? "not cached: >512KB, evicted from LRU, or Chrome discarded it after navigation"
+                : "not cached: binary or non-text/non-XHR/fetch response";
+            } else {
+              responseBodyError = rawErr.slice(0, 300);
+            }
           }
         }
       }

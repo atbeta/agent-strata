@@ -591,9 +591,10 @@ test("Phase 1 tools enforce extension 1.4+, validate upload paths, and surface t
       t: "res",
       id: snapReq!.id,
       ok: true,
-      value: { url: "https://mod.example/", title: "Modern", doc: "d1", elements: [], throttled: true, visibilityState: "background" },
+      value: { url: "https://mod.example/", title: "Modern", doc: "d1", elements: [], throttled: true, tabActive: false, visibilityState: "visible" },
     }),
   );
   const snap = await snapPromise;
   expect(snap.output).toContain("browser_activate");
+  expect(snap.output).toContain("document.visibilityState=visible, focus-emulated");
 });

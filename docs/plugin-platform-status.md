@@ -239,6 +239,16 @@ bun test packages && bun run test:ui
 - **快照覆盖非语义可点击元素**：`snapshot_page` 仍在原生控件/ARIA 角色之外，额外收录可见且带文本（或 aria-label）的 `cursor: pointer` 元素与 JS 属性 `el.onclick` 元素（如无 role 的 div/li 导航项），占同一 `max_elements` 上限、同一套 ref 与 locator 生成，可直接 `click_element`。会跳过已在 ref 内的后代、包含 ref 的包裹容器和超长文本块（>240 字符），避免整页指针样式吞成一个巨型控件；纯事件委托且无 pointer/onclick 痕迹的 div 仍只能用 selector/evaluate_script。
 - 未新增工具（工具数仍 24），扩展/插件版本 1.3.0；真机 e2e 新增：`/api` 详情（头、body、完整 URL）、POST 请求头与请求体、无 role 的 `cursor:pointer` 导航 div 与 `el.onclick` div 均拿到 ref 并点击生效。
 
+**1.4：跨源 iframe、文件上传、工程化交互与可观测性补齐（2026-12-21）**
+
+- **帧枚举与跨源 OOPIF 定向**：新增 `browser_list_frames`（避开 OpenCode 2.4.3 内置 `browser_frames` 占位），通过 `Target.setAutoAttach({ flatten: true })` 覆盖主帧、同源子帧、跨源 OOPIF 及嵌套 OOPIF，分配稳定别名 `f0`/`f1`/… 与帧前缀引用 `f1:e4`。`snapshot_page`/`read_text`/`evaluate_script`/`click_element`/`fill_element`/`press_key`/`wait_for`/`scroll_page`/`take_screenshot`/`set_files`/`drop_files`/`fill_form_fields` 均支持 `frame` 参数，跨帧坐标经 `DOM.getFrameOwner` 自动换算。主帧导航和子会话 detach 时级联清理旧文档的 child sessions，且 `list_frames` 仅返回从主帧可达的活跃帧。
+- **文件上传与拖拽**：新增 `browser_set_files` 与 `browser_drop_files`，支持隐藏 `<input type="file">` 写入、同源/跨源 iframe 上传、`accept`/`multiple` 校验（可用 `check_accept: false` 跳过）以及 `paths: []` 清空（页面上下文清 `value` + `DataTransfer` 并回读核验），以及无 input 拖拽区的 `Input.dispatchDragEvent` 真实 `File[]` 投递。
+- **批量填表**：新增 `browser_fill_form_fields`（避开 OpenCode 2.4.3 内置 `browser_fill_form` 占位），单次填充文本/textarea/contenteditable/select/checkbox/radio/file 并支持跨帧字段；checkbox/radio 通过原生 `click()` 触发完整 `click → input → change`，兼容 React 18 / Vue 3 受控组件。
+- **点击/滚动工程化**：`click_element` 支持可见文本定位（`text` + `exact`，歧义报错）、`force: true`（跳过遮挡与稳定性等待，用于持续动画元素）与 `position: { x, y }`；`scroll_page` 支持容器 `selector` 与横向滚动。
+- **瞬态文本与 OOPIF 网络/控制台**：新增 `browser_text_events`，通过 `MutationObserver` + CDP `Runtime.addBinding("__strataTextEvent")` 被动捕获短生命周期 toast/snackbar/aria-live/role=alert 与 JS 对话框，按 `executionContextId` 归因到真实所在帧（含同源 iframe），相同文案短时连续弹出按节点与批次去重而不再全局 500ms 吞掉；OOPIF 子会话同步开启 `Network.enable` 与 `Log.enable`，带帧别名汇入 `browser_network` / `browser_console_messages`。
+- **快照消歧、响应体缓存与元素截图**：`snapshot_page` 自动为同名按钮附带行/卡片上下文 `ctx="..."`，新增 `detail: "interactive" | "with-text" | "tree"`；扩展主动按 LRU（单条 ≤512KB、总量 ≤20MB）缓存文本/JSON XHR/Fetch/Document 响应体，主页面 reload 后仍可读旧 seq 详情；`take_screenshot` 支持元素裁剪（含 OOPIF）与 `format: "png" | "jpeg" | "webp"` + `quality`。
+- **前台激活与运行边界**：新增 `browser_activate` 切换前台标签并采样 rAF 帧率；后台标签提示区分 `visibilityState=hidden` 与 focus-emulated 非激活页。独立 `run_code` 暂未引入（由 `browser_evaluate_script` 覆盖）。工具数 24 → 30，扩展/插件版本 1.4.0。
+
 **已记录的已知小问题（不阻塞使用）**
 
 - ~~首次 click 偶尔“报告 clicked 但没生效”~~（1.1 已修）：原因是 `scroll-behavior: smooth` 页面上 `scrollIntoView` 还没停，坐标是旧的。现在滚动用 `behavior: "instant"`，并且点击前要求两次相隔 60ms 读到的方框一致（见下方 auto-wait）。

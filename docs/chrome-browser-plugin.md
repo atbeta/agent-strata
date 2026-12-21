@@ -122,7 +122,15 @@ Bridge 复用现有 service 端口的插件 WS 升级路径，不另开端口。
 
 首版排除任意 JavaScript 执行、原始 CDP 命令、凭据读取、文件上传、隐身窗口和浏览器内部页面。
 
-> 1.1（2026-12-19）放开了其中的 JavaScript 执行：`browser_evaluate_script` 风险级别为 `exec`，走统一权限（读者全局默认允许或显式规则才放行）；同时加了 `browser_read_text`、`browser_resize`、`browser_route`/`browser_unroute`（只作用于本标签页，不写 Chrome cookie jar）、`browser_record_trace`、`browser_save_pdf`。原始 CDP、凭据读取、HttpOnly cookie 写入、文件上传仍不做。细节见 [plugin-platform-status.md](plugin-platform-status.md) 的「1.1」一节。工具策略中的自动批准不能扩大页面授权。点击和按键也可能提交数据，无法判断后果的写操作应暂停，请用户确认或接管。停止后如动作结果未知，显示「结果未确认」，不自动重试。
+> 1.1（2026-12-19）放开了其中的 JavaScript 执行：`browser_evaluate_script` 风险级别为 `exec`，走统一权限（读者全局默认允许或显式规则才放行）；同时加了 `browser_read_text`、`browser_resize`、`browser_route`/`browser_unroute`（只作用于本标签页，不写 Chrome cookie jar）、`browser_record_trace`、`browser_save_pdf`。
+>
+> 1.4（2026-12-21）补齐了跨源 iframe（OOPIF）定向（`browser_list_frames` 与 `fN:` 引用）、显式路径文件上传与拖拽（`browser_set_files`、`browser_drop_files`，配合企业内网/DLP 边界放行本机文件，支持空数组清空）、批量填表（`browser_fill_form_fields`）、瞬态文本被动捕获（`browser_text_events`）、标签页激活（`browser_activate`）、快照重名消歧与 `detail` 模式、XHR/Fetch 响应体主动 LRU 缓存、以及元素级/JPEG/WebP 截图。原始 CDP 命令、凭据读取、HttpOnly cookie 写入仍不做；独立 `run_code` 工具暂不引入（页面脚本由 `browser_evaluate_script` 覆盖，后续按产品拍板再议）。细节见 [plugin-platform-status.md](plugin-platform-status.md) 的「1.4」一节。
+>
+> **运行边界与硬约束**：
+> - **后台标签节流**：Chrome 会节流未激活/隐藏标签页的 `requestAnimationFrame` 与定时器。附着时默认开启 `Emulation.setFocusEmulationEnabled` 以维持基本交互，但做视觉/过渡/动画时序校验前应调用 `browser_activate` 将标签页切到前台。
+> - **被动观测不回溯**：`browser_text_events`、`browser_network`、`browser_console_messages` 仅记录附着（attach）之后发生的事件，无法回溯首次附着前的页面历史（用 `browser_open` 新开页签会先附着再导航，因此包含首屏）。
+> - **调试器独占（DevTools 冲突）**：Chrome 的 `chrome.debugger` 同一标签页只允许一个调试器附着；若用户在同一标签页打开 DevTools，扩展会被迫分离，需关闭 DevTools 后重试。
+> - **权限边界**：工具策略中的自动批准不能扩大页面授权。点击和按键也可能提交数据，无法判断后果的写操作应暂停，请用户确认或接管。停止后如动作结果未知，显示「结果未确认」，不自动重试。
 
 网页文字与控制台内容按外部输入处理，不能据此扩大工具权限。页面快照和截图可能进入模型上下文及会话记录，授权界面应说明数据去向。审计只记会话、操作类型、脱敏来源、授权决定和结果。配对凭据、输入正文、Cookie、请求头和响应正文不得进入审计日志。
 

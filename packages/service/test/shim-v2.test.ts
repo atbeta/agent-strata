@@ -323,6 +323,38 @@ describe("the OpenCode 2 shim", () => {
     expect(messages).toHaveLength(3);
   }, 30_000);
 
+  test("a rejected tool registration logs a warning instead of disappearing silently", async () => {
+    withService(base);
+    const shim = await loadShim();
+    const added: V2Tool[] = [];
+    const warnings: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    };
+    try {
+      const ctx = {
+        tool: {
+          async transform(fn: (editor: { add: (tool: V2Tool) => void }) => void) {
+            fn({
+              add: (tool: V2Tool) => {
+                if (tool.name === "echo_say") throw new Error("tool name already reserved");
+                added.push(tool);
+              },
+            });
+          },
+          async hook() {},
+        },
+        session: { async hook() {} },
+      };
+      await shim.setup(ctx);
+    } finally {
+      console.warn = origWarn;
+    }
+    expect(warnings.some((line) => line.includes("echo_say") && line.includes("already reserved"))).toBe(true);
+    expect(added.map((t) => t.name)).not.toContain("echo_say");
+  }, 30_000);
+
   test("a service that cannot answer is an object with content, not a crash", async () => {
     withService("http://127.0.0.1:1");
     const shim = await loadShim();

@@ -1248,7 +1248,7 @@ export class BrowserBridge {
           return await this.setFilesTool(input, sessionId, signal);
         case "drop_files":
           return await this.dropFilesTool(input, sessionId, signal);
-        case "fill_form":
+        case "fill_form_fields":
           return await this.fillFormTool(input, sessionId, signal);
         case "text_events":
           return await this.textEventsTool(input, sessionId, signal);
@@ -1411,9 +1411,13 @@ export class BrowserBridge {
 
   private throttlingNote(value: unknown): string {
     if (!isObject(value)) return "";
-    if (value.throttled !== true && value.visibilityState !== "hidden") return "";
-    const vis = typeof value.visibilityState === "string" ? value.visibilityState : "hidden";
-    return `\nWarning: this tab is in the background (visibilityState=${vis}); Chrome throttles rAF/timers/animations. Call browser_activate before visual or animation assertions.`;
+    const vis = typeof value.visibilityState === "string" ? value.visibilityState : "visible";
+    const tabActive = value.tabActive !== false;
+    if (value.throttled !== true && vis !== "hidden" && tabActive) return "";
+    if (vis === "hidden") {
+      return `\nNote: this tab is hidden (document.visibilityState=hidden); Chrome throttles rAF/timers/animations. Call browser_activate before visual or animation assertions.`;
+    }
+    return `\nNote: tab not focused (document.visibilityState=${vis}, focus-emulated); rAF may still run normally, but call browser_activate if animations or visual updates appear throttled.`;
   }
 
   private frameIn(input: Record<string, unknown>, grant: BrowserGrant): { frame?: string } {
@@ -1458,7 +1462,9 @@ export class BrowserBridge {
     const focusWindow = input.focus_window !== false;
     const result = await this.sendToGrant<{
       beforeVisibility?: string;
+      beforeActive?: boolean;
       afterVisibility?: string;
+      afterActive?: boolean;
       fps?: number;
       maxGapMs?: number;
       throttled?: boolean;
@@ -1466,6 +1472,7 @@ export class BrowserBridge {
     this.touch(grant);
     const before = textIn(result?.beforeVisibility, "unknown", 20);
     const after = textIn(result?.afterVisibility, "unknown", 20);
+    const tabNote = result?.beforeActive === false ? "tab: inactive → active, " : "";
     const fps = typeof result?.fps === "number" ? `${result.fps} fps` : "unknown fps";
     const gap = typeof result?.maxGapMs === "number" ? `, max frame gap ${result.maxGapMs} ms` : "";
     const warn =
@@ -1473,7 +1480,7 @@ export class BrowserBridge {
         ? "\nNote: rendering still appears throttled (e.g. window minimized or headless compositor cap)."
         : "";
     return {
-      output: `Page ${grant.id}: activated (visibilityState: ${before} → ${after}, sampled ${fps}${gap}).${warn}`,
+      output: `Page ${grant.id}: activated (${tabNote}document.visibilityState: ${before} → ${after}, sampled ${fps}${gap}).${warn}`,
     };
   }
 
@@ -1570,7 +1577,7 @@ export class BrowserBridge {
   private async fillFormTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
-    this.requireExtensionFor(grant, [1, 4], "browser_fill_form");
+    this.requireExtensionFor(grant, [1, 4], "browser_fill_form_fields");
     const defaultFrame = this.frameIn(input, grant);
     if (!Array.isArray(input.fields) || input.fields.length === 0) {
       throw new BrowserError("fields must be a non-empty array of form field updates.", "bad_form", 400);
@@ -1653,11 +1660,11 @@ export class BrowserBridge {
       const seq = typeof entry.seq === "number" ? entry.seq : 0;
       const kind = textIn(entry.kind, "toast", 20);
       const frameAlias = typeof entry.frame === "string" && entry.frame && entry.frame !== "f0" ? ` ${entry.frame}` : "";
-      const ts = typeof entry.ts === "number" ? new Date(entry.ts).toISOString().slice(11, 23) : "";
+      const ts = typeof entry.ts === "number" ? `${new Date(entry.ts).toISOString().slice(11, 23)}Z` : "";
       const text = textIn(entry.text, "", 800).replace(/\s+/g, " ");
       return `#${seq} [${kind}${frameAlias}${ts ? ` ${ts}` : ""}] ${text}`;
     });
-    return { output: `Text events for page ${grant.id} (${entries.length}):\n${lines.join("\n")}` };
+    return { output: `Text events for page ${grant.id} (${entries.length}, timestamps UTC):\n${lines.join("\n")}` };
   }
 
   private formatSnapshot(grant: BrowserGrant, value: unknown): string {

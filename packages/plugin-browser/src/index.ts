@@ -84,7 +84,7 @@ export const manifest: PluginManifest = {
       activate: { kind: "generic", icon: "globe" },
       set_files: { kind: "generic", icon: "attach" },
       drop_files: { kind: "generic", icon: "attach" },
-      fill_form: { kind: "generic", icon: "pencil" },
+      fill_form_fields: { kind: "generic", icon: "pencil" },
       text_events: { kind: "read", icon: "bell" },
       snapshot_page: { kind: "read", icon: "page" },
       read_text: { kind: "read", icon: "page" },
@@ -215,7 +215,7 @@ export const manifest: PluginManifest = {
       timeout_ms: 30_000,
     },
     {
-      name: "fill_form",
+      name: "fill_form_fields",
       description:
         "Fill multiple form controls in one call: text inputs, textareas, contenteditable elements, <select> dropdowns, checkboxes/radios (boolean checked state), and <input type=\"file\"> (paths). Fires real framework input/change events on each field.",
       input: {

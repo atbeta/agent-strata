@@ -27,7 +27,7 @@ describe("browser plugin protocol", () => {
         "activate",
         "set_files",
         "drop_files",
-        "fill_form",
+        "fill_form_fields",
         "text_events",
         "snapshot_page",
         "wait_for",
@@ -61,7 +61,7 @@ describe("browser plugin protocol", () => {
     // with the same one is dropped silently — the model then never sees it.
     const opencode = [
       "back", "check", "click", "console", "cpu.analyze", "cpu.start", "cpu.stop", "dialog", "drag", "evaluate",
-      "files.drop", "files.get", "files.list", "files.upload", "fill", "find", "forward", "frames", "heap.compare",
+      "files.drop", "files.get", "files.list", "files.upload", "fill", "fill_form", "find", "forward", "frames", "heap.compare",
       "heap.object", "heap.query", "heap.snapshot", "heap.summary", "hover", "lighthouse", "navigate", "network.get",
       "network.list", "press", "reload", "screenshot", "scroll", "select", "snapshot", "stop", "tabs.close",
       "tabs.focus", "tabs.list", "tabs.open", "trace.analyze", "trace.start", "trace.stop", "wait",
