@@ -3748,6 +3748,11 @@ textarea {
   .collapse-grid {
     display: grid;
     grid-template-rows: 0fr;
+    /* A grid item's automatic min-width is its min-content width, so a long
+       sidebar title would hold the track at full text width and be clipped by
+       the rail instead of truncating; pin the column to the rail's width. */
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
     opacity: 0;
   }
   .collapse-grid[data-open] {
@@ -3756,6 +3761,7 @@ textarea {
   }
   .collapse-grid > .collapse-inner {
     min-height: 0;
+    min-width: 0;
     overflow: hidden;
   }
   .collapse-grid[data-open][data-settled] > .collapse-inner {
