@@ -147,5 +147,5 @@ export default {
   "run.detail.retry.next": "Attempt {n} · in {in}",
   "run.detail.queued": "Queued messages",
   "run.detail.started": "This run started",
-  "run.detail.threshold": "Silence threshold",
+  "run.detail.threshold": "Wait indicator delay",
 } as const;

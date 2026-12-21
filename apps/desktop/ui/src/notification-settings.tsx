@@ -133,7 +133,7 @@ export function NotificationSettings() {
           <Show when={runMode() !== "off"}>
             <Row
               label={t("settings.runStatus.stall.title")}
-              hint={t("settings.runStatus.stall.hint")}
+              hint={t("settings.runStatus.stall.hint", { n: stallAfter() / 1000 })}
             >
               <Segmented
                 label={t("settings.runStatus.stall.title")}

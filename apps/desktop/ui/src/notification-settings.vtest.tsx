@@ -33,3 +33,15 @@ test("session notifications live together and thinking keeps its saved preferenc
   expect(changed).toHaveBeenCalledOnce();
   window.removeEventListener("strata-thinking", changed);
 });
+
+test("the wait hint follows the selected delay", () => {
+  setLocale("zh");
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => <NotificationSettings />, host);
+  expect(host.textContent).toContain("仅在等待时");
+  expect(host.textContent).toContain("连续 20 秒没有进度更新");
+  const delays = host.querySelector('[role="radiogroup"][aria-label="等待提示时间"]')!;
+  delays.querySelector<HTMLButtonElement>("button")!.click();
+  expect(host.textContent).toContain("连续 10 秒没有进度更新");
+  expect(host.textContent).not.toContain("静默");
+});

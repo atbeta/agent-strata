@@ -144,7 +144,7 @@ test("the evidence is one click away, and says what was never received", () => {
   expect(body).toContain("上次后端事件");
   expect(body).toContain("未收到事件");
   expect(body).toContain("事件流");
-  expect(body).toContain("静默阈值");
+  expect(body).toContain("等待提示时间");
   dispose();
 });
 

@@ -111,7 +111,7 @@ export default {
   "run.phase.retry": "第 {n} 次重试",
   "run.phase.retrying": "重试中",
   "run.phase.compacting": "正在压缩上下文",
-  // 已经出过内容、又超过静默阈值。只说还在等：时钟和颜色负责「等了多久」，
+  // 已经出过内容、又超过等待提示时间。只说还在等：时钟和颜色负责「等了多久」，
   // 这句话不判断是模型、后端还是视图停住了。
   "run.phase.stalled": "仍在等待",
   "run.phase.tool": "正在运行 {tool}",
@@ -142,5 +142,5 @@ export default {
   "run.detail.retry.next": "第 {n} 次 · {in} 后",
   "run.detail.queued": "排队消息",
   "run.detail.started": "本次运行开始",
-  "run.detail.threshold": "静默阈值",
+  "run.detail.threshold": "等待提示时间",
 } as const;

@@ -681,7 +681,7 @@ export function BrowserSettings(props: {
             </Card>
 
             <p class="flex items-start gap-2 px-1 text-2xs leading-4 text-muted-foreground">
-              <Icon name="shield" class="mt-0.5 size-3.5 shrink-0" />
+              <Icon name="alert" class="mt-0.5 size-3.5 shrink-0" />
               <span>{t("plugin.browser.privacy")}</span>
             </p>
           </>
