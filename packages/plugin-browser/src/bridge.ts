@@ -120,6 +120,7 @@ interface SnapshotElement {
   role?: unknown;
   tag?: unknown;
   name?: unknown;
+  context?: unknown;
   type?: unknown;
   accept?: unknown;
   multiple?: unknown;
@@ -1245,6 +1246,8 @@ export class BrowserBridge {
           return await this.activateTool(input, sessionId, signal);
         case "set_files":
           return await this.setFilesTool(input, sessionId, signal);
+        case "text_events":
+          return await this.textEventsTool(input, sessionId, signal);
         case "snapshot_page":
           return await this.snapshotTool(input, sessionId, signal);
         case "read_text":
@@ -1538,6 +1541,39 @@ export class BrowserBridge {
     };
   }
 
+  private async textEventsTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 4], "browser_text_events");
+    const frame = this.frameIn(input, grant);
+    const params: Record<string, unknown> = {
+      ...frame,
+      limit: intIn(input.limit, 50, 1, 200),
+    };
+    if (Array.isArray(input.kinds)) {
+      const allowed = new Set(["toast", "aria-live", "dialog", "alert"]);
+      const kinds = input.kinds.filter((k): k is string => typeof k === "string" && allowed.has(k));
+      if (kinds.length > 0) params.kinds = kinds;
+    }
+    if (typeof input.since === "number" && Number.isFinite(input.since)) params.since = Math.max(0, Math.floor(input.since));
+    if (typeof input.after === "number" && Number.isFinite(input.after)) params.after = Math.max(0, Math.floor(input.after));
+    const result = await this.sendToGrant<{ entries?: unknown }>(grant, "page.text_events", params, signal);
+    this.touch(grant);
+    const entries = Array.isArray(result?.entries) ? result.entries.filter(isObject) : [];
+    if (entries.length === 0) {
+      return { output: `Page ${grant.id}: no transient text events captured.` };
+    }
+    const lines = entries.map((entry) => {
+      const seq = typeof entry.seq === "number" ? entry.seq : 0;
+      const kind = textIn(entry.kind, "toast", 20);
+      const frameAlias = typeof entry.frame === "string" && entry.frame && entry.frame !== "f0" ? ` ${entry.frame}` : "";
+      const ts = typeof entry.ts === "number" ? new Date(entry.ts).toISOString().slice(11, 23) : "";
+      const text = textIn(entry.text, "", 800).replace(/\s+/g, " ");
+      return `#${seq} [${kind}${frameAlias}${ts ? ` ${ts}` : ""}] ${text}`;
+    });
+    return { output: `Text events for page ${grant.id} (${entries.length}):\n${lines.join("\n")}` };
+  }
+
   private formatSnapshot(grant: BrowserGrant, value: unknown): string {
     if (!isObject(value)) throw new BrowserError("Chrome returned an empty snapshot", "bad_snapshot", 502);
     const doc = typeof value.doc === "string" ? value.doc : "?";
@@ -1559,8 +1595,10 @@ export class BrowserBridge {
         const ref = textIn(element.ref, "?", 20);
         const role = textIn(element.role, "element", 40);
         const name = textIn(element.name, "", 240).replace(/\s+/g, " ");
+        const context = textIn(element.context, "", 80).replace(/\s+/g, " ");
         const bits = [`[${ref}] ${role}`];
         if (name) bits.push(JSON.stringify(name));
+        if (context) bits.push(`ctx=${JSON.stringify(context)}`);
         if (typeof element.type === "string" && element.type) bits.push(`type=${element.type}`);
         if (typeof element.accept === "string" && element.accept) bits.push(`accept=${JSON.stringify(element.accept)}`);
         if (element.multiple === true) bits.push("multiple");
@@ -1572,6 +1610,9 @@ export class BrowserBridge {
         lines.push(bits.join(" "));
       }
     }
+    if (typeof value.tree === "string" && value.tree.trim()) {
+      lines.push("", "Accessibility tree:", value.tree);
+    }
     return lines.join("\n") + this.throttlingNote(value);
   }
 
@@ -1579,11 +1620,13 @@ export class BrowserBridge {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
     const frame = this.frameIn(input, grant);
+    const detail = input.detail === "with-text" || input.detail === "tree" ? input.detail : "interactive";
+    if (detail !== "interactive") this.requireExtensionFor(grant, [1, 4], "snapshot detail modes");
     const maxElements = intIn(input.max_elements, 200, 1, 500);
     const result = await this.sendToGrant<unknown>(
       grant,
       "page.snapshot",
-      { ...frame, max_elements: maxElements, locators: input.locators === true },
+      { ...frame, max_elements: maxElements, locators: input.locators === true, ...(detail !== "interactive" ? { detail } : {}) },
       signal,
     );
     this.touch(grant);
@@ -1629,37 +1672,72 @@ export class BrowserBridge {
     return parsed.ref;
   }
 
-  /** `{ ref }` or `{ selector }` plus the auto-wait budget, as the extension takes them. */
+  /** `{ ref }`, `{ selector }`, or (when allowed) `{ text, exact }` plus the auto-wait budget. */
   private targetIn(
     input: Record<string, unknown>,
     required: boolean,
     grant?: BrowserGrant,
+    allowText = false,
   ): { params: Record<string, unknown>; label: string } {
     const params: Record<string, unknown> = {};
     if (input.timeout_ms !== undefined) params.timeout_ms = intIn(input.timeout_ms, 5000, 0, 30_000);
-    if (input.ref !== undefined && input.selector !== undefined) {
-      throw new BrowserError("Give ref or selector, not both.", "bad_target", 400);
+    const hasRef = input.ref !== undefined;
+    const hasSelector = typeof input.selector === "string" && input.selector.trim().length > 0;
+    const hasText = allowText && typeof input.text === "string" && input.text.trim().length > 0;
+    const count = Number(hasRef) + Number(hasSelector) + Number(hasText);
+    if (count > 1) {
+      throw new BrowserError(
+        allowText ? "Give only one of ref, selector, or text." : "Give ref or selector, not both.",
+        "bad_target",
+        400,
+      );
     }
-    if (input.ref !== undefined) {
+    if (hasRef) {
       params.ref = this.refIn(input.ref, grant);
       return { params, label: String(params.ref) };
     }
-    if (typeof input.selector === "string" && input.selector.trim()) {
-      if (input.selector.length > 1000) throw new BrowserError("selector is too long", "bad_target", 400);
-      params.selector = input.selector;
-      return { params, label: input.selector };
+    if (hasSelector) {
+      const sel = String(input.selector);
+      if (sel.length > 1000) throw new BrowserError("selector is too long", "bad_target", 400);
+      params.selector = sel;
+      return { params, label: sel };
+    }
+    if (hasText) {
+      if (grant) this.requireExtensionFor(grant, [1, 4], "visible-text targeting");
+      const text = String(input.text).trim();
+      if (text.length > 500) throw new BrowserError("text is too long", "bad_target", 400);
+      params.text = text;
+      if (input.exact === true) params.exact = true;
+      return { params, label: `text=${JSON.stringify(text)}` };
     }
     if (required) {
-      throw new BrowserError("Give ref (from browser_snapshot_page) or a CSS selector.", "bad_target", 400);
+      throw new BrowserError(
+        allowText
+          ? "Give ref (from browser_snapshot_page), a CSS selector, or visible text."
+          : "Give ref (from browser_snapshot_page) or a CSS selector.",
+        "bad_target",
+        400,
+      );
     }
     return { params, label: "" };
+  }
+
+  private positionIn(raw: unknown): { x: number; y: number } | undefined {
+    if (raw === undefined) return undefined;
+    if (!isObject(raw) || typeof raw.x !== "number" || typeof raw.y !== "number" || !Number.isFinite(raw.x) || !Number.isFinite(raw.y)) {
+      throw new BrowserError("position must be { x: number, y: number }", "bad_position", 400);
+    }
+    return { x: raw.x, y: raw.y };
   }
 
   private async clickTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
     const frame = this.frameIn(input, grant);
-    const target = this.targetIn(input, true, grant);
+    const position = this.positionIn(input.position);
+    const force = input.force === true;
+    if (force || position) this.requireExtensionFor(grant, [1, 4], "force/position click");
+    const target = this.targetIn(input, !position, grant, true);
     if (input.button !== undefined && input.button !== "left" && input.button !== "right" && input.button !== "middle") {
       throw new BrowserError('button must be "left", "right" or "middle"', "bad_button", 400);
     }
@@ -1679,18 +1757,29 @@ export class BrowserBridge {
     const result = await this.sendToGrant<Record<string, unknown>>(
       grant,
       "page.click",
-      { ...frame, ...target.params, button, click_count: clickCount, modifiers, ...dialog },
+      {
+        ...frame,
+        ...target.params,
+        ...(force ? { force: true } : {}),
+        ...(position ? { position } : {}),
+        button,
+        click_count: clickCount,
+        modifiers,
+        ...dialog,
+      },
       signal,
     );
     this.touch(grant);
+    const where = target.label || (position ? `(${Math.round(position.x)}, ${Math.round(position.y)})` : "target");
     const detail = [
       button === "left" ? "" : button,
       clickCount > 1 ? `${clickCount} clicks` : "",
       modifiers.length > 0 ? `with ${modifiers.join("+")}` : "",
+      force ? "forced" : "",
     ].filter(Boolean).join(", ");
     return {
       output:
-        `Page ${grant.id}: clicked ${target.label}${detail ? ` (${detail})` : ""}.${this.dialogLine(result)}` +
+        `Page ${grant.id}: clicked ${where}${detail ? ` (${detail})` : ""}.${this.dialogLine(result)}` +
         this.throttlingNote(result) +
         this.pauseNote(grant),
     };
@@ -1701,9 +1790,11 @@ export class BrowserBridge {
     this.requireActive(grant);
     this.requireExtensionFor(grant, [1, 2], "browser_hover_element");
     const frame = this.frameIn(input, grant);
-    const target = this.targetIn(input, true, grant);
+    const force = input.force === true;
+    if (force) this.requireExtensionFor(grant, [1, 4], "force hover");
+    const target = this.targetIn(input, true, grant, true);
     const dwell = intIn(input.dwell_ms, 100, 0, 5000);
-    await this.sendToGrant(grant, "page.hover", { ...frame, ...target.params, dwell_ms: dwell }, signal);
+    await this.sendToGrant(grant, "page.hover", { ...frame, ...target.params, ...(force ? { force: true } : {}), dwell_ms: dwell }, signal);
     this.touch(grant);
     return { output: `Page ${grant.id}: hovered over ${target.label}.` + this.pauseNote(grant) };
   }
@@ -1852,12 +1943,27 @@ export class BrowserBridge {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
     const frame = this.frameIn(input, grant);
-    const direction = input.direction === "up" ? "up" : "down";
+    const target = this.targetIn(input, false, grant);
+    const dir = ["up", "down", "left", "right"].includes(String(input.direction)) ? String(input.direction) : "down";
+    if (target.label || dir === "left" || dir === "right") {
+      this.requireExtensionFor(grant, [1, 4], "container/horizontal scrolling");
+    }
     const amount = intIn(input.amount, 600, 1, 3000);
-    const result = await this.sendToGrant<{ scrollY?: number }>(grant, "page.scroll", { ...frame, direction, amount }, signal);
+    const result = await this.sendToGrant<{ scrollY?: number; scrollX?: number; scrollTop?: number; scrollLeft?: number }>(
+      grant,
+      "page.scroll",
+      { ...frame, ...target.params, direction: dir, amount },
+      signal,
+    );
     this.touch(grant);
-    const y = typeof result?.scrollY === "number" ? ` (scrollY ${Math.round(result.scrollY)})` : "";
-    return { output: `Page ${grant.id}: scrolled ${direction} ${amount}px${y}.` + this.pauseNote(grant) };
+    const pos =
+      typeof result?.scrollTop === "number"
+        ? ` (scrollTop ${Math.round(result.scrollTop)}, scrollLeft ${Math.round(result.scrollLeft ?? 0)})`
+        : typeof result?.scrollY === "number"
+          ? ` (scrollY ${Math.round(result.scrollY)}${dir === "left" || dir === "right" ? `, scrollX ${Math.round(result.scrollX ?? 0)}` : ""})`
+          : "";
+    const scope = target.label ? ` inside ${target.label}` : "";
+    return { output: `Page ${grant.id}: scrolled ${dir} ${amount}px${scope}${pos}.` + this.pauseNote(grant) };
   }
 
   private pickConnection(): Connection {
@@ -2301,23 +2407,37 @@ export class BrowserBridge {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
     const frame = this.frameIn(input, grant);
+    const target = this.targetIn(input, false, grant);
     const fullPage = input.full_page === true;
+    const format = input.format === "jpeg" || input.format === "webp" ? input.format : "png";
+    const quality = input.quality !== undefined ? intIn(input.quality, 80, 1, 100) : undefined;
+    if (target.label || format !== "png" || quality !== undefined) {
+      this.requireExtensionFor(grant, [1, 4], "element screenshots and image format options");
+    }
     const result = await this.sendToGrant<{ data?: unknown; mime?: unknown; frame?: string; throttled?: boolean; visibilityState?: string }>(
       grant,
       "page.screenshot",
-      { ...frame, full_page: fullPage },
+      {
+        ...frame,
+        ...target.params,
+        full_page: fullPage,
+        ...(format !== "png" ? { format } : {}),
+        ...(quality !== undefined ? { quality } : {}),
+      },
       signal,
     );
     this.touch(grant);
     const data = typeof result?.data === "string" ? result.data : "";
-    const mime = result?.mime === "image/jpeg" ? "image/jpeg" : "image/png";
+    const mime =
+      result?.mime === "image/jpeg" || result?.mime === "image/webp" ? result.mime : "image/png";
     if (!data || !/^[A-Za-z0-9+/]+={0,2}$/.test(data.slice(0, 2000)) || data.length > MAX_SCREENSHOT_BASE64) {
       throw new BrowserError("Chrome returned no usable screenshot (it may be too large)", "bad_screenshot", 502);
     }
     const kb = Math.round((data.length * 3) / 4 / 1024);
+    const scope = target.label ? `element ${target.label}` : fullPage ? "full page" : "viewport";
     const frameTag = typeof result?.frame === "string" && result.frame !== "f0" ? `, frame ${result.frame}` : "";
     return {
-      output: `Screenshot of page ${grant.id} (${fullPage ? "full page" : "viewport"}${frameTag}, ${mime}, about ${kb} KB).` + this.throttlingNote(result),
+      output: `Screenshot of page ${grant.id} (${scope}${frameTag}, ${mime}, about ${kb} KB).` + this.throttlingNote(result),
       attachments: [{ type: "image", mime, data }],
     };
   }

@@ -31,6 +31,14 @@ const selector = {
   type: "string",
   description: "CSS selector instead of ref; it must match exactly one element. Needs no snapshot.",
 };
+const targetText = {
+  type: "string",
+  description: "Visible element text to locate instead of ref/selector (exact or substring match; must resolve to one element).",
+};
+const exact = {
+  type: "boolean",
+  description: "With text targeting: require an exact match instead of substring match. Default false.",
+};
 const actionWait = {
   type: "integer",
   minimum: 0,
@@ -75,6 +83,7 @@ export const manifest: PluginManifest = {
       list_frames: { kind: "read", icon: "list" },
       activate: { kind: "generic", icon: "globe" },
       set_files: { kind: "generic", icon: "attach" },
+      text_events: { kind: "read", icon: "bell" },
       snapshot_page: { kind: "read", icon: "page" },
       read_text: { kind: "read", icon: "page" },
       evaluate_script: { kind: "generic", icon: "page" },
@@ -176,14 +185,56 @@ export const manifest: PluginManifest = {
       timeout_ms: 30_000,
     },
     {
-      name: "snapshot_page",
+      name: "text_events",
       description:
-        "Read a page's (or child frame's) interactive elements (not its full text — use browser_read_text for that). Each gets a short ref (e1, e2… in the top frame; f2:e1… in child frames) for click/fill/press/set_files. Hidden <input type=\"file\"> controls are also included (marked hidden) so browser_set_files can target them by ref. Besides native controls and ARIA roles it keeps cursor: pointer / onclick heuristics for custom div/li controls. Refs belong to one document: take a fresh snapshot after a refresh, navigation or page change. Password values are never returned.",
+        "Read transient text events passively captured since Agent attached to this page — short-lived toasts, snackbars, aria-live/status announcements, role=alert banners, and JavaScript alert/confirm/prompt dialogs that disappear in 1–3 seconds before a follow-up snapshot. Filter by frame, kinds, since (epoch ms), or after (seq).",
       input: {
         type: "object",
         properties: {
           page,
           frame,
+          kinds: {
+            type: "array",
+            uniqueItems: true,
+            items: { type: "string", enum: ["toast", "aria-live", "dialog", "alert"] },
+            description: "Filter to specific event kinds; omit to return all.",
+          },
+          since: {
+            type: "integer",
+            minimum: 0,
+            description: "Only return events with timestamp >= since (epoch ms).",
+          },
+          after: {
+            type: "integer",
+            minimum: 0,
+            description: "Only return events with sequence number > after.",
+          },
+          limit: {
+            type: "integer",
+            minimum: 1,
+            maximum: 200,
+            description: "Maximum events to return; default 50.",
+          },
+        },
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "read" },
+      timeout_ms: 30_000,
+    },
+    {
+      name: "snapshot_page",
+      description:
+        "Read a page's (or child frame's) interactive elements (not its full text — use browser_read_text for that). Each gets a short ref (e1, e2… in the top frame; f2:e1… in child frames) for click/fill/press/set_files. Hidden <input type=\"file\"> controls are also included (marked hidden) so browser_set_files can target them by ref. When two or more controls share the same role and name (e.g. multiple 'Delete' buttons), nearest row/card context is attached automatically. Use detail='with-text' for context on every element, or detail='tree' to also include a compact accessibility outline with static text. Besides native controls and ARIA roles it keeps cursor: pointer / onclick heuristics for custom div/li controls. Refs belong to one document: take a fresh snapshot after a refresh, navigation or page change. Password values are never returned.",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          frame,
+          detail: {
+            type: "string",
+            enum: ["interactive", "with-text", "tree"],
+            description: "Snapshot detail: interactive (default, compact with auto-disambiguation for duplicates), with-text (context snippet on every control), or tree (interactive list + compact accessibility outline with static text).",
+          },
           max_elements: {
             type: "integer",
             minimum: 1,
@@ -229,7 +280,7 @@ export const manifest: PluginManifest = {
     {
       name: "click_element",
       description:
-        "Click an element with a real trusted mouse event, named by a ref from a fresh browser_snapshot_page (including frame-prefixed refs like f2:e12) or by a unique CSS selector (with optional frame). Before clicking it waits (timeout_ms) until the element is visible, enabled, holding still and not covered by another element, and says what covers it if it never is. Refs are stale after a refresh or navigation; take a fresh snapshot instead of guessing. A click may submit data — only act on what the reader authorized.",
+        "Click an element with a real trusted mouse event, named by ref (including frame-prefixed refs like f2:e12), unique CSS selector, visible text, or explicit viewport position {x, y} (with optional frame). By default it waits until the element is visible, enabled, holding still and not covered; pass force: true for continuously animating elements or custom overlays (e.g. cdk-overlay). Refs are stale after a refresh or navigation; take a fresh snapshot instead of guessing. A click may submit data — only act on what the reader authorized.",
       input: {
         type: "object",
         properties: {
@@ -237,6 +288,22 @@ export const manifest: PluginManifest = {
           frame,
           ref,
           selector,
+          text: targetText,
+          exact,
+          force: {
+            type: "boolean",
+            description: "Skip occlusion and animation-stability waits (useful for continuously animating items or overlays). Default false.",
+          },
+          position: {
+            type: "object",
+            description: "Optional CSS-pixel click coordinates: offset from the target element's top-left when ref/selector/text is given, or frame viewport coordinates when no target is given.",
+            properties: {
+              x: { type: "number" },
+              y: { type: "number" },
+            },
+            required: ["x", "y"],
+            additionalProperties: false,
+          },
           button: {
             type: "string",
             enum: ["left", "right", "middle"],
@@ -265,7 +332,7 @@ export const manifest: PluginManifest = {
     {
       name: "hover_element",
       description:
-        "Move the real mouse pointer over an element, named by ref from the latest browser_snapshot_page or by a unique CSS selector (with optional frame). Fires CSS :hover, mouseenter/mouseover and tooltips or hover-revealed row actions; waits until the element is visible, enabled, stable and not covered by another element. Read the page or snapshot again afterwards.",
+        "Move the real mouse pointer over an element, named by ref, unique CSS selector, or visible text (with optional frame). Fires CSS :hover, mouseenter/mouseover and tooltips or hover-revealed row actions; waits until the element is visible, enabled, stable and not covered unless force: true.",
       input: {
         type: "object",
         properties: {
@@ -273,6 +340,12 @@ export const manifest: PluginManifest = {
           frame,
           ref,
           selector,
+          text: targetText,
+          exact,
+          force: {
+            type: "boolean",
+            description: "Skip occlusion checks when hovering overlay items. Default false.",
+          },
           dwell_ms: {
             type: "integer",
             minimum: 0,
@@ -358,14 +431,17 @@ export const manifest: PluginManifest = {
     {
       name: "scroll_page",
       description:
-        "Scroll an authorized page (or target frame) up or down with the mouse wheel. direction is up or down (default down); amount is 1–3000 pixels (default 600).",
+        "Scroll an authorized page, child frame, or a specific scrollable container (via ref or selector) with the mouse wheel. direction is up, down, left, or right (default down); amount is 1–3000 pixels (default 600).",
       input: {
         type: "object",
         properties: {
           page,
           frame,
-          direction: { type: "string", enum: ["up", "down"] },
+          ref,
+          selector,
+          direction: { type: "string", enum: ["up", "down", "left", "right"] },
           amount: { type: "integer", minimum: 1, maximum: 3000 },
+          timeout_ms: actionWait,
         },
         additionalProperties: false,
       },
@@ -540,13 +616,18 @@ export const manifest: PluginManifest = {
     {
       name: "take_screenshot",
       description:
-        "Capture a PNG screenshot of an authorized page (or a target child frame's visible region) as an image attachment. full_page=true captures beyond the viewport.",
+        "Capture a screenshot of an authorized page, a child frame, or a single element (via ref or selector) as an image attachment. full_page=true captures beyond the viewport. Supports png (default), jpeg, or webp with quality (1–100) for smaller images.",
       input: {
         type: "object",
         properties: {
           page,
           frame,
+          ref,
+          selector,
           full_page: { type: "boolean", description: "Capture the whole scrollable page. Default false (viewport)." },
+          format: { type: "string", enum: ["png", "jpeg", "webp"], description: "Image format; default png." },
+          quality: { type: "integer", minimum: 1, maximum: 100, description: "Compression quality (1–100) for jpeg/webp; default 80." },
+          timeout_ms: actionWait,
         },
         additionalProperties: false,
       },

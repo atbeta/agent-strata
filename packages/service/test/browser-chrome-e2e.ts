@@ -275,6 +275,49 @@ async function main(): Promise<void> {
             });
           </script></body></html>`);
       }
+      if (path === "/phase2") {
+        return html(`<!doctype html><html><head><title>Phase 2</title><style>
+          #scroll-box { width: 260px; height: 100px; overflow: auto; border: 1px solid #888; }
+          #scroll-inner { width: 900px; height: 800px; padding: 8px; }
+          #shot-box { width: 180px; height: 80px; background: #2255aa; color: #fff; padding: 12px; }
+          #moving { position: relative; transition: none; }
+        </style></head><body>
+          <h1>Phase 2 Verification</h1>
+          <table>
+            <tr><td>Order Alpha</td><td><button class="del">Delete</button></td></tr>
+            <tr><td>Order Beta</td><td><button class="del">Delete</button></td></tr>
+            <tr><td>Order Gamma</td><td><button class="del">Delete</button></td></tr>
+          </table>
+          <button id="text-btn">Unique Submit Action</button>
+          <div id="text-out">none</div>
+          <button id="moving">Moving Target</button>
+          <div id="moving-out">still</div>
+          <div id="scroll-box"><div id="scroll-inner">Scrollable content</div></div>
+          <div id="shot-box">Snapshot Card</div>
+          <button id="toast-btn">Trigger Toast</button>
+          <div id="toast-host"></div>
+          <script>
+            document.getElementById("text-btn").addEventListener("click", () => {
+              document.getElementById("text-out").textContent = "text-btn-clicked";
+            });
+            let tick = 0;
+            setInterval(() => {
+              tick = (tick + 6) % 24;
+              document.getElementById("moving").style.left = tick + "px";
+            }, 30);
+            document.getElementById("moving").addEventListener("click", () => {
+              document.getElementById("moving-out").textContent = "moving-clicked";
+            });
+            document.getElementById("toast-btn").addEventListener("click", () => {
+              const el = document.createElement("div");
+              el.setAttribute("role", "alert");
+              el.className = "el-message";
+              el.textContent = "Saved order #42 transiently";
+              document.getElementById("toast-host").append(el);
+              setTimeout(() => el.remove(), 220);
+            });
+          </script></body></html>`);
+      }
       return html(pageMain);
     },
   });
@@ -891,6 +934,75 @@ async function main(): Promise<void> {
       const act = await callTool("activate", { page: bgPage });
       check(!act.is_error && act.output.includes("→ visible"), "browser_activate brings background tab to foreground", act.output);
       await callTool("close", { page: bgPage });
+    }
+
+    // Phase 2: Disambiguated snapshot + tree, text/force click, container scroll,
+    // transient toast capture, reload response body cache, and element JPEG screenshot.
+    await callTool("navigate_page", { page, url: `${origin}/phase2` });
+    const p2Snap = await callTool("snapshot_page", { page });
+    check(
+      !p2Snap.is_error &&
+        p2Snap.output.includes('ctx="Order Alpha"') &&
+        p2Snap.output.includes('ctx="Order Beta"') &&
+        p2Snap.output.includes('ctx="Order Gamma"'),
+      "default snapshot auto-disambiguates duplicate buttons with nearest row context",
+      p2Snap.output,
+    );
+    const p2Tree = await callTool("snapshot_page", { page, detail: "tree" });
+    check(
+      !p2Tree.is_error && p2Tree.output.includes("Accessibility tree:") && p2Tree.output.includes("Phase 2 Verification"),
+      "snapshot_page(detail='tree') returns compact accessibility outline with static text",
+      p2Tree.output.slice(0, 600),
+    );
+    const textClicked = await callTool("click_element", { page, text: "Unique Submit Action", exact: true });
+    check(!textClicked.is_error, "click_element locates and clicks by visible text", textClicked.output);
+    const textClickedOk = await callTool("wait_for", { page, text: "text-btn-clicked", timeout_ms: 1500 });
+    check(textClickedOk.output.includes("Condition met"), "visible-text click triggers handler", textClickedOk.output);
+
+    const forceClicked = await callTool("click_element", { page, selector: "#moving", force: true });
+    check(!forceClicked.is_error, "click_element(force: true) clicks continuously moving element without timing out", forceClicked.output);
+    const forceClickedOk = await callTool("wait_for", { page, text: "moving-clicked", timeout_ms: 1500 });
+    check(forceClickedOk.output.includes("Condition met"), "forced click triggers handler on moving element", forceClickedOk.output);
+
+    const boxScrolled = await callTool("scroll_page", { page, selector: "#scroll-box", direction: "down", amount: 250 });
+    check(!boxScrolled.is_error && /scrollTop [1-9]\d*/.test(boxScrolled.output), "scroll_page scrolls inside a container selector", boxScrolled.output);
+
+    await callTool("click_element", { page, selector: "#toast-btn" });
+    await sleep(450); // toast has already disappeared after 220ms
+    const toastGone = await callTool("read_text", { page });
+    check(!toastGone.output.includes("Saved order #42 transiently"), "transient toast really disappeared from DOM", toastGone.output);
+    const textEvs = await callTool("text_events", { page, kinds: ["alert", "toast"] });
+    check(
+      !textEvs.is_error && textEvs.output.includes("Saved order #42 transiently"),
+      "browser_text_events captures transient toast even after it vanished from DOM",
+      textEvs.output,
+    );
+
+    const elemJpeg = await callTool("take_screenshot", { page, selector: "#shot-box", format: "jpeg", quality: 75 });
+    const jpegBytes = elemJpeg.attachments?.[0]?.data ? Buffer.from(elemJpeg.attachments[0].data, "base64") : Buffer.alloc(0);
+    check(
+      !elemJpeg.is_error &&
+        elemJpeg.attachments?.[0]?.mime === "image/jpeg" &&
+        jpegBytes[0] === 0xff &&
+        jpegBytes[1] === 0xd8,
+      "take_screenshot captures element clip as valid JPEG",
+      elemJpeg.output,
+    );
+
+    // Reload response body caching: fetch /json, reload page, still read old seq body!
+    await callTool("evaluate_script", { page, expression: "await fetch('/json').then((r) => r.text())" });
+    await sleep(150);
+    const beforeReloadNet = await callTool("network", { page, limit: 30 });
+    const jsonSeq = Number(beforeReloadNet.output.match(/#(\d+) GET [^\n]*\/json\b/)?.[1] ?? "0");
+    check(jsonSeq > 0, "recorded /json request before reload", beforeReloadNet.output);
+    await callTool("navigate_page", { page, action: "reload" });
+    if (jsonSeq > 0) {
+      const afterReloadDetail = await callTool("network", { page, seq: jsonSeq });
+      check(
+        !afterReloadDetail.is_error && afterReloadDetail.output.includes('"name":"strata"'),
+        "network(seq) returns cached response body even after page reload",
+        afterReloadDetail.output,
+      );
     }
 
     // Put the reader's tab back where the stop-all checks below expect it.

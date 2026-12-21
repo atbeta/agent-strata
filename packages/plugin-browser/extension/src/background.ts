@@ -29,6 +29,7 @@ import {
 } from "../../src/protocol";
 import {
   boxExpression,
+  containerScrollInfoExpression,
   currentDocExpression,
   fileInputProbeExpression,
   fillExpression,
@@ -38,6 +39,7 @@ import {
   resolveElementExpression,
   scrollInfoExpression,
   snapshotExpression,
+  TEXT_OBSERVER_SCRIPT,
   waitExpression,
   type Target,
   type WaitConditions,
@@ -120,6 +122,20 @@ interface ResolvedFrame {
   isSessionRoot: boolean;
 }
 
+interface TextEventEntry {
+  seq: number;
+  ts: number;
+  frame: string;
+  kind: "toast" | "aria-live" | "dialog" | "alert";
+  text: string;
+}
+
+interface CachedResponseBody {
+  body: string;
+  base64: boolean;
+  bytes: number;
+}
+
 interface TabRuntime {
   attached: boolean;
   domains: Set<string>;
@@ -133,6 +149,12 @@ interface TabRuntime {
   frameAliasSeq: number;
   /** Default execution contexts per frame: `${sessionId ?? ""}:${frameId}` -> executionContextId. */
   defaultContexts: Map<string, number>;
+  /** Passively captured transient toasts, aria-live announcements, alerts, and dialogs. */
+  textEvents: TextEventEntry[];
+  textEventSeq: number;
+  /** LRU cache of text/JSON XHR/Fetch response bodies so reload does not lose them. */
+  responseCache: Map<string, CachedResponseBody>;
+  responseCacheBytes: number;
   dialog?: string;
   /** One-shot answer for the next JavaScript dialog an action opens. */
   dialogPlan?: { action: "accept" | "dismiss"; promptText?: string };
@@ -294,6 +316,10 @@ function runtimeFor(tabId: number): TabRuntime {
       frameAliasById: new Map(),
       frameAliasSeq: 0,
       defaultContexts: new Map(),
+      textEvents: [],
+      textEventSeq: 0,
+      responseCache: new Map(),
+      responseCacheBytes: 0,
       consoleEntries: [],
       consoleSeq: 0,
       networkEntries: [],
@@ -797,6 +823,7 @@ async function attachDebugger(tabId: number, stillWanted: () => boolean): Promis
         waitForDebuggerOnStart: false,
         flatten: true,
       }).catch(() => {});
+      await installTextObserver(tabId);
       void updateBadge();
     } catch (error) {
       await detachTab(tabId);
@@ -915,6 +942,87 @@ function findNetwork(runtime: TabRuntime, requestId: string): NetworkEntry | und
 
 /** Request bodies kept in memory for the detail view are bounded per request. */
 const NETWORK_BODY_STORE_LIMIT = 32 * 1024;
+/** Proactive response body cache limits (survives reload / navigation). */
+const RESPONSE_CACHE_ITEM_MAX = 512 * 1024;
+const RESPONSE_CACHE_TOTAL_MAX = 20 * 1024 * 1024;
+
+function isCacheableTextResponse(entry: NetworkEntry): boolean {
+  const type = (entry.type ?? "").toLowerCase();
+  if (type !== "xhr" && type !== "fetch" && type !== "document") return false;
+  const mime = (entry.mimeType ?? "").toLowerCase();
+  if (!mime) return type === "xhr" || type === "fetch";
+  return (
+    mime.startsWith("text/") ||
+    mime.includes("json") ||
+    mime.includes("xml") ||
+    mime.includes("javascript") ||
+    mime.includes("x-www-form-urlencoded")
+  );
+}
+
+function storeCachedResponse(runtime: TabRuntime, requestId: string, cached: CachedResponseBody): void {
+  const existing = runtime.responseCache.get(requestId);
+  if (existing) {
+    runtime.responseCacheBytes -= existing.bytes;
+    runtime.responseCache.delete(requestId);
+  }
+  runtime.responseCache.set(requestId, cached);
+  runtime.responseCacheBytes += cached.bytes;
+  while (runtime.responseCacheBytes > RESPONSE_CACHE_TOTAL_MAX && runtime.responseCache.size > 1) {
+    const oldest = runtime.responseCache.keys().next().value;
+    if (oldest === undefined) break;
+    const dropped = runtime.responseCache.get(oldest);
+    runtime.responseCache.delete(oldest);
+    if (dropped) runtime.responseCacheBytes -= dropped.bytes;
+  }
+}
+
+async function cacheResponseBody(
+  tabId: number,
+  runtime: TabRuntime,
+  entry: NetworkEntry,
+  sessionId?: string,
+): Promise<void> {
+  if (!isCacheableTextResponse(entry)) return;
+  try {
+    const payload = await cdp(tabId, "Network.getResponseBody", { requestId: entry.requestId }, sessionId);
+    const body = typeof payload.body === "string" ? payload.body : "";
+    const base64 = payload.base64Encoded === true;
+    const bytes = body.length;
+    if (bytes > RESPONSE_CACHE_ITEM_MAX) return;
+    storeCachedResponse(runtime, entry.requestId, { body, base64, bytes });
+  } catch {
+    // Request may have been redirected, aborted, or evicted already.
+  }
+}
+
+function pushTextEvent(
+  runtime: TabRuntime,
+  kind: TextEventEntry["kind"],
+  text: string,
+  frame = "f0",
+  ts = Date.now(),
+): void {
+  const clean = text.replace(/\s+/g, " ").trim().slice(0, 1000);
+  if (!clean) return;
+  const seq = ++runtime.textEventSeq;
+  runtime.textEvents.push({ seq, ts, frame, kind, text: clean });
+  if (runtime.textEvents.length > 200) runtime.textEvents.shift();
+}
+
+async function installTextObserver(tabId: number, sessionId?: string): Promise<void> {
+  await cdp(tabId, "Runtime.addBinding", { name: "__strataTextEvent" }, sessionId).catch(() => {});
+  await cdp(tabId, "Page.addScriptToEvaluateOnNewDocument", { source: TEXT_OBSERVER_SCRIPT }, sessionId).catch(() => {});
+  await cdp(tabId, "Runtime.evaluate", { expression: TEXT_OBSERVER_SCRIPT }, sessionId).catch(() => {});
+}
+
+function frameAliasForSession(runtime: TabRuntime, sessionId: string | undefined): string {
+  if (!sessionId) return "f0";
+  const child = runtime.childSessions.get(sessionId);
+  const fid = child?.mainFrameId ?? child?.targetId;
+  if (!fid) return "f0";
+  return runtime.frameAliasById.get(fid) ?? "f0";
+}
 
 function headerRecord(value: unknown): Record<string, string> | undefined {
   if (!isObject(value)) return undefined;
@@ -1008,6 +1116,7 @@ async function attachChildSession(
       { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
       sessionId,
     ).catch(() => {});
+    await installTextObserver(tabId, sessionId);
   } catch {
     // Subframe may have navigated away or closed while attaching.
   }
@@ -1072,6 +1181,19 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     clearContextsForSession(runtime, sessionKey);
     return;
   }
+  if (method === "Runtime.bindingCalled") {
+    if (data.name === "__strataTextEvent" && typeof data.payload === "string") {
+      try {
+        const parsed = JSON.parse(data.payload) as { kind?: unknown; text?: unknown; ts?: unknown };
+        const kind =
+          parsed.kind === "alert" || parsed.kind === "aria-live" || parsed.kind === "dialog" ? parsed.kind : "toast";
+        const text = typeof parsed.text === "string" ? parsed.text : "";
+        const ts = typeof parsed.ts === "number" && Number.isFinite(parsed.ts) ? parsed.ts : Date.now();
+        pushTextEvent(runtime, kind, text, frameAliasForSession(runtime, sessionId), ts);
+      } catch {}
+    }
+    return;
+  }
 
   if (method === "Fetch.requestPaused") {
     void onRequestPaused(tabId, runtime, data);
@@ -1123,6 +1245,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
       ...(defaultPrompt ? { default_prompt: defaultPrompt } : {}),
     };
     if (!plan) runtime.dialog = message;
+    pushTextEvent(runtime, "dialog", `[${type}] ${message}`, frameAliasForSession(runtime, sessionId));
     void cdp(tabId, "Page.handleJavaScriptDialog", {
       accept,
       ...(promptText !== undefined ? { promptText } : {}),
@@ -1216,7 +1339,13 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   if (method === "Network.loadingFinished") {
     const id = typeof data.requestId === "string" ? data.requestId : "";
     const entry = id ? findNetwork(runtime, id) : undefined;
-    if (entry) entry.durationMs = Date.now() - entry.startedAt;
+    if (entry) {
+      entry.durationMs = Date.now() - entry.startedAt;
+      const encoded = typeof data.encodedDataLength === "number" ? data.encodedDataLength : 0;
+      if (encoded <= RESPONSE_CACHE_ITEM_MAX) {
+        void cacheResponseBody(tabId, runtime, entry, sessionId);
+      }
+    }
     return;
   }
   if (method === "Network.loadingFailed") {
@@ -1801,16 +1930,80 @@ async function handleBridgeRequest(frame: RequestFrame): Promise<void> {
   }
 }
 
-/** A ref (from the latest snapshot, e.g. e3 or f2:e12) or a CSS selector, never both. */
-function targetFrom(params: Record<string, unknown>, required: boolean): Target | undefined {
+/** A ref (e.g. e3 or f2:e12), a CSS selector, or visible text (when allowText is true). */
+function targetFrom(params: Record<string, unknown>, required: boolean, allowText = false): Target | undefined {
   if (typeof params.ref === "string") {
     const parsed = parseElementRef(params.ref);
     if (!parsed) throw new PageError("BAD_REF", "ref must look like e3 or f2:e12");
     return { ref: parsed.ref };
   }
   if (typeof params.selector === "string" && params.selector.trim()) return { selector: params.selector };
-  if (required) throw new PageError("BAD_REQUEST", "give ref (from browser_snapshot_page) or selector");
+  if (allowText && typeof params.text === "string" && params.text.trim()) {
+    return { text: params.text.trim(), ...(params.exact === true ? { exact: true } : {}) };
+  }
+  if (required) {
+    throw new PageError(
+      "BAD_REQUEST",
+      allowText
+        ? "give ref (from browser_snapshot_page), selector, or visible text"
+        : "give ref (from browser_snapshot_page) or selector",
+    );
+  }
   return undefined;
+}
+
+/** Build a compact, budget-capped accessibility outline via Accessibility.getFullAXTree. */
+async function buildAccessibilityTree(tabId: number, frame: ResolvedFrame): Promise<string | undefined> {
+  try {
+    const res = await cdp(
+      tabId,
+      "Accessibility.getFullAXTree",
+      { depth: 6, ...(frame.isSessionRoot ? {} : { frameId: frame.frameId }) },
+      frame.sessionId,
+    );
+    const nodes = Array.isArray(res.nodes) ? res.nodes.filter(isObject) : [];
+    if (nodes.length === 0) return undefined;
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const node of nodes) {
+      if (typeof node.nodeId === "string") byId.set(node.nodeId, node);
+    }
+    const lines: string[] = [];
+    let chars = 0;
+    const MAX_CHARS = 12_000;
+    const walk = (id: string, depth: number) => {
+      if (chars >= MAX_CHARS) return;
+      const node = byId.get(id);
+      if (!node) return;
+      const ignored = node.ignored === true;
+      const roleObj = isObject(node.role) ? node.role : {};
+      const nameObj = isObject(node.name) ? node.name : {};
+      const role = typeof roleObj.value === "string" ? roleObj.value : "";
+      const name = typeof nameObj.value === "string" ? nameObj.value.replace(/\s+/g, " ").trim().slice(0, 160) : "";
+      const skip = ignored || role === "none" || role === "generic" || role === "InlineTextBox";
+      if (!skip && (role || name)) {
+        const indent = "  ".repeat(Math.min(depth, 8));
+        const line = name ? `${indent}${role}: ${JSON.stringify(name)}` : `${indent}${role}`;
+        if (chars + line.length + 1 <= MAX_CHARS) {
+          lines.push(line);
+          chars += line.length + 1;
+        } else {
+          chars = MAX_CHARS;
+          return;
+        }
+      }
+      const kids = Array.isArray(node.childIds) ? node.childIds : [];
+      for (const kid of kids) {
+        if (typeof kid === "string") walk(kid, skip ? depth : depth + 1);
+        if (chars >= MAX_CHARS) return;
+      }
+    };
+    const rootId = typeof nodes[0]?.nodeId === "string" ? nodes[0].nodeId : undefined;
+    if (rootId) walk(rootId, 0);
+    if (chars >= MAX_CHARS) lines.push("… (truncated)");
+    return lines.length > 0 ? lines.join("\n") : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function waitBudget(params: Record<string, unknown>): number {
@@ -2117,17 +2310,49 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
         await cdp(tabId, "Runtime.releaseObject", { objectId }, frame.sessionId).catch(() => {});
       }
     }
+    case "page.text_events": {
+      const runtime = await requireAttached(tabId);
+      const limit = Math.min(200, Math.max(1, typeof params.limit === "number" ? Math.floor(params.limit) : 50));
+      const since = typeof params.since === "number" && Number.isFinite(params.since) ? params.since : 0;
+      const after = typeof params.after === "number" && Number.isFinite(params.after) ? params.after : 0;
+      const kinds = Array.isArray(params.kinds)
+        ? new Set(params.kinds.filter((k): k is string => typeof k === "string"))
+        : undefined;
+      let frameAlias: string | undefined;
+      if (typeof params.frame === "string" && params.frame.trim()) {
+        const resolved = await resolveTargetFrame(tabId, runtime, params.frame);
+        frameAlias = resolved.frame.alias;
+      }
+      const entries = runtime.textEvents
+        .filter((e) => {
+          if (e.seq <= after) return false;
+          if (e.ts < since) return false;
+          if (kinds && kinds.size > 0 && !kinds.has(e.kind)) return false;
+          if (frameAlias && e.frame !== frameAlias) return false;
+          return true;
+        })
+        .slice(-limit);
+      return { entries };
+    }
     case "page.snapshot": {
       const runtime = await requireAttached(tabId);
       const { frame } = await resolveTargetFrame(tabId, runtime, params.frame);
       const max = Math.min(500, Math.max(1, typeof params.max_elements === "number" ? Math.floor(params.max_elements) : 200));
+      const detail =
+        params.detail === "with-text" || params.detail === "tree" ? params.detail : "interactive";
       const prefix = frame.alias === "f0" ? "" : frame.alias;
-      const value = await evaluateInFrame(tabId, runtime, frame, snapshotExpression(max, params.locators === true, prefix));
+      const value = await evaluateInFrame(
+        tabId,
+        runtime,
+        frame,
+        snapshotExpression(max, params.locators === true, prefix, detail),
+      );
       if (!isObject(value)) throw new PageError("PAGE_ERROR", "the page returned no snapshot");
       if (typeof value.doc === "string") {
         runtime.refDocs.set(frame.frameId, value.doc);
         if (frame.alias === "f0") runtime.refDoc = value.doc;
       }
+      const tree = detail === "tree" ? await buildAccessibilityTree(tabId, frame) : undefined;
       const throttle = await readTabThrottleState(tabId);
       const visibilityState =
         typeof value.visibilityState === "string" ? value.visibilityState : throttle.visibilityState;
@@ -2137,6 +2362,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
         frame: frame.alias,
         visibilityState: throttle.active ? visibilityState : "background",
         ...(throttled ? { throttled: true } : {}),
+        ...(tree ? { tree } : {}),
       };
       if (runtime.dialog) {
         out.dialog = runtime.dialog;
@@ -2179,10 +2405,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       if (target) {
         if (!fnLike) throw new PageError("BAD_REQUEST", "with ref or selector, expression must be a function such as (el) => el.textContent");
         await untilReady(tabId, runtime, frame, target, () => focusFreeProbe(target), waitBudget(params), signal);
-        const element =
-          "ref" in target
-            ? `document.querySelector('[data-strata-ref="${target.ref}"]')`
-            : `document.querySelector(${JSON.stringify(target.selector)})`;
+        const element = resolveElementExpression(target);
         source = `(\n${expression}\n)(${element})`;
       } else if (fnLike) {
         source = `(\n${expression}\n)()`;
@@ -2275,32 +2498,55 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
     }
     case "page.click": {
       const runtime = await requireAttached(tabId);
-      const target = targetFrom(params, true)!;
+      const force = params.force === true;
+      const posObj =
+        isObject(params.position) && typeof params.position.x === "number" && typeof params.position.y === "number"
+          ? { x: params.position.x, y: params.position.y }
+          : undefined;
+      const target = targetFrom(params, !posObj, true);
       const { frame, all } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
       const budget = waitBudget(params);
-      // Two reads 60 ms apart must agree before the click: an element still
-      // animating into place would take the click at its old position.
-      // With timeout_ms = 0 the caller explicitly opted out of waiting.
-      let previous: Found | undefined;
-      const settle =
-        budget > 0
-          ? async (found: Found) => {
-              const same =
-                previous !== undefined &&
-                Math.abs(Number(found.x) - Number(previous.x)) < 1 &&
-                Math.abs(Number(found.y) - Number(previous.y)) < 1 &&
-                Math.abs(Number(found.w) - Number(previous.w)) < 1 &&
-                Math.abs(Number(found.h) - Number(previous.h)) < 1;
-              previous = found;
-              if (!same) await sleep(60);
-              return same;
-            }
-          : undefined;
-      const box = await untilReady(tabId, runtime, frame, target, () => boxExpression(target), budget, signal, settle);
+      let before = "";
+      let localX = posObj?.x ?? 0;
+      let localY = posObj?.y ?? 0;
+      if (target) {
+        // Two reads 60 ms apart must agree before the click unless `force: true`
+        // (for continuously animating elements) or `timeout_ms = 0`.
+        let previous: Found | undefined;
+        const settle =
+          budget > 0 && !force
+            ? async (found: Found) => {
+                const same =
+                  previous !== undefined &&
+                  Math.abs(Number(found.x) - Number(previous.x)) < 1 &&
+                  Math.abs(Number(found.y) - Number(previous.y)) < 1 &&
+                  Math.abs(Number(found.w) - Number(previous.w)) < 1 &&
+                  Math.abs(Number(found.h) - Number(previous.h)) < 1;
+                previous = found;
+                if (!same) await sleep(60);
+                return same;
+              }
+            : undefined;
+        const box = await untilReady(
+          tabId,
+          runtime,
+          frame,
+          target,
+          () => boxExpression(target, true, force, posObj),
+          budget,
+          signal,
+          settle,
+        );
+        before = typeof box.doc === "string" ? box.doc : "";
+        localX = typeof box.x === "number" ? box.x : 0;
+        localY = typeof box.y === "number" ? box.y : 0;
+      } else {
+        const cur = await evaluateInFrame(tabId, runtime, frame, currentDocExpression).catch(() => "");
+        before = typeof cur === "string" ? cur : "";
+      }
       const offset = frame.alias === "f0" ? { x: 0, y: 0 } : await frameViewportRect(tabId, runtime, frame, all, true);
-      const before = typeof box.doc === "string" ? box.doc : "";
-      const x = offset.x + (typeof box.x === "number" ? box.x : 0);
-      const y = offset.y + (typeof box.y === "number" ? box.y : 0);
+      const x = offset.x + localX;
+      const y = offset.y + localY;
       const button = params.button === "right" || params.button === "middle" ? params.button : "left";
       const clickCount = Math.min(3, Math.max(1, typeof params.click_count === "number" ? Math.floor(params.click_count) : 1));
       const buttonBits = button === "right" ? 2 : button === "middle" ? 4 : 1;
@@ -2350,9 +2596,18 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
     }
     case "page.hover": {
       const runtime = await requireAttached(tabId);
-      const target = targetFrom(params, true)!;
+      const force = params.force === true;
+      const target = targetFrom(params, true, true)!;
       const { frame, all } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
-      const box = await untilReady(tabId, runtime, frame, target, () => boxExpression(target), waitBudget(params), signal);
+      const box = await untilReady(
+        tabId,
+        runtime,
+        frame,
+        target,
+        () => boxExpression(target, true, force),
+        waitBudget(params),
+        signal,
+      );
       const offset = frame.alias === "f0" ? { x: 0, y: 0 } : await frameViewportRect(tabId, runtime, frame, all, true);
       const x = offset.x + (typeof box.x === "number" ? box.x : 0);
       const y = offset.y + (typeof box.y === "number" ? box.y : 0);
@@ -2477,14 +2732,40 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
     }
     case "page.scroll": {
       const runtime = await requireAttached(tabId);
-      const { frame, all } = await resolveTargetFrame(tabId, runtime, params.frame);
+      const target = targetFrom(params, false);
+      const { frame, all } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
       const amount = Math.min(3000, Math.max(1, typeof params.amount === "number" ? Math.floor(params.amount) : 600));
-      const up = params.direction === "up";
-      const rect = await frameViewportRect(tabId, runtime, frame, all, true);
-      const x = Math.max(1, Math.floor(rect.x + rect.w / 2));
-      const y = Math.max(1, Math.floor(rect.y + rect.h / 2));
-      await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: up ? -amount : amount });
+      const direction =
+        params.direction === "up" || params.direction === "left" || params.direction === "right"
+          ? params.direction
+          : "down";
+      const deltaX = direction === "left" ? -amount : direction === "right" ? amount : 0;
+      const deltaY = direction === "up" ? -amount : direction === "down" ? amount : 0;
+      let x: number;
+      let y: number;
+      if (target) {
+        const box = await untilReady(
+          tabId,
+          runtime,
+          frame,
+          target,
+          () => boxExpression(target, true, true),
+          waitBudget(params),
+          signal,
+        );
+        const offset = frame.alias === "f0" ? { x: 0, y: 0 } : await frameViewportRect(tabId, runtime, frame, all, true);
+        x = Math.max(1, Math.floor(offset.x + (typeof box.x === "number" ? box.x : 0)));
+        y = Math.max(1, Math.floor(offset.y + (typeof box.y === "number" ? box.y : 0)));
+      } else {
+        const rect = await frameViewportRect(tabId, runtime, frame, all, true);
+        x = Math.max(1, Math.floor(rect.x + rect.w / 2));
+        y = Math.max(1, Math.floor(rect.y + rect.h / 2));
+      }
+      await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX, deltaY });
       await sleep(60);
+      if (target) {
+        return (await evaluateInFrame(tabId, runtime, frame, containerScrollInfoExpression(target))) ?? {};
+      }
       return (await evaluateInFrame(tabId, runtime, frame, scrollInfoExpression)) ?? {};
     }
     case "page.resize": {
@@ -2618,16 +2899,51 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
     }
     case "page.screenshot": {
       const runtime = await requireAttached(tabId);
-      const { frame, all } = await resolveTargetFrame(tabId, runtime, params.frame);
-      const fullPage = params.full_page === true;
+      const target = targetFrom(params, false);
+      const { frame, all } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
+      const fullPage = params.full_page === true && !target;
+      const requestedFormat = params.format === "jpeg" || params.format === "webp" ? params.format : "png";
+      const requestedQuality =
+        typeof params.quality === "number" && Number.isFinite(params.quality)
+          ? Math.min(100, Math.max(1, Math.floor(params.quality)))
+          : 80;
       let shot: Record<string, unknown>;
-      let mime = "image/png";
+      let mime =
+        requestedFormat === "jpeg" ? "image/jpeg" : requestedFormat === "webp" ? "image/webp" : "image/png";
       let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
-      if (frame.alias !== "f0") {
-        const rect = await frameViewportRect(tabId, runtime, frame, all, true);
+      if (target) {
+        const box = await untilReady(
+          tabId,
+          runtime,
+          frame,
+          target,
+          () => boxExpression(target, true, true),
+          waitBudget(params),
+          signal,
+        );
+        const offset = frame.alias === "f0" ? { x: 0, y: 0 } : await frameViewportRect(tabId, runtime, frame, all, true);
+        const scrollPos = (await evaluate(tabId, "({ x: window.scrollX, y: window.scrollY })").catch(() => ({
+          x: 0,
+          y: 0,
+        }))) as { x?: number; y?: number };
+        const left = typeof box.left === "number" ? box.left : (typeof box.x === "number" ? box.x - (Number(box.w) || 0) / 2 : 0);
+        const top = typeof box.top === "number" ? box.top : (typeof box.y === "number" ? box.y - (Number(box.h) || 0) / 2 : 0);
         clip = {
-          x: Math.max(0, Math.floor(rect.x)),
-          y: Math.max(0, Math.floor(rect.y)),
+          x: Math.max(0, Math.floor(offset.x + left + (scrollPos.x ?? 0))),
+          y: Math.max(0, Math.floor(offset.y + top + (scrollPos.y ?? 0))),
+          width: Math.max(1, Math.ceil(Number(box.w) || 1)),
+          height: Math.max(1, Math.ceil(Number(box.h) || 1)),
+          scale: 1,
+        };
+      } else if (frame.alias !== "f0") {
+        const rect = await frameViewportRect(tabId, runtime, frame, all, true);
+        const scrollPos = (await evaluate(tabId, "({ x: window.scrollX, y: window.scrollY })").catch(() => ({
+          x: 0,
+          y: 0,
+        }))) as { x?: number; y?: number };
+        clip = {
+          x: Math.max(0, Math.floor(rect.x + (scrollPos.x ?? 0))),
+          y: Math.max(0, Math.floor(rect.y + (scrollPos.y ?? 0))),
           width: Math.max(1, Math.ceil(rect.w)),
           height: Math.max(1, Math.ceil(rect.h)),
           scale: 1,
@@ -2640,8 +2956,9 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
         clip = { x: 0, y: 0, width: Math.max(1, Math.ceil(size?.width ?? 0)), height: Math.max(1, Math.ceil(size?.height ?? 0)), scale: 1 };
       }
       shot = await cdp(tabId, "Page.captureScreenshot", {
-        format: "png",
-        ...(fullPage ? { captureBeyondViewport: true } : {}),
+        format: requestedFormat,
+        ...(requestedFormat !== "png" ? { quality: requestedQuality } : {}),
+        ...(fullPage || target || frame.alias !== "f0" ? { captureBeyondViewport: true } : {}),
         ...(clip ? { clip } : {}),
       });
       if (typeof shot.data !== "string") throw new PageError("PAGE_ERROR", "Chrome returned no screenshot");
@@ -2650,7 +2967,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
         shot = await cdp(tabId, "Page.captureScreenshot", {
           format: "jpeg",
           quality: 70,
-          ...(fullPage ? { captureBeyondViewport: true } : {}),
+          ...(fullPage || target || frame.alias !== "f0" ? { captureBeyondViewport: true } : {}),
           ...(clip ? { clip } : {}),
         });
         if (typeof shot.data !== "string" || shot.data.length > MAX_SCREENSHOT) {
@@ -2732,25 +3049,43 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       let responseBodyTruncated = false;
       let responseBodyError: string | undefined;
       if (entry.failed === undefined) {
-        try {
-          const payload = await cdp(tabId, "Network.getResponseBody", { requestId: entry.requestId });
-          const raw = typeof payload.body === "string" ? payload.body : "";
-          if (payload.base64Encoded === true) {
-            const padding = raw.endsWith("==") ? 2 : raw.endsWith("=") ? 1 : 0;
+        const cached = runtime.responseCache.get(entry.requestId);
+        if (cached) {
+          if (cached.base64) {
+            const padding = cached.body.endsWith("==") ? 2 : cached.body.endsWith("=") ? 1 : 0;
             responseBodyEncoding = "base64";
-            responseBodyBytes = Math.max(0, Math.floor((raw.length * 3) / 4) - padding);
+            responseBodyBytes = Math.max(0, Math.floor((cached.body.length * 3) / 4) - padding);
           } else {
             responseBodyEncoding = "text";
-            responseBodyTotalChars = raw.length;
-            if (raw.length > cap) {
-              responseBody = raw.slice(0, cap);
+            responseBodyTotalChars = cached.body.length;
+            if (cached.body.length > cap) {
+              responseBody = cached.body.slice(0, cap);
               responseBodyTruncated = true;
             } else {
-              responseBody = raw;
+              responseBody = cached.body;
             }
           }
-        } catch (error) {
-          responseBodyError = chromeError(error).slice(0, 300);
+        } else {
+          try {
+            const payload = await cdp(tabId, "Network.getResponseBody", { requestId: entry.requestId });
+            const raw = typeof payload.body === "string" ? payload.body : "";
+            if (payload.base64Encoded === true) {
+              const padding = raw.endsWith("==") ? 2 : raw.endsWith("=") ? 1 : 0;
+              responseBodyEncoding = "base64";
+              responseBodyBytes = Math.max(0, Math.floor((raw.length * 3) / 4) - padding);
+            } else {
+              responseBodyEncoding = "text";
+              responseBodyTotalChars = raw.length;
+              if (raw.length > cap) {
+                responseBody = raw.slice(0, cap);
+                responseBodyTruncated = true;
+              } else {
+                responseBody = raw;
+              }
+            }
+          } catch (error) {
+            responseBodyError = chromeError(error).slice(0, 300);
+          }
         }
       }
       return {

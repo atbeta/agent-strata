@@ -22,10 +22,16 @@ const SELECTOR = [
 ].join(",");
 
 /** Assign refs and return the interactive elements of the target document. */
-export function snapshotExpression(maxElements: number, locators = false, refPrefix = ""): string {
+export function snapshotExpression(
+  maxElements: number,
+  locators = false,
+  refPrefix = "",
+  detail: "interactive" | "with-text" | "tree" = "interactive",
+): string {
   return `(() => {
   const REF = "data-strata-ref";
   const PREFIX = ${JSON.stringify(refPrefix)};
+  const DETAIL = ${JSON.stringify(detail)};
   const SELECTOR = ${JSON.stringify(SELECTOR)};
   const MAX = ${JSON.stringify(maxElements)};
   const LOCATORS = ${JSON.stringify(locators)};
@@ -112,6 +118,7 @@ export function snapshotExpression(maxElements: number, locators = false, refPre
     return true;
   };
   const elements = [];
+  const elementNodes = [];
   const push = (el, isHiddenFile = false) => {
     const ref = (PREFIX ? PREFIX + ":" : "") + "e" + (elements.length + 1);
     el.setAttribute(REF, ref);
@@ -137,6 +144,7 @@ export function snapshotExpression(maxElements: number, locators = false, refPre
     if (disabled) row.disabled = true;
     if (tag === "input" && (type === "checkbox" || type === "radio") && el.checked === true) row.checked = true;
     elements.push(row);
+    elementNodes.push(el);
   };
   let found = 0;
   for (const el of document.querySelectorAll(SELECTOR)) {
@@ -178,6 +186,40 @@ export function snapshotExpression(maxElements: number, locators = false, refPre
       push(el);
     }
   }
+  // Disambiguate duplicate (role, name) controls automatically by attaching the
+  // nearest row/card/section text snippet; in "with-text" mode attach context
+  // to every control.
+  const contextOf = (el, ownName, limit) => {
+    const own = (ownName || "").trim();
+    const rowLike = el.closest("tr,li,[role='row'],[role='listitem'],article,section,fieldset,form,dl");
+    const candidates = rowLike ? [rowLike, el.parentElement] : [el.parentElement, el.parentElement && el.parentElement.parentElement];
+    for (const node of candidates) {
+      if (!node || node === document.body || node === document.documentElement) continue;
+      let raw = (node.innerText || node.textContent || "").replace(/\\s+/g, " ").trim();
+      if (!raw) continue;
+      if (own && raw === own) continue;
+      if (own && raw.includes(own)) {
+        const cleaned = raw.split(own).join(" ").replace(/\\s+/g, " ").trim();
+        if (cleaned) raw = cleaned;
+      }
+      if (raw) return raw.slice(0, limit);
+    }
+    return "";
+  };
+  const dupCounts = new Map();
+  for (const row of elements) {
+    if (!row.name) continue;
+    const key = row.role + "\\0" + row.name;
+    dupCounts.set(key, (dupCounts.get(key) || 0) + 1);
+  }
+  for (let i = 0; i < elements.length; i++) {
+    const row = elements[i];
+    const isDup = row.name && (dupCounts.get(row.role + "\\0" + row.name) || 0) >= 2;
+    if (isDup || DETAIL === "with-text") {
+      const ctx = contextOf(elementNodes[i], row.name, DETAIL === "with-text" ? 60 : 40);
+      if (ctx) row.context = ctx;
+    }
+  }
   if (LOCATORS) {
     const seen = new Map();
     for (const row of elements) {
@@ -206,33 +248,20 @@ export const currentDocExpression = `(window.__strataDocId || "")`;
 
 export const pageStateExpression = `({ url: location.href, title: document.title, doc: (window.__strataDocId || ""), ready: document.readyState })`;
 
-export const scrollInfoExpression = `({ scrollY: window.scrollY })`;
+export const scrollInfoExpression = `({ scrollY: window.scrollY, scrollX: window.scrollX })`;
 
-/** An element named by a snapshot ref or by a CSS selector. */
-export type Target = { ref: string } | { selector: string };
+/** An element named by a snapshot ref, a CSS selector, or visible text. */
+export type Target = { ref: string } | { selector: string } | { text: string; exact?: boolean };
 
 /**
  * Source for `resolve()`, shared by every action.
  *
  * A ref that is gone means the document moved on: not worth waiting for. A
- * selector that matches nothing yet may match in a moment (auto-wait); one
- * that matches several is a mistake to report, never a guess.
+ * selector or text query that matches nothing yet may match in a moment
+ * (auto-wait); one that matches several is a mistake to report, never a guess.
  */
 function resolver(target: Target): string {
   return `const TARGET = ${JSON.stringify(target)};
-  const resolve = () => {
-    if (TARGET.ref) {
-      const doc = window.__strataDocId || "";
-      if (!doc) return { why: "no snapshot for this document" };
-      const el = document.querySelector('[data-strata-ref="' + TARGET.ref + '"]');
-      return el ? { el, doc } : { why: "not on the page (the snapshot is stale)" };
-    }
-    let list;
-    try { list = document.querySelectorAll(TARGET.selector); } catch (e) { return { why: "invalid selector: " + (e && e.message) }; }
-    if (list.length === 0) return { why: "no element matches " + TARGET.selector, retry: true };
-    if (list.length > 1) return { why: TARGET.selector + " matches " + list.length + " elements; make it unique" };
-    return { el: list[0], doc: window.__strataDocId || "" };
-  };
   const visible = (el) => {
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return false;
@@ -243,6 +272,50 @@ function resolver(target: Target): string {
     const id = el.id ? "#" + el.id : "";
     const cls = typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\\s+/).slice(0, 2).join(".") : "";
     return "<" + el.tagName.toLowerCase() + id + cls + ">";
+  };
+  const resolve = () => {
+    if (TARGET.ref) {
+      const doc = window.__strataDocId || "";
+      if (!doc) return { why: "no snapshot for this document" };
+      const el = document.querySelector('[data-strata-ref="' + TARGET.ref + '"]');
+      return el ? { el, doc } : { why: "not on the page (the snapshot is stale)" };
+    }
+    if (typeof TARGET.text === "string") {
+      const want = TARGET.text.replace(/\\s+/g, " ").trim();
+      const exact = TARGET.exact === true;
+      const matches = [];
+      const nodes = document.querySelectorAll("button,a,input,label,[role],li,span,div,td,th,p,h1,h2,h3,h4,h5,h6,summary");
+      for (const el of nodes) {
+        if (!visible(el)) continue;
+        const tag = el.tagName.toLowerCase();
+        let txt = "";
+        if (tag === "input") {
+          const t = (el.getAttribute("type") || "").toLowerCase();
+          if (t === "button" || t === "submit" || t === "reset") txt = el.getAttribute("value") || "";
+          else txt = el.getAttribute("aria-label") || el.getAttribute("placeholder") || "";
+        } else {
+          txt = el.innerText || el.textContent || el.getAttribute("aria-label") || "";
+        }
+        const norm = txt.replace(/\\s+/g, " ").trim();
+        if (!norm) continue;
+        if (exact ? norm === want : norm.includes(want)) matches.push(el);
+      }
+      const narrow = matches.filter((el) => !matches.some((other) => other !== el && el.contains(other)));
+      const dedup = [];
+      for (const el of narrow) {
+        const interactive = el.closest("button,a,[role='button'],[role='link'],[role='menuitem'],[role='tab'],[role='option'],summary");
+        const pick = interactive && matches.includes(interactive) ? interactive : el;
+        if (!dedup.includes(pick)) dedup.push(pick);
+      }
+      if (dedup.length === 0) return { why: "no visible element matches text " + JSON.stringify(want), retry: true };
+      if (dedup.length > 1) return { why: "text " + JSON.stringify(want) + " matches " + dedup.length + " elements; pass exact: true, selector, or ref" };
+      return { el: dedup[0], doc: window.__strataDocId || "" };
+    }
+    let list;
+    try { list = document.querySelectorAll(TARGET.selector); } catch (e) { return { why: "invalid selector: " + (e && e.message) }; }
+    if (list.length === 0) return { why: "no element matches " + TARGET.selector, retry: true };
+    if (list.length > 1) return { why: TARGET.selector + " matches " + list.length + " elements; make it unique" };
+    return { el: list[0], doc: window.__strataDocId || "" };
   };`;
 }
 
@@ -250,34 +323,147 @@ function resolver(target: Target): string {
  * Where a trusted click would land, after scrolling the element into view.
  *
  * `retry: true` marks a state that may pass in a moment — not visible yet,
- * disabled, covered by an overlay, a selector with no match. The extension
- * keeps asking until it passes or the action's wait runs out, and checks
- * that the box held still between two reads before it clicks.
+ * disabled, covered by an overlay, a selector with no match. When `force` is
+ * true, occlusion checks are skipped so custom overlays and continuously
+ * animating elements can still be clicked.
  */
-export function boxExpression(target: Target, scroll = true): string {
+export function boxExpression(
+  target: Target,
+  scroll = true,
+  force = false,
+  position?: { x: number; y: number },
+): string {
   return `(() => {
   ${resolver(target)}
+  const FORCE = ${JSON.stringify(force)};
+  const POS = ${JSON.stringify(position ?? null)};
   const found = resolve();
   if (!found.el) return { ok: false, why: found.why, retry: !!found.retry };
   const el = found.el;
-  if (el.disabled === true || el.getAttribute("aria-disabled") === "true") return { ok: false, why: "the element is disabled", retry: true };
+  if (!FORCE && (el.disabled === true || el.getAttribute("aria-disabled") === "true")) return { ok: false, why: "the element is disabled", retry: true };
   if (!visible(el)) return { ok: false, why: "the element is not visible", retry: true };
   ${scroll ? 'el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });' : ""}
   const rect = el.getBoundingClientRect();
-  const x = rect.left + rect.width / 2;
-  const y = rect.top + rect.height / 2;
+  const x = POS ? rect.left + POS.x : rect.left + rect.width / 2;
+  const y = POS ? rect.top + POS.y : rect.top + rect.height / 2;
   ${scroll ? "" : 'if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return { ok: false, why: "the element is outside the viewport", retry: false };'}
-  const root = el.getRootNode();
-  const hit = (root && root.elementFromPoint ? root : document).elementFromPoint(x, y);
-  if (hit && hit !== el && !el.contains(hit)) {
-    const label = hit.closest ? hit.closest("label") : null;
-    if (!(label && label.control === el)) {
-      return { ok: false, why: "another element would receive the click: " + describe(hit), retry: true };
+  if (!FORCE) {
+    const root = el.getRootNode();
+    const hit = (root && root.elementFromPoint ? root : document).elementFromPoint(x, y);
+    if (hit && hit !== el && !el.contains(hit)) {
+      const label = hit.closest ? hit.closest("label") : null;
+      if (!(label && label.control === el)) {
+        return { ok: false, why: "another element would receive the click: " + describe(hit), retry: true };
+      }
     }
   }
-  return { ok: true, doc: found.doc, x, y, w: rect.width, h: rect.height };
+  return { ok: true, doc: found.doc, x, y, left: rect.left, top: rect.top, w: rect.width, h: rect.height };
 })()`;
 }
+
+/** Read a scrollable container's scroll offsets after wheel scrolling. */
+export function containerScrollInfoExpression(target: Target): string {
+  return `(() => {
+  ${resolver(target)}
+  const found = resolve();
+  if (!found.el) return { scrollTop: 0, scrollLeft: 0 };
+  return { scrollTop: found.el.scrollTop, scrollLeft: found.el.scrollLeft };
+})()`;
+}
+
+/**
+ * Passive transient-text observer installed on attach and on new documents.
+ *
+ * Watches toast/snackbar/alert/aria-live containers via MutationObserver and
+ * forwards appearing/mutated notice text to the extension via the registered
+ * CDP Runtime binding `__strataTextEvent` (no console pollution, survives
+ * redirects because the extension holds the ring buffer).
+ */
+export const TEXT_OBSERVER_SCRIPT = `(() => {
+  if (window.__strataTextObserverInstalled) return;
+  window.__strataTextObserverInstalled = true;
+  const ALERT_SEL = "[role='alert'],[role='alertdialog']";
+  const LIVE_SEL = "[aria-live='polite'],[aria-live='assertive'],[role='status']";
+  const TOAST_SEL = [
+    ".el-message", ".el-notification",
+    ".ant-message", ".ant-notification",
+    ".arco-message", ".arco-notification",
+    ".n-message", ".n-notification",
+    ".MuiSnackbar-root", ".MuiAlert-root",
+    ".cdk-overlay-container",
+    "[data-sonner-toast]", "[data-radix-toast-viewport]",
+    "[class*='toast' i]", "[class*='snackbar' i]"
+  ].join(",");
+  const ALL_SEL = ALERT_SEL + "," + LIVE_SEL + "," + TOAST_SEL;
+  const recent = new Map();
+  const classify = (el) => {
+    if (!el || !el.matches) return null;
+    if (el.matches(ALERT_SEL)) return "alert";
+    if (el.matches(LIVE_SEL)) return "aria-live";
+    if (el.matches(TOAST_SEL)) return "toast";
+    return null;
+  };
+  const emit = (el, kind) => {
+    if (!el || typeof window.__strataTextEvent !== "function") return;
+    const text = (el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
+    if (!text || text.length > 1000) return;
+    const now = Date.now();
+    const key = kind + "\\0" + text;
+    const prev = recent.get(key);
+    if (prev && now - prev < 500) return;
+    recent.set(key, now);
+    if (recent.size > 100) {
+      for (const [k, ts] of recent) {
+        if (now - ts > 5000) recent.delete(k);
+      }
+    }
+    try {
+      window.__strataTextEvent(JSON.stringify({ kind, text, ts: now, url: location.href }));
+    } catch {}
+  };
+  const inspect = (node) => {
+    const el = node && node.nodeType === 1 ? node : node && node.parentElement ? node.parentElement : null;
+    if (!el || !el.closest) return;
+    const host = el.closest(ALL_SEL);
+    if (host) {
+      const kind = classify(host);
+      if (kind) emit(host, kind);
+      return;
+    }
+    if (el.querySelectorAll) {
+      const hits = el.querySelectorAll(ALL_SEL);
+      for (let i = 0; i < hits.length && i < 10; i++) {
+        const hit = hits[i];
+        const kind = classify(hit);
+        if (kind) emit(hit, kind);
+      }
+    }
+  };
+  const start = () => {
+    const root = document.documentElement || document.body;
+    if (!root) return;
+    const observer = new MutationObserver((records) => {
+      for (const rec of records) {
+        if (rec.type === "characterData") {
+          inspect(rec.target);
+        } else if (rec.type === "attributes") {
+          inspect(rec.target);
+        } else if (rec.addedNodes && rec.addedNodes.length > 0) {
+          for (const added of rec.addedNodes) inspect(added);
+        }
+      }
+    });
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["role", "aria-live", "class"],
+    });
+  };
+  if (document.documentElement) start();
+  else document.addEventListener("DOMContentLoaded", start, { once: true });
+})();`;
 
 /** Replace a field's value the way a person typing would. */
 export function fillExpression(target: Target, text: string): string {
