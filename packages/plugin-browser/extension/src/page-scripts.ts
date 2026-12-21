@@ -396,6 +396,40 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
   ].join(",");
   const ALL_SEL = ALERT_SEL + "," + LIVE_SEL + "," + TOAST_SEL;
   const lastByEl = new WeakMap();
+  const pending = [];
+  let flushTimer = null;
+  const flushPending = () => {
+    if (typeof window.__strataTextEvent !== "function") return false;
+    while (pending.length > 0) {
+      try {
+        window.__strataTextEvent(pending.shift());
+      } catch {}
+    }
+    if (flushTimer !== null) {
+      clearInterval(flushTimer);
+      flushTimer = null;
+    }
+    return true;
+  };
+  const sendPayload = (payload) => {
+    if (typeof window.__strataTextEvent === "function") {
+      flushPending();
+      try {
+        window.__strataTextEvent(payload);
+      } catch {}
+      return;
+    }
+    if (pending.length < 50) pending.push(payload);
+    if (flushTimer === null) {
+      let tries = 0;
+      flushTimer = setInterval(() => {
+        if (flushPending() || ++tries >= 40) {
+          clearInterval(flushTimer);
+          flushTimer = null;
+        }
+      }, 50);
+    }
+  };
   const classify = (el) => {
     if (!el || !el.matches) return null;
     if (el.matches(ALERT_SEL)) return "alert";
@@ -404,7 +438,7 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
     return null;
   };
   const emit = (el, kind, fromAttr, batchSeen) => {
-    if (!el || typeof window.__strataTextEvent !== "function") return;
+    if (!el) return;
     if (batchSeen && batchSeen.has(el)) return;
     const text = (el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
     if (!text || text.length > 1000) return;
@@ -414,9 +448,7 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
     if (!fromAttr && prev && prev.kind === kind && prev.text === text && now - prev.ts < 50) return;
     if (batchSeen) batchSeen.add(el);
     lastByEl.set(el, { kind, text, ts: now });
-    try {
-      window.__strataTextEvent(JSON.stringify({ kind, text, ts: now, url: location.href }));
-    } catch {}
+    sendPayload(JSON.stringify({ kind, text, ts: now, url: location.href }));
   };
   const inspect = (node, fromAttr, batchSeen) => {
     const el = node && node.nodeType === 1 ? node : node && node.parentElement ? node.parentElement : null;
@@ -436,31 +468,43 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
       }
     }
   };
-  const start = () => {
-    const root = document.documentElement || document.body;
-    if (!root) return;
-    const observer = new MutationObserver((records) => {
-      const batchSeen = new Set();
-      for (const rec of records) {
-        if (rec.type === "characterData") {
-          inspect(rec.target, false, batchSeen);
-        } else if (rec.type === "attributes") {
-          inspect(rec.target, true, batchSeen);
-        } else if (rec.addedNodes && rec.addedNodes.length > 0) {
-          for (const added of rec.addedNodes) inspect(added, false, batchSeen);
-        }
-      }
-    });
-    observer.observe(root, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ["role", "aria-live", "class"],
-    });
+  const scanExisting = () => {
+    if (!document || !document.querySelectorAll) return;
+    const batchSeen = new Set();
+    const hits = document.querySelectorAll(ALL_SEL);
+    for (let i = 0; i < hits.length && i < 20; i++) {
+      const hit = hits[i];
+      const kind = classify(hit);
+      if (kind) emit(hit, kind, false, batchSeen);
+    }
   };
-  if (document.documentElement) start();
-  else document.addEventListener("DOMContentLoaded", start, { once: true });
+  const observer = new MutationObserver((records) => {
+    const batchSeen = new Set();
+    for (const rec of records) {
+      if (rec.type === "characterData") {
+        inspect(rec.target, false, batchSeen);
+      } else if (rec.type === "attributes") {
+        inspect(rec.target, true, batchSeen);
+      } else if (rec.addedNodes && rec.addedNodes.length > 0) {
+        for (const added of rec.addedNodes) inspect(added, false, batchSeen);
+      }
+    }
+  });
+  // Observe document directly at document-start (when documentElement is still
+  // null) so SSR flash banners and parse-time inline scripts before
+  // DOMContentLoaded are captured.
+  observer.observe(document, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ["role", "aria-live", "class"],
+  });
+  if (document.readyState !== "loading") {
+    scanExisting();
+  } else {
+    document.addEventListener("DOMContentLoaded", () => { flushPending(); }, { once: true });
+  }
 })();`;
 
 /** Replace a field's value the way a person typing would. */

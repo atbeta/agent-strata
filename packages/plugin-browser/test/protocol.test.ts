@@ -74,6 +74,14 @@ describe("browser plugin protocol", () => {
     for (const tool of manifest.tools) expect(tool.policy?.default).toBe("allow");
   });
 
+  test("every browser tool declares a uniform globe renderer icon", () => {
+    const renderers = manifest.ui?.toolRenderers ?? {};
+    for (const tool of manifest.tools) {
+      expect(renderers[tool.name]?.icon).toBe("globe");
+      expect(renderers[tool.name]?.kind).not.toBe("read");
+    }
+  });
+
   test("no browser tool name carries the app brand", () => {
     // White-label builds only change productName/identifier/dataDir; tool
     // names come from this manifest alone and must stay neutral. The names

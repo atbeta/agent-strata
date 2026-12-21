@@ -597,4 +597,24 @@ test("Phase 1 tools enforce extension 1.4+, validate upload paths, and surface t
   const snap = await snapPromise;
   expect(snap.output).toContain("browser_activate");
   expect(snap.output).toContain("document.visibilityState=visible, focus-emulated");
+
+  // Legacy extension sending synthetic visibilityState="background" never renders
+  // as an invalid `document.visibilityState=background` string.
+  const legacySnapPromise = bridge.callTool("snapshot_page", { page: pageId }, "ses_1");
+  await Bun.sleep(5);
+  const legacySnapReq = [...framesOf(socket)]
+    .reverse()
+    .find((frame) => frame.t === "req" && frame.method === "page.snapshot") as { id: string } | undefined;
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "res",
+      id: legacySnapReq!.id,
+      ok: true,
+      value: { url: "https://mod.example/", title: "Modern", doc: "d2", elements: [], throttled: true, visibilityState: "background" },
+    }),
+  );
+  const legacySnap = await legacySnapPromise;
+  expect(legacySnap.output).toContain("browser_activate");
+  expect(legacySnap.output).not.toContain("visibilityState=background");
 });

@@ -264,6 +264,21 @@ async function main(): Promise<void> {
       if (path === "/delayed") return html(pageDelayed);
       if (path === "/covered") return html(pageCovered);
       if (path === "/interactions") return html(pageInteractions);
+      if (path === "/flash") {
+        return html(`<!doctype html><html><head><title>Flash</title></head><body>
+          <h1>Order Created</h1>
+          <div role="alert" class="el-message">flash-ssr-banner</div>
+          <div id="live" aria-live="polite"></div>
+          <script>
+            const t = document.createElement("div");
+            t.className = "el-message";
+            t.textContent = "flash-parse-toast";
+            document.body.append(t);
+            setTimeout(() => t.remove(), 120);
+            document.getElementById("live").textContent = "flash-parse-live";
+          </script>
+        </body></html>`);
+      }
       if (path === "/nested-frame") {
         return html(`<!doctype html><html><head><title>Nested Cross-Site Frame</title></head><body>
           <h3>Nested 127.0.0.1 Frame</h3>
@@ -1150,6 +1165,20 @@ async function main(): Promise<void> {
       "browser_text_events preserves identical toasts emitted within 500ms",
       dupEvs.output,
     );
+
+    // Parse-time SSR flash banners and inline-script toasts/aria-live before DOMContentLoaded.
+    await callTool("navigate_page", { page, url: `${origin}/flash` });
+    await sleep(250); // parse-time toast already removed at 120ms
+    const flashEvs = await callTool("text_events", { page });
+    check(
+      !flashEvs.is_error &&
+        flashEvs.output.includes("flash-ssr-banner") &&
+        flashEvs.output.includes("flash-parse-toast") &&
+        flashEvs.output.includes("flash-parse-live"),
+      "browser_text_events captures SSR flash and parse-time inline script events before DOMContentLoaded",
+      flashEvs.output,
+    );
+    await callTool("navigate_page", { page, url: `${origin}/phase2` });
 
     const elemJpeg = await callTool("take_screenshot", { page, selector: "#shot-box", format: "jpeg", quality: 75 });
     const jpegBytes = elemJpeg.attachments?.[0]?.data ? Buffer.from(elemJpeg.attachments[0].data, "base64") : Buffer.alloc(0);

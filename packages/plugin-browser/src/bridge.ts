@@ -1409,15 +1409,20 @@ export class BrowserBridge {
     return { output: lines.join("\n") };
   }
 
+  private validVisibility(raw: unknown): "visible" | "hidden" | undefined {
+    return raw === "visible" || raw === "hidden" ? raw : undefined;
+  }
+
   private throttlingNote(value: unknown): string {
     if (!isObject(value)) return "";
-    const vis = typeof value.visibilityState === "string" ? value.visibilityState : "visible";
-    const tabActive = value.tabActive !== false;
+    const vis = this.validVisibility(value.visibilityState);
+    const tabActive = value.tabActive !== false && value.visibilityState !== "background";
     if (value.throttled !== true && vis !== "hidden" && tabActive) return "";
     if (vis === "hidden") {
       return `\nNote: this tab is hidden (document.visibilityState=hidden); Chrome throttles rAF/timers/animations. Call browser_activate before visual or animation assertions.`;
     }
-    return `\nNote: tab not focused (document.visibilityState=${vis}, focus-emulated); rAF may still run normally, but call browser_activate if animations or visual updates appear throttled.`;
+    const visDetail = vis ? `document.visibilityState=${vis}, focus-emulated` : "background tab, focus-emulated";
+    return `\nNote: tab not focused (${visDetail}); rAF may still run normally, but call browser_activate if animations or visual updates appear throttled.`;
   }
 
   private frameIn(input: Record<string, unknown>, grant: BrowserGrant): { frame?: string } {
@@ -1470,17 +1475,22 @@ export class BrowserBridge {
       throttled?: boolean;
     }>(grant, "page.activate", { focus_window: focusWindow }, signal);
     this.touch(grant);
-    const before = textIn(result?.beforeVisibility, "unknown", 20);
-    const after = textIn(result?.afterVisibility, "unknown", 20);
-    const tabNote = result?.beforeActive === false ? "tab: inactive → active, " : "";
+    const before = this.validVisibility(result?.beforeVisibility);
+    const after = this.validVisibility(result?.afterVisibility);
+    const wasInactive = result?.beforeActive === false || result?.beforeVisibility === "background";
+    const parts: string[] = [];
+    if (wasInactive) parts.push("tab: inactive → active");
+    if (before && after) parts.push(`document.visibilityState: ${before} → ${after}`);
+    else if (after) parts.push(`document.visibilityState: ${after}`);
     const fps = typeof result?.fps === "number" ? `${result.fps} fps` : "unknown fps";
     const gap = typeof result?.maxGapMs === "number" ? `, max frame gap ${result.maxGapMs} ms` : "";
+    parts.push(`sampled ${fps}${gap}`);
     const warn =
       result?.throttled === true
         ? "\nNote: rendering still appears throttled (e.g. window minimized or headless compositor cap)."
         : "";
     return {
-      output: `Page ${grant.id}: activated (${tabNote}document.visibilityState: ${before} → ${after}, sampled ${fps}${gap}).${warn}`,
+      output: `Page ${grant.id}: activated (${parts.join(", ")}).${warn}`,
     };
   }
 
