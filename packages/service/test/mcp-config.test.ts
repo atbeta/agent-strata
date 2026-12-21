@@ -106,6 +106,34 @@ describe("mcp-config JSONC lossless editing", () => {
     }
   });
 
+  test("reads config.json as the lowest-precedence MCP config file", () => {
+    const dir = mkdtempSync(join(tmpdir(), "strata-mcp-config-json-"));
+    try {
+      writeFileSync(
+        join(dir, "config.json"),
+        JSON.stringify({
+          mcp: {
+            a: { type: "remote", url: "https://a.example/config" },
+            c: { type: "remote", url: "https://c.example/config" },
+          },
+        }),
+      );
+      writeFileSync(
+        join(dir, "opencode.json"),
+        JSON.stringify({ mcp: { a: { type: "remote", url: "https://a.example/opencode" } } }),
+      );
+      const entries = readMcpEntriesFromDir(dir, "global");
+      const a = entries.find((e) => e.name === "a")!;
+      const c = entries.find((e) => e.name === "c")!;
+      expect(a.config.url).toBe("https://a.example/opencode");
+      expect(a.file.endsWith("opencode.json")).toBe(true);
+      expect(c.config.url).toBe("https://c.example/config");
+      expect(c.file.endsWith("config.json")).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("rejects invalid MCP names, URLs, and empty commands", () => {
     expect(() => validateMcpConfig({ type: "local", command: "" })).toThrow();
     expect(() => validateMcpConfig({ type: "remote", url: "ftp://bad.example" })).toThrow();

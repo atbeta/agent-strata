@@ -14,8 +14,7 @@ import {
 } from "./mcp-config";
 import {
   getCachedMcpInventory,
-  probeRemoteMcp,
-  readV1McpInventory,
+  probeMcp,
   type McpInventory,
 } from "./mcp-probe";
 
@@ -202,15 +201,10 @@ export async function mcpManageRoute(
 
       items.sort((a, b) => a.name.localeCompare(b.name) || a.scope.localeCompare(b.scope));
 
-      const v1Inventory = await readV1McpInventory(
-        connection,
-        validWorkspace,
-        [...new Set(items.map((item) => item.name))],
-      );
+      const probeDir = validWorkspace ?? connection.directory;
       for (const item of items) {
-        const cached = getCachedMcpInventory(connection.id, item.name, item.config);
-        const inv = cached ?? v1Inventory.get(item.name);
-        if (inv) item.inventory = inv;
+        const cached = getCachedMcpInventory(connection.id, item.name, item.config, probeDir);
+        if (cached) item.inventory = cached;
       }
 
       return Response.json({
@@ -252,7 +246,8 @@ export async function mcpManageRoute(
       const targets: { name: string; config: ManagedMcpConfig }[] = [];
       for (const [name, config] of configsByName) {
         if (onlyNames && !onlyNames.has(name)) continue;
-        if (config.type !== "remote" || !config.url) continue;
+        if (config.type === "remote" && !config.url) continue;
+        if (config.type === "local" && (!config.command || config.command.length === 0)) continue;
         const st = live[name]?.status;
         // Skip servers explicitly disabled or awaiting sign-in unless specifically requested.
         if (!onlyNames && (config.enabled === false || st === "disabled" || st === "needs_auth")) continue;
@@ -260,24 +255,16 @@ export async function mcpManageRoute(
       }
 
       const inventory: Record<string, McpInventory> = {};
-      if (!force) {
-        const v1 = await readV1McpInventory(
-          connection,
-          validWorkspace,
-          [...configsByName.keys()],
-        );
-        for (const [name, inv] of v1) {
-          if (!onlyNames || onlyNames.has(name)) inventory[name] = inv;
-        }
-      }
-
+      const probeDir = validWorkspace ?? connection.directory;
       const PROBE_CONCURRENCY = 4;
       let cursor = 0;
       const runWorker = async () => {
         while (cursor < targets.length) {
           const current = targets[cursor++]!;
-          if (!force && inventory[current.name]?.source === "probe") continue;
-          const probed = await probeRemoteMcp(connection.id, current.name, current.config, { force });
+          const probed = await probeMcp(connection.id, current.name, current.config, {
+            force,
+            directory: probeDir,
+          });
           if (probed) inventory[current.name] = probed;
         }
       };

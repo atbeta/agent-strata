@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { ConnectionRegistry } from "../src/connection-registry";
-import { clearMcpProbeCache, probeRemoteMcp, readV1McpInventory } from "../src/mcp-probe";
+import { join } from "node:path";
+import { clearMcpProbeCache, probeMcp, probeRemoteMcp } from "../src/mcp-probe";
 
 afterEach(() => {
   clearMcpProbeCache();
@@ -35,6 +35,7 @@ describe("mcp-probe", () => {
         }
         if (body.method === "tools/list") {
           expect(req.headers.get("mcp-session-id")).toBe("sess-42");
+          expect(req.headers.get("mcp-protocol-version")).toBe("2025-03-26");
           return Response.json({
             jsonrpc: "2.0",
             id: body.id,
@@ -47,6 +48,7 @@ describe("mcp-probe", () => {
           });
         }
         if (body.method === "resources/list") {
+          expect(req.headers.get("mcp-protocol-version")).toBe("2025-03-26");
           return Response.json({
             jsonrpc: "2.0",
             id: body.id,
@@ -164,42 +166,36 @@ describe("mcp-probe", () => {
     expect(requestedUrls.some((u) => u.includes("evil.attacker.example"))).toBe(false);
   });
 
-  test("disambiguates overlapping server name prefixes in OpenCode v1 inventory", async () => {
-    const conn = {
-      id: "v1-conn",
-      extension: {
-        kind: "opencode",
-        apiVersion: "v1",
-        get: async (path: string) => {
-          if (path === "/experimental/tool/ids") {
-            return Response.json([
-              "bash",
-              "mcp-gateway_read_file",
-              "mcp-gateway_list_dir",
-              "mcp-gateway-intl_translate",
-            ]);
-          }
-          if (path === "/experimental/resource") {
-            return Response.json({
-              r1: { client: "mcp-gateway", name: "a", uri: "file:///a" },
-              r2: { client: "mcp-gateway", name: "b", uri: "file:///b" },
-            });
-          }
-          return new Response(null, { status: 404 });
-        },
+  test("probes a local stdio MCP server, following tools/list pages", async () => {
+    const fixture = join(import.meta.dir, "mcp-stdio-fixture.mjs");
+    const inv = await probeMcp(
+      "conn-local",
+      "probe-local",
+      {
+        type: "local",
+        command: [process.execPath, fixture],
+        environment: { PROBE_GREETING: "hi" },
+        enabled: true,
       },
-    } as unknown as NonNullable<ReturnType<ConnectionRegistry["get"]>>;
+      { timeoutMs: 5_000 },
+    );
+    expect(inv).toMatchObject({
+      source: "probe",
+      resources: 1,
+      tools: [
+        { name: "alpha", description: "Alpha tool" },
+        { name: "beta", description: "Beta tool" },
+      ],
+    });
+  });
 
-    const map = await readV1McpInventory(conn, "/repo", ["mcp-gateway", "mcp-gateway-intl"]);
-    expect(map.get("mcp-gateway")).toMatchObject({
-      source: "opencode",
-      resources: 2,
-      tools: [{ name: "read_file" }, { name: "list_dir" }],
-    });
-    expect(map.get("mcp-gateway-intl")).toMatchObject({
-      source: "opencode",
-      resources: 0,
-      tools: [{ name: "translate" }],
-    });
+  test("returns nothing when a local MCP server never answers", async () => {
+    const inv = await probeMcp(
+      "conn-hang",
+      "hanging",
+      { type: "local", command: [process.execPath, "-e", "setInterval(() => {}, 1000)"], enabled: true },
+      { timeoutMs: 300 },
+    );
+    expect(inv).toBeUndefined();
   });
 });

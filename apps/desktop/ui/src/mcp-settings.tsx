@@ -212,7 +212,7 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
     if (key === lastInspectedKey) return;
     const needsProbe = snap.servers.some(
       (s) =>
-        s.config?.type === "remote" &&
+        s.config !== undefined &&
         s.config.enabled !== false &&
         s.status?.status !== "disabled" &&
         s.status?.status !== "needs_auth" &&

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ConnectionRegistry } from "./connection-registry";
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import type { ManagedMcpConfig } from "./mcp-config";
 
 export interface McpToolSummary {
@@ -15,6 +15,8 @@ export interface McpInventory {
 }
 
 const PROBE_TIMEOUT_MS = 5_000;
+/** Local servers (often launched through npx) may need longer to start. */
+const LOCAL_PROBE_TIMEOUT_MS = 10_000;
 const CACHE_TTL_MS = 5 * 60_000;
 const MAX_CACHE_ENTRIES = 64;
 const MAX_TOOLS = 500;
@@ -39,9 +41,23 @@ export function clearMcpProbeCache(): void {
   probeCache.clear();
 }
 
-function cacheKey(connectionId: string, name: string, config: ManagedMcpConfig): string {
+function cacheKey(
+  connectionId: string,
+  name: string,
+  config: ManagedMcpConfig,
+  directory?: string,
+): string {
   const hash = createHash("sha1")
-    .update(JSON.stringify({ url: config.url, headers: config.headers ?? null }))
+    .update(
+      JSON.stringify({
+        type: config.type,
+        url: config.url ?? null,
+        headers: config.headers ?? null,
+        command: config.command ?? null,
+        environment: config.environment ?? null,
+        directory: directory ?? null,
+      }),
+    )
     .digest("hex")
     .slice(0, 12);
   return `${connectionId}:${name}:${hash}`;
@@ -51,9 +67,12 @@ export function getCachedMcpInventory(
   connectionId: string,
   name: string,
   config?: ManagedMcpConfig,
+  directory?: string,
 ): McpInventory | undefined {
-  if (!config || config.type !== "remote" || !config.url) return undefined;
-  const key = cacheKey(connectionId, name, config);
+  if (!config) return undefined;
+  if (config.type === "remote" && !config.url) return undefined;
+  if (config.type === "local" && (!config.command || config.command.length === 0)) return undefined;
+  const key = cacheKey(connectionId, name, config, directory);
   const hit = probeCache.get(key);
   if (!hit) return undefined;
   if (Date.now() - hit.probedAt > CACHE_TTL_MS) {
@@ -141,12 +160,17 @@ async function probeStreamableHttp(
     method: string,
     params: Record<string, unknown>,
     sessionId?: string,
+    protocolVersion?: string,
   ): Promise<{ status: number; sessionId?: string; rpc?: Record<string, unknown> }> => {
     const reqHeaders: Record<string, string> = {
       ...baseHeaders,
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
       ...(sessionId ? { "mcp-session-id": sessionId } : {}),
+      // Streamable HTTP requires the negotiated protocol version on every
+      // request after initialize; servers that enforce it reject tools/list
+      // without this header.
+      ...(protocolVersion ? { "mcp-protocol-version": protocolVersion } : {}),
     };
     const body =
       id === undefined
@@ -170,8 +194,9 @@ async function probeStreamableHttp(
     return { status: res.status, sessionId: nextSession, rpc: parseRpcPayload(text, ct, id) };
   };
 
+  const PROTOCOL_VERSION = "2025-03-26";
   const init = await sendRpc(1, "initialize", {
-    protocolVersion: "2025-03-26",
+    protocolVersion: PROTOCOL_VERSION,
     capabilities: {},
     clientInfo: { name: "agent-strata", version: "1.0.0" },
   });
@@ -179,27 +204,58 @@ async function probeStreamableHttp(
   if (init.status < 200 || init.status >= 300 || !init.rpc || "error" in init.rpc) {
     return undefined;
   }
-
+  const initResult = (init.rpc.result ?? {}) as { protocolVersion?: unknown };
+  const protocolVersion =
+    typeof initResult.protocolVersion === "string" && initResult.protocolVersion
+      ? initResult.protocolVersion
+      : PROTOCOL_VERSION;
   const sessionId = init.sessionId;
+
+  const listAll = async (
+    startId: number,
+    method: string,
+    field: "tools" | "resources",
+  ): Promise<unknown[] | undefined> => {
+    const rows: unknown[] = [];
+    let cursor: string | undefined;
+    let any = false;
+    for (let page = 0; page < 10; page++) {
+      const res = await sendRpc(
+        startId + page,
+        method,
+        cursor ? { cursor } : {},
+        sessionId,
+        protocolVersion,
+      ).catch(() => undefined);
+      const result = res?.rpc?.result as Record<string, unknown> | undefined;
+      if (!result) break;
+      any = true;
+      const batch = result[field];
+      if (Array.isArray(batch)) rows.push(...batch);
+      const next = result.nextCursor;
+      if (typeof next !== "string" || !next) break;
+      cursor = next;
+    }
+    return any ? rows : undefined;
+  };
+
   try {
-    await sendRpc(undefined, "notifications/initialized", {}, sessionId).catch(() => {});
-    const [toolsRes, resourcesRes] = await Promise.all([
-      sendRpc(2, "tools/list", {}, sessionId).catch(() => undefined),
-      sendRpc(3, "resources/list", {}, sessionId).catch(() => undefined),
+    await sendRpc(undefined, "notifications/initialized", {}, sessionId, protocolVersion).catch(() => {});
+    const [toolsRows, resourceRows] = await Promise.all([
+      listAll(2, "tools/list", "tools"),
+      listAll(100, "resources/list", "resources"),
     ]);
-    const toolsResult = toolsRes?.rpc?.result as { tools?: unknown } | undefined;
-    const resourcesResult = resourcesRes?.rpc?.result as { resources?: unknown } | undefined;
-    if (!toolsResult && !resourcesResult) return undefined;
+    if (toolsRows === undefined && resourceRows === undefined) return undefined;
     return {
-      tools: normalizeTools(toolsResult?.tools),
-      resources: Array.isArray(resourcesResult?.resources) ? resourcesResult.resources.length : 0,
+      tools: normalizeTools(toolsRows ?? []),
+      resources: (resourceRows ?? []).length,
     };
   } finally {
     if (sessionId) {
       // Politely close temporary session; ignore failures.
       await fetchFn(url, {
         method: "DELETE",
-        headers: { ...baseHeaders, "mcp-session-id": sessionId },
+        headers: { ...baseHeaders, "mcp-session-id": sessionId, "mcp-protocol-version": protocolVersion },
         redirect: "error",
         signal: AbortSignal.timeout(1_000),
       })
@@ -357,15 +413,28 @@ async function probeLegacySse(
   }
 }
 
+interface ProbeOptions {
+  force?: boolean;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+  /** The directory instance the MCP server runs for (local servers use it as cwd). */
+  directory?: string;
+}
+
+interface ProbeResult {
+  tools: McpToolSummary[];
+  resources: number;
+}
+
 export async function probeRemoteMcp(
   connectionId: string,
   name: string,
   config: ManagedMcpConfig,
-  opts?: { force?: boolean; fetch?: typeof fetch; timeoutMs?: number },
+  opts?: ProbeOptions,
 ): Promise<McpInventory | undefined> {
   if (config.type !== "remote" || !config.url) return undefined;
   if (!opts?.force) {
-    const cached = getCachedMcpInventory(connectionId, name, config);
+    const cached = getCachedMcpInventory(connectionId, name, config, opts?.directory);
     if (cached) return cached;
   }
   const fetchFn = opts?.fetch ?? fetch;
@@ -378,7 +447,7 @@ export async function probeRemoteMcp(
     } catch {
       preferSse = false;
     }
-    let result: { tools: McpToolSummary[]; resources: number } | undefined;
+    let result: ProbeResult | undefined;
     if (preferSse) {
       result = await probeLegacySse(config.url, headers, signal, fetchFn);
       if (!result) {
@@ -400,86 +469,257 @@ export async function probeRemoteMcp(
       source: "probe",
       probedAt: Date.now(),
     };
-    setCachedInventory(cacheKey(connectionId, name, config), inv);
+    setCachedInventory(cacheKey(connectionId, name, config, opts?.directory), inv);
     return inv;
   } catch {
     return undefined;
   }
 }
 
-function sanitizeToolPrefix(name: string): string {
-  return name.replace(/[^a-zA-Z0-9_-]/g, "_");
+function terminateProcessTree(child: ChildProcess): void {
+  if (child.exitCode !== null || child.killed) return;
+  if (process.platform !== "win32" && child.pid) {
+    try {
+      process.kill(-child.pid, "SIGTERM");
+    } catch {
+      // already gone
+    }
+  } else {
+    try {
+      child.kill();
+    } catch {
+      // already gone
+    }
+  }
+  const timer = setTimeout(() => {
+    if (child.exitCode !== null) return;
+    if (process.platform !== "win32" && child.pid) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // already gone
+      }
+    } else {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+  }, 500);
+  (timer as { unref?: () => void }).unref?.();
 }
 
 /**
- * Read tool & resource counts directly from OpenCode v1 endpoints (zero extra MCP connections).
- * OpenCode v2 removed `/experimental/tool/ids`, so this returns an empty map on v2.
+ * Probe a local (stdio) MCP server the way OpenCode connects to it: spawn the
+ * configured command in the workspace directory, do one initialize handshake,
+ * list tools/resources, then stop it. OpenCode's own HTTP API does not expose
+ * MCP tool names, so this is the only accurate source for local servers.
  */
-export async function readV1McpInventory(
-  connection: NonNullable<ReturnType<ConnectionRegistry["get"]>>,
-  workspace: string | undefined,
-  serverNames: string[],
-): Promise<Map<string, McpInventory>> {
-  const out = new Map<string, McpInventory>();
-  if (serverNames.length === 0) return out;
-  const ext = connection.extension;
-  if (!ext || ext.kind !== "opencode" || ext.apiVersion === "v2") return out;
-
-  const [idsRes, resRes] = await Promise.all([
-    ext.get("/experimental/tool/ids", new URLSearchParams(), workspace).catch(() => undefined),
-    ext.get("/experimental/resource", new URLSearchParams(), workspace).catch(() => undefined),
-  ]);
-
-  const toolIds: string[] = [];
-  if (idsRes?.ok) {
-    const raw = (await idsRes.json().catch(() => null)) as unknown;
-    if (Array.isArray(raw)) {
-      for (const id of raw) if (typeof id === "string") toolIds.push(id);
-    }
+async function probeLocalStdio(
+  config: ManagedMcpConfig,
+  directory: string | undefined,
+  signal: AbortSignal,
+): Promise<ProbeResult | undefined> {
+  const command = (config.command ?? []).map((part) => expandEnvTemplates(part));
+  const [bin, ...args] = command;
+  if (!bin) return undefined;
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const [key, value] of Object.entries(config.environment ?? {})) {
+    env[expandEnvTemplates(key)] = expandEnvTemplates(value);
   }
-
-  const resourcesByServer = new Map<string, number>();
-  if (resRes?.ok) {
-    const raw = (await resRes.json().catch(() => null)) as unknown;
-    const list = Array.isArray(raw)
-      ? raw
-      : raw && typeof raw === "object"
-        ? Object.values(raw as Record<string, unknown>)
-        : [];
-    for (const item of list) {
-      if (!item || typeof item !== "object") continue;
-      const client = (item as { client?: unknown }).client;
-      if (typeof client === "string" && client) {
-        resourcesByServer.set(client, (resourcesByServer.get(client) ?? 0) + 1);
+  let child: ChildProcess;
+  try {
+    const options: SpawnOptions = {
+      ...(directory ? { cwd: directory } : {}),
+      env,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+      detached: process.platform !== "win32",
+    };
+    if (process.platform === "win32") {
+      // `npx`, `bunx` and many local servers are `.cmd` shims; Node's spawn
+      // does not resolve `.cmd` without a shell, so run through cmd.exe.
+      const quote = (value: string): string =>
+        /[\s"&|<>^()]/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value;
+      const line = [bin, ...args].map(quote).join(" ");
+      child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", line], options);
+    } else {
+      child = spawn(bin, args, options);
+    }
+  } catch {
+    return undefined;
+  }
+  const stdin = child.stdin;
+  const stdout = child.stdout;
+  if (!stdin || !stdout) {
+    try {
+      child.kill();
+    } catch {
+      // already gone
+    }
+    return undefined;
+  }
+  return await new Promise<ProbeResult | undefined>((resolve) => {
+    let settled = false;
+    let buffer = "";
+    const pending = new Map<number, (msg: Record<string, unknown> | undefined) => void>();
+    const finish = (value: ProbeResult | undefined): void => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      for (const cb of [...pending.values()]) cb(undefined);
+      pending.clear();
+      try {
+        stdin.end();
+      } catch {
+        // closed
       }
+      terminateProcessTree(child);
+      resolve(value);
+    };
+    const onAbort = (): void => finish(undefined);
+    if (signal.aborted) {
+      finish(undefined);
+      return;
     }
+    signal.addEventListener("abort", onAbort, { once: true });
+    child.on("error", () => finish(undefined));
+    child.on("close", () => finish(undefined));
+    child.stderr?.on("data", () => {});
+    stdin.on("error", () => finish(undefined));
+    stdout.setEncoding("utf8");
+    stdout.on("data", (chunk: string) => {
+      buffer += chunk;
+      if (buffer.length > 4 * 1024 * 1024) {
+        finish(undefined);
+        return;
+      }
+      for (;;) {
+        const newline = buffer.indexOf("\n");
+        if (newline < 0) break;
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (!line) continue;
+        let msg: unknown;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          continue; // non-JSON noise on stdout is not a protocol reply
+        }
+        if (!msg || typeof msg !== "object") continue;
+        const id = (msg as { id?: unknown }).id;
+        if (typeof id !== "number") continue;
+        const cb = pending.get(id);
+        if (cb) {
+          pending.delete(id);
+          cb(msg as Record<string, unknown>);
+        }
+      }
+    });
+    const request = (
+      id: number,
+      method: string,
+      params: Record<string, unknown>,
+    ): Promise<Record<string, unknown> | undefined> =>
+      new Promise((resolveRequest) => {
+        pending.set(id, (msg) => resolveRequest(msg));
+        try {
+          stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+        } catch {
+          pending.delete(id);
+          resolveRequest(undefined);
+        }
+      });
+    const notify = (method: string, params: Record<string, unknown> = {}): void => {
+      try {
+        stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
+      } catch {
+        // closed
+      }
+    };
+    const listAll = async (
+      startId: number,
+      method: string,
+      field: "tools" | "resources",
+    ): Promise<unknown[] | undefined> => {
+      const rows: unknown[] = [];
+      let cursor: string | undefined;
+      let any = false;
+      for (let page = 0; page < 10; page++) {
+        const msg = await request(startId + page, method, cursor ? { cursor } : {});
+        const result = msg?.result as Record<string, unknown> | undefined;
+        if (!result) break;
+        any = true;
+        const batch = result[field];
+        if (Array.isArray(batch)) rows.push(...batch);
+        const next = result.nextCursor;
+        if (typeof next !== "string" || !next) break;
+        cursor = next;
+      }
+      return any ? rows : undefined;
+    };
+    void (async () => {
+      const init = await request(1, "initialize", {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "agent-strata", version: "1.0.0" },
+      });
+      if (!init || "error" in init || !init.result) {
+        finish(undefined);
+        return;
+      }
+      notify("notifications/initialized");
+      const [toolsRows, resourceRows] = await Promise.all([
+        listAll(2, "tools/list", "tools"),
+        listAll(100, "resources/list", "resources"),
+      ]);
+      if (toolsRows === undefined && resourceRows === undefined) {
+        finish(undefined);
+        return;
+      }
+      finish({
+        tools: normalizeTools(toolsRows ?? []),
+        resources: (resourceRows ?? []).length,
+      });
+    })();
+  });
+}
+
+export async function probeLocalMcp(
+  connectionId: string,
+  name: string,
+  config: ManagedMcpConfig,
+  opts?: ProbeOptions,
+): Promise<McpInventory | undefined> {
+  if (config.type !== "local" || !config.command || config.command.length === 0) return undefined;
+  if (!opts?.force) {
+    const cached = getCachedMcpInventory(connectionId, name, config, opts?.directory);
+    if (cached) return cached;
   }
-
-  if (toolIds.length === 0 && resourcesByServer.size === 0) return out;
-
-  // Match longest server prefix first so `mcp-gateway-intl` wins over `mcp-gateway`.
-  const prefixes = serverNames
-    .map((name) => ({ name, raw: `${name}_`, sanitized: `${sanitizeToolPrefix(name)}_` }))
-    .sort((a, b) => b.sanitized.length - a.sanitized.length);
-
-  const toolsByServer = new Map<string, McpToolSummary[]>();
-  for (const id of toolIds) {
-    const hit = prefixes.find((p) => id.startsWith(p.raw) || id.startsWith(p.sanitized));
-    if (!hit) continue;
-    const prefixLen = id.startsWith(hit.raw) ? hit.raw.length : hit.sanitized.length;
-    const shortName = id.slice(prefixLen) || id;
-    const bucket = toolsByServer.get(hit.name) ?? [];
-    bucket.push({ name: shortName });
-    toolsByServer.set(hit.name, bucket);
+  const signal = AbortSignal.timeout(opts?.timeoutMs ?? LOCAL_PROBE_TIMEOUT_MS);
+  try {
+    const result = await probeLocalStdio(config, opts?.directory, signal);
+    if (!result) return undefined;
+    const inv: McpInventory = {
+      tools: result.tools,
+      resources: result.resources,
+      source: "probe",
+      probedAt: Date.now(),
+    };
+    setCachedInventory(cacheKey(connectionId, name, config, opts?.directory), inv);
+    return inv;
+  } catch {
+    return undefined;
   }
+}
 
-  const now = Date.now();
-  for (const name of serverNames) {
-    const tools = toolsByServer.get(name) ?? [];
-    const resources = resourcesByServer.get(name) ?? 0;
-    if (tools.length > 0 || resources > 0) {
-      out.set(name, { tools, resources, source: "opencode", probedAt: now });
-    }
-  }
-  return out;
+export async function probeMcp(
+  connectionId: string,
+  name: string,
+  config: ManagedMcpConfig,
+  opts?: ProbeOptions,
+): Promise<McpInventory | undefined> {
+  if (config.type === "local") return probeLocalMcp(connectionId, name, config, opts);
+  return probeRemoteMcp(connectionId, name, config, opts);
 }

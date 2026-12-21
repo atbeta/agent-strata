@@ -234,13 +234,13 @@ function parseConfigFile(file: string): Record<string, unknown> | undefined {
 }
 
 /**
- * Read MCP definitions from a directory. Reads `opencode.json` then
- * `opencode.jsonc` (matching OpenCode's own precedence) and remembers the exact
- * file each entry came from so edits/deletes hit the right file.
+ * Read MCP definitions from a directory. Reads `config.json`, `opencode.json`
+ * then `opencode.jsonc` (the files OpenCode loads, later wins) and remembers
+ * the exact file each entry came from so edits/deletes hit the right file.
  */
 export function readMcpEntriesFromDir(dir: string, scope: "global" | "project"): FileMcpRecord[] {
   const byName = new Map<string, FileMcpRecord>();
-  for (const filename of ["opencode.json", "opencode.jsonc"]) {
+  for (const filename of ["config.json", "opencode.json", "opencode.jsonc"]) {
     const file = join(dir, filename);
     const parsed = parseConfigFile(file);
     const mcp = parsed?.mcp;

@@ -50,6 +50,12 @@ function stubFetch(
                 { name: "read_doc", description: "Read full markdown doc" },
               ],
             },
+            "local-docs": {
+              source: "probe",
+              probedAt: Date.now(),
+              resources: 0,
+              tools: [{ name: "local_search", description: "Search local docs" }],
+            },
           },
         }),
       );
@@ -223,4 +229,32 @@ test("shows read-only notice and hides add button for remote OpenCode connection
 
   await vi.waitFor(() => expect(host.textContent).toContain("远程 OpenCode 的配置文件为只读"));
   expect([...host.querySelectorAll("button")].some((b) => b.textContent?.includes("添加服务器"))).toBe(false);
+});
+
+test("a local server without inventory also triggers probing", async () => {
+  setLocale("zh");
+  const listing: ManagedMcpListing = {
+    connection: { id: "local-1", name: "Local OpenCode", local: true },
+    globalAvailable: true,
+    workspace: null,
+    workspaces: [],
+    servers: [
+      {
+        name: "local-docs",
+        scope: "global",
+        file: "/Users/test/.config/opencode/opencode.json",
+        writable: true,
+        config: { type: "local", command: ["npx", "-y", "mcp-docs"], enabled: true },
+        status: { status: "connected" },
+      },
+    ],
+  };
+  const { host, calls } = mount(
+    [{ id: "local-1", backend: "opencode", baseUrl: "http://127.0.0.1:4096" }],
+    listing,
+  );
+  await vi.waitFor(() =>
+    expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/mcp/manage/inspect"))).toBe(true),
+  );
+  await vi.waitFor(() => expect(host.textContent).toContain("1 个工具"));
 });
