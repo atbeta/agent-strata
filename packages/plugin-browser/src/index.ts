@@ -16,7 +16,17 @@ const page = {
   description: "Page id from browser_tabs (or browser_open). Omit to use this session's current page — the last page it chose.",
 };
 
-const ref = { type: "string", description: "Element ref from the latest browser_snapshot_page, such as e3." };
+const frame = {
+  type: "string",
+  description:
+    "Optional frame target from browser_list_frames: short alias (e.g. f0 for top frame, f1/f2 for child iframes including cross-origin OOPIFs), raw frameId, frame name, or unique URL substring. Omit for the top document (or when ref already carries a frame prefix such as f2:e12).",
+};
+
+const ref = {
+  type: "string",
+  description:
+    "Element ref from the latest browser_snapshot_page, such as e3 (top document) or f2:e12 (inside frame f2).",
+};
 const selector = {
   type: "string",
   description: "CSS selector instead of ref; it must match exactly one element. Needs no snapshot.",
@@ -43,7 +53,7 @@ const dialog = {
 export const manifest: PluginManifest = {
   id: "browser",
   name: "Chrome browser",
-  version: "1.3.0",
+  version: "1.4.0",
   description:
     "Work with tabs in the reader's own Chrome — every normal tab in shared mode, or the tabs the reader hands over in handoff mode: read page structure, click, type, navigate, screenshot, and inspect console or network output. Off until the reader enables it and pairs the Chrome extension.",
   summary: "Use tabs in the reader's Chrome",
@@ -62,6 +72,9 @@ export const manifest: PluginManifest = {
     toolRenderers: {
       status: { kind: "read", icon: "globe" },
       tabs: { kind: "read", icon: "list" },
+      list_frames: { kind: "read", icon: "list" },
+      activate: { kind: "generic", icon: "globe" },
+      set_files: { kind: "generic", icon: "attach" },
       snapshot_page: { kind: "read", icon: "page" },
       read_text: { kind: "read", icon: "page" },
       evaluate_script: { kind: "generic", icon: "page" },
@@ -104,13 +117,73 @@ export const manifest: PluginManifest = {
       timeout_ms: 30_000,
     },
     {
-      name: "snapshot_page",
+      name: "list_frames",
       description:
-        "Read a page's interactive elements (not its text — use browser_read_text for that). Each gets a short ref (e1, e2…) for browser_click_element, browser_fill_element and browser_press_key. Besides native controls and ARIA roles it also picks up non-semantic elements that style themselves as clickable (cursor: pointer) or carry an onclick handler, such as a custom div/li navigation bar; elements with neither still need a CSS selector or evaluate_script. Refs belong to one document: take a fresh snapshot after a refresh, navigation or page change. Password values are never returned. Pages are shared by every allowed session; page is optional when this session has a current page.",
+        "List all frames in an authorized page (top document f0 and all child iframes, including cross-origin OOPIFs): short frame alias (f0, f1…), raw frameId, parent frame, URL, name, and whether it is cross-origin. Use the alias, frameId, name, or a unique URL substring as the frame parameter on snapshot_page, read_text, evaluate_script, click_element, fill_element, press_key, wait_for, scroll_page, take_screenshot, or set_files.",
+      input: {
+        type: "object",
+        properties: { page },
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "read" },
+      timeout_ms: 30_000,
+    },
+    {
+      name: "activate",
+      description:
+        "Bring an authorized Chrome tab to the foreground (and optionally focus its Chrome window) so Chrome lifts background rAF/timer throttling. Returns visibilityState before and after activation plus a short rAF frame-rate sample. Call this before visual, transition, or animation assertions on a background tab.",
       input: {
         type: "object",
         properties: {
           page,
+          focus_window: {
+            type: "boolean",
+            description: "Also focus the Chrome window holding this tab so OS window-occlusion throttling lifts. Default true.",
+          },
+        },
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "write" },
+      timeout_ms: 30_000,
+    },
+    {
+      name: "set_files",
+      description:
+        "Attach one or more local files to an <input type=\"file\"> element (including hidden file inputs and inputs inside cross-origin iframes). Name the input by ref (e.g. e5 or f2:e5) or a unique CSS selector, optionally targeting a child frame. Pass an empty paths array to clear selected files. Triggers standard browser input/change events so the page reads File[].",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          frame,
+          ref,
+          selector,
+          paths: {
+            type: "array",
+            items: { type: "string" },
+            maxItems: 50,
+            description: "Local file paths to attach (resolved to absolute paths on this machine). Pass [] to clear.",
+          },
+          check_accept: {
+            type: "boolean",
+            description: "Validate file extensions/types against the input's accept attribute and fail on mismatch. Default true.",
+          },
+          timeout_ms: actionWait,
+        },
+        required: ["paths"],
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "write" },
+      timeout_ms: 30_000,
+    },
+    {
+      name: "snapshot_page",
+      description:
+        "Read a page's (or child frame's) interactive elements (not its full text — use browser_read_text for that). Each gets a short ref (e1, e2… in the top frame; f2:e1… in child frames) for click/fill/press/set_files. Hidden <input type=\"file\"> controls are also included (marked hidden) so browser_set_files can target them by ref. Besides native controls and ARIA roles it keeps cursor: pointer / onclick heuristics for custom div/li controls. Refs belong to one document: take a fresh snapshot after a refresh, navigation or page change. Password values are never returned.",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          frame,
           max_elements: {
             type: "integer",
             minimum: 1,
@@ -131,11 +204,12 @@ export const manifest: PluginManifest = {
     {
       name: "wait_for",
       description:
-        "Wait until the page shows some text (or stops showing it), a CSS selector reaches a state, or its URL contains a substring — the assertion step after an action. Conditions are checked in the page about every 200 ms until timeout_ms (default 5000, maximum 30000). All the conditions you give must hold at once. A timeout is reported as a normal negative result.",
+        "Wait until the page (or target frame) shows some text (or stops showing it), a CSS selector reaches a state, or its URL contains a substring — the assertion step after an action. Conditions are checked about every 200 ms until timeout_ms (default 5000, maximum 30000). All the conditions you give must hold at once. A timeout is reported as a normal negative result.",
       input: {
         type: "object",
         properties: {
           page,
+          frame,
           text: { type: "string", description: "Visible page text that must appear." },
           text_gone: { type: "string", description: "Visible page text that must disappear (a spinner, an error, 'Saving…')." },
           selector: { type: "string", description: "CSS selector whose element must reach state." },
@@ -144,7 +218,7 @@ export const manifest: PluginManifest = {
             enum: ["attached", "detached", "visible", "hidden"],
             description: "For selector: attached (default, in the DOM), detached (gone), visible, or hidden (gone or invisible).",
           },
-          url_contains: { type: "string", description: "Substring the page URL must contain." },
+          url_contains: { type: "string", description: "Substring the page/frame URL must contain." },
           timeout_ms: { type: "integer", minimum: 50, maximum: 30000, description: "Default 5000." },
         },
         additionalProperties: false,
@@ -155,11 +229,12 @@ export const manifest: PluginManifest = {
     {
       name: "click_element",
       description:
-        "Click an element with a real trusted mouse event, named by a ref from a fresh browser_snapshot_page or by a unique CSS selector. Before clicking it waits (timeout_ms) until the element is visible, enabled, holding still and not covered by another element, and says what covers it if it never is. Refs are stale after a refresh or navigation; take a fresh snapshot instead of guessing. A click may submit data — only act on what the reader authorized.",
+        "Click an element with a real trusted mouse event, named by a ref from a fresh browser_snapshot_page (including frame-prefixed refs like f2:e12) or by a unique CSS selector (with optional frame). Before clicking it waits (timeout_ms) until the element is visible, enabled, holding still and not covered by another element, and says what covers it if it never is. Refs are stale after a refresh or navigation; take a fresh snapshot instead of guessing. A click may submit data — only act on what the reader authorized.",
       input: {
         type: "object",
         properties: {
           page,
+          frame,
           ref,
           selector,
           button: {
@@ -190,11 +265,12 @@ export const manifest: PluginManifest = {
     {
       name: "hover_element",
       description:
-        "Move the real mouse pointer over an element, named by ref from the latest browser_snapshot_page or by a unique CSS selector. Fires CSS :hover, mouseenter/mouseover and tooltips or hover-revealed row actions; waits until the element is visible, enabled, stable and not covered by another element. Read the page or snapshot again afterwards.",
+        "Move the real mouse pointer over an element, named by ref from the latest browser_snapshot_page or by a unique CSS selector (with optional frame). Fires CSS :hover, mouseenter/mouseover and tooltips or hover-revealed row actions; waits until the element is visible, enabled, stable and not covered by another element. Read the page or snapshot again afterwards.",
       input: {
         type: "object",
         properties: {
           page,
+          frame,
           ref,
           selector,
           dwell_ms: {
@@ -213,11 +289,12 @@ export const manifest: PluginManifest = {
     {
       name: "drag_element",
       description:
-        "Drag one element onto another with a real trusted mouse drag, named by refs from the latest browser_snapshot_page or unique CSS selectors: ref/selector is the element to grab and to_ref/to_selector is the drop target (both must be visible in the viewport; the source is scrolled into view first). Sends mousePressed, several mouseMoved steps with the button held, then mouseReleased. Use for row sorting, kanban cards, layer lists and drag-to-resize handles.",
+        "Drag one element onto another with a real trusted mouse drag, named by refs from the latest browser_snapshot_page or unique CSS selectors (with optional frame): ref/selector is the element to grab and to_ref/to_selector is the drop target (both must be visible in the viewport; the source is scrolled into view first). Sends mousePressed, several mouseMoved steps with the button held, then mouseReleased. Use for row sorting, kanban cards, layer lists and drag-to-resize handles.",
       input: {
         type: "object",
         properties: {
           page,
+          frame,
           ref,
           selector,
           to_ref: { type: "string", description: "Drop target element ref from the latest browser_snapshot_page." },
@@ -239,11 +316,12 @@ export const manifest: PluginManifest = {
     {
       name: "fill_element",
       description:
-        "Replace the content of a text input, textarea, select (by option label or value) or contenteditable element the way a person typing would (the framework sees input and change events). Name it by ref from the latest snapshot or by a unique CSS selector; it waits until the field is visible and editable. Does not submit the form.",
+        "Replace the content of a text input, textarea, select (by option label or value) or contenteditable element the way a person typing would (the framework sees input and change events). Name it by ref from the latest snapshot (including f2:e12 for child frames) or by a unique CSS selector (with optional frame); it waits until the field is visible and editable. Does not submit the form.",
       input: {
         type: "object",
         properties: {
           page,
+          frame,
           ref,
           selector,
           text: { type: "string", description: "The new content." },
@@ -259,11 +337,12 @@ export const manifest: PluginManifest = {
     {
       name: "press_key",
       description:
-        "Press a key or chord in the page: Enter, Tab, Escape, Backspace, Delete, ArrowUp / ArrowDown / ArrowLeft / ArrowRight, Home, End, PageUp, PageDown, Space, or a single character. Chords join modifiers with +, such as ctrl+a, shift+Tab or meta+k. Give ref (or selector) to focus that element first. A key press can submit data.",
+        "Press a key or chord in the page (or target frame): Enter, Tab, Escape, Backspace, Delete, ArrowUp / ArrowDown / ArrowLeft / ArrowRight, Home, End, PageUp, PageDown, Space, or a single character. Chords join modifiers with +, such as ctrl+a, shift+Tab or meta+k. Give ref (or selector) to focus that element first. A key press can submit data.",
       input: {
         type: "object",
         properties: {
           page,
+          frame,
           key: { type: "string", description: "Key name or modifier+key chord, e.g. Enter or ctrl+a." },
           ref: { type: "string", description: "Optional element ref from the latest browser_snapshot_page to focus first." },
           selector: { type: "string", description: "Optional unique CSS selector to focus first, instead of ref." },
@@ -279,11 +358,12 @@ export const manifest: PluginManifest = {
     {
       name: "scroll_page",
       description:
-        "Scroll an authorized page up or down with the mouse wheel. direction is up or down (default down); amount is 1–3000 pixels (default 600).",
+        "Scroll an authorized page (or target frame) up or down with the mouse wheel. direction is up or down (default down); amount is 1–3000 pixels (default 600).",
       input: {
         type: "object",
         properties: {
           page,
+          frame,
           direction: { type: "string", enum: ["up", "down"] },
           amount: { type: "integer", minimum: 1, maximum: 3000 },
         },
@@ -327,11 +407,12 @@ export const manifest: PluginManifest = {
     {
       name: "read_text",
       description:
-        "Read what a page says: its visible text (innerText) — the body of an article, a table, a JSON or plain-text response — or, with format html, its sanitized HTML (no scripts, styles, or password values). Scope it to one element with ref or selector. Long pages come in slices of max_chars (default 20000); the answer says which offset to ask for next.",
+        "Read what a page (or child frame) says: its visible text (innerText) — the body of an article, a table, a JSON or plain-text response — or, with format html, its sanitized HTML (no scripts, styles, or password values). Scope it to one element with ref or selector. Long pages come in slices of max_chars (default 20000); the answer says which offset to ask for next.",
       input: {
         type: "object",
         properties: {
           page,
+          frame,
           ref,
           selector,
           format: { type: "string", enum: ["text", "html"], description: "Default text." },
@@ -347,11 +428,12 @@ export const manifest: PluginManifest = {
     {
       name: "evaluate_script",
       description:
-        "Run JavaScript in the page and return its result as JSON — to extract structured data, read app state, or set up a scenario (localStorage, sessionStorage, document.cookie for non-HttpOnly cookies). expression is either an expression / statements (the last value is returned; top-level await works) or a function: () => …, or (el) => … together with ref or selector to receive that element. Promises are awaited. It runs as the page, in the reader's logged-in session: never read or send credentials, and change state only as the task requires.",
+        "Run JavaScript in the page (or a target frame, including cross-origin OOPIFs with their own DOM and localStorage) and return its result as JSON — to extract structured data, read app state, or set up a scenario. expression is either an expression / statements (the last value is returned; top-level await works) or a function: () => …, or (el) => … together with ref or selector to receive that element. Promises are awaited. It runs as the page, in the reader's logged-in session: never read or send credentials, and change state only as the task requires.",
       input: {
         type: "object",
         properties: {
           page,
+          frame,
           expression: { type: "string", description: "JavaScript expression, statements, or a function." },
           ref,
           selector,
@@ -458,11 +540,12 @@ export const manifest: PluginManifest = {
     {
       name: "take_screenshot",
       description:
-        "Capture a PNG screenshot of an authorized page as an image attachment. full_page=true captures beyond the viewport.",
+        "Capture a PNG screenshot of an authorized page (or a target child frame's visible region) as an image attachment. full_page=true captures beyond the viewport.",
       input: {
         type: "object",
         properties: {
           page,
+          frame,
           full_page: { type: "boolean", description: "Capture the whole scrollable page. Default false (viewport)." },
         },
         additionalProperties: false,

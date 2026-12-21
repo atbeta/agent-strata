@@ -15,6 +15,8 @@ import {
   isHttpUrl,
   isObject,
   normalizePairingCode,
+  originOf,
+  parseElementRef,
   parseFrame,
   type BrowserAccessMode,
   type BridgeFrame,
@@ -28,9 +30,12 @@ import {
 import {
   boxExpression,
   currentDocExpression,
+  fileInputProbeExpression,
   fillExpression,
   focusExpression,
+  rafSampleExpression,
   readTextExpression,
+  resolveElementExpression,
   scrollInfoExpression,
   snapshotExpression,
   waitExpression,
@@ -96,10 +101,38 @@ interface Route {
   hits: number;
 }
 
+interface ChildSessionInfo {
+  sessionId: string;
+  targetId: string;
+  url: string;
+  mainFrameId?: string;
+}
+
+interface ResolvedFrame {
+  alias: string;
+  frameId: string;
+  parentFrameId?: string;
+  parentAlias?: string;
+  url: string;
+  name: string;
+  crossOrigin: boolean;
+  sessionId?: string;
+  isSessionRoot: boolean;
+}
+
 interface TabRuntime {
   attached: boolean;
   domains: Set<string>;
+  /** Per-frame snapshot document ids (keyed by CDP frameId; main frame also mirrored to refDoc). */
+  refDocs: Map<string, string>;
   refDoc?: string;
+  /** Flattened CDP child sessions for cross-origin iframes (OOPIFs). */
+  childSessions: Map<string, ChildSessionInfo>;
+  /** Stable short aliases per tab: CDP frameId -> "f1", "f2", ... */
+  frameAliasById: Map<string, string>;
+  frameAliasSeq: number;
+  /** Default execution contexts per frame: `${sessionId ?? ""}:${frameId}` -> executionContextId. */
+  defaultContexts: Map<string, number>;
   dialog?: string;
   /** One-shot answer for the next JavaScript dialog an action opens. */
   dialogPlan?: { action: "accept" | "dismiss"; promptText?: string };
@@ -214,13 +247,31 @@ function chromeError(error: unknown): string {
   return errorMessage(error).replace(/^Error:\s*/, "");
 }
 
-async function cdp(tabId: number, method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-  const result = await chrome.debugger.sendCommand({ tabId }, method, params);
+type DebuggeeTarget = chrome.debugger.Debuggee & { sessionId?: string };
+
+async function cdp(
+  tabId: number,
+  method: string,
+  params: Record<string, unknown> = {},
+  sessionId?: string,
+): Promise<Record<string, unknown>> {
+  const target: DebuggeeTarget = sessionId ? { tabId, sessionId } : { tabId };
+  const result = await chrome.debugger.sendCommand(target, method, params);
   return (result ?? {}) as Record<string, unknown>;
 }
 
-async function evaluate(tabId: number, expression: string): Promise<unknown> {
-  const result = await cdp(tabId, "Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+async function evaluate(tabId: number, expression: string, sessionId?: string, contextId?: number): Promise<unknown> {
+  const result = await cdp(
+    tabId,
+    "Runtime.evaluate",
+    {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+      ...(contextId !== undefined ? { contextId } : {}),
+    },
+    sessionId,
+  );
   const details = result.exceptionDetails as
     | { text?: string; exception?: { description?: string } }
     | undefined;
@@ -238,6 +289,11 @@ function runtimeFor(tabId: number): TabRuntime {
     runtime = {
       attached: false,
       domains: new Set(),
+      refDocs: new Map(),
+      childSessions: new Map(),
+      frameAliasById: new Map(),
+      frameAliasSeq: 0,
+      defaultContexts: new Map(),
       consoleEntries: [],
       consoleSeq: 0,
       networkEntries: [],
@@ -719,6 +775,8 @@ async function attachDebugger(tabId: number, stillWanted: () => boolean): Promis
       if (frame && typeof frame.id === "string") runtime.mainFrameId = frame.id;
       await cdp(tabId, "Runtime.enable");
       runtime.domains.add("Runtime");
+      await cdp(tabId, "DOM.enable");
+      runtime.domains.add("DOM");
       // A tab the reader is not looking at is a background tab: Chrome
       // throttles it, and an Input.dispatchMouseEvent (the scroll wheel) can
       // sit unanswered until our 30 s request timeout. Emulate focus so the
@@ -732,6 +790,13 @@ async function attachDebugger(tabId: number, stillWanted: () => boolean): Promis
       runtime.domains.add("Log");
       await cdp(tabId, "Network.enable");
       runtime.domains.add("Network");
+      // Auto-attach flattened child sessions so cross-origin iframes (OOPIFs)
+      // can be listed, snapshotted, evaluated, clicked, and uploaded into.
+      await cdp(tabId, "Target.setAutoAttach", {
+        autoAttach: true,
+        waitForDebuggerOnStart: false,
+        flatten: true,
+      }).catch(() => {});
       void updateBadge();
     } catch (error) {
       await detachTab(tabId);
@@ -920,6 +985,41 @@ function onMainFrameNavigated(tabId: number, committed: string, unreachableUrl?:
   })();
 }
 
+async function attachChildSession(
+  tabId: number,
+  runtime: TabRuntime,
+  sessionId: string,
+  targetId: string,
+  url: string,
+): Promise<void> {
+  const info: ChildSessionInfo = { sessionId, targetId, url, mainFrameId: targetId || undefined };
+  runtime.childSessions.set(sessionId, info);
+  try {
+    await cdp(tabId, "Page.enable", {}, sessionId);
+    const tree = await cdp(tabId, "Page.getFrameTree", {}, sessionId).catch(() => ({}) as Record<string, unknown>);
+    const frame = isObject(tree.frameTree) && isObject(tree.frameTree.frame) ? tree.frameTree.frame : undefined;
+    if (frame && typeof frame.id === "string") info.mainFrameId = frame.id;
+    if (frame && typeof frame.url === "string") info.url = frame.url;
+    await cdp(tabId, "Runtime.enable", {}, sessionId);
+    await cdp(tabId, "DOM.enable", {}, sessionId);
+    await cdp(
+      tabId,
+      "Target.setAutoAttach",
+      { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
+      sessionId,
+    ).catch(() => {});
+  } catch {
+    // Subframe may have navigated away or closed while attaching.
+  }
+}
+
+function clearContextsForSession(runtime: TabRuntime, sessionKey: string): void {
+  const prefix = `${sessionKey}:`;
+  for (const key of [...runtime.defaultContexts.keys()]) {
+    if (key.startsWith(prefix)) runtime.defaultContexts.delete(key);
+  }
+}
+
 chrome.debugger.onEvent.addListener((source, method, params) => {
   const tabId = source.tabId;
   if (typeof tabId !== "number") return;
@@ -927,6 +1027,51 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   const grant = grants.get(tabId);
   if (!runtime || (!grant && !opening.has(tabId))) return;
   const data = isObject(params) ? params : {};
+  const sessionId = typeof (source as DebuggeeTarget).sessionId === "string"
+    ? (source as DebuggeeTarget).sessionId
+    : undefined;
+  const sessionKey = sessionId ?? "";
+
+  if (method === "Target.attachedToTarget") {
+    const childSid = typeof data.sessionId === "string" ? data.sessionId : "";
+    const targetInfo = isObject(data.targetInfo) ? data.targetInfo : {};
+    if (childSid && targetInfo.type === "iframe") {
+      const targetId = typeof targetInfo.targetId === "string" ? targetInfo.targetId : "";
+      const url = typeof targetInfo.url === "string" ? targetInfo.url : "";
+      void attachChildSession(tabId, runtime, childSid, targetId, url);
+    }
+    return;
+  }
+  if (method === "Target.detachedFromTarget") {
+    const childSid = typeof data.sessionId === "string" ? data.sessionId : "";
+    if (childSid) {
+      const removed = runtime.childSessions.get(childSid);
+      runtime.childSessions.delete(childSid);
+      clearContextsForSession(runtime, childSid);
+      if (removed?.mainFrameId) runtime.refDocs.delete(removed.mainFrameId);
+    }
+    return;
+  }
+  if (method === "Runtime.executionContextCreated") {
+    const ctx = isObject(data.context) ? data.context : {};
+    const aux = isObject(ctx.auxData) ? ctx.auxData : {};
+    if (aux.isDefault === true && typeof aux.frameId === "string" && typeof ctx.id === "number") {
+      runtime.defaultContexts.set(`${sessionKey}:${aux.frameId}`, ctx.id);
+    }
+    return;
+  }
+  if (method === "Runtime.executionContextDestroyed") {
+    const destroyedId = typeof data.executionContextId === "number" ? data.executionContextId : -1;
+    const prefix = `${sessionKey}:`;
+    for (const [key, id] of [...runtime.defaultContexts.entries()]) {
+      if (key.startsWith(prefix) && id === destroyedId) runtime.defaultContexts.delete(key);
+    }
+    return;
+  }
+  if (method === "Runtime.executionContextsCleared") {
+    clearContextsForSession(runtime, sessionKey);
+    return;
+  }
 
   if (method === "Fetch.requestPaused") {
     void onRequestPaused(tabId, runtime, data);
@@ -941,7 +1086,18 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   }
   if (method === "Page.frameNavigated") {
     const frame = isObject(data.frame) ? data.frame : undefined;
-    if (!frame || frame.parentId !== undefined) return;
+    if (!frame) return;
+    if (typeof frame.id === "string") runtime.refDocs.delete(frame.id);
+    if (sessionId !== undefined) {
+      const child = runtime.childSessions.get(sessionId);
+      if (child && frame.parentId === undefined) {
+        if (typeof frame.id === "string") child.mainFrameId = frame.id;
+        if (typeof frame.url === "string") child.url = frame.url;
+      }
+      return;
+    }
+    if (frame.parentId !== undefined) return;
+    runtime.refDocs.clear();
     if (typeof frame.id === "string") runtime.mainFrameId = frame.id;
     if (typeof frame.url === "string") {
       onMainFrameNavigated(tabId, frame.url, typeof frame.unreachableUrl === "string" ? frame.unreachableUrl : undefined);
@@ -1127,10 +1283,386 @@ async function requireAttached(tabId: number): Promise<TabRuntime> {
   return runtime;
 }
 
-function checkRefDoc(runtime: TabRuntime, doc: unknown): void {
-  if (!runtime.refDoc || typeof doc !== "string" || doc !== runtime.refDoc) {
+function checkRefDoc(runtime: TabRuntime, frameId: string, doc: unknown): void {
+  const expected = runtime.refDocs.get(frameId);
+  if (!expected || typeof doc !== "string" || doc !== expected) {
     throw new PageError("STALE_REF", t("元素引用已过期，请重新调用 browser_snapshot_page。", "The element reference is stale. Take a fresh browser_snapshot_page."));
   }
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  ".txt": "text/plain",
+  ".csv": "text/csv",
+  ".tsv": "text/tab-separated-values",
+  ".md": "text/markdown",
+  ".html": "text/html",
+  ".htm": "text/html",
+  ".css": "text/css",
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".ts": "text/typescript",
+  ".json": "application/json",
+  ".xml": "application/xml",
+  ".pdf": "application/pdf",
+  ".zip": "application/zip",
+  ".gz": "application/gzip",
+  ".tar": "application/x-tar",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+};
+
+function matchesAccept(filePath: string, acceptRaw: string): boolean {
+  const tokens = acceptRaw
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  if (tokens.length === 0) return true;
+  const base = filePath.split(/[/\\]/).pop()?.toLowerCase() ?? "";
+  const dot = base.lastIndexOf(".");
+  const ext = dot >= 0 ? base.slice(dot) : "";
+  const mime = ext ? MIME_BY_EXT[ext] : undefined;
+  for (const token of tokens) {
+    if (token === "*" || token === "*/*") return true;
+    if (token.startsWith(".")) {
+      if (ext === token) return true;
+    } else if (token.endsWith("/*")) {
+      const prefix = token.slice(0, -1);
+      if (mime && mime.startsWith(prefix)) return true;
+    } else if (mime && mime === token) {
+      return true;
+    }
+  }
+  // If we don't know the extension's MIME type and the rule only specifies MIME
+  // types (no `.ext` tokens), avoid false-rejecting obscure corporate formats.
+  if (!mime && tokens.every((t) => !t.startsWith("."))) return true;
+  return false;
+}
+
+/**
+ * Enumerate every frame in the tab (top frame, same-origin subframes, and
+ * cross-origin OOPIF child sessions). Assigns stable `f0` / `f1` / ... aliases.
+ */
+async function listFrames(tabId: number, runtime: TabRuntime): Promise<ResolvedFrame[]> {
+  interface RawFrame {
+    frameId: string;
+    parentFrameId?: string;
+    url: string;
+    name: string;
+    sessionId?: string;
+    isSessionRoot: boolean;
+  }
+  const byId = new Map<string, RawFrame>();
+  const order: string[] = [];
+
+  const recordTree = (node: unknown, sessionId: string | undefined, isRoot: boolean, fallbackParentId?: string) => {
+    if (!isObject(node) || !isObject(node.frame)) return;
+    const f = node.frame;
+    const frameId = typeof f.id === "string" ? f.id : "";
+    if (!frameId) return;
+    const parentFrameId =
+      typeof f.parentId === "string" && f.parentId
+        ? f.parentId
+        : fallbackParentId;
+    const url = typeof f.url === "string" ? f.url : "";
+    const name = typeof f.name === "string" ? f.name : "";
+    const existing = byId.get(frameId);
+    if (!existing) {
+      order.push(frameId);
+      byId.set(frameId, { frameId, parentFrameId, url, name, sessionId, isSessionRoot: isRoot });
+    } else {
+      // Child session takes ownership of its own OOPIF root/subframes while
+      // preserving the parent link reported by the outer session's frame tree.
+      if (sessionId !== undefined) {
+        existing.sessionId = sessionId;
+        existing.isSessionRoot = isRoot;
+      }
+      if (!existing.parentFrameId && parentFrameId) existing.parentFrameId = parentFrameId;
+      if (url) existing.url = url;
+      if (name) existing.name = name;
+    }
+    if (Array.isArray(node.childFrames)) {
+      for (const child of node.childFrames) {
+        recordTree(child, sessionId, false, frameId);
+      }
+    }
+  };
+
+  const topTree = await cdp(tabId, "Page.getFrameTree").catch(() => ({}) as Record<string, unknown>);
+  if (isObject(topTree.frameTree)) {
+    recordTree(topTree.frameTree, undefined, true);
+  }
+  for (const [sid, info] of runtime.childSessions) {
+    const childTree = await cdp(tabId, "Page.getFrameTree", {}, sid).catch(() => undefined);
+    if (childTree && isObject(childTree.frameTree)) {
+      recordTree(childTree.frameTree, sid, true);
+    } else if (info.mainFrameId && !byId.has(info.mainFrameId)) {
+      order.push(info.mainFrameId);
+      byId.set(info.mainFrameId, {
+        frameId: info.mainFrameId,
+        url: info.url,
+        name: "",
+        sessionId: sid,
+        isSessionRoot: true,
+      });
+    }
+  }
+
+  if (order.length === 0) {
+    const fallbackId = runtime.mainFrameId ?? "main";
+    return [
+      {
+        alias: "f0",
+        frameId: fallbackId,
+        url: "",
+        name: "",
+        crossOrigin: false,
+        sessionId: undefined,
+        isSessionRoot: true,
+      },
+    ];
+  }
+
+  const mainId = order.find((id) => !byId.get(id)?.parentFrameId && byId.get(id)?.sessionId === undefined) ?? order[0]!;
+  runtime.mainFrameId = mainId;
+  const mainOrigin = originOf(byId.get(mainId)?.url ?? "");
+
+  const aliasOf = (frameId: string): string => {
+    if (frameId === mainId) return "f0";
+    let alias = runtime.frameAliasById.get(frameId);
+    if (!alias) {
+      alias = `f${++runtime.frameAliasSeq}`;
+      runtime.frameAliasById.set(frameId, alias);
+    }
+    return alias;
+  };
+
+  // Keep f0 first, followed by remaining frames in tree order.
+  const orderedIds = [mainId, ...order.filter((id) => id !== mainId)];
+  return orderedIds.map((id) => {
+    const raw = byId.get(id)!;
+    const alias = aliasOf(id);
+    const parentAlias = raw.parentFrameId ? aliasOf(raw.parentFrameId) : undefined;
+    const fOrigin = originOf(raw.url);
+    const crossOrigin =
+      id !== mainId &&
+      (raw.sessionId !== undefined || (fOrigin !== undefined && mainOrigin !== undefined && fOrigin !== mainOrigin));
+    return {
+      alias,
+      frameId: raw.frameId,
+      ...(raw.parentFrameId ? { parentFrameId: raw.parentFrameId } : {}),
+      ...(parentAlias ? { parentAlias } : {}),
+      url: raw.url,
+      name: raw.name,
+      crossOrigin,
+      sessionId: raw.sessionId,
+      isSessionRoot: raw.isSessionRoot,
+    };
+  });
+}
+
+async function resolveTargetFrame(
+  tabId: number,
+  runtime: TabRuntime,
+  frameParam: unknown,
+  refParam?: unknown,
+): Promise<{ frame: ResolvedFrame; all: ResolvedFrame[] }> {
+  const all = await listFrames(tabId, runtime);
+  const refParsed = typeof refParam === "string" ? parseElementRef(refParam) : undefined;
+  const specRaw = typeof frameParam === "string" && frameParam.trim() ? frameParam.trim() : undefined;
+
+  const findBySpec = (spec: string): ResolvedFrame => {
+    const lower = spec.toLowerCase();
+    const byAlias = all.find((f) => f.alias.toLowerCase() === lower);
+    if (byAlias) return byAlias;
+    const byId = all.find((f) => f.frameId === spec);
+    if (byId) return byId;
+    const byName = all.filter((f) => f.name && f.name === spec);
+    if (byName.length === 1) return byName[0]!;
+    const byUrl = all.filter((f) => f.url.toLowerCase().includes(lower));
+    if (byUrl.length === 1) return byUrl[0]!;
+    if (byUrl.length > 1) {
+      const choices = byUrl.map((f) => `${f.alias} (${f.url})`).join(", ");
+      throw new PageError("AMBIGUOUS_FRAME", `frame "${spec}" matches multiple frames: ${choices}. Pass an exact alias from browser_frames.`);
+    }
+    throw new PageError("NO_SUCH_FRAME", `no frame matches "${spec}". Call browser_frames to list available frames.`);
+  };
+
+  if (specRaw && refParsed?.frameAlias) {
+    const explicit = findBySpec(specRaw);
+    const fromRef = findBySpec(refParsed.frameAlias);
+    if (explicit.frameId !== fromRef.frameId) {
+      throw new PageError(
+        "BAD_FRAME",
+        `frame "${specRaw}" (${explicit.alias}) conflicts with ref ${refParsed.ref} (belongs to ${fromRef.alias}).`,
+      );
+    }
+    return { frame: explicit, all };
+  }
+  if (specRaw) return { frame: findBySpec(specRaw), all };
+  if (refParsed?.frameAlias) return { frame: findBySpec(refParsed.frameAlias), all };
+  return { frame: all[0]!, all };
+}
+
+/** Resolve the default JS executionContextId for a non-root subframe inside a session. */
+async function resolveContextId(
+  tabId: number,
+  runtime: TabRuntime,
+  frame: ResolvedFrame,
+): Promise<number | undefined> {
+  if (frame.isSessionRoot) return undefined;
+  const key = `${frame.sessionId ?? ""}:${frame.frameId}`;
+  const existing = runtime.defaultContexts.get(key);
+  if (existing !== undefined) return existing;
+  // Wait briefly for an in-flight executionContextCreated event.
+  for (let i = 0; i < 6; i++) {
+    await sleep(25);
+    const hit = runtime.defaultContexts.get(key);
+    if (hit !== undefined) return hit;
+  }
+  // Ask Chrome to replay executionContextCreated for existing frames on this session.
+  await cdp(tabId, "Runtime.disable", {}, frame.sessionId).catch(() => {});
+  await cdp(tabId, "Runtime.enable", {}, frame.sessionId).catch(() => {});
+  for (let i = 0; i < 10; i++) {
+    await sleep(25);
+    const hit = runtime.defaultContexts.get(key);
+    if (hit !== undefined) return hit;
+  }
+  throw new PageError(
+    "FRAME_CONTEXT_MISSING",
+    `could not find execution context for frame ${frame.alias} (${frame.url || frame.frameId})`,
+  );
+}
+
+async function evaluateInFrame(
+  tabId: number,
+  runtime: TabRuntime,
+  frame: ResolvedFrame,
+  expression: string,
+): Promise<unknown> {
+  const contextId = await resolveContextId(tabId, runtime, frame);
+  return evaluate(tabId, expression, frame.sessionId, contextId);
+}
+
+/**
+ * Compute a frame's content-box rectangle in top-level viewport CSS pixels by
+ * walking its ancestor iframe elements (`DOM.getFrameOwner` -> `getBoundingClientRect`).
+ */
+async function frameViewportRect(
+  tabId: number,
+  runtime: TabRuntime,
+  frame: ResolvedFrame,
+  all: ResolvedFrame[],
+  scrollOwner = true,
+): Promise<{ x: number; y: number; w: number; h: number }> {
+  if (frame.alias === "f0") {
+    const size = (await evaluate(tabId, "({ w: innerWidth, h: innerHeight })")) as { w?: number; h?: number } | undefined;
+    return { x: 0, y: 0, w: size?.w ?? 800, h: size?.h ?? 600 };
+  }
+  const byId = new Map(all.map((f) => [f.frameId, f] as const));
+  const chain: ResolvedFrame[] = [];
+  let cursor: ResolvedFrame | undefined = frame;
+  while (cursor && cursor.alias !== "f0") {
+    chain.unshift(cursor);
+    cursor = cursor.parentFrameId ? byId.get(cursor.parentFrameId) : undefined;
+  }
+  let x = 0;
+  let y = 0;
+  let w = 0;
+  let h = 0;
+  for (const child of chain) {
+    const parent = child.parentFrameId ? byId.get(child.parentFrameId) : all[0];
+    if (!parent) break;
+    const owner = await cdp(tabId, "DOM.getFrameOwner", { frameId: child.frameId }, parent.sessionId);
+    const backendNodeId = typeof owner.backendNodeId === "number" ? owner.backendNodeId : undefined;
+    if (backendNodeId === undefined) {
+      throw new PageError("FRAME_OFFSET_FAILED", `could not locate iframe element for ${child.alias}`);
+    }
+    const resolved = await cdp(tabId, "DOM.resolveNode", { backendNodeId }, parent.sessionId);
+    const objectId = isObject(resolved.object) && typeof resolved.object.objectId === "string"
+      ? resolved.object.objectId
+      : undefined;
+    if (!objectId) {
+      throw new PageError("FRAME_OFFSET_FAILED", `could not resolve iframe node for ${child.alias}`);
+    }
+    try {
+      const fn = scrollOwner
+        ? `function() {
+            const r0 = this.getBoundingClientRect();
+            if (r0.bottom <= 0 || r0.top >= innerHeight || r0.right <= 0 || r0.left >= innerWidth) {
+              this.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+            }
+            const r = this.getBoundingClientRect();
+            const s = getComputedStyle(this);
+            const bl = parseFloat(s.borderLeftWidth) || 0;
+            const br = parseFloat(s.borderRightWidth) || 0;
+            const bt = parseFloat(s.borderTopWidth) || 0;
+            const bb = parseFloat(s.borderBottomWidth) || 0;
+            const pl = parseFloat(s.paddingLeft) || 0;
+            const pr = parseFloat(s.paddingRight) || 0;
+            const pt = parseFloat(s.paddingTop) || 0;
+            const pb = parseFloat(s.paddingBottom) || 0;
+            return { x: r.left + bl + pl, y: r.top + bt + pt, w: Math.max(0, r.width - bl - br - pl - pr), h: Math.max(0, r.height - bt - bb - pt - pb) };
+          }`
+        : `function() {
+            const r = this.getBoundingClientRect();
+            const s = getComputedStyle(this);
+            const bl = parseFloat(s.borderLeftWidth) || 0;
+            const br = parseFloat(s.borderRightWidth) || 0;
+            const bt = parseFloat(s.borderTopWidth) || 0;
+            const bb = parseFloat(s.borderBottomWidth) || 0;
+            const pl = parseFloat(s.paddingLeft) || 0;
+            const pr = parseFloat(s.paddingRight) || 0;
+            const pt = parseFloat(s.paddingTop) || 0;
+            const pb = parseFloat(s.paddingBottom) || 0;
+            return { x: r.left + bl + pl, y: r.top + bt + pt, w: Math.max(0, r.width - bl - br - pl - pr), h: Math.max(0, r.height - bt - bb - pt - pb) };
+          }`;
+      const call = await cdp(
+        tabId,
+        "Runtime.callFunctionOn",
+        { objectId, functionDeclaration: fn, returnByValue: true },
+        parent.sessionId,
+      );
+      const val = isObject(call.result) && isObject(call.result.value) ? call.result.value : undefined;
+      if (!val || typeof val.x !== "number" || typeof val.y !== "number") {
+        throw new PageError("FRAME_OFFSET_FAILED", `could not measure iframe bounds for ${child.alias}`);
+      }
+      x += val.x;
+      y += val.y;
+      w = typeof val.w === "number" ? val.w : w;
+      h = typeof val.h === "number" ? val.h : h;
+    } finally {
+      await cdp(tabId, "Runtime.releaseObject", { objectId }, parent.sessionId).catch(() => {});
+    }
+  }
+  return { x, y, w, h };
+}
+
+async function readTabThrottleState(tabId: number): Promise<{ visibilityState: string; active: boolean; throttled: boolean }> {
+  const [vis, tab] = await Promise.all([
+    evaluate(tabId, "document.visibilityState").catch(() => "visible"),
+    chrome.tabs.get(tabId).catch(() => undefined),
+  ]);
+  const visibilityState = typeof vis === "string" ? vis : "visible";
+  const active = tab ? tab.active === true : true;
+  return { visibilityState, active, throttled: !active || visibilityState !== "visible" };
 }
 
 const KEY_NAMES: Record<string, { key: string; code: string; vk: number; text?: string }> = {
@@ -1269,11 +1801,12 @@ async function handleBridgeRequest(frame: RequestFrame): Promise<void> {
   }
 }
 
-/** A ref (from the latest snapshot) or a CSS selector, never both. */
+/** A ref (from the latest snapshot, e.g. e3 or f2:e12) or a CSS selector, never both. */
 function targetFrom(params: Record<string, unknown>, required: boolean): Target | undefined {
   if (typeof params.ref === "string") {
-    if (!/^e\d{1,5}$/.test(params.ref)) throw new PageError("BAD_REF", "ref must look like e3");
-    return { ref: params.ref };
+    const parsed = parseElementRef(params.ref);
+    if (!parsed) throw new PageError("BAD_REF", "ref must look like e3 or f2:e12");
+    return { ref: parsed.ref };
   }
   if (typeof params.selector === "string" && params.selector.trim()) return { selector: params.selector };
   if (required) throw new PageError("BAD_REQUEST", "give ref (from browser_snapshot_page) or selector");
@@ -1296,24 +1829,25 @@ type Found = { ok?: boolean; why?: string; retry?: boolean; doc?: string } & Rec
 async function untilReady(
   tabId: number,
   runtime: TabRuntime,
+  frame: ResolvedFrame,
   target: Target,
   expression: () => string,
   budget: number,
   signal: AbortSignal,
   settle?: (found: Found) => Promise<boolean>,
 ): Promise<Found> {
-  if ("ref" in target && !runtime.refDoc) {
+  if ("ref" in target && !runtime.refDocs.has(frame.frameId)) {
     throw new PageError("STALE_REF", "Take a fresh browser_snapshot_page before using an element ref.");
   }
   const deadline = Date.now() + budget;
   for (;;) {
     if (signal.aborted) throw new PageError("ABORTED", "the action was interrupted");
-    const found = (await evaluate(tabId, expression()).catch((error) => {
+    const found = (await evaluateInFrame(tabId, runtime, frame, expression()).catch((error) => {
       if (error instanceof PageError && error.code === "PAGE_ERROR") return { ok: false, why: error.message, retry: true };
       throw error;
     })) as Found | undefined;
     if (isObject(found) && found.ok === true) {
-      if ("ref" in target) checkRefDoc(runtime, found.doc);
+      if ("ref" in target) checkRefDoc(runtime, frame.frameId, found.doc);
       if (!settle || (await settle(found))) return found;
     } else {
       const why = isObject(found) && typeof found.why === "string" ? found.why : "the element is not ready";
@@ -1474,31 +2008,164 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
   const grant = needGrant(tabId);
 
   switch (method) {
+    case "page.frames": {
+      const runtime = await requireAttached(tabId);
+      const frames = await listFrames(tabId, runtime);
+      return {
+        frames: frames.map((f) => ({
+          frame: f.alias,
+          frameId: f.frameId,
+          ...(f.parentAlias ? { parentFrame: f.parentAlias } : {}),
+          url: f.url,
+          name: f.name,
+          crossOrigin: f.crossOrigin,
+        })),
+      };
+    }
+    case "page.activate": {
+      await requireAttached(tabId);
+      const before = await readTabThrottleState(tabId);
+      const tab = await chrome.tabs.update(tabId, { active: true });
+      if (params.focus_window !== false && tab && typeof tab.windowId === "number") {
+        await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+      }
+      await cdp(tabId, "Page.bringToFront").catch(() => {});
+      await sleep(50);
+      const sample = (await evaluate(tabId, rafSampleExpression(200)).catch(() => undefined)) as
+        | { visibilityState?: string; fps?: number; frames?: number; maxGapMs?: number }
+        | undefined;
+      const after = await readTabThrottleState(tabId);
+      const afterVisibility = sample?.visibilityState ?? after.visibilityState;
+      const fps = typeof sample?.fps === "number" ? sample.fps : 0;
+      const maxGapMs = typeof sample?.maxGapMs === "number" ? sample.maxGapMs : 0;
+      return {
+        beforeVisibility: before.active ? before.visibilityState : "background",
+        afterVisibility,
+        fps,
+        maxGapMs,
+        throttled: !after.active || afterVisibility !== "visible" || fps < 10,
+      };
+    }
+    case "page.set_files": {
+      const runtime = await requireAttached(tabId);
+      const target = targetFrom(params, true)!;
+      const { frame } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
+      const files = Array.isArray(params.files)
+        ? params.files.filter((p): p is string => typeof p === "string" && p.length > 0)
+        : [];
+      const checkAccept = params.check_accept !== false;
+      const probe = await untilReady(
+        tabId,
+        runtime,
+        frame,
+        target,
+        () => fileInputProbeExpression(target),
+        waitBudget(params),
+        signal,
+      );
+      const multiple = probe.multiple === true;
+      const accept = typeof probe.accept === "string" ? probe.accept : "";
+      if (files.length > 1 && !multiple) {
+        throw new PageError("NOT_MULTIPLE", "this <input type=\"file\"> does not have the multiple attribute (pass 1 file)");
+      }
+      if (checkAccept && accept && files.length > 0) {
+        const rejected = files.filter((p) => !matchesAccept(p, accept));
+        if (rejected.length > 0) {
+          const names = rejected.map((p) => p.split(/[/\\]/).pop() ?? p).join(", ");
+          throw new PageError(
+            "ACCEPT_MISMATCH",
+            `file(s) ${names} do not match input accept="${accept}". Pass matching files or set check_accept: false.`,
+          );
+        }
+      }
+      const contextId = await resolveContextId(tabId, runtime, frame);
+      const evalRes = await cdp(
+        tabId,
+        "Runtime.evaluate",
+        {
+          expression: resolveElementExpression(target),
+          returnByValue: false,
+          ...(contextId !== undefined ? { contextId } : {}),
+        },
+        frame.sessionId,
+      );
+      const objectId =
+        isObject(evalRes.result) && typeof evalRes.result.objectId === "string" ? evalRes.result.objectId : undefined;
+      if (!objectId) throw new PageError("BAD_TARGET", "could not resolve the file input element");
+      try {
+        await cdp(tabId, "DOM.setFileInputFiles", { objectId, files }, frame.sessionId);
+        const readBack = await cdp(
+          tabId,
+          "Runtime.callFunctionOn",
+          {
+            objectId,
+            returnByValue: true,
+            functionDeclaration: `function() {
+              const list = this.files ? Array.from(this.files) : [];
+              return list.map((f) => ({ name: f.name, size: f.size, type: f.type }));
+            }`,
+          },
+          frame.sessionId,
+        );
+        const attached =
+          isObject(readBack.result) && Array.isArray(readBack.result.value) ? readBack.result.value : [];
+        if (files.length > 0 && attached.length === 0) {
+          throw new PageError("UPLOAD_FAILED", "Chrome did not attach the file(s); check file permissions and path");
+        }
+        return { ok: true, frame: frame.alias, files: attached };
+      } finally {
+        await cdp(tabId, "Runtime.releaseObject", { objectId }, frame.sessionId).catch(() => {});
+      }
+    }
     case "page.snapshot": {
       const runtime = await requireAttached(tabId);
+      const { frame } = await resolveTargetFrame(tabId, runtime, params.frame);
       const max = Math.min(500, Math.max(1, typeof params.max_elements === "number" ? Math.floor(params.max_elements) : 200));
-      const value = await evaluate(tabId, snapshotExpression(max, params.locators === true));
+      const prefix = frame.alias === "f0" ? "" : frame.alias;
+      const value = await evaluateInFrame(tabId, runtime, frame, snapshotExpression(max, params.locators === true, prefix));
       if (!isObject(value)) throw new PageError("PAGE_ERROR", "the page returned no snapshot");
-      runtime.refDoc = typeof value.doc === "string" ? value.doc : undefined;
-      if (runtime.dialog) {
-        const dialog = runtime.dialog;
-        runtime.dialog = undefined;
-        return { ...(value as Record<string, unknown>), dialog };
+      if (typeof value.doc === "string") {
+        runtime.refDocs.set(frame.frameId, value.doc);
+        if (frame.alias === "f0") runtime.refDoc = value.doc;
       }
-      return value;
+      const throttle = await readTabThrottleState(tabId);
+      const visibilityState =
+        typeof value.visibilityState === "string" ? value.visibilityState : throttle.visibilityState;
+      const throttled = throttle.throttled || visibilityState !== "visible";
+      const out: Record<string, unknown> = {
+        ...(value as Record<string, unknown>),
+        frame: frame.alias,
+        visibilityState: throttle.active ? visibilityState : "background",
+        ...(throttled ? { throttled: true } : {}),
+      };
+      if (runtime.dialog) {
+        out.dialog = runtime.dialog;
+        runtime.dialog = undefined;
+      }
+      return out;
     }
     case "page.text": {
       const runtime = await requireAttached(tabId);
       const target = targetFrom(params, false);
+      const { frame } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
       const format = params.format === "html" ? "html" : "text";
       const offset = Math.max(0, typeof params.offset === "number" ? Math.floor(params.offset) : 0);
       const max = Math.min(100_000, Math.max(100, typeof params.max_chars === "number" ? Math.floor(params.max_chars) : 20_000));
       if (!target) {
-        const value = await evaluate(tabId, readTextExpression(undefined, format, offset, max));
+        const value = await evaluateInFrame(tabId, runtime, frame, readTextExpression(undefined, format, offset, max));
         if (!isObject(value) || value.ok !== true) throw new PageError("PAGE_ERROR", "the page returned no text");
-        return value;
+        return { ...(value as Record<string, unknown>), frame: frame.alias };
       }
-      return untilReady(tabId, runtime, target, () => readTextExpression(target, format, offset, max), waitBudget(params), signal);
+      const value = await untilReady(
+        tabId,
+        runtime,
+        frame,
+        target,
+        () => readTextExpression(target, format, offset, max),
+        waitBudget(params),
+        signal,
+      );
+      return { ...value, frame: frame.alias };
     }
     case "page.evaluate": {
       const runtime = await requireAttached(tabId);
@@ -1506,11 +2173,12 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       if (!expression.trim()) throw new PageError("BAD_REQUEST", "expression is required");
       const timeout = Math.min(60_000, Math.max(100, typeof params.eval_timeout_ms === "number" ? Math.floor(params.eval_timeout_ms) : 10_000));
       const target = targetFrom(params, false);
+      const { frame } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
       const fnLike = /^\s*(async\s+)?(function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)/.test(expression);
       let source = expression;
       if (target) {
         if (!fnLike) throw new PageError("BAD_REQUEST", "with ref or selector, expression must be a function such as (el) => el.textContent");
-        await untilReady(tabId, runtime, target, () => focusFreeProbe(target), waitBudget(params), signal);
+        await untilReady(tabId, runtime, frame, target, () => focusFreeProbe(target), waitBudget(params), signal);
         const element =
           "ref" in target
             ? `document.querySelector('[data-strata-ref="${target.ref}"]')`
@@ -1519,29 +2187,41 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       } else if (fnLike) {
         source = `(\n${expression}\n)()`;
       }
+      const contextId = await resolveContextId(tabId, runtime, frame);
       // REPL mode awaits top-level `await`, but a completion value that is
       // itself a promise comes back unsettled: settle it by handle.
       const group = "strata-eval";
-      let result = await cdp(tabId, "Runtime.evaluate", {
-        expression: source,
-        returnByValue: fnLike,
-        awaitPromise: true,
-        userGesture: true,
-        replMode: !fnLike,
-        timeout,
-        ...(fnLike ? {} : { objectGroup: group }),
-      });
+      let result = await cdp(
+        tabId,
+        "Runtime.evaluate",
+        {
+          expression: source,
+          returnByValue: fnLike,
+          awaitPromise: true,
+          userGesture: true,
+          replMode: !fnLike,
+          timeout,
+          ...(contextId !== undefined ? { contextId } : {}),
+          ...(fnLike ? {} : { objectGroup: group }),
+        },
+        frame.sessionId,
+      );
       if (!fnLike) {
         try {
           const handle = (isObject(result.result) ? result.result : {}) as { subtype?: string; objectId?: string };
           if (!result.exceptionDetails && handle.objectId && handle.subtype !== "node") {
             result =
               handle.subtype === "promise"
-                ? await cdp(tabId, "Runtime.awaitPromise", { promiseObjectId: handle.objectId, returnByValue: true })
-                : await cdp(tabId, "Runtime.callFunctionOn", { objectId: handle.objectId, functionDeclaration: "function () { return this; }", returnByValue: true });
+                ? await cdp(tabId, "Runtime.awaitPromise", { promiseObjectId: handle.objectId, returnByValue: true }, frame.sessionId)
+                : await cdp(
+                    tabId,
+                    "Runtime.callFunctionOn",
+                    { objectId: handle.objectId, functionDeclaration: "function () { return this; }", returnByValue: true },
+                    frame.sessionId,
+                  );
           }
         } finally {
-          await cdp(tabId, "Runtime.releaseObjectGroup", { objectGroup: group }).catch(() => {});
+          await cdp(tabId, "Runtime.releaseObjectGroup", { objectGroup: group }, frame.sessionId).catch(() => {});
         }
       }
       const details = result.exceptionDetails as { text?: string; exception?: { description?: string } } | undefined;
@@ -1550,14 +2230,15 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
         throw new PageError("EVAL_ERROR", text.slice(0, 2000));
       }
       const inner = (isObject(result.result) ? result.result : {}) as { type?: string; subtype?: string; value?: unknown; description?: string; unserializableValue?: string };
-      if (inner.type === "undefined") return { type: "undefined" };
-      if (inner.unserializableValue !== undefined) return { type: inner.type, text: inner.unserializableValue };
+      if (inner.type === "undefined") return { type: "undefined", frame: frame.alias };
+      if (inner.unserializableValue !== undefined) return { type: inner.type, text: inner.unserializableValue, frame: frame.alias };
       if (inner.subtype === "node" || (inner.value === undefined && inner.description)) {
-        return { type: inner.subtype ?? inner.type, text: inner.description ?? "" };
+        return { type: inner.subtype ?? inner.type, text: inner.description ?? "", frame: frame.alias };
       }
-      return { type: inner.type, value: inner.value };
+      return { type: inner.type, value: inner.value, frame: frame.alias };
     }
     case "page.wait": {
+      const runtime = await requireAttached(tabId);
       const conditions: WaitConditions = {};
       if (typeof params.text === "string") conditions.text = params.text;
       if (typeof params.text_gone === "string") conditions.text_gone = params.text_gone;
@@ -1579,10 +2260,11 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
         }
         let met = false;
         try {
-          met = (await evaluate(tabId, expression)) === true;
+          const { frame } = await resolveTargetFrame(tabId, runtime, params.frame);
+          met = (await evaluateInFrame(tabId, runtime, frame, expression)) === true;
         } catch (error) {
-          if (error instanceof PageError && error.code === "PAGE_ERROR") {
-            // A page that is mid-navigation may not have a document yet.
+          if (error instanceof PageError && (error.code === "PAGE_ERROR" || error.code === "NO_SUCH_FRAME" || error.code === "FRAME_CONTEXT_MISSING")) {
+            // A page or subframe that is mid-navigation may not have a document yet.
             met = false;
           } else throw error;
         }
@@ -1594,6 +2276,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
     case "page.click": {
       const runtime = await requireAttached(tabId);
       const target = targetFrom(params, true)!;
+      const { frame, all } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
       const budget = waitBudget(params);
       // Two reads 60 ms apart must agree before the click: an element still
       // animating into place would take the click at its old position.
@@ -1613,10 +2296,11 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
               return same;
             }
           : undefined;
-      const box = await untilReady(tabId, runtime, target, () => boxExpression(target), budget, signal, settle);
+      const box = await untilReady(tabId, runtime, frame, target, () => boxExpression(target), budget, signal, settle);
+      const offset = frame.alias === "f0" ? { x: 0, y: 0 } : await frameViewportRect(tabId, runtime, frame, all, true);
       const before = typeof box.doc === "string" ? box.doc : "";
-      const x = typeof box.x === "number" ? box.x : 0;
-      const y = typeof box.y === "number" ? box.y : 0;
+      const x = offset.x + (typeof box.x === "number" ? box.x : 0);
+      const y = offset.y + (typeof box.y === "number" ? box.y : 0);
       const button = params.button === "right" || params.button === "middle" ? params.button : "left";
       const clickCount = Math.min(3, Math.max(1, typeof params.click_count === "number" ? Math.floor(params.click_count) : 1));
       const buttonBits = button === "right" ? 2 : button === "middle" ? 4 : 1;
@@ -1650,16 +2334,28 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       } finally {
         dialogResult = finishDialog(runtime);
       }
-      const after = await evaluate(tabId, currentDocExpression).catch(() => "");
-      if (typeof after === "string" && after !== before) runtime.refDoc = undefined;
-      return { ok: true, docChanged: typeof after === "string" && after !== before, ...dialogResult };
+      const after = await evaluateInFrame(tabId, runtime, frame, currentDocExpression).catch(() => "");
+      if (typeof after === "string" && after !== before) {
+        runtime.refDocs.delete(frame.frameId);
+        if (frame.alias === "f0") runtime.refDoc = undefined;
+      }
+      const throttle = await readTabThrottleState(tabId);
+      return {
+        ok: true,
+        docChanged: typeof after === "string" && after !== before,
+        visibilityState: throttle.active ? throttle.visibilityState : "background",
+        ...(throttle.throttled ? { throttled: true } : {}),
+        ...dialogResult,
+      };
     }
     case "page.hover": {
       const runtime = await requireAttached(tabId);
       const target = targetFrom(params, true)!;
-      const box = await untilReady(tabId, runtime, target, () => boxExpression(target), waitBudget(params), signal);
-      const x = typeof box.x === "number" ? box.x : 0;
-      const y = typeof box.y === "number" ? box.y : 0;
+      const { frame, all } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
+      const box = await untilReady(tabId, runtime, frame, target, () => boxExpression(target), waitBudget(params), signal);
+      const offset = frame.alias === "f0" ? { x: 0, y: 0 } : await frameViewportRect(tabId, runtime, frame, all, true);
+      const x = offset.x + (typeof box.x === "number" ? box.x : 0);
+      const y = offset.y + (typeof box.y === "number" ? box.y : 0);
       if (signal.aborted) throw new PageError("ABORTED", "the action was interrupted");
       await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 });
       const dwell = Math.min(5000, Math.max(0, typeof params.dwell_ms === "number" ? Math.floor(params.dwell_ms) : 100));
@@ -1670,13 +2366,23 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const runtime = await requireAttached(tabId);
       const from = targetFrom(params, true)!;
       const to = targetFrom({ ref: params.to_ref, selector: params.to_selector }, true)!;
+      const { frame: fromFrame, all } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
+      const { frame: toFrame } = await resolveTargetFrame(tabId, runtime, params.frame, params.to_ref);
       const budget = waitBudget(params);
-      const fromBox = await untilReady(tabId, runtime, from, () => boxExpression(from), budget, signal);
-      const toBox = await untilReady(tabId, runtime, to, () => boxExpression(to, false), budget, signal);
-      const x1 = typeof fromBox.x === "number" ? fromBox.x : 0;
-      const y1 = typeof fromBox.y === "number" ? fromBox.y : 0;
-      const x2 = typeof toBox.x === "number" ? toBox.x : 0;
-      const y2 = typeof toBox.y === "number" ? toBox.y : 0;
+      const fromBox = await untilReady(tabId, runtime, fromFrame, from, () => boxExpression(from), budget, signal);
+      const toBox = await untilReady(tabId, runtime, toFrame, to, () => boxExpression(to, false), budget, signal);
+      const fromOffset =
+        fromFrame.alias === "f0" ? { x: 0, y: 0 } : await frameViewportRect(tabId, runtime, fromFrame, all, true);
+      const toOffset =
+        toFrame.alias === "f0"
+          ? { x: 0, y: 0 }
+          : toFrame.frameId === fromFrame.frameId
+            ? fromOffset
+            : await frameViewportRect(tabId, runtime, toFrame, all, false);
+      const x1 = fromOffset.x + (typeof fromBox.x === "number" ? fromBox.x : 0);
+      const y1 = fromOffset.y + (typeof fromBox.y === "number" ? fromBox.y : 0);
+      const x2 = toOffset.x + (typeof toBox.x === "number" ? toBox.x : 0);
+      const y2 = toOffset.y + (typeof toBox.y === "number" ? toBox.y : 0);
       const steps = Math.min(60, Math.max(2, typeof params.steps === "number" ? Math.floor(params.steps) : 12));
       const hold = Math.min(1000, Math.max(0, typeof params.hold_ms === "number" ? Math.floor(params.hold_ms) : 100));
       let pressed = false;
@@ -1731,19 +2437,23 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
         }
       }
       await sleep(80);
-      const after = await evaluate(tabId, currentDocExpression).catch(() => "");
+      const after = await evaluateInFrame(tabId, runtime, fromFrame, currentDocExpression).catch(() => "");
       const docChanged = typeof after === "string" && after !== fromBox.doc;
-      if (docChanged) runtime.refDoc = undefined;
+      if (docChanged) {
+        runtime.refDocs.delete(fromFrame.frameId);
+        if (fromFrame.alias === "f0") runtime.refDoc = undefined;
+      }
       return { ok: true, docChanged };
     }
     case "page.fill": {
       const runtime = await requireAttached(tabId);
       const target = targetFrom(params, true)!;
+      const { frame } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
       const text = typeof params.text === "string" ? params.text : "";
       armDialog(runtime, params.dialog);
       let dialogResult: { dialog?: DialogRecord } = {};
       try {
-        await untilReady(tabId, runtime, target, () => fillExpression(target, text), waitBudget(params), signal);
+        await untilReady(tabId, runtime, frame, target, () => fillExpression(target, text), waitBudget(params), signal);
       } finally {
         dialogResult = finishDialog(runtime);
       }
@@ -1753,7 +2463,8 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const runtime = await requireAttached(tabId);
       const key = typeof params.key === "string" ? params.key : "";
       const target = targetFrom(params, false);
-      if (target) await untilReady(tabId, runtime, target, () => focusExpression(target), waitBudget(params), signal);
+      const { frame } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
+      if (target) await untilReady(tabId, runtime, frame, target, () => focusExpression(target), waitBudget(params), signal);
       armDialog(runtime, params.dialog);
       let dialogResult: { dialog?: DialogRecord } = {};
       try {
@@ -1765,15 +2476,16 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       return { ok: true, ...dialogResult };
     }
     case "page.scroll": {
-      await requireAttached(tabId);
+      const runtime = await requireAttached(tabId);
+      const { frame, all } = await resolveTargetFrame(tabId, runtime, params.frame);
       const amount = Math.min(3000, Math.max(1, typeof params.amount === "number" ? Math.floor(params.amount) : 600));
       const up = params.direction === "up";
-      const size = (await evaluate(tabId, "({ w: innerWidth, h: innerHeight })")) as { w?: number; h?: number } | undefined;
-      const x = Math.max(1, Math.floor((size?.w ?? 800) / 2));
-      const y = Math.max(1, Math.floor((size?.h ?? 600) / 2));
+      const rect = await frameViewportRect(tabId, runtime, frame, all, true);
+      const x = Math.max(1, Math.floor(rect.x + rect.w / 2));
+      const y = Math.max(1, Math.floor(rect.y + rect.h / 2));
       await cdp(tabId, "Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: up ? -amount : amount });
       await sleep(60);
-      return (await evaluate(tabId, scrollInfoExpression)) ?? {};
+      return (await evaluateInFrame(tabId, runtime, frame, scrollInfoExpression)) ?? {};
     }
     case "page.resize": {
       const runtime = await requireAttached(tabId);
@@ -1905,20 +2617,33 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       return { ok: true };
     }
     case "page.screenshot": {
-      await requireAttached(tabId);
+      const runtime = await requireAttached(tabId);
+      const { frame, all } = await resolveTargetFrame(tabId, runtime, params.frame);
       const fullPage = params.full_page === true;
       let shot: Record<string, unknown>;
       let mime = "image/png";
-      if (fullPage) {
+      let clip: { x: number; y: number; width: number; height: number; scale: number } | undefined;
+      if (frame.alias !== "f0") {
+        const rect = await frameViewportRect(tabId, runtime, frame, all, true);
+        clip = {
+          x: Math.max(0, Math.floor(rect.x)),
+          y: Math.max(0, Math.floor(rect.y)),
+          width: Math.max(1, Math.ceil(rect.w)),
+          height: Math.max(1, Math.ceil(rect.h)),
+          scale: 1,
+        };
+      } else if (fullPage) {
         const metrics = await cdp(tabId, "Page.getLayoutMetrics");
         const size = (isObject(metrics.cssContentSize) ? metrics.cssContentSize : metrics.contentSize) as
           | { width?: number; height?: number }
           | undefined;
-        const clip = { x: 0, y: 0, width: Math.max(1, Math.ceil(size?.width ?? 0)), height: Math.max(1, Math.ceil(size?.height ?? 0)), scale: 1 };
-        shot = await cdp(tabId, "Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip });
-      } else {
-        shot = await cdp(tabId, "Page.captureScreenshot", { format: "png" });
+        clip = { x: 0, y: 0, width: Math.max(1, Math.ceil(size?.width ?? 0)), height: Math.max(1, Math.ceil(size?.height ?? 0)), scale: 1 };
       }
+      shot = await cdp(tabId, "Page.captureScreenshot", {
+        format: "png",
+        ...(fullPage ? { captureBeyondViewport: true } : {}),
+        ...(clip ? { clip } : {}),
+      });
       if (typeof shot.data !== "string") throw new PageError("PAGE_ERROR", "Chrome returned no screenshot");
       if (shot.data.length > MAX_SCREENSHOT) {
         mime = "image/jpeg";
@@ -1926,12 +2651,20 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
           format: "jpeg",
           quality: 70,
           ...(fullPage ? { captureBeyondViewport: true } : {}),
+          ...(clip ? { clip } : {}),
         });
         if (typeof shot.data !== "string" || shot.data.length > MAX_SCREENSHOT) {
           throw new PageError("SCREENSHOT_TOO_LARGE", t("截图太大，无法返回。", "The screenshot is too large to return."));
         }
       }
-      return { data: shot.data, mime };
+      const throttle = await readTabThrottleState(tabId);
+      return {
+        data: shot.data,
+        mime,
+        frame: frame.alias,
+        visibilityState: throttle.active ? throttle.visibilityState : "background",
+        ...(throttle.throttled ? { throttled: true } : {}),
+      };
     }
     case "page.console": {
       const runtime = await requireAttached(tabId);

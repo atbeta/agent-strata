@@ -171,11 +171,16 @@ export type BridgeFrame =
 
 /** The request methods the extension serves for the bridge. */
 export type PageMethod =
+  | "page.frames"
+  | "page.activate"
+  | "page.set_files"
   | "page.snapshot"
   | "page.text"
   | "page.evaluate"
   | "page.wait"
   | "page.click"
+  | "page.hover"
+  | "page.drag"
   | "page.fill"
   | "page.press"
   | "page.scroll"
@@ -196,6 +201,17 @@ export type PageMethod =
   | "page.stream.close"
   | "page.release"
   | "page.close";
+
+/**
+ * Parse a snapshot element reference (`e3` for the top document, or `f2:e12`
+ * for an element inside a child frame). Returns undefined for invalid syntax.
+ */
+export function parseElementRef(value: unknown): { ref: string; frameAlias?: string } | undefined {
+  if (typeof value !== "string") return undefined;
+  const match = /^(?:(f\d{1,4}):)?(e\d{1,5})$/.exec(value);
+  if (!match) return undefined;
+  return match[1] ? { ref: value, frameAlias: match[1] } : { ref: value };
+}
 
 /** The request methods the extension asks of the bridge. */
 export type UiMethod = "grant.create" | "grant.revoke" | "grant.stop-all" | "tabs.list";

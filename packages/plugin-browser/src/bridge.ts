@@ -9,7 +9,8 @@
 
 import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve as resolvePath } from "node:path";
 import type {
   Logger,
   PluginSocket,
@@ -29,6 +30,7 @@ import {
   isObject,
   normalizePairingCode,
   originOf,
+  parseElementRef,
   parseFrame,
   redactUrl,
   type BrowserAccessMode,
@@ -119,6 +121,9 @@ interface SnapshotElement {
   tag?: unknown;
   name?: unknown;
   type?: unknown;
+  accept?: unknown;
+  multiple?: unknown;
+  hidden?: unknown;
   disabled?: unknown;
   checked?: unknown;
   locator?: unknown;
@@ -1234,6 +1239,12 @@ export class BrowserBridge {
           return this.statusTool(sessionId);
         case "tabs":
           return this.tabsTool(sessionId);
+        case "list_frames":
+          return await this.framesTool(input, sessionId, signal);
+        case "activate":
+          return await this.activateTool(input, sessionId, signal);
+        case "set_files":
+          return await this.setFilesTool(input, sessionId, signal);
         case "snapshot_page":
           return await this.snapshotTool(input, sessionId, signal);
         case "read_text":
@@ -1391,14 +1402,151 @@ export class BrowserBridge {
     return { output: lines.join("\n") };
   }
 
+  private throttlingNote(value: unknown): string {
+    if (!isObject(value)) return "";
+    if (value.throttled !== true && value.visibilityState !== "hidden") return "";
+    const vis = typeof value.visibilityState === "string" ? value.visibilityState : "hidden";
+    return `\nWarning: this tab is in the background (visibilityState=${vis}); Chrome throttles rAF/timers/animations. Call browser_activate before visual or animation assertions.`;
+  }
+
+  private frameIn(input: Record<string, unknown>, grant: BrowserGrant): { frame?: string } {
+    if (input.frame === undefined || input.frame === "") return {};
+    if (typeof input.frame !== "string" || !input.frame.trim() || input.frame.length > 500) {
+      throw new BrowserError("frame must be a non-empty frame alias (e.g. f1), frameId, name, or URL substring.", "bad_frame", 400);
+    }
+    this.requireExtensionFor(grant, [1, 4], "frame targeting");
+    return { frame: input.frame.trim() };
+  }
+
+  private async framesTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 4], "browser_list_frames");
+    const result = await this.sendToGrant<{ frames?: unknown }>(grant, "page.frames", {}, signal);
+    this.touch(grant);
+    const frames = Array.isArray(result?.frames) ? result.frames.filter(isObject) : [];
+    if (frames.length === 0) return { output: `Page ${grant.id}: no frames reported.` };
+    const lines = [`Frames in page ${grant.id} (${frames.length}):`];
+    for (const f of frames) {
+      const alias = textIn(f.frame, "?", 16);
+      const frameId = textIn(f.frameId, "", 80);
+      const url = textIn(f.url, "", 500) || "(about:blank)";
+      const name = textIn(f.name, "", 120);
+      const parent = typeof f.parentFrame === "string" && f.parentFrame ? `parent=${f.parentFrame}` : "main";
+      const originKind = f.crossOrigin === true ? "cross-origin" : "same-origin";
+      const bits = [`- ${alias} (${parent}${f.parentFrame ? `, ${originKind}` : ""})`];
+      if (name) bits.push(`name=${JSON.stringify(name)}`);
+      bits.push(url);
+      if (frameId) bits.push(`[id=${frameId}]`);
+      lines.push(bits.join(" · "));
+    }
+    lines.push("Pass frame (e.g. f1, frameId, name, or a unique URL substring) to snapshot_page, read_text, evaluate_script, click_element, fill_element, press_key, wait_for, scroll_page, take_screenshot, or set_files.");
+    return { output: lines.join("\n") };
+  }
+
+  private async activateTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 4], "browser_activate");
+    const focusWindow = input.focus_window !== false;
+    const result = await this.sendToGrant<{
+      beforeVisibility?: string;
+      afterVisibility?: string;
+      fps?: number;
+      maxGapMs?: number;
+      throttled?: boolean;
+    }>(grant, "page.activate", { focus_window: focusWindow }, signal);
+    this.touch(grant);
+    const before = textIn(result?.beforeVisibility, "unknown", 20);
+    const after = textIn(result?.afterVisibility, "unknown", 20);
+    const fps = typeof result?.fps === "number" ? `${result.fps} fps` : "unknown fps";
+    const gap = typeof result?.maxGapMs === "number" ? `, max frame gap ${result.maxGapMs} ms` : "";
+    const warn =
+      result?.throttled === true
+        ? "\nNote: rendering still appears throttled (e.g. window minimized or headless compositor cap)."
+        : "";
+    return {
+      output: `Page ${grant.id}: activated (visibilityState: ${before} → ${after}, sampled ${fps}${gap}).${warn}`,
+    };
+  }
+
+  private resolveUploadPaths(raw: unknown): string[] {
+    if (!Array.isArray(raw)) throw new BrowserError("paths must be an array of local file paths.", "bad_files", 400);
+    if (raw.length > 50) throw new BrowserError("at most 50 files can be attached at once.", "bad_files", 400);
+    const home = homedir();
+    const out: string[] = [];
+    for (const item of raw) {
+      if (typeof item !== "string" || !item.trim()) {
+        throw new BrowserError("every entry in paths must be a non-empty file path string.", "bad_files", 400);
+      }
+      const trimmed = item.trim();
+      const expanded =
+        trimmed === "~"
+          ? home
+          : trimmed.startsWith("~/") || trimmed.startsWith("~\\")
+            ? join(home, trimmed.slice(2))
+            : trimmed;
+      const abs = resolvePath(expanded);
+      let stat: ReturnType<typeof statSync>;
+      try {
+        stat = statSync(abs);
+      } catch {
+        throw new BrowserError(`File not found: ${abs}`, "file_not_found", 400);
+      }
+      if (!stat.isFile()) {
+        throw new BrowserError(`Not a regular file: ${abs}`, "not_a_file", 400);
+      }
+      out.push(abs);
+    }
+    return out;
+  }
+
+  private async setFilesTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 4], "browser_set_files");
+    const frame = this.frameIn(input, grant);
+    const target = this.targetIn(input, true, grant);
+    const files = this.resolveUploadPaths(input.paths);
+    const checkAccept = input.check_accept !== false;
+    const result = await this.sendToGrant<{
+      frame?: string;
+      files?: { name?: string; size?: number; type?: string }[];
+    }>(
+      grant,
+      "page.set_files",
+      { ...frame, ...target.params, files, check_accept: checkAccept },
+      signal,
+    );
+    this.touch(grant);
+    const frameTag = typeof result?.frame === "string" && result.frame !== "f0" ? ` (frame ${result.frame})` : "";
+    const attached = Array.isArray(result?.files) ? result.files : [];
+    if (files.length === 0) {
+      return { output: `Page ${grant.id}${frameTag}: cleared files on ${target.label}.` + this.pauseNote(grant) };
+    }
+    const list = attached
+      .map((f) => {
+        const name = textIn(f.name, "?", 200);
+        const size = typeof f.size === "number" ? ` (${f.size} bytes)` : "";
+        return `${name}${size}`;
+      })
+      .join(", ");
+    return {
+      output:
+        `Page ${grant.id}${frameTag}: attached ${attached.length || files.length} file(s) to ${target.label}${list ? `: ${list}` : ""}.` +
+        this.pauseNote(grant),
+    };
+  }
+
   private formatSnapshot(grant: BrowserGrant, value: unknown): string {
     if (!isObject(value)) throw new BrowserError("Chrome returned an empty snapshot", "bad_snapshot", 502);
     const doc = typeof value.doc === "string" ? value.doc : "?";
     const url = typeof value.url === "string" ? value.url : grant.url;
     const title = typeof value.title === "string" ? value.title : grant.title;
+    const frameTag = typeof value.frame === "string" && value.frame && value.frame !== "f0" ? ` [frame ${value.frame}]` : "";
     const elements = Array.isArray(value.elements) ? (value.elements as SnapshotElement[]) : [];
     const truncated = typeof value.truncated === "number" ? value.truncated : 0;
-    const lines = [`Page ${grant.id}: ${title || "(untitled)"}`, `URL: ${url}`, `Document: ${doc}`];
+    const lines = [`Page ${grant.id}${frameTag}: ${title || "(untitled)"}`, `URL: ${url}`, `Document: ${doc}`];
     if (grant.errorPage) lines.push("Chrome is showing its own error page for this URL; browser_navigate_page can go elsewhere, back or reload.");
     if (typeof value.dialog === "string" && value.dialog) {
       lines.push(`A page dialog was dismissed with Cancel: ${value.dialog.slice(0, 500)}`);
@@ -1408,12 +1556,15 @@ export class BrowserBridge {
     } else {
       lines.push(`Interactive elements (${elements.length} shown${truncated > 0 ? `, ${truncated} more` : ""}):`);
       for (const element of elements) {
-        const ref = textIn(element.ref, "?", 12);
+        const ref = textIn(element.ref, "?", 20);
         const role = textIn(element.role, "element", 40);
         const name = textIn(element.name, "", 240).replace(/\s+/g, " ");
         const bits = [`[${ref}] ${role}`];
         if (name) bits.push(JSON.stringify(name));
         if (typeof element.type === "string" && element.type) bits.push(`type=${element.type}`);
+        if (typeof element.accept === "string" && element.accept) bits.push(`accept=${JSON.stringify(element.accept)}`);
+        if (element.multiple === true) bits.push("multiple");
+        if (element.hidden === true) bits.push("hidden");
         if (element.disabled === true) bits.push("disabled");
         if (element.checked === true) bits.push("checked");
         if (typeof element.css === "string" && element.css) bits.push(`css=${textIn(element.css, "", 200)}`);
@@ -1421,17 +1572,18 @@ export class BrowserBridge {
         lines.push(bits.join(" "));
       }
     }
-    return lines.join("\n");
+    return lines.join("\n") + this.throttlingNote(value);
   }
 
   private async snapshotTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
+    const frame = this.frameIn(input, grant);
     const maxElements = intIn(input.max_elements, 200, 1, 500);
     const result = await this.sendToGrant<unknown>(
       grant,
       "page.snapshot",
-      { max_elements: maxElements, locators: input.locators === true },
+      { ...frame, max_elements: maxElements, locators: input.locators === true },
       signal,
     );
     this.touch(grant);
@@ -1441,7 +1593,9 @@ export class BrowserBridge {
   private async waitTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
+    const frame = this.frameIn(input, grant);
     const params: Record<string, unknown> = {
+      ...frame,
       timeout_ms: intIn(input.timeout_ms, 5000, 50, 30_000),
     };
     if (typeof input.text === "string" && input.text.length > 0) params.text = input.text;
@@ -1460,22 +1614,34 @@ export class BrowserBridge {
     };
   }
 
-  private refIn(value: unknown): string {
-    if (typeof value !== "string" || !/^e\d{1,5}$/.test(value)) {
-      throw new BrowserError("ref must be an element reference from browser_snapshot_page, such as e3.", "bad_ref", 400);
+  private refIn(value: unknown, grant?: BrowserGrant): string {
+    const parsed = parseElementRef(value);
+    if (!parsed) {
+      throw new BrowserError(
+        "ref must be an element reference from browser_snapshot_page, such as e3 or f2:e12.",
+        "bad_ref",
+        400,
+      );
     }
-    return value;
+    if (parsed.frameAlias && grant) {
+      this.requireExtensionFor(grant, [1, 4], "frame-scoped element refs");
+    }
+    return parsed.ref;
   }
 
   /** `{ ref }` or `{ selector }` plus the auto-wait budget, as the extension takes them. */
-  private targetIn(input: Record<string, unknown>, required: boolean): { params: Record<string, unknown>; label: string } {
+  private targetIn(
+    input: Record<string, unknown>,
+    required: boolean,
+    grant?: BrowserGrant,
+  ): { params: Record<string, unknown>; label: string } {
     const params: Record<string, unknown> = {};
     if (input.timeout_ms !== undefined) params.timeout_ms = intIn(input.timeout_ms, 5000, 0, 30_000);
     if (input.ref !== undefined && input.selector !== undefined) {
       throw new BrowserError("Give ref or selector, not both.", "bad_target", 400);
     }
     if (input.ref !== undefined) {
-      params.ref = this.refIn(input.ref);
+      params.ref = this.refIn(input.ref, grant);
       return { params, label: String(params.ref) };
     }
     if (typeof input.selector === "string" && input.selector.trim()) {
@@ -1492,7 +1658,8 @@ export class BrowserBridge {
   private async clickTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
-    const target = this.targetIn(input, true);
+    const frame = this.frameIn(input, grant);
+    const target = this.targetIn(input, true, grant);
     if (input.button !== undefined && input.button !== "left" && input.button !== "right" && input.button !== "middle") {
       throw new BrowserError('button must be "left", "right" or "middle"', "bad_button", 400);
     }
@@ -1512,7 +1679,7 @@ export class BrowserBridge {
     const result = await this.sendToGrant<Record<string, unknown>>(
       grant,
       "page.click",
-      { ...target.params, button, click_count: clickCount, modifiers, ...dialog },
+      { ...frame, ...target.params, button, click_count: clickCount, modifiers, ...dialog },
       signal,
     );
     this.touch(grant);
@@ -1524,6 +1691,7 @@ export class BrowserBridge {
     return {
       output:
         `Page ${grant.id}: clicked ${target.label}${detail ? ` (${detail})` : ""}.${this.dialogLine(result)}` +
+        this.throttlingNote(result) +
         this.pauseNote(grant),
     };
   }
@@ -1532,9 +1700,10 @@ export class BrowserBridge {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
     this.requireExtensionFor(grant, [1, 2], "browser_hover_element");
-    const target = this.targetIn(input, true);
+    const frame = this.frameIn(input, grant);
+    const target = this.targetIn(input, true, grant);
     const dwell = intIn(input.dwell_ms, 100, 0, 5000);
-    await this.sendToGrant(grant, "page.hover", { ...target.params, dwell_ms: dwell }, signal);
+    await this.sendToGrant(grant, "page.hover", { ...frame, ...target.params, dwell_ms: dwell }, signal);
     this.touch(grant);
     return { output: `Page ${grant.id}: hovered over ${target.label}.` + this.pauseNote(grant) };
   }
@@ -1543,13 +1712,14 @@ export class BrowserBridge {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
     this.requireExtensionFor(grant, [1, 2], "browser_drag_element");
-    const from = this.targetIn(input, true);
+    const frame = this.frameIn(input, grant);
+    const from = this.targetIn(input, true, grant);
     if (input.to_ref !== undefined && input.to_selector !== undefined) {
       throw new BrowserError("Give to_ref or to_selector, not both.", "bad_target", 400);
     }
     let to: { params: Record<string, unknown>; label: string };
     if (input.to_ref !== undefined) {
-      const value = this.refIn(input.to_ref);
+      const value = this.refIn(input.to_ref, grant);
       to = { params: { to_ref: value }, label: value };
     } else if (typeof input.to_selector === "string" && input.to_selector.trim()) {
       if (input.to_selector.length > 1000) throw new BrowserError("to_selector is too long", "bad_target", 400);
@@ -1562,7 +1732,7 @@ export class BrowserBridge {
     await this.sendToGrant(
       grant,
       "page.drag",
-      { ...from.params, ...to.params, steps, hold_ms: hold },
+      { ...frame, ...from.params, ...to.params, steps, hold_ms: hold },
       signal,
     );
     this.touch(grant);
@@ -1638,7 +1808,8 @@ export class BrowserBridge {
   private async fillTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
-    const target = this.targetIn(input, true);
+    const frame = this.frameIn(input, grant);
+    const target = this.targetIn(input, true, grant);
     if (typeof input.text !== "string") throw new BrowserError("text must be a string", "bad_text", 400);
     if (input.text.length > 100_000) throw new BrowserError("text is too long", "bad_text", 400);
     if (input.dialog !== undefined) this.requireExtensionFor(grant, [1, 2], "dialog handling");
@@ -1646,7 +1817,7 @@ export class BrowserBridge {
     const result = await this.sendToGrant<Record<string, unknown>>(
       grant,
       "page.fill",
-      { ...target.params, text: input.text, ...dialog },
+      { ...frame, ...target.params, text: input.text, ...dialog },
       signal,
     );
     this.touch(grant);
@@ -1664,10 +1835,12 @@ export class BrowserBridge {
       throw new BrowserError("key is required (for example Enter, Tab, or ctrl+a)", "bad_key", 400);
     }
     if (input.dialog !== undefined) this.requireExtensionFor(grant, [1, 2], "dialog handling");
+    const frame = this.frameIn(input, grant);
     const dialog = this.dialogIn(input);
     const params: Record<string, unknown> = {
+      ...frame,
       key: input.key,
-      ...this.targetIn(input, false).params,
+      ...this.targetIn(input, false, grant).params,
       ...dialog,
     };
     const result = await this.sendToGrant<Record<string, unknown>>(grant, "page.press", params, signal);
@@ -1678,9 +1851,10 @@ export class BrowserBridge {
   private async scrollTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
+    const frame = this.frameIn(input, grant);
     const direction = input.direction === "up" ? "up" : "down";
     const amount = intIn(input.amount, 600, 1, 3000);
-    const result = await this.sendToGrant<{ scrollY?: number }>(grant, "page.scroll", { direction, amount }, signal);
+    const result = await this.sendToGrant<{ scrollY?: number }>(grant, "page.scroll", { ...frame, direction, amount }, signal);
     this.touch(grant);
     const y = typeof result?.scrollY === "number" ? ` (scrollY ${Math.round(result.scrollY)})` : "";
     return { output: `Page ${grant.id}: scrolled ${direction} ${amount}px${y}.` + this.pauseNote(grant) };
@@ -1842,22 +2016,32 @@ export class BrowserBridge {
   private async readTextTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
-    const target = this.targetIn(input, false);
+    const frame = this.frameIn(input, grant);
+    const target = this.targetIn(input, false, grant);
     const format = input.format === "html" ? "html" : "text";
     const offset = intIn(input.offset, 0, 0, Number.MAX_SAFE_INTEGER);
     const maxChars = intIn(input.max_chars, 20_000, 100, 100_000);
-    const result = await this.sendToGrant<{ url?: string; title?: string; contentType?: string; total?: number; offset?: number; text?: string }>(
+    const result = await this.sendToGrant<{
+      frame?: string;
+      url?: string;
+      title?: string;
+      contentType?: string;
+      total?: number;
+      offset?: number;
+      text?: string;
+    }>(
       grant,
       "page.text",
-      { ...target.params, format, offset, max_chars: maxChars },
+      { ...frame, ...target.params, format, offset, max_chars: maxChars },
       signal,
     );
     this.touch(grant);
     const text = typeof result?.text === "string" ? result.text : "";
     const total = typeof result?.total === "number" ? result.total : text.length;
     const end = offset + text.length;
+    const frameTag = typeof result?.frame === "string" && result.frame !== "f0" ? ` [frame ${result.frame}]` : "";
     const head = [
-      `Page ${grant.id}: ${textIn(result?.title, grant.title, 300) || "(untitled)"}`,
+      `Page ${grant.id}${frameTag}: ${textIn(result?.title, grant.title, 300) || "(untitled)"}`,
       `URL: ${textIn(result?.url, grant.url, 2000)}`,
       `Content-Type: ${textIn(result?.contentType, "unknown", 100)}${target.label ? ` · scope: ${target.label}` : ""} · ${format}`,
       total === 0
@@ -1875,13 +2059,20 @@ export class BrowserBridge {
       throw new BrowserError("expression is required", "bad_expression", 400);
     }
     if (input.expression.length > 100_000) throw new BrowserError("expression is too long", "bad_expression", 400);
-    const target = this.targetIn(input, false);
+    const frame = this.frameIn(input, grant);
+    const target = this.targetIn(input, false, grant);
     const params: Record<string, unknown> = {
+      ...frame,
       ...target.params,
       expression: input.expression,
       eval_timeout_ms: intIn(input.eval_timeout_ms, 10_000, 100, 60_000),
     };
-    const result = await this.sendToGrant<{ type?: string; value?: unknown; text?: string }>(grant, "page.evaluate", params, signal);
+    const result = await this.sendToGrant<{ type?: string; value?: unknown; text?: string; frame?: string }>(
+      grant,
+      "page.evaluate",
+      params,
+      signal,
+    );
     this.touch(grant);
     let rendered: string;
     if (result?.type === "undefined") rendered = "undefined";
@@ -1894,9 +2085,10 @@ export class BrowserBridge {
       }
     }
     const cut = rendered.length > MAX_EVAL_OUTPUT;
+    const frameTag = typeof result?.frame === "string" && result.frame !== "f0" ? ` [frame ${result.frame}]` : "";
     return {
       output:
-        `Page ${grant.id} → ${result?.type ?? "value"}${cut ? ` (first ${MAX_EVAL_OUTPUT} of ${rendered.length} characters)` : ""}:\n` +
+        `Page ${grant.id}${frameTag} → ${result?.type ?? "value"}${cut ? ` (first ${MAX_EVAL_OUTPUT} of ${rendered.length} characters)` : ""}:\n` +
         (cut ? rendered.slice(0, MAX_EVAL_OUTPUT) : rendered),
     };
   }
@@ -2108,11 +2300,12 @@ export class BrowserBridge {
   private async screenshotTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
+    const frame = this.frameIn(input, grant);
     const fullPage = input.full_page === true;
-    const result = await this.sendToGrant<{ data?: unknown; mime?: unknown }>(
+    const result = await this.sendToGrant<{ data?: unknown; mime?: unknown; frame?: string; throttled?: boolean; visibilityState?: string }>(
       grant,
       "page.screenshot",
-      { full_page: fullPage },
+      { ...frame, full_page: fullPage },
       signal,
     );
     this.touch(grant);
@@ -2122,8 +2315,9 @@ export class BrowserBridge {
       throw new BrowserError("Chrome returned no usable screenshot (it may be too large)", "bad_screenshot", 502);
     }
     const kb = Math.round((data.length * 3) / 4 / 1024);
+    const frameTag = typeof result?.frame === "string" && result.frame !== "f0" ? `, frame ${result.frame}` : "";
     return {
-      output: `Screenshot of page ${grant.id} (${fullPage ? "full page" : "viewport"}, ${mime}, about ${kb} KB).`,
+      output: `Screenshot of page ${grant.id} (${fullPage ? "full page" : "viewport"}${frameTag}, ${mime}, about ${kb} KB).` + this.throttlingNote(result),
       attachments: [{ type: "image", mime, data }],
     };
   }

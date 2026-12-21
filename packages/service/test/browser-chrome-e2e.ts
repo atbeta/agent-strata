@@ -262,13 +262,46 @@ async function main(): Promise<void> {
       if (path === "/delayed") return html(pageDelayed);
       if (path === "/covered") return html(pageCovered);
       if (path === "/interactions") return html(pageInteractions);
+      if (path === "/upload") {
+        return html(`<!doctype html><html><head><title>Upload</title></head><body>
+          <h1>Upload</h1>
+          <input id="txt-only" type="file" accept=".txt" style="display:none">
+          <div id="txt-out">none</div>
+          <iframe id="oopif" name="remote-frame" src="${otherOrigin}/iframe" style="width:420px;height:260px;border:4px solid #333;margin-top:40px"></iframe>
+          <script>
+            document.getElementById("txt-only").addEventListener("change", (e) => {
+              const names = Array.from(e.target.files).map((f) => f.name + ":" + f.size).join(",");
+              document.getElementById("txt-out").textContent = "uploaded:" + names;
+            });
+          </script></body></html>`);
+      }
       return html(pageMain);
     },
   });
   const otherSite = Bun.serve({
     port: 0,
     fetch(req) {
-      if (new URL(req.url).pathname === "/api") return Response.json({ ok: true });
+      const path = new URL(req.url).pathname;
+      if (path === "/api") return Response.json({ ok: true });
+      if (path === "/iframe") {
+        return html(`<!doctype html><html><head><title>OOPIF Child</title></head><body>
+          <h2>Inside OOPIF</h2>
+          <input id="child-name" placeholder="Child input">
+          <button id="child-btn">Child submit</button>
+          <input id="child-files" type="file" multiple style="display:none">
+          <div id="child-out">idle</div>
+          <div id="child-files-out">no-files</div>
+          <script>
+            localStorage.setItem("oopif_marker", "from-other-origin");
+            document.getElementById("child-btn").addEventListener("click", () => {
+              document.getElementById("child-out").textContent = "child-clicked:" + document.getElementById("child-name").value;
+            });
+            document.getElementById("child-files").addEventListener("change", (e) => {
+              const names = Array.from(e.target.files).map((f) => f.name).join(",");
+              document.getElementById("child-files-out").textContent = "child-files:" + names;
+            });
+          </script></body></html>`);
+      }
       return new Response(pageOther, { headers: { "content-type": "text/html" } });
     },
   });
@@ -788,6 +821,78 @@ async function main(): Promise<void> {
     check(!pdf.is_error && !!pdfPath && readFileSync(pdfPath!).subarray(0, 4).toString() === "%PDF", "browser_save_pdf writes a real PDF", pdf.output);
     const asNode = await callTool("evaluate_script", { page, expression: "document.querySelector('h1')" });
     check(!asNode.is_error && asNode.output.includes("h1"), "an element result is described, not serialised", asNode.output);
+
+    // Phase 1: Cross-origin OOPIF frames, file uploads (top + OOPIF), and tab activation.
+    await callTool("navigate_page", { page, url: `${origin}/upload` });
+    const framesRes = await until(
+      "OOPIF child frame to appear in list_frames",
+      () => callTool("list_frames", { page }),
+      (r) => !r.is_error && r.output.includes(`${otherOrigin}/iframe`) && r.output.includes("cross-origin"),
+      8000,
+    );
+    check(framesRes.output.includes("f0") && framesRes.output.includes("f1"), "browser_list_frames enumerates top and cross-origin OOPIF", framesRes.output);
+    const oopifAlias = framesRes.output.match(/- (f\d+) \([^)]*cross-origin[^)]*\)/)?.[1] ?? "f1";
+
+    const oopifOrigin = await callTool("evaluate_script", {
+      page,
+      frame: oopifAlias,
+      expression: "({ origin: location.origin, marker: localStorage.getItem('oopif_marker') })",
+    });
+    check(
+      !oopifOrigin.is_error && oopifOrigin.output.includes(otherOrigin) && oopifOrigin.output.includes("from-other-origin"),
+      "evaluate_script(frame) runs inside OOPIF origin and reads its localStorage",
+      oopifOrigin.output,
+    );
+
+    const oopifSnap = await callTool("snapshot_page", { page, frame: oopifAlias });
+    const childInputRef = oopifSnap.output.match(/\[(f\d+:e\d+)\] textbox "Child input"/)?.[1];
+    const childBtnRef = oopifSnap.output.match(/\[(f\d+:e\d+)\] button "Child submit"/)?.[1];
+    const childFileRef = oopifSnap.output.match(/\[(f\d+:e\d+)\] file[^\n]*multiple[^\n]*hidden/)?.[1];
+    check(!!childInputRef && !!childBtnRef && !!childFileRef, "snapshot_page(frame) returns frame-prefixed refs including hidden file input", oopifSnap.output);
+
+    if (childInputRef && childBtnRef) {
+      const filledChild = await callTool("fill_element", { page, ref: childInputRef, text: "hello-oopif" });
+      check(!filledChild.is_error, "fill_element works directly with frame-prefixed ref", filledChild.output);
+      const clickedChild = await callTool("click_element", { page, ref: childBtnRef });
+      check(!clickedChild.is_error, "click_element maps OOPIF coordinates and clicks inside cross-origin iframe", clickedChild.output);
+      const childWaited = await callTool("wait_for", { page, frame: oopifAlias, text: "child-clicked:hello-oopif", timeout_ms: 2000 });
+      check(childWaited.output.includes("Condition met"), "wait_for(frame) confirms click effect inside OOPIF", childWaited.output);
+    }
+
+    const txtFile = join(work, "hello.txt");
+    const pngFile = join(work, "sample.png");
+    writeFileSync(txtFile, "hello strata upload");
+    writeFileSync(pngFile, "fake-png-bytes");
+
+    const badAccept = await callTool("set_files", { page, selector: "#txt-only", paths: [pngFile] });
+    check(badAccept.is_error === true && badAccept.output.includes("accept"), "set_files rejects files violating input accept attribute", badAccept.output);
+    const topUpload = await callTool("set_files", { page, selector: "#txt-only", paths: [txtFile] });
+    check(!topUpload.is_error && topUpload.output.includes("hello.txt"), "set_files attaches file to hidden top-level input", topUpload.output);
+    const topUploaded = await callTool("wait_for", { page, text: "uploaded:hello.txt:", timeout_ms: 2000 });
+    check(topUploaded.output.includes("Condition met"), "top-level hidden file input fires change with File[]", topUploaded.output);
+
+    if (childFileRef) {
+      const oopifUpload = await callTool("set_files", { page, ref: childFileRef, paths: [txtFile, pngFile] });
+      check(!oopifUpload.is_error && oopifUpload.output.includes("hello.txt") && oopifUpload.output.includes("sample.png"), "set_files attaches multiple files inside cross-origin OOPIF", oopifUpload.output);
+      const oopifUploaded = await callTool("wait_for", { page, frame: oopifAlias, text: "child-files:hello.txt,sample.png", timeout_ms: 2000 });
+      check(oopifUploaded.output.includes("Condition met"), "OOPIF hidden file input fires change with multiple files", oopifUploaded.output);
+    }
+
+    const oopifShot = await callTool("take_screenshot", { page, frame: oopifAlias });
+    check(!oopifShot.is_error && (oopifShot.attachments?.length ?? 0) === 1, "take_screenshot(frame) captures child frame clip", oopifShot.output);
+
+    // Tab activation & background throttling detection: open a background tab, verify warning, then activate.
+    const bgOpened = await callTool("open", { url: `${origin}/` });
+    const bgPage = bgOpened.output.match(/page (p_[a-f0-9]+)/)?.[1];
+    check(!!bgPage, "opened background tab for activation check", bgOpened.output);
+    if (bgPage) {
+      const bgSnap = await callTool("snapshot_page", { page: bgPage });
+      check(!bgSnap.is_error && bgSnap.output.includes("browser_activate"), "snapshot_page warns when tab is background-throttled", bgSnap.output);
+      const act = await callTool("activate", { page: bgPage });
+      check(!act.is_error && act.output.includes("→ visible"), "browser_activate brings background tab to foreground", act.output);
+      await callTool("close", { page: bgPage });
+    }
+
     // Put the reader's tab back where the stop-all checks below expect it.
     await callTool("navigate_page", { page, url: `${otherOrigin}/` });
 

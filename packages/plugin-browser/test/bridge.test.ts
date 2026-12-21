@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginSocket } from "@agent-strata/plugin-sdk";
@@ -178,12 +178,13 @@ async function pairClient(
   bridge: BrowserBridge,
   clientId: string,
   browserSessionId: string,
+  extensionVersion = "t",
 ): Promise<{ socket: { sent: string[] }; handlers: UpgradeHandlers; token: string }> {
   const code = await codeOf(bridge);
   const { socket, handlers } = await openSocket(bridge);
   handlers.message(
     socket as unknown as PluginSocket,
-    JSON.stringify({ t: "hello", protocol: 1, extensionVersion: "t", clientId, code, browserSessionId }),
+    JSON.stringify({ t: "hello", protocol: 1, extensionVersion, clientId, code, browserSessionId }),
   );
   const welcome = framesOf(socket).find((frame) => frame.t === "welcome");
   return { socket, handlers, token: String(welcome?.token ?? "") };
@@ -525,4 +526,74 @@ test("browser_network surfaces redacted pre-attach timing summaries before reloa
   expect(reply.output).toContain("https://app.example/api/user → 404, 18 ms [fetch]");
   expect(reply.output).not.toContain("secret");
   expect(reply.output).not.toContain("key=123");
+});
+
+test("Phase 1 tools enforce extension 1.4+, validate upload paths, and surface throttling warnings", async () => {
+  const { bridge, dir: workDir } = makeBridge();
+  // Old extension (<1.4) gets a clear upgrade message for list_frames / activate / set_files.
+  const old = await pairClient(bridge, "client_old13", "bs_old13", "1.3.0");
+  old.handlers.message(
+    old.socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 3, title: "Old", url: "https://old.example/" }] } }),
+  );
+  const oldPage = (lastState(old.socket).grants[0] as { id: string }).id;
+  const oldFrames = await bridge.callTool("list_frames", { page: oldPage }, "ses_1");
+  expect(oldFrames.isError).toBe(true);
+  expect(oldFrames.output).toContain("v1.4");
+
+  // Modern extension (1.4.0) supports list_frames, set_files, activate, and throttling warnings.
+  const { socket, handlers } = await pairClient(bridge, "client_v14", "bs_v14", "1.4.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 11, title: "Modern", url: "https://mod.example/" }] } }),
+  );
+  const pageId = (lastState(socket).grants[0] as { id: string }).id;
+
+  // Missing file is rejected before crossing the WebSocket bridge.
+  const missing = await bridge.callTool("set_files", { page: pageId, selector: "#f", paths: [join(workDir, "nope.txt")] }, "ses_1");
+  expect(missing.isError).toBe(true);
+  expect(missing.output).toContain("File not found");
+
+  // Directory is rejected as not a regular file.
+  const isDir = await bridge.callTool("set_files", { page: pageId, selector: "#f", paths: [workDir] }, "ses_1");
+  expect(isDir.isError).toBe(true);
+  expect(isDir.output).toContain("Not a regular file");
+
+  // Existing regular file forwards absolute path to page.set_files.
+  const fileA = join(workDir, "doc.txt");
+  writeFileSync(fileA, "abc");
+  const uploadPromise = bridge.callTool("set_files", { page: pageId, ref: "f1:e4", paths: [fileA] }, "ses_1");
+  await Bun.sleep(5);
+  const uploadReq = [...framesOf(socket)]
+    .reverse()
+    .find((frame) => frame.t === "req" && frame.method === "page.set_files") as { id: string; params: Record<string, unknown> } | undefined;
+  expect(uploadReq).toBeTruthy();
+  expect(uploadReq!.params.files).toEqual([fileA]);
+  expect(uploadReq!.params.ref).toBe("f1:e4");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "res", id: uploadReq!.id, ok: true, value: { ok: true, frame: "f1", files: [{ name: "doc.txt", size: 3 }] } }),
+  );
+  const uploaded = await uploadPromise;
+  expect(uploaded.isError).toBeUndefined();
+  expect(uploaded.output).toContain("frame f1");
+  expect(uploaded.output).toContain("doc.txt (3 bytes)");
+
+  // Snapshot with throttled=true surfaces the activation warning.
+  const snapPromise = bridge.callTool("snapshot_page", { page: pageId }, "ses_1");
+  await Bun.sleep(5);
+  const snapReq = [...framesOf(socket)]
+    .reverse()
+    .find((frame) => frame.t === "req" && frame.method === "page.snapshot") as { id: string } | undefined;
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "res",
+      id: snapReq!.id,
+      ok: true,
+      value: { url: "https://mod.example/", title: "Modern", doc: "d1", elements: [], throttled: true, visibilityState: "background" },
+    }),
+  );
+  const snap = await snapPromise;
+  expect(snap.output).toContain("browser_activate");
 });

@@ -7,6 +7,7 @@ import {
   isHttpUrl,
   normalizePairingCode,
   originOf,
+  parseElementRef,
   parseFrame,
   redactUrl,
 } from "../src/protocol";
@@ -22,6 +23,9 @@ describe("browser plugin protocol", () => {
       [
         "status",
         "tabs",
+        "list_frames",
+        "activate",
+        "set_files",
         "snapshot_page",
         "wait_for",
         "click_element",
@@ -106,5 +110,14 @@ describe("browser plugin protocol", () => {
     expect(parseFrame("not json")).toBeUndefined();
     expect(parseFrame(JSON.stringify({ no: true }))).toBeUndefined();
     expect(parseFrame(JSON.stringify({ t: "hello", protocol: BROWSER_PROTOCOL }))?.t).toBe("hello");
+  });
+
+  test("parseElementRef parses top-level and frame-prefixed refs", () => {
+    expect(parseElementRef("e3")).toEqual({ ref: "e3" });
+    expect(parseElementRef("f2:e12")).toEqual({ ref: "f2:e12", frameAlias: "f2" });
+    expect(parseElementRef("f0:e1")).toEqual({ ref: "f0:e1", frameAlias: "f0" });
+    expect(parseElementRef("bad")).toBeUndefined();
+    expect(parseElementRef("f:e1")).toBeUndefined();
+    expect(parseElementRef("f1:x1")).toBeUndefined();
   });
 });

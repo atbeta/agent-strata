@@ -21,17 +21,18 @@ const SELECTOR = [
   "[tabindex]:not([tabindex='-1'])",
 ].join(",");
 
-/** Assign refs and return the interactive elements of the top document. */
-export function snapshotExpression(maxElements: number, locators = false): string {
+/** Assign refs and return the interactive elements of the target document. */
+export function snapshotExpression(maxElements: number, locators = false, refPrefix = ""): string {
   return `(() => {
   const REF = "data-strata-ref";
+  const PREFIX = ${JSON.stringify(refPrefix)};
   const SELECTOR = ${JSON.stringify(SELECTOR)};
   const MAX = ${JSON.stringify(maxElements)};
   const LOCATORS = ${JSON.stringify(locators)};
   const doc = (window.__strataDocId ||= (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()));
   document.querySelectorAll("[" + REF + "]").forEach((el) => el.removeAttribute(REF));
   const TAG_ROLE = { a: "link", button: "button", select: "combobox", textarea: "textbox", summary: "button" };
-  const INPUT_ROLE = { button: "button", checkbox: "checkbox", radio: "radio", range: "slider", submit: "button", reset: "button", search: "searchbox" };
+  const INPUT_ROLE = { button: "button", checkbox: "checkbox", radio: "radio", range: "slider", submit: "button", reset: "button", search: "searchbox", file: "file" };
   const roleOf = (el) => {
     const role = el.getAttribute("role");
     if (role) return role;
@@ -111,8 +112,8 @@ export function snapshotExpression(maxElements: number, locators = false): strin
     return true;
   };
   const elements = [];
-  const push = (el) => {
-    const ref = "e" + (elements.length + 1);
+  const push = (el, isHiddenFile = false) => {
+    const ref = (PREFIX ? PREFIX + ":" : "") + "e" + (elements.length + 1);
     el.setAttribute(REF, ref);
     const tag = el.tagName.toLowerCase();
     const [name, source] = named(el);
@@ -127,16 +128,24 @@ export function snapshotExpression(maxElements: number, locators = false): strin
       if (css) row.css = css;
     }
     if (type) row.type = type;
+    if (type === "file") {
+      const accept = el.getAttribute("accept");
+      if (accept && accept.trim()) row.accept = accept.trim().slice(0, 120);
+      if (el.multiple) row.multiple = true;
+      if (isHiddenFile) row.hidden = true;
+    }
     if (disabled) row.disabled = true;
     if (tag === "input" && (type === "checkbox" || type === "radio") && el.checked === true) row.checked = true;
     elements.push(row);
   };
   let found = 0;
   for (const el of document.querySelectorAll(SELECTOR)) {
-    if (!visible(el)) continue;
+    const isFileInput = el.tagName.toLowerCase() === "input" && (el.getAttribute("type") || "").toLowerCase() === "file";
+    const isShown = visible(el);
+    if (!isShown && !isFileInput) continue;
     found += 1;
     if (elements.length >= MAX) continue;
-    push(el);
+    push(el, isFileInput && !isShown);
   }
   const primaryShown = elements.length;
   // Custom controls often have no role, no <button>, no href — just a div
@@ -185,6 +194,7 @@ export function snapshotExpression(maxElements: number, locators = false): strin
     url: location.href,
     title: document.title,
     doc,
+    visibilityState: document.visibilityState,
     elements,
     truncated: Math.max(0, found - primaryShown) + extraTruncated,
   };
@@ -370,6 +380,77 @@ export interface WaitConditions {
   /** For selector: attached (default), detached, visible or hidden. */
   state?: "attached" | "detached" | "visible" | "hidden";
   url_contains?: string;
+}
+
+/** Probe a file input (visibility is NOT required because styled uploaders hide `<input type=file>`). */
+export function fileInputProbeExpression(target: Target): string {
+  return `(() => {
+  ${resolver(target)}
+  const found = resolve();
+  if (!found.el) return { ok: false, why: found.why, retry: !!found.retry };
+  const el = found.el;
+  if (!(el instanceof HTMLInputElement) || (el.getAttribute("type") || "").toLowerCase() !== "file") {
+    return { ok: false, why: "the target element is not an <input type=\\"file\\">", retry: false };
+  }
+  if (el.disabled === true || el.getAttribute("aria-disabled") === "true") {
+    return { ok: false, why: "the file input is disabled", retry: true };
+  }
+  return {
+    ok: true,
+    doc: found.doc,
+    multiple: el.multiple === true,
+    accept: (el.getAttribute("accept") || "").trim(),
+  };
+})()`;
+}
+
+/** Return the target DOM element directly (for Runtime.evaluate with returnByValue: false). */
+export function resolveElementExpression(target: Target): string {
+  return `(() => {
+  ${resolver(target)}
+  const found = resolve();
+  return found.el || null;
+})()`;
+}
+
+/** Sample requestAnimationFrame for `durationMs` to detect background tab throttling. */
+export function rafSampleExpression(durationMs = 200): string {
+  return `new Promise((resolve) => {
+  const duration = ${JSON.stringify(durationMs)};
+  const start = performance.now();
+  let prev = start;
+  let frames = 0;
+  let maxGap = 0;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    const elapsed = Math.max(1, performance.now() - start);
+    const fps = Math.round((frames * 1000) / elapsed);
+    resolve({
+      visibilityState: document.visibilityState,
+      frames,
+      elapsedMs: Math.round(elapsed),
+      fps,
+      maxGapMs: Math.round(Math.max(maxGap, performance.now() - prev)),
+    });
+  };
+  const timer = setTimeout(finish, duration + 120);
+  const tick = (now) => {
+    if (done) return;
+    frames += 1;
+    const gap = now - prev;
+    if (gap > maxGap) maxGap = gap;
+    prev = now;
+    if (now - start >= duration) {
+      clearTimeout(timer);
+      finish();
+      return;
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+})`;
 }
 
 /** Boolean expression for browser_wait_for; all given conditions must hold. */
