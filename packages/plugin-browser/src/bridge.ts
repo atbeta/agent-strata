@@ -1246,6 +1246,10 @@ export class BrowserBridge {
           return await this.activateTool(input, sessionId, signal);
         case "set_files":
           return await this.setFilesTool(input, sessionId, signal);
+        case "drop_files":
+          return await this.dropFilesTool(input, sessionId, signal);
+        case "fill_form":
+          return await this.fillFormTool(input, sessionId, signal);
         case "text_events":
           return await this.textEventsTool(input, sessionId, signal);
         case "snapshot_page":
@@ -1538,6 +1542,88 @@ export class BrowserBridge {
       output:
         `Page ${grant.id}${frameTag}: attached ${attached.length || files.length} file(s) to ${target.label}${list ? `: ${list}` : ""}.` +
         this.pauseNote(grant),
+    };
+  }
+
+  private async dropFilesTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 4], "browser_drop_files");
+    const frame = this.frameIn(input, grant);
+    const target = this.targetIn(input, true, grant, true);
+    const files = this.resolveUploadPaths(input.paths);
+    if (files.length === 0) throw new BrowserError("paths must include at least one local file.", "bad_files", 400);
+    const result = await this.sendToGrant<{ frame?: string }>(
+      grant,
+      "page.drop_files",
+      { ...frame, ...target.params, files },
+      signal,
+    );
+    this.touch(grant);
+    const frameTag = typeof result?.frame === "string" && result.frame !== "f0" ? ` (frame ${result.frame})` : "";
+    const names = files.map((p) => p.split(/[/\\]/).pop() ?? p).join(", ");
+    return {
+      output: `Page ${grant.id}${frameTag}: dropped ${files.length} file(s) onto ${target.label}: ${names}.` + this.pauseNote(grant),
+    };
+  }
+
+  private async fillFormTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 4], "browser_fill_form");
+    const defaultFrame = this.frameIn(input, grant);
+    if (!Array.isArray(input.fields) || input.fields.length === 0) {
+      throw new BrowserError("fields must be a non-empty array of form field updates.", "bad_form", 400);
+    }
+    if (input.fields.length > 50) throw new BrowserError("at most 50 fields can be filled in one call.", "bad_form", 400);
+    const timeoutMs = input.timeout_ms !== undefined ? intIn(input.timeout_ms, 5000, 0, 30_000) : undefined;
+    const normalized: Record<string, unknown>[] = [];
+    for (let i = 0; i < input.fields.length; i++) {
+      const raw = input.fields[i];
+      if (!isObject(raw)) throw new BrowserError(`field #${i + 1} must be an object`, "bad_form", 400);
+      const fieldFrame = raw.frame !== undefined ? this.frameIn(raw, grant) : defaultFrame;
+      const target = this.targetIn(raw, true, grant, false);
+      if (raw.paths !== undefined) {
+        const files = this.resolveUploadPaths(raw.paths);
+        normalized.push({
+          ...fieldFrame,
+          ...target.params,
+          kind: "file",
+          files,
+          check_accept: raw.check_accept !== false,
+          label: target.label,
+        });
+      } else if (typeof raw.value === "boolean") {
+        normalized.push({
+          ...fieldFrame,
+          ...target.params,
+          kind: "checked",
+          checked: raw.value,
+          label: target.label,
+        });
+      } else if (typeof raw.value === "string") {
+        if (raw.value.length > 100_000) throw new BrowserError(`field #${i + 1} value is too long`, "bad_text", 400);
+        normalized.push({
+          ...fieldFrame,
+          ...target.params,
+          kind: "text",
+          text: raw.value,
+          label: target.label,
+        });
+      } else {
+        throw new BrowserError(`field #${i + 1} needs value (string or boolean) or paths (string[])`, "bad_form", 400);
+      }
+    }
+    const result = await this.sendToGrant<{ filled?: number }>(
+      grant,
+      "page.fill_form",
+      { fields: normalized, ...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}) },
+      signal,
+    );
+    this.touch(grant);
+    const count = typeof result?.filled === "number" ? result.filled : normalized.length;
+    return {
+      output: `Page ${grant.id}: filled ${count} form field(s).` + this.pauseNote(grant),
     };
   }
 
@@ -2455,8 +2541,9 @@ export class BrowserBridge {
       const entry = isObject(raw) ? raw : {};
       const seq = typeof entry.seq === "number" ? entry.seq : 0;
       const level = textIn(entry.level, "log", 20);
+      const frameTag = typeof entry.frame === "string" && entry.frame && entry.frame !== "f0" ? ` ${entry.frame}` : "";
       const text = textIn(entry.text, "", 1200).replace(/\s+/g, " ");
-      return `#${seq} [${level}] ${text}`;
+      return `#${seq} [${level}${frameTag}] ${text}`;
     });
     return { output: `Console for page ${grant.id} (${entries.length}):\n${lines.join("\n")}` };
   }
@@ -2502,7 +2589,8 @@ export class BrowserBridge {
         const status = typeof entry.status === "number" ? String(entry.status) : typeof entry.failed === "string" ? `failed: ${entry.failed}` : "pending";
         const duration = typeof entry.durationMs === "number" ? `, ${Math.round(entry.durationMs)} ms` : "";
         const type = typeof entry.type === "string" ? ` [${entry.type}]` : "";
-        return `#${seq} ${method} ${url} → ${status}${duration}${type}`;
+        const frameTag = typeof entry.frame === "string" && entry.frame && entry.frame !== "f0" ? ` (${entry.frame})` : "";
+        return `#${seq} ${method} ${url} → ${status}${duration}${type}${frameTag}`;
       });
       sections.push(`Network for page ${grant.id} (${entries.length}):\n${lines.join("\n")}`);
     }
@@ -2552,7 +2640,8 @@ export class BrowserBridge {
     const duration = typeof value.durationMs === "number" ? ` · ${Math.round(value.durationMs)} ms` : "";
     const type = typeof value.type === "string" ? ` [${value.type}]` : "";
     const mime = typeof value.mimeType === "string" && value.mimeType ? ` · ${value.mimeType}` : "";
-    const lines = [`Page ${grant.id}: request #${seq}`, `${method} ${url} → ${status}${statusText}${duration}${type}${mime}`];
+    const frameTag = typeof value.frame === "string" && value.frame && value.frame !== "f0" ? ` [frame ${value.frame}]` : "";
+    const lines = [`Page ${grant.id}${frameTag}: request #${seq}`, `${method} ${url} → ${status}${statusText}${duration}${type}${mime}`];
     lines.push(...this.headerLines("Request headers", value.requestHeaders));
     if (typeof value.requestBody === "string") {
       const body = textIn(value.requestBody, "", maxChars);

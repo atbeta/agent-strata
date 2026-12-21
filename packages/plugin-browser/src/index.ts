@@ -83,6 +83,8 @@ export const manifest: PluginManifest = {
       list_frames: { kind: "read", icon: "list" },
       activate: { kind: "generic", icon: "globe" },
       set_files: { kind: "generic", icon: "attach" },
+      drop_files: { kind: "generic", icon: "attach" },
+      fill_form: { kind: "generic", icon: "pencil" },
       text_events: { kind: "read", icon: "bell" },
       snapshot_page: { kind: "read", icon: "page" },
       read_text: { kind: "read", icon: "page" },
@@ -183,6 +185,79 @@ export const manifest: PluginManifest = {
       },
       policy: { default: "allow", risk: "write" },
       timeout_ms: 30_000,
+    },
+    {
+      name: "drop_files",
+      description:
+        "Drag-and-drop one or more local files onto a dropzone element (for upload areas without an <input type=\"file\">, including inside cross-origin iframes). Dispatches trusted CDP dragEnter/dragOver/drop events with real local File objects.",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          frame,
+          ref,
+          selector,
+          text: targetText,
+          exact,
+          paths: {
+            type: "array",
+            items: { type: "string" },
+            minItems: 1,
+            maxItems: 50,
+            description: "Local file paths to drop onto the target element.",
+          },
+          timeout_ms: actionWait,
+        },
+        required: ["paths"],
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "write" },
+      timeout_ms: 30_000,
+    },
+    {
+      name: "fill_form",
+      description:
+        "Fill multiple form controls in one call: text inputs, textareas, contenteditable elements, <select> dropdowns, checkboxes/radios (boolean checked state), and <input type=\"file\"> (paths). Fires real framework input/change events on each field.",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          frame,
+          fields: {
+            type: "array",
+            minItems: 1,
+            maxItems: 50,
+            items: {
+              type: "object",
+              properties: {
+                frame,
+                ref,
+                selector,
+                value: {
+                  oneOf: [{ type: "string" }, { type: "boolean" }],
+                  description: "String for text/textarea/select/contenteditable; boolean for checkbox/radio checked state.",
+                },
+                paths: {
+                  type: "array",
+                  items: { type: "string" },
+                  maxItems: 50,
+                  description: "Local file paths when targeting an <input type=\"file\">.",
+                },
+                check_accept: {
+                  type: "boolean",
+                  description: "With paths: validate against input accept attribute (default true).",
+                },
+              },
+              additionalProperties: false,
+            },
+          },
+          timeout_ms: actionWait,
+        },
+        required: ["fields"],
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "write" },
+      timeout_ms: 60_000,
     },
     {
       name: "text_events",
@@ -637,7 +712,7 @@ export const manifest: PluginManifest = {
     {
       name: "console_messages",
       description:
-        "Read the recent console messages and page errors recorded for an authorized page since it was handed over. limit is 1–200 (default 50); after=<seq> returns only entries newer than that sequence number.",
+        "Read the recent console messages and page errors recorded for an authorized page (including cross-origin iframes) since it was handed over. limit is 1–200 (default 50); after=<seq> returns only entries newer than that sequence number.",
       input: {
         type: "object",
         properties: {
@@ -653,7 +728,7 @@ export const manifest: PluginManifest = {
     {
       name: "network",
       description:
-        "List recent network requests of an authorized page: method, URL without its query string, status, duration and resource type. Pass seq (the #number shown in the list) to inspect one request instead: full URL with query string, request and response headers as Chrome recorded them (may include Cookie, Authorization, Set-Cookie — treat as sensitive), request body and response body (text capped by max_chars; binary bodies are reported as bytes and not shown). Full recording starts when Agent attaches: browser_open pages are covered from their first request; for a page that was already open, earlier page-load requests appear as performance-timing summaries (no headers/bodies), and browser_navigate_page with action reload captures full details. limit is 1–100 (default 30); failed_only=true returns only failed requests and 4xx/5xx responses.",
+        "List recent network requests of an authorized page (including requests made inside cross-origin iframes): method, URL without its query string, status, duration and resource type. Pass seq (the #number shown in the list) to inspect one request instead: full URL with query string, request and response headers as Chrome recorded them (may include Cookie, Authorization, Set-Cookie — treat as sensitive), request body and response body (text/JSON XHR/Fetch responses are cached proactively so they remain readable even after reload; binary bodies are reported as bytes). Full recording starts when Agent attaches: browser_open pages are covered from their first request; for a page that was already open, earlier page-load requests appear as performance-timing summaries (no headers/bodies), and browser_navigate_page with action reload captures full details. limit is 1–100 (default 30); failed_only=true returns only failed requests and 4xx/5xx responses.",
       input: {
         type: "object",
         properties: {

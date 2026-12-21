@@ -26,6 +26,8 @@ describe("browser plugin protocol", () => {
         "list_frames",
         "activate",
         "set_files",
+        "drop_files",
+        "fill_form",
         "text_events",
         "snapshot_page",
         "wait_for",

@@ -508,6 +508,37 @@ export function fillExpression(target: Target, text: string): string {
 })()`;
 }
 
+/** Set a checkbox or radio button to a desired checked state with input/change events. */
+export function setCheckedExpression(target: Target, checked: boolean): string {
+  return `(() => {
+  ${resolver(target)}
+  const WANT = ${JSON.stringify(checked)};
+  const found = resolve();
+  if (!found.el) return { ok: false, why: found.why, retry: !!found.retry };
+  const el = found.el;
+  if (el.disabled === true || el.getAttribute("aria-disabled") === "true") {
+    return { ok: false, why: "the element is disabled", retry: true };
+  }
+  if (!visible(el)) return { ok: false, why: "the element is not visible", retry: true };
+  if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
+    if (el.checked !== WANT) {
+      el.focus();
+      el.checked = WANT;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    return { ok: true, doc: found.doc, checked: el.checked };
+  }
+  const role = el.getAttribute("role");
+  if (role === "checkbox" || role === "switch" || role === "radio") {
+    const current = el.getAttribute("aria-checked") === "true";
+    if (current !== WANT) el.click();
+    return { ok: true, doc: found.doc, checked: WANT };
+  }
+  return { ok: false, why: "the element is not a checkbox, radio, or switch" };
+})()`;
+}
+
 /** Focus an element so a key press lands in it. */
 export function focusExpression(target: Target): string {
   return `(() => {

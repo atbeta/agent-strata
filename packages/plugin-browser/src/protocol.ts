@@ -174,6 +174,8 @@ export type PageMethod =
   | "page.frames"
   | "page.activate"
   | "page.set_files"
+  | "page.drop_files"
+  | "page.fill_form"
   | "page.text_events"
   | "page.snapshot"
   | "page.text"

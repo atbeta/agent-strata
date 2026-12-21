@@ -38,6 +38,7 @@ import {
   readTextExpression,
   resolveElementExpression,
   scrollInfoExpression,
+  setCheckedExpression,
   snapshotExpression,
   TEXT_OBSERVER_SCRIPT,
   waitExpression,
@@ -68,11 +69,14 @@ interface ConsoleEntry {
   seq: number;
   level: string;
   text: string;
+  frame?: string;
 }
 
 interface NetworkEntry {
   seq: number;
   requestId: string;
+  sessionId?: string;
+  frame?: string;
   method: string;
   url: string;
   status?: number;
@@ -914,9 +918,9 @@ function scheduleTabs(): void {
 // Debugger events: navigation, console, network, detach
 // ---------------------------------------------------------------------------
 
-function pushConsole(runtime: TabRuntime, level: string, text: string): void {
+function pushConsole(runtime: TabRuntime, level: string, text: string, frame?: string): void {
   const seq = ++runtime.consoleSeq;
-  runtime.consoleEntries.push({ seq, level, text: text.slice(0, 1500) });
+  runtime.consoleEntries.push({ seq, level, text: text.slice(0, 1500), ...(frame && frame !== "f0" ? { frame } : {}) });
   if (runtime.consoleEntries.length > 200) runtime.consoleEntries.shift();
 }
 
@@ -933,9 +937,14 @@ function argumentText(arg: unknown): string {
   return typeof arg.description === "string" ? arg.description : typeof arg.type === "string" ? arg.type : "?";
 }
 
-function findNetwork(runtime: TabRuntime, requestId: string): NetworkEntry | undefined {
+function networkKey(requestId: string, sessionId?: string): string {
+  return `${sessionId ?? ""}:${requestId}`;
+}
+
+function findNetwork(runtime: TabRuntime, requestId: string, sessionId?: string): NetworkEntry | undefined {
   for (let i = runtime.networkEntries.length - 1; i >= 0; i--) {
-    if (runtime.networkEntries[i]!.requestId === requestId) return runtime.networkEntries[i]!;
+    const item = runtime.networkEntries[i]!;
+    if (item.requestId === requestId && item.sessionId === sessionId) return item;
   }
   return undefined;
 }
@@ -990,7 +999,7 @@ async function cacheResponseBody(
     const base64 = payload.base64Encoded === true;
     const bytes = body.length;
     if (bytes > RESPONSE_CACHE_ITEM_MAX) return;
-    storeCachedResponse(runtime, entry.requestId, { body, base64, bytes });
+    storeCachedResponse(runtime, networkKey(entry.requestId, sessionId), { body, base64, bytes });
   } catch {
     // Request may have been redirected, aborted, or evicted already.
   }
@@ -1021,7 +1030,12 @@ function frameAliasForSession(runtime: TabRuntime, sessionId: string | undefined
   const child = runtime.childSessions.get(sessionId);
   const fid = child?.mainFrameId ?? child?.targetId;
   if (!fid) return "f0";
-  return runtime.frameAliasById.get(fid) ?? "f0";
+  let alias = runtime.frameAliasById.get(fid);
+  if (!alias) {
+    alias = `f${++runtime.frameAliasSeq}`;
+    runtime.frameAliasById.set(fid, alias);
+  }
+  return alias;
 }
 
 function headerRecord(value: unknown): Record<string, string> | undefined {
@@ -1038,7 +1052,7 @@ function headerRecord(value: unknown): Record<string, string> | undefined {
 
 function forgetNetworkExtras(runtime: TabRuntime): void {
   if (runtime.networkExtras.size <= 300) return;
-  const live = new Set(runtime.networkEntries.map((entry) => entry.requestId));
+  const live = new Set(runtime.networkEntries.map((entry) => networkKey(entry.requestId, entry.sessionId)));
   for (const id of runtime.networkExtras.keys()) {
     if (!live.has(id)) runtime.networkExtras.delete(id);
   }
@@ -1110,6 +1124,8 @@ async function attachChildSession(
     if (frame && typeof frame.url === "string") info.url = frame.url;
     await cdp(tabId, "Runtime.enable", {}, sessionId);
     await cdp(tabId, "DOM.enable", {}, sessionId);
+    await cdp(tabId, "Log.enable", {}, sessionId).catch(() => {});
+    await cdp(tabId, "Network.enable", {}, sessionId).catch(() => {});
     await cdp(
       tabId,
       "Target.setAutoAttach",
@@ -1255,7 +1271,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   if (method === "Runtime.consoleAPICalled") {
     const level = typeof data.type === "string" ? data.type : "log";
     const args = Array.isArray(data.args) ? data.args : [];
-    pushConsole(runtime, level, args.map(argumentText).join(" "));
+    pushConsole(runtime, level, args.map(argumentText).join(" "), frameAliasForSession(runtime, sessionId));
     return;
   }
   if (method === "Runtime.exceptionThrown") {
@@ -1267,13 +1283,18 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
         : typeof details.text === "string"
           ? details.text
           : "Uncaught exception";
-    pushConsole(runtime, "error", text);
+    pushConsole(runtime, "error", text, frameAliasForSession(runtime, sessionId));
     return;
   }
   if (method === "Log.entryAdded") {
     const entry = isObject(data.entry) ? data.entry : {};
     const level = entry.level === "warning" ? "warning" : typeof entry.level === "string" ? entry.level : "info";
-    pushConsole(runtime, level === "verbose" ? "debug" : level, typeof entry.text === "string" ? entry.text : "");
+    pushConsole(
+      runtime,
+      level === "verbose" ? "debug" : level,
+      typeof entry.text === "string" ? entry.text : "",
+      frameAliasForSession(runtime, sessionId),
+    );
     return;
   }
   if (method === "Network.requestWillBeSent") {
@@ -1281,9 +1302,12 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     const request = isObject(data.request) ? data.request : {};
     if (!id || typeof request.url !== "string") return;
     const seq = ++runtime.networkSeq;
+    const frameAlias = frameAliasForSession(runtime, sessionId);
     const entry: NetworkEntry = {
       seq,
       requestId: id,
+      ...(sessionId ? { sessionId } : {}),
+      ...(frameAlias !== "f0" ? { frame: frameAlias } : {}),
       method: typeof request.method === "string" ? request.method : "GET",
       url: request.url,
       type: typeof data.type === "string" ? data.type : "other",
@@ -1307,16 +1331,17 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     const id = typeof data.requestId === "string" ? data.requestId : "";
     const headers = headerRecord(data.headers);
     if (!id || !headers) return;
-    const extra = runtime.networkExtras.get(id) ?? {};
+    const key = networkKey(id, sessionId);
+    const extra = runtime.networkExtras.get(key) ?? {};
     if (method === "Network.requestWillBeSentExtraInfo") extra.request = headers;
     else extra.response = headers;
-    runtime.networkExtras.set(id, extra);
+    runtime.networkExtras.set(key, extra);
     forgetNetworkExtras(runtime);
     return;
   }
   if (method === "Network.responseReceived") {
     const id = typeof data.requestId === "string" ? data.requestId : "";
-    const entry = id ? findNetwork(runtime, id) : undefined;
+    const entry = id ? findNetwork(runtime, id, sessionId) : undefined;
     const response = isObject(data.response) ? data.response : {};
     if (entry && typeof response.status === "number") entry.status = response.status;
     if (entry && typeof response.statusText === "string") entry.statusText = response.statusText;
@@ -1326,6 +1351,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
       if (headers) entry.responseHeaders = headers;
     }
     if (
+      sessionId === undefined &&
       data.type === "Document" &&
       typeof response.status === "number" &&
       typeof response.url === "string" &&
@@ -1338,7 +1364,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   }
   if (method === "Network.loadingFinished") {
     const id = typeof data.requestId === "string" ? data.requestId : "";
-    const entry = id ? findNetwork(runtime, id) : undefined;
+    const entry = id ? findNetwork(runtime, id, sessionId) : undefined;
     if (entry) {
       entry.durationMs = Date.now() - entry.startedAt;
       const encoded = typeof data.encodedDataLength === "number" ? data.encodedDataLength : 0;
@@ -1350,7 +1376,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   }
   if (method === "Network.loadingFailed") {
     const id = typeof data.requestId === "string" ? data.requestId : "";
-    const entry = id ? findNetwork(runtime, id) : undefined;
+    const entry = id ? findNetwork(runtime, id, sessionId) : undefined;
     if (entry) {
       entry.durationMs = Date.now() - entry.startedAt;
       entry.failed = typeof data.errorText === "string" ? data.errorText : "failed";
@@ -2310,6 +2336,126 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
         await cdp(tabId, "Runtime.releaseObject", { objectId }, frame.sessionId).catch(() => {});
       }
     }
+    case "page.drop_files": {
+      const runtime = await requireAttached(tabId);
+      const target = targetFrom(params, true, true)!;
+      const { frame, all } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
+      const files = Array.isArray(params.files)
+        ? params.files.filter((p): p is string => typeof p === "string" && p.length > 0)
+        : [];
+      if (files.length === 0) throw new PageError("BAD_REQUEST", "files is required");
+      const box = await untilReady(
+        tabId,
+        runtime,
+        frame,
+        target,
+        () => boxExpression(target, true, true),
+        waitBudget(params),
+        signal,
+      );
+      const offset = frame.alias === "f0" ? { x: 0, y: 0 } : await frameViewportRect(tabId, runtime, frame, all, true);
+      const x = offset.x + (typeof box.x === "number" ? box.x : 0);
+      const y = offset.y + (typeof box.y === "number" ? box.y : 0);
+      const dragData = { items: [], files, dragOperationsMask: 1 };
+      await cdp(tabId, "Input.dispatchDragEvent", { type: "dragEnter", x, y, data: dragData });
+      await cdp(tabId, "Input.dispatchDragEvent", { type: "dragOver", x, y, data: dragData });
+      await sleepUnlessAborted(40, signal);
+      await cdp(tabId, "Input.dispatchDragEvent", { type: "drop", x, y, data: dragData });
+      await sleep(40);
+      return { ok: true, frame: frame.alias };
+    }
+    case "page.fill_form": {
+      const runtime = await requireAttached(tabId);
+      const fields = Array.isArray(params.fields) ? params.fields.filter(isObject) : [];
+      if (fields.length === 0) throw new PageError("BAD_REQUEST", "fields is required");
+      const budget = waitBudget(params);
+      let filled = 0;
+      for (let i = 0; i < fields.length; i++) {
+        if (signal.aborted) throw new PageError("ABORTED", "the action was interrupted");
+        const field = fields[i]!;
+        const target = targetFrom(field, true)!;
+        const { frame } = await resolveTargetFrame(tabId, runtime, field.frame, field.ref);
+        const label = typeof field.label === "string" ? field.label : `field #${i + 1}`;
+        try {
+          if (field.kind === "file") {
+            const files = Array.isArray(field.files)
+              ? field.files.filter((p): p is string => typeof p === "string" && p.length > 0)
+              : [];
+            const probe = await untilReady(
+              tabId,
+              runtime,
+              frame,
+              target,
+              () => fileInputProbeExpression(target),
+              budget,
+              signal,
+            );
+            const multiple = probe.multiple === true;
+            const accept = typeof probe.accept === "string" ? probe.accept : "";
+            if (files.length > 1 && !multiple) {
+              throw new PageError("NOT_MULTIPLE", "this <input type=\"file\"> does not allow multiple files");
+            }
+            if (field.check_accept !== false && accept && files.length > 0) {
+              const rejected = files.filter((p) => !matchesAccept(p, accept));
+              if (rejected.length > 0) {
+                throw new PageError("ACCEPT_MISMATCH", `file(s) do not match accept="${accept}"`);
+              }
+            }
+            const contextId = await resolveContextId(tabId, runtime, frame);
+            const evalRes = await cdp(
+              tabId,
+              "Runtime.evaluate",
+              {
+                expression: resolveElementExpression(target),
+                returnByValue: false,
+                ...(contextId !== undefined ? { contextId } : {}),
+              },
+              frame.sessionId,
+            );
+            const objectId =
+              isObject(evalRes.result) && typeof evalRes.result.objectId === "string"
+                ? evalRes.result.objectId
+                : undefined;
+            if (!objectId) throw new PageError("BAD_TARGET", "could not resolve the file input element");
+            try {
+              await cdp(tabId, "DOM.setFileInputFiles", { objectId, files }, frame.sessionId);
+            } finally {
+              await cdp(tabId, "Runtime.releaseObject", { objectId }, frame.sessionId).catch(() => {});
+            }
+          } else if (field.kind === "checked") {
+            const want = field.checked === true;
+            await untilReady(
+              tabId,
+              runtime,
+              frame,
+              target,
+              () => setCheckedExpression(target, want),
+              budget,
+              signal,
+            );
+          } else {
+            const text = typeof field.text === "string" ? field.text : "";
+            await untilReady(
+              tabId,
+              runtime,
+              frame,
+              target,
+              () => fillExpression(target, text),
+              budget,
+              signal,
+            );
+          }
+          filled += 1;
+        } catch (error) {
+          const msg = error instanceof PageError ? error.message : chromeError(error);
+          throw new PageError(
+            error instanceof PageError ? error.code : "FORM_ERROR",
+            `filled ${filled}/${fields.length}; failed on ${label}: ${msg}`,
+          );
+        }
+      }
+      return { ok: true, filled };
+    }
     case "page.text_events": {
       const runtime = await requireAttached(tabId);
       const limit = Math.min(200, Math.max(1, typeof params.limit === "number" ? Math.floor(params.limit) : 50));
@@ -3001,6 +3147,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
           seq: entry.seq,
           method: entry.method,
           url: entry.url,
+          ...(entry.frame ? { frame: entry.frame } : {}),
           ...(entry.status !== undefined ? { status: entry.status } : {}),
           ...(entry.type !== undefined ? { type: entry.type } : {}),
           ...(entry.durationMs !== undefined ? { durationMs: entry.durationMs } : {}),
@@ -3021,7 +3168,8 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
         throw new PageError("NOT_FOUND", `request #${seq} is not in the recent list (the last 250 requests are kept)`);
       }
       const cap = Math.min(100_000, Math.max(100, typeof params.max_chars === "number" ? Math.floor(params.max_chars) : 20_000));
-      const extra = runtime.networkExtras.get(entry.requestId);
+      const key = networkKey(entry.requestId, entry.sessionId);
+      const extra = runtime.networkExtras.get(key);
       const requestHeaders = { ...entry.requestHeaders, ...extra?.request };
       const responseHeaders = { ...entry.responseHeaders, ...extra?.response };
       let requestBody = entry.postData;
@@ -3029,7 +3177,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       let requestBodyUnavailable = false;
       if (requestBody === undefined && entry.hasPostData === true) {
         try {
-          const payload = await cdp(tabId, "Network.getRequestPostData", { requestId: entry.requestId });
+          const payload = await cdp(tabId, "Network.getRequestPostData", { requestId: entry.requestId }, entry.sessionId);
           if (typeof payload.postData === "string") {
             const raw = payload.postData;
             requestBody =
@@ -3049,7 +3197,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       let responseBodyTruncated = false;
       let responseBodyError: string | undefined;
       if (entry.failed === undefined) {
-        const cached = runtime.responseCache.get(entry.requestId);
+        const cached = runtime.responseCache.get(key);
         if (cached) {
           if (cached.base64) {
             const padding = cached.body.endsWith("==") ? 2 : cached.body.endsWith("=") ? 1 : 0;
@@ -3067,7 +3215,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
           }
         } else {
           try {
-            const payload = await cdp(tabId, "Network.getResponseBody", { requestId: entry.requestId });
+            const payload = await cdp(tabId, "Network.getResponseBody", { requestId: entry.requestId }, entry.sessionId);
             const raw = typeof payload.body === "string" ? payload.body : "";
             if (payload.base64Encoded === true) {
               const padding = raw.endsWith("==") ? 2 : raw.endsWith("=") ? 1 : 0;
@@ -3090,6 +3238,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       }
       return {
         seq: entry.seq,
+        ...(entry.frame ? { frame: entry.frame } : {}),
         method: entry.method,
         url: entry.url,
         ...(entry.status !== undefined ? { status: entry.status } : {}),

@@ -318,14 +318,52 @@ async function main(): Promise<void> {
             });
           </script></body></html>`);
       }
+      if (path === "/phase3") {
+        return html(`<!doctype html><html><head><title>Phase 3</title><style>
+          #dropzone { width: 240px; height: 100px; border: 2px dashed #666; padding: 12px; }
+        </style></head><body>
+          <h1>Phase 3 Verification</h1>
+          <div id="dropzone">Drop files here</div>
+          <div id="drop-out">none</div>
+          <form id="batch-form">
+            <input id="f-name" placeholder="Full name">
+            <select id="f-role"><option value="dev">Developer</option><option value="pm">Manager</option></select>
+            <input id="f-agree" type="checkbox">
+            <input id="f-file" type="file" style="display:none">
+          </form>
+          <div id="form-out">empty</div>
+          <script>
+            const dz = document.getElementById("dropzone");
+            dz.addEventListener("dragover", (e) => e.preventDefault());
+            dz.addEventListener("drop", (e) => {
+              e.preventDefault();
+              const names = Array.from(e.dataTransfer.files).map((f) => f.name).join(",");
+              document.getElementById("drop-out").textContent = "dropped:" + names;
+            });
+            const sync = () => {
+              const name = document.getElementById("f-name").value;
+              const role = document.getElementById("f-role").value;
+              const agree = document.getElementById("f-agree").checked;
+              const files = Array.from(document.getElementById("f-file").files).map((f) => f.name).join(",");
+              document.getElementById("form-out").textContent = [name, role, agree, files].join("|");
+            };
+            for (const id of ["f-name", "f-role", "f-agree", "f-file"]) {
+              document.getElementById(id).addEventListener("change", sync);
+              document.getElementById(id).addEventListener("input", sync);
+            }
+          </script></body></html>`);
+      }
       return html(pageMain);
     },
   });
   const otherSite = Bun.serve({
     port: 0,
-    fetch(req) {
+    async fetch(req) {
       const path = new URL(req.url).pathname;
-      if (path === "/api") return Response.json({ ok: true });
+      if (path === "/api") {
+        const body = req.method === "POST" ? await req.text() : "";
+        return Response.json({ ok: true, from: "other-origin", echoed: body });
+      }
       if (path === "/iframe") {
         return html(`<!doctype html><html><head><title>OOPIF Child</title></head><body>
           <h2>Inside OOPIF</h2>
@@ -1004,6 +1042,60 @@ async function main(): Promise<void> {
         afterReloadDetail.output,
       );
     }
+
+    // Phase 3: OOPIF network & console visibility, file drag-and-drop, and batch fill_form.
+    await callTool("navigate_page", { page, url: `${origin}/upload` });
+    const p3Frames = await until(
+      "OOPIF frame for Phase 3 network/console check",
+      () => callTool("list_frames", { page }),
+      (r) => !r.is_error && r.output.includes(`${otherOrigin}/iframe`),
+      8000,
+    );
+    const p3Oopif = p3Frames.output.match(/- (f\d+) \([^)]*cross-origin[^)]*\)/)?.[1] ?? "f1";
+    await callTool("evaluate_script", {
+      page,
+      frame: p3Oopif,
+      expression: `console.log("oopif-log-marker"); await fetch("/api", { method: "POST", body: JSON.stringify({ ping: "oopif" }) }).then((r) => r.text());`,
+    });
+    await sleep(150);
+    const p3Console = await callTool("console_messages", { page, limit: 50 });
+    check(
+      !p3Console.is_error && p3Console.output.includes("oopif-log-marker"),
+      "console_messages captures logs from cross-origin OOPIF",
+      p3Console.output,
+    );
+    const p3Net = await callTool("network", { page, limit: 50 });
+    const oopifApiSeq = Number(p3Net.output.match(new RegExp(`#(\\d+) POST ${otherOrigin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/api\\b`))?.[1] ?? "0");
+    check(oopifApiSeq > 0, "network list includes requests made inside cross-origin OOPIF", p3Net.output);
+    if (oopifApiSeq > 0) {
+      const oopifDetail = await callTool("network", { page, seq: oopifApiSeq });
+      check(
+        !oopifDetail.is_error &&
+          oopifDetail.output.includes('"ping":"oopif"') &&
+          oopifDetail.output.includes('"from":"other-origin"'),
+        "network(seq) inspects request and response body of OOPIF request",
+        oopifDetail.output,
+      );
+    }
+
+    await callTool("navigate_page", { page, url: `${origin}/phase3` });
+    const dropped = await callTool("drop_files", { page, selector: "#dropzone", paths: [txtFile] });
+    check(!dropped.is_error, "browser_drop_files dispatches dragEnter/dragOver/drop with local file", dropped.output);
+    const dropOk = await callTool("wait_for", { page, text: "dropped:hello.txt", timeout_ms: 2000 });
+    check(dropOk.output.includes("Condition met"), "dropzone receives File[] from browser_drop_files", dropOk.output);
+
+    const batched = await callTool("fill_form", {
+      page,
+      fields: [
+        { selector: "#f-name", value: "Grace Hopper" },
+        { selector: "#f-role", value: "Manager" },
+        { selector: "#f-agree", value: true },
+        { selector: "#f-file", paths: [txtFile] },
+      ],
+    });
+    check(!batched.is_error && batched.output.includes("filled 4"), "browser_fill_form fills mixed text/select/checkbox/file fields in one call", batched.output);
+    const formOk = await callTool("wait_for", { page, text: "Grace Hopper|pm|true|hello.txt", timeout_ms: 2000 });
+    check(formOk.output.includes("Condition met"), "all 4 batched form fields fired change events", formOk.output);
 
     // Put the reader's tab back where the stop-all checks below expect it.
     await callTool("navigate_page", { page, url: `${otherOrigin}/` });

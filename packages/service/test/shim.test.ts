@@ -196,6 +196,12 @@ describe("the shim with a service", () => {
       [
         "browser_status",
         "browser_tabs",
+        "browser_list_frames",
+        "browser_activate",
+        "browser_set_files",
+        "browser_drop_files",
+        "browser_fill_form",
+        "browser_text_events",
         "browser_snapshot_page",
         "browser_wait_for",
         "browser_click_element",
