@@ -1265,7 +1265,18 @@ async function main(): Promise<void> {
     // Verify end-to-end OpenCode v2 tool exposure (catches silent reserved-name
     // drops like browser_frames / browser_fill_form that direct API calls miss).
     const opencodeBin = Bun.which("opencode");
-    if (opencodeBin) {
+    const opencodeV2Bin = (() => {
+      if (!opencodeBin) return undefined;
+      try {
+        const help = Bun.spawnSync([opencodeBin, "run", "--help"], { stdout: "pipe", stderr: "pipe", timeout: 15_000 });
+        return help.stdout.toString().includes("--standalone") ? opencodeBin : undefined;
+      } catch {
+        return undefined;
+      }
+    })();
+    if (!opencodeV2Bin) {
+      console.log("skip: OpenCode 2 CLI (opencode run --standalone) is not installed; tool exposure check not run");
+    } else {
       const tableRes = (await (await api("/plugins/tools")).json()) as { tools?: { name: string }[] };
       const expectedBrowser = (tableRes.tools ?? [])
         .map((t) => t.name)
@@ -1304,7 +1315,7 @@ async function main(): Promise<void> {
         }),
       );
       const ocProc = Bun.spawn(
-        [opencodeBin, "run", "--standalone", "--model", "mock/mock-model", "hi"],
+        [opencodeV2Bin, "run", "--standalone", "--model", "mock/mock-model", "hi"],
         {
           cwd: work,
           stdout: "ignore",
