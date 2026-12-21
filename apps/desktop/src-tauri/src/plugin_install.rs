@@ -61,33 +61,36 @@ const RETIRED_HANDSHAKES: [&str; 1] = ["strata-dev-process.json"];
 
 /// Where OpenCode keeps its global config.
 ///
-/// Mirrors `xdg-basedir`: `%APPDATA%` on Windows, `$XDG_CONFIG_HOME` or
-/// `~/.config` everywhere else. A plugin placed here is loaded by every
-/// OpenCode the user starts, not only the one this shell launched — which is
-/// the point, and also the reason the plugin has to be inert without us.
-pub fn opencode_config_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("OPENCODE_CONFIG_DIR") {
+/// OpenCode resolves `$XDG_CONFIG_HOME/opencode`, falling back to
+/// `~/.config/opencode` on every platform — Windows included; it does not use
+/// `%APPDATA%`. Mirroring that here matters twice: a plugin placed in
+/// `<config>/plugin/` is loaded by every OpenCode the user starts (not only
+/// the one this shell launched), and the MCP manager reads and writes the same
+/// config files OpenCode loads.
+fn opencode_config_dir_from(
+    explicit: Option<&std::ffi::OsStr>,
+    xdg: Option<&std::ffi::OsStr>,
+    home: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    if let Some(dir) = explicit {
         if !dir.is_empty() {
             return Some(PathBuf::from(dir));
         }
     }
-    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME") {
+    if let Some(dir) = xdg {
         if !dir.is_empty() {
             return Some(PathBuf::from(dir).join("opencode"));
         }
     }
-    #[cfg(windows)]
-    {
-        if let Some(dir) = std::env::var_os("APPDATA") {
-            if !dir.is_empty() {
-                return Some(PathBuf::from(dir).join("opencode"));
-            }
-        }
-    }
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|value| !value.is_empty())
+    home.filter(|value| !value.is_empty())
         .map(|home| PathBuf::from(home).join(".config").join("opencode"))
+}
+
+pub fn opencode_config_dir() -> Option<PathBuf> {
+    let explicit = std::env::var_os("OPENCODE_CONFIG_DIR");
+    let xdg = std::env::var_os("XDG_CONFIG_HOME");
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    opencode_config_dir_from(explicit.as_deref(), xdg.as_deref(), home.as_deref())
 }
 
 /// The handshake a globally loaded plugin reads to find this service.
@@ -229,6 +232,26 @@ mod tests {
             Path::new("/home/u/.config/opencode/strata-service.json")
         );
         assert!(STRATA_SHIM.contains("strata-service.json"));
+    }
+
+    #[test]
+    fn opencode_config_dir_follows_opencode_on_every_platform() {
+        use std::ffi::OsStr;
+        assert_eq!(
+            opencode_config_dir_from(Some(OsStr::new("/custom")), None, Some(OsStr::new("/home/u"))),
+            Some(PathBuf::from("/custom"))
+        );
+        assert_eq!(
+            opencode_config_dir_from(None, Some(OsStr::new("/xdg")), Some(OsStr::new("/home/u"))),
+            Some(PathBuf::from("/xdg/opencode"))
+        );
+        // Windows has USERPROFILE and no HOME: still `~/.config/opencode`, not
+        // `%APPDATA%\opencode`, which OpenCode never reads.
+        assert_eq!(
+            opencode_config_dir_from(None, None, Some(OsStr::new("C:\\Users\\u"))),
+            Some(PathBuf::from("C:\\Users\\u").join(".config").join("opencode"))
+        );
+        assert_eq!(opencode_config_dir_from(None, None, None), None);
     }
 
     #[test]
