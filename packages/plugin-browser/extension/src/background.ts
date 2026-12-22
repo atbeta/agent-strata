@@ -3229,13 +3229,24 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const target = targetFrom(params, true)!;
       const { frame } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
       const text = typeof params.text === "string" ? params.text : "";
-      armDialog(runtime, params.dialog);
+      const deadline = Date.now() + waitBudget(params);
       let dialogResult: { dialog?: DialogRecord } = {};
       let filled: Found | undefined;
-      try {
-        filled = await untilReady(tabId, runtime, frame, target, () => fillExpression(target, text), waitBudget(params), signal);
-      } finally {
-        dialogResult = finishDialog(runtime);
+      while (!filled) {
+        // Wait first and arm the dialog answer after: a dialog the page opens
+        // on its own during the wait is not the one the model answered.
+        await untilReady(tabId, runtime, frame, target, () => fillExpression(target, text, true), Math.max(0, deadline - Date.now()), signal);
+        armDialog(runtime, params.dialog);
+        try {
+          filled = await untilReady(tabId, runtime, frame, target, () => fillExpression(target, text), 0, signal);
+        } catch (error) {
+          // The field stopped being ready between the two reads.
+          const again = error instanceof PageError && error.code === "NOT_READY" && !runtime.lastDialog && Date.now() < deadline;
+          if (!again) throw error;
+          await sleep(100);
+        } finally {
+          dialogResult = finishDialog(runtime);
+        }
       }
       return {
         ok: true,

@@ -564,8 +564,13 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
   }
 })();`;
 
-/** Replace a field's value the way a person typing would. */
-export function fillExpression(target: Target, text: string): string {
+/**
+ * Replace a field's value the way a person typing would.
+ *
+ * With `probe` it only reports whether the field is ready and touches nothing,
+ * so a dialog answer can be armed for the fill itself and not for the wait.
+ */
+export function fillExpression(target: Target, text: string, probe = false): string {
   return `(() => {
   ${resolver(target)}
   const text = ${JSON.stringify(text)};
@@ -576,6 +581,7 @@ export function fillExpression(target: Target, text: string): string {
     return { ok: false, why: "the element is disabled or read-only", retry: true };
   }
   if (!visible(el)) return { ok: false, why: "the element is not visible", retry: true };
+  ${probe ? "return { ok: true, doc: found.doc };" : ""}
   el.focus();
   const tag = el.tagName.toLowerCase();
   if (tag === "select") {
