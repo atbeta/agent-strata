@@ -84,6 +84,7 @@ export default {
   "sidebar.source.local": "Local engine",
   "sidebar.source.offline": "{name} · disconnected",
   "sidebar.session.deleteTitle": "Delete session “{name}”?",
+  "sidebar.session.deleteChecking": "Reading the session data…",
   "sidebar.sessionCount.one": "{n} session",
   "sidebar.sessionCount.other": "{n} sessions",
 

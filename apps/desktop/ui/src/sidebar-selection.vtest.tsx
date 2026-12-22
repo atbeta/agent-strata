@@ -4,6 +4,8 @@ import { render } from "solid-js/web";
 import { Sidebar } from "./sidebar";
 import * as api from "./api";
 import * as clipboard from "./clipboard";
+import * as sessionDataApi from "./session-data-api";
+import type { SessionData } from "./session-data-api";
 import { t } from "./i18n";
 import { NO_LENS } from "./project-view";
 import type { SessionRow } from "./api";
@@ -66,6 +68,8 @@ function mountSidebar(
     hiddenDirs?: () => ReadonlySet<string>;
     groups?: () => SidebarGroup[];
     onNewSession?: (dir?: string, worktree?: boolean) => void;
+    onActionErr?: (message: string) => void;
+    onDelete?: (id: string) => void;
     repoOf?: string;
     worktree?: boolean;
   } = {},
@@ -96,12 +100,15 @@ function mountSidebar(
     lens: () => NO_LENS,
     lensActive: () => false,
     actionErr: () => "",
-    setActionErr: () => {},
+    setActionErr: (message: string) => over.onActionErr?.(message),
     scopeCapped: () => false,
     dirLoaded: () => over.loaded?.() ?? false,
     isDeleting: () => false,
     runAction: async () => {},
-    runDelete: async () => {},
+    runDelete: async (id: string, fn: () => Promise<void>) => {
+      over.onDelete?.(id);
+      await fn();
+    },
     loadDirectory: (dir: string) => {
       over.onLoadDir?.(dir);
       return over.loadDirectory?.(dir) ?? Promise.resolve();
@@ -529,4 +536,173 @@ test.each(["locked", "dirty"] as const)("only explicit confirmation forces a %s 
   button(dialog()!, t(reason === "locked" ? "worktree.force" : "worktree.discard")).click();
   await vi.waitFor(() => expect(dialog()).toBeNull());
   expect(remove.mock.calls).toEqual([["/tmp/proj", false], ["/tmp/proj", false], ["/tmp/proj", true]]);
+});
+
+/**
+ * The delete question belongs on screen the moment the menu item is chosen.
+ * Reading the facts first left the window showing the bare sidebar for as long
+ * as the service took to answer — a flash where the reader had asked a
+ * question, and a longer one the slower the answer came.
+ */
+function facts(can_delete: boolean): SessionData {
+  return {
+    session_id: "ses_a",
+    title: "alpha",
+    workspace: "/tmp/proj",
+    last_ts: null,
+    rebuildable: 12,
+    local: 0,
+    rebuildable_bytes: 2048,
+    local_bytes: 0,
+    backend: true,
+    can_delete,
+  };
+}
+
+/** jsdom runs no CSS animation, so solid-presence would wait for an animationend that never comes. */
+function noExitAnimation() {
+  document.body.appendChild(document.createElement("style")).textContent =
+    "[role=menu],[role=dialog] { animation-name: none }";
+}
+
+/** Right-click a row and choose 删除, the gesture the reader reported. */
+async function askDelete(row: HTMLElement) {
+  row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await chooseItem(t("sidebar.session.delete"));
+}
+
+const deleteDialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+const dialogButton = (root: ParentNode, text: string) =>
+  [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes(text))!;
+
+test("the delete question opens at once and only confirms once the facts arrive", async () => {
+  noExitAnimation();
+  let answer: (data: SessionData) => void = () => {};
+  const read = vi.spyOn(sessionDataApi, "readSessionData")
+    .mockImplementation(() => new Promise<SessionData>((resolve) => { answer = resolve; }));
+  const del = vi.spyOn(sessionDataApi, "deleteSession")
+    .mockResolvedValue({ ok: true, backend: true, deleted: 12, local: 0 });
+  const started: string[] = [];
+  const { rowEl } = mountSidebar([session("ses_a", "alpha")], { onDelete: (id) => started.push(id) });
+
+  await askDelete(rowEl("alpha")!);
+
+  // The question is on screen while the service is still answering.
+  const open = await vi.waitFor(() => {
+    expect(deleteDialog()).not.toBeNull();
+    return deleteDialog()!;
+  });
+  expect(read).toHaveBeenCalledWith("ses_a");
+  expect(open.textContent).toContain(t("sidebar.session.deleteTitle", { name: "alpha" }));
+  expect(open.textContent).toContain(t("sidebar.session.deleteChecking"));
+  const confirm = () => dialogButton(open, t("sidebar.archived.confirm"));
+  expect(confirm().disabled).toBe(true);
+
+  // A press before the facts cannot delete on a guess about what it removes.
+  confirm().click();
+  expect(del).not.toHaveBeenCalled();
+  expect(started).toEqual([]);
+
+  answer(facts(true));
+  await vi.waitFor(() => expect(open.textContent).toContain(t("sidebar.archived.warning.noLocal")));
+  expect(open.textContent).not.toContain(t("sidebar.session.deleteChecking"));
+  expect(confirm().disabled).toBe(false);
+  confirm().click();
+  await vi.waitFor(() => expect(del).toHaveBeenCalledWith("ses_a", false));
+  expect(started).toEqual(["ses_a"]);
+});
+
+test("a failed read closes the question and says so instead of deleting blind", async () => {
+  noExitAnimation();
+  let fail: (error: Error) => void = () => {};
+  const read = vi.spyOn(sessionDataApi, "readSessionData")
+    .mockImplementation(() => new Promise<SessionData>((_resolve, reject) => { fail = reject; }));
+  const del = vi.spyOn(sessionDataApi, "deleteSession")
+    .mockResolvedValue({ ok: true, backend: true, deleted: 12, local: 0 });
+  const reported: string[] = [];
+  const { rowEl } = mountSidebar([session("ses_a", "alpha")], {
+    onActionErr: (message) => reported.push(message),
+  });
+
+  await askDelete(rowEl("alpha")!);
+  const open = await vi.waitFor(() => {
+    expect(deleteDialog()).not.toBeNull();
+    return deleteDialog()!;
+  });
+  expect(read).toHaveBeenCalledWith("ses_a");
+  expect(open.textContent).toContain(t("sidebar.session.deleteChecking"));
+
+  fail(new Error("offline"));
+  // The question cannot be answered without the facts, so it goes and says why.
+  await vi.waitFor(() => expect(reported).toEqual([t("error.sessionDelete")]));
+  await vi.waitFor(() => expect(deleteDialog()).toBeNull());
+  expect(del).not.toHaveBeenCalled();
+});
+
+test("a late answer for a question the reader already cancelled stays out of the window", async () => {
+  noExitAnimation();
+  let answer: (data: SessionData) => void = () => {};
+  vi.spyOn(sessionDataApi, "readSessionData")
+    .mockImplementation(() => new Promise<SessionData>((resolve) => { answer = resolve; }));
+  const { rowEl } = mountSidebar([session("ses_a", "alpha")]);
+
+  await askDelete(rowEl("alpha")!);
+  const open = await vi.waitFor(() => {
+    expect(deleteDialog()).not.toBeNull();
+    return deleteDialog()!;
+  });
+  dialogButton(open, t("confirm.cancel")).click();
+  await vi.waitFor(() => expect(deleteDialog()).toBeNull());
+
+  answer(facts(false));
+  await vi.waitFor(() => expect(document.body.textContent).not.toContain(t("sidebar.archived.localOnly")));
+  expect(deleteDialog()).toBeNull();
+});
+
+test("a cancelled read's late failure is quiet and a reopened question ignores the old read", async () => {
+  noExitAnimation();
+  const reads: Array<{
+    resolve: (data: SessionData) => void;
+    reject: (error: Error) => void;
+  }> = [];
+  vi.spyOn(sessionDataApi, "readSessionData").mockImplementation(
+    () =>
+      new Promise<SessionData>((resolve, reject) => {
+        reads.push({ resolve, reject });
+      }),
+  );
+  const reported: string[] = [];
+  const { rowEl } = mountSidebar([session("ses_a", "alpha")], {
+    onActionErr: (message) => reported.push(message),
+  });
+  const openQuestion = () =>
+    vi.waitFor(() => {
+      expect(deleteDialog()).not.toBeNull();
+      return deleteDialog()!;
+    });
+  const cancelQuestion = async () => {
+    dialogButton(deleteDialog()!, t("confirm.cancel")).click();
+    await vi.waitFor(() => expect(deleteDialog()).toBeNull());
+  };
+
+  await askDelete(rowEl("alpha")!);
+  await openQuestion();
+  await cancelQuestion();
+  reads[0]!.reject(new Error("offline"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(reported).toEqual([]);
+
+  // A second question for the same session: the first read's late answer must
+  // not fill it, and only the second read's facts may decide its label.
+  await askDelete(rowEl("alpha")!);
+  await openQuestion();
+  await cancelQuestion();
+  await askDelete(rowEl("alpha")!);
+  const reopened = await openQuestion();
+  reads[1]!.resolve(facts(true));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(reopened.textContent).toContain(t("sidebar.session.deleteChecking"));
+  expect(reopened.textContent).not.toContain(t("sidebar.archived.warning.noLocal"));
+  reads[2]!.resolve(facts(false));
+  await vi.waitFor(() => expect(deleteDialog()!.textContent).toContain(t("sidebar.archived.localOnly")));
 });

@@ -85,6 +85,7 @@ export default {
   "sidebar.source.local": "本机引擎",
   "sidebar.source.offline": "{name} · 已断开",
   "sidebar.session.deleteTitle": "删除会话「{name}」？",
+  "sidebar.session.deleteChecking": "正在读取会话数据…",
   "sidebar.sessionCount.one": "{n} 个会话",
   "sidebar.sessionCount.other": "{n} 个会话",
 

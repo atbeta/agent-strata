@@ -170,20 +170,59 @@ export function Sidebar(props: {
   entering?: boolean;
 }) {
   const list = () => props.list;
-  const [sessionDelete, setSessionDelete] = createSignal<{ id: string; title: string; data: SessionData }>();
+  /**
+   * The session the reader asked to delete, and what the service says about it.
+   *
+   * The dialog opens on the id and title alone. Reading the facts first left the
+   * window showing the bare sidebar between the menu closing and the dialog
+   * fading in — a flash where the reader asked for a question, and a longer one
+   * the slower the service answers. The facts arrive while it is open, and the
+   * confirm button stays disabled until they do, so nothing is deleted on a
+   * guess about what the delete would remove.
+   */
+  const [sessionDelete, setSessionDelete] = createSignal<{ id: string; title: string; data?: SessionData }>();
+  /**
+   * Which delete question is the current one. A read that settles after the
+   * question was cancelled, or after another question replaced it — even for
+   * the same session — must neither answer nor report for that newer dialog.
+   */
+  let deleteAsk = 0;
   const askDeleteSession = (id: string, title: string) => {
+    const ask = ++deleteAsk;
+    const current = () => ask === deleteAsk && sessionDelete()?.id === id;
+    setSessionDelete({ id, title });
     void readSessionData(id).then(
-      (data) => setSessionDelete({ id, title, data }),
-      (error) => list().setActionErr(explain(error, "error.sessionDelete")),
+      (data) => {
+        if (!current()) return;
+        setSessionDelete((prev) => (prev?.id === id ? { ...prev, data } : prev));
+      },
+      (error) => {
+        if (!current()) return;
+        // The question cannot be answered without the facts: close it rather
+        // than leave a dialog whose one button would delete blindly.
+        setSessionDelete(undefined);
+        list().setActionErr(explain(error, "error.sessionDelete"));
+      },
     );
+  };
+  const cancelDeleteSession = () => {
+    deleteAsk++;
+    setSessionDelete(undefined);
   };
   const commitDeleteSession = () => {
     const pending = sessionDelete();
-    if (!pending) return;
+    const data = pending?.data;
+    if (!pending || !data) return;
     setSessionDelete(undefined);
     void list().runDelete(pending.id, async () => {
-      await deleteSession(pending.id, !pending.data.can_delete);
+      await deleteSession(pending.id, !data.can_delete);
     });
+  };
+  /** What the delete dialog says: the facts once they arrive, the wait until then. */
+  const deleteDescription = () => {
+    const pending = sessionDelete();
+    if (!pending) return "";
+    return pending.data ? archivedDeleteWarning(pending.data) : t("sidebar.session.deleteChecking");
   };
 
   /**
@@ -1163,15 +1202,16 @@ export function Sidebar(props: {
       <ConfirmDialog
         open={sessionDelete() !== undefined}
         title={t("sidebar.session.deleteTitle", { name: sessionDelete()?.title ?? "" })}
-        description={sessionDelete() ? archivedDeleteWarning(sessionDelete()!.data) : ""}
+        description={deleteDescription()}
         confirmLabel={
-          sessionDelete()?.data.can_delete
-            ? t("sidebar.archived.confirm")
-            : t("sidebar.archived.localConfirm")
+          sessionDelete()?.data?.can_delete === false
+            ? t("sidebar.archived.localConfirm")
+            : t("sidebar.archived.confirm")
         }
+        confirmDisabled={sessionDelete()?.data === undefined}
         cancelLabel={t("confirm.cancel")}
         onConfirm={commitDeleteSession}
-        onCancel={() => setSessionDelete(undefined)}
+        onCancel={cancelDeleteSession}
       />
     </aside>
   );

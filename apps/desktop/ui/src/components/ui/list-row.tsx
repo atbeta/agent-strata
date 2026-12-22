@@ -32,6 +32,22 @@ export function ListRow(props: {
   class?: string;
   children: JSX.Element;
 }) {
+  /**
+   * Whether the event that reached this row happened inside it.
+   *
+   * A menu drawn inside a row is portalled out of it, and Solid's delegated
+   * events walk a portal back to its logical parent — so a click or a keypress
+   * on a menu item arrives here with a target that is nowhere in the row. Acting
+   * on it opened the session the menu belonged to: choosing 删除 on another
+   * session jumped to it, and only then asked. Only what the reader pressed on
+   * the row itself opens the row.
+   */
+  const onRow = (e: MouseEvent | KeyboardEvent) => {
+    const target = e.target as Node | null;
+    const row = e.currentTarget as HTMLElement | null;
+    return !!target && !!row && row.contains(target);
+  };
+
   return (
     <div
       role="button"
@@ -49,6 +65,7 @@ export function ListRow(props: {
       )}
       onClick={(e) => {
         if (props.disabled) return;
+        if (!onRow(e)) return;
         const target = e.target as HTMLElement | null;
         if (target?.closest?.("[data-row-menu]")) return;
         props.onOpen();
@@ -56,6 +73,7 @@ export function ListRow(props: {
       onMouseEnter={props.onMouseEnter}
       onMouseLeave={props.onMouseLeave}
       onKeyDown={(e) => {
+        if (!onRow(e)) return;
         if (e.key === "Escape") return;
         if (props.disabled) return;
         if (e.key === "Enter") {

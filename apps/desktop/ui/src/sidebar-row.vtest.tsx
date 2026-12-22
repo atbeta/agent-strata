@@ -221,3 +221,71 @@ test("a disconnected server's sessions stay, dimmed, and say so", () => {
   // the local engine has no colour, but off is still off
   expect(sourced({ local: true, name: "", connected: false }, true).row.classList.contains("opacity-55")).toBe(true);
 });
+
+test("choosing an action in a row's own menu never opens that row", async () => {
+  // jsdom defaults animationName to an empty string, so solid-presence would
+  // otherwise wait for an animationend that never arrives.
+  document.body.appendChild(document.createElement("style")).textContent = "[role=menu] { animation-name: none }";
+  const onOpen = vi.fn();
+  const onDelete = vi.fn();
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(
+    () => (
+      <SessionListItem
+        id="session-1"
+        title="Nightly"
+        active={false}
+        status={sessionStatus({})}
+        time="12:00"
+        onOpen={onOpen}
+        onRename={async () => {}}
+        onArchive={async () => {}}
+        onDelete={onDelete}
+        pinned={false}
+        onTogglePin={() => {}}
+        onCompare={() => {}}
+        onSplitOpen={() => {}}
+      />
+    ),
+    host,
+  );
+
+  const trigger = host.querySelector<HTMLButtonElement>("[data-row-menu]")!;
+  const openMenu = async () => {
+    trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    trigger.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+    trigger.click();
+    return vi.waitFor(() => {
+      const found = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")];
+      expect(found.length).toBeGreaterThan(0);
+      return found;
+    });
+  };
+  const item = (items: HTMLElement[], label: string) => items.find((el) => el.textContent === label)!;
+
+  // The menu is portalled out of the row, and Solid's delegated events walk a
+  // portal back to its logical parent: without a guard the row saw a press on
+  // a menu item as a press on itself and opened the session the menu belonged
+  // to — choosing 删除 on another session jumped to it and only then asked.
+  const byKeyboard = await openMenu();
+  item(byKeyboard, t("sidebar.session.delete")).dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+  );
+  await vi.waitFor(() => expect(onDelete).toHaveBeenCalledOnce());
+  expect(onOpen).not.toHaveBeenCalled();
+
+  // A menu item selects on press-up and closes a tick later, so the click that
+  // follows still belongs to the item — and, through the portal, to the row.
+  const byPointer = await openMenu();
+  const archive = item(byPointer, t("sidebar.session.archive"));
+  archive.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+  archive.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+  archive.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(document.querySelector("[role=menu]")).toBeNull());
+  expect(onOpen).not.toHaveBeenCalled();
+
+  // The row itself still answers a press on it.
+  host.querySelector<HTMLElement>('[role="button"]')!.click();
+  expect(onOpen).toHaveBeenCalledOnce();
+});
