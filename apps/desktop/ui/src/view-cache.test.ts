@@ -81,6 +81,42 @@ describe("reader view cache", () => {
     expect(cache.peek("1")).toEqual({ view: held, filesKey: "1:2" });
   });
 
+  test("a lookup does not count as a visit, and an update waits for the view it read", () => {
+    const cache = createViewCache(2);
+    const first = view(["a"]);
+    const second = view(["b"]);
+    const newer = view(["c"]);
+    cache.remember("1", first, "1:0");
+    cache.remember("2", second, "2:0");
+
+    expect(cache.lookup("1")).toEqual({ view: first, filesKey: "1:0" });
+    cache.remember("3", newer);
+    expect(cache.lookup("1")).toBeUndefined();
+
+    cache.remember("2", second, "2:0");
+    expect(cache.update("2", first, newer, "2:1")).toBe(false);
+    expect(cache.update("2", second, newer, "2:1")).toBe(true);
+    expect(cache.lookup("2")).toEqual({ view: newer, filesKey: "2:1" });
+  });
+
+  test("a pinned entry cannot be forgotten, and a stale expected view cannot drop a newer one", () => {
+    const cache = createViewCache(2);
+    const held = view(["a"]);
+    const moved = view(["b"]);
+    cache.pin("1", true);
+    cache.remember("1", held);
+    cache.remember("2", held);
+
+    expect(cache.forget("1", held)).toBe(false);
+    expect(cache.lookup("1")?.view).toBe(held);
+
+    cache.remember("2", moved);
+    expect(cache.forget("2", held)).toBe(false);
+    expect(cache.lookup("2")?.view).toBe(moved);
+    expect(cache.forget("2", moved)).toBe(true);
+    expect(cache.lookup("2")).toBeUndefined();
+  });
+
   test("a tail is a preview, not a full transcript", () => {
     const preview = viewFromTail(tailOf(view(["a", "b"]), 1));
     expect(preview.turns.map((t) => t.turn_id)).toEqual(["b"]);

@@ -1,8 +1,10 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
+import { emptySessionView, type Turn } from "@agent-strata/projector";
 import type { SessionRow } from "./api";
 import { useSessionList, type SessionListCtl } from "./use-session-list";
+import { filesKeyOf, peekView, rememberView } from "./view-cache";
 
 let dispose: (() => void) | undefined;
 
@@ -317,4 +319,60 @@ test("project pins lead in pin order without changing the ordinary activity orde
   expect(ctl!.groups()[0]).toMatchObject({ key: "/recent", pinned: true });
   setPins([]);
   expect(ctl!.groups()[0]).toMatchObject({ key: "/recent", pinned: false });
+});
+
+test("a background session that finishes revalidates its cached view", async () => {
+  const id = "opencode:bg-cache-finish";
+  const stale = emptySessionView(id, "opencode");
+  stale.busy = true;
+  stale.turns = [
+    {
+      turn_id: "t0",
+      user: [{ type: "text", text: "hello" }],
+      assistant: [],
+      tool_calls: [],
+    } as Turn,
+  ];
+  rememberView(id, stale, filesKeyOf(stale));
+  let busy = true;
+  const urls: string[] = [];
+  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.includes("/view?tail=")) {
+      const fresh = { ...stale, busy: false };
+      const { files_changed, ...rest } = fresh;
+      return Promise.resolve(
+        Response.json({
+          ...rest,
+          turn_offset: 0,
+          prev_turn_id: null,
+          files_key: "1:1",
+          files_changed,
+        }),
+      );
+    }
+    return Promise.resolve(
+      Response.json({
+        sessions: [{ ...row, summary: { ...row.summary, session_id: id }, busy, status: busy ? "active" : "error" }],
+        aggregate: { total: { cost_usd: 0, input: 0, output: 0 } },
+        more: false,
+      }),
+    );
+  });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  let ctl: SessionListCtl | undefined;
+  dispose = render(() => {
+    ctl = useSessionList({ extraDirs: () => [], clock: () => 0, activeId: () => undefined });
+    return <></>;
+  }, host);
+
+  await vi.waitFor(() => expect(ctl!.sessions()).toHaveLength(1));
+  expect(peekView(id)?.view.busy).toBe(true);
+
+  busy = false;
+  await ctl!.refetch();
+  await vi.waitFor(() => expect(peekView(id)?.view.busy).toBe(false));
+  expect(urls.some((url) => url.includes("/sessions/opencode%3Abg-cache-finish/view?tail=3"))).toBe(true);
 });

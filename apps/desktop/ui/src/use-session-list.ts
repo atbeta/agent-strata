@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, untrack } from "solid-js";
 import {
   getJson,
   getJsonWhenUp,
@@ -45,6 +45,7 @@ import {
 } from "./notify";
 import { playSound } from "./sound";
 import { recordError } from "./error-log";
+import { refreshCachedView } from "./cached-view-refresh";
 
 /** The opening window: the most recently active roots, across the library. */
 const RECENT_SESSIONS_LIMIT = 200;
@@ -332,7 +333,13 @@ export function useSessionList(opts: {
       const questionOn = readNotify("question");
       const waiting = waitingSessions(waitingSeen, next);
       const waitingIds = new Set(waiting.map((row) => row.id));
-      for (const row of finishedSessions(busySeen, next)) {
+      const finished = finishedSessions(busySeen, next);
+      const active = untrack(() => opts.activeId());
+      for (const row of finished) {
+        // The session moved while the reader was elsewhere. Refresh its cached
+        // view now so switching back does not paint the old busy snapshot
+        // while the switch's own tail check is still on the wire.
+        if (row.id !== active) void refreshCachedView(row.id);
         // A turn that stops on a question is waiting, not finished. Announcing
         // both would put two notices on the same pause.
         if (waitingIds.has(row.id) || row.needsInput === true) continue;
