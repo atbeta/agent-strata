@@ -2467,6 +2467,25 @@ function mouseModifiers(raw: unknown): number {
   return bits;
 }
 
+/**
+ * Time limits for one batch fill, below the 55 s the bridge waits for it: the
+ * auto-wait stops at the soft limit (each remaining field still gets one try),
+ * and no field starts past the hard one. Without them a few missing fields
+ * outlast the request, and the answer about what was filled is lost.
+ */
+const BATCH_WAIT_LIMIT_MS = 38_000;
+const BATCH_HARD_LIMIT_MS = 50_000;
+
+/** Time a batch field is known to need once its target is ready. */
+function batchFieldCost(field: Record<string, unknown>): number {
+  if (field.kind === "keys") {
+    const delay = typeof field.delay_ms === "number" ? field.delay_ms : 0;
+    return Array.from(typeof field.text === "string" ? field.text : "").length * Math.min(500, Math.max(0, delay));
+  }
+  if (field.kind === "paste") return typeof field.wait_ms === "number" ? Math.min(5000, Math.max(0, field.wait_ms)) : 1500;
+  return 0;
+}
+
 async function runPageMethod(method: string, params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
   if (method === "page.open") return pageOpen(params, signal);
   if (method === "page.close") return pageClose(params);
@@ -2612,7 +2631,8 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const runtime = await requireAttached(tabId);
       const fields = Array.isArray(params.fields) ? params.fields.filter(isObject) : [];
       if (fields.length === 0) throw new PageError("BAD_REQUEST", "fields is required");
-      const budget = waitBudget(params);
+      const fieldBudget = waitBudget(params);
+      const started = Date.now();
       const results: Record<string, unknown>[] = [];
       let filled = 0;
       for (let i = 0; i < fields.length; i++) {
@@ -2634,6 +2654,14 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
         let listItems: number | undefined;
         let typed: number | undefined;
         try {
+          const elapsed = Date.now() - started;
+          if (elapsed + batchFieldCost(field) > BATCH_HARD_LIMIT_MS) {
+            throw new PageError(
+              "BATCH_TIMEOUT",
+              `not attempted: the batch had already used ${Math.round(elapsed / 1000)} s; send this field in another call`,
+            );
+          }
+          const budget = Math.min(fieldBudget, Math.max(0, BATCH_WAIT_LIMIT_MS - elapsed));
           const target = targetFrom(field, true)!;
           const { frame } = await resolveTargetFrame(tabId, runtime, field.frame, field.ref);
           if (field.kind === "file") {

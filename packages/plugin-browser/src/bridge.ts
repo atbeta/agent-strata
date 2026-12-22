@@ -132,6 +132,8 @@ interface SnapshotElement {
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 45_000;
+/** A batch fill waits per field; the extension answers within 50 s and the tool itself is cut at 60 s. */
+const BATCH_REQUEST_TIMEOUT_MS = 55_000;
 /** Grants last until the reader stops or releases them; no idle timeout. */
 const DEFAULT_GRANT_IDLE_MS = 0;
 /** The most base64 a screenshot may carry back over the bridge. */
@@ -1179,8 +1181,14 @@ export class BrowserBridge {
     return conn;
   }
 
-  private sendToGrant<T>(grant: BrowserGrant, method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
-    return this.ask<T>(this.connFor(grant), method, { tabId: grant.tabId, ...params }, { signal });
+  private sendToGrant<T>(
+    grant: BrowserGrant,
+    method: string,
+    params: Record<string, unknown>,
+    signal?: AbortSignal,
+    timeoutMs?: number,
+  ): Promise<T> {
+    return this.ask<T>(this.connFor(grant), method, { tabId: grant.tabId, ...params }, { signal, timeoutMs });
   }
 
   private touch(grant: BrowserGrant): void {
@@ -1716,6 +1724,7 @@ export class BrowserBridge {
       "page.fill_form",
       { fields, ...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}) },
       signal,
+      Math.max(this.timeoutMs, BATCH_REQUEST_TIMEOUT_MS),
     );
     this.touch(grant);
     const rawResults = Array.isArray(result?.results) ? result.results.filter(isObject) : [];
