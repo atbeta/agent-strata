@@ -157,6 +157,7 @@ export function BackgroundPanel(props: {
     onCleanup(() => clearInterval(timer));
   });
 
+  const [listScrolled, setListScrolled] = createSignal(false);
   const stop = async (id: string) => {
     setErr("");
     setBusy(id);
@@ -220,27 +221,42 @@ export function BackgroundPanel(props: {
             />
           }
         >
-          <ul class="min-h-0 flex-1 overflow-y-auto py-1">
-            <For each={rows()}>
-              {(row) => (
-                <li class="border-b border-border/60 last:border-b-0">
-                  <DevRow
-                    process={row.process()}
-                    now={now()}
-                    open={openId() === row.id}
-                    onToggle={() => setOpenId(openId() === row.id ? null : row.id)}
-                    busy={busy() === row.id}
-                    onStop={() => void stop(row.id)}
-                    onDelete={() => void remove(row.id)}
-                  />
-                  <Show when={openId() === row.id}>
-                    <DevRowDetail process={row.process()} />
-                    <ProcessLogs processId={row.id} />
-                  </Show>
-                </li>
-              )}
-            </For>
-          </ul>
+          <div class="relative flex min-h-0 flex-1 flex-col">
+            <ul
+              class="min-h-0 flex-1 overflow-y-auto py-1"
+              onScroll={(e) => setListScrolled(e.currentTarget.scrollTop > 2)}
+            >
+              <For each={rows()}>
+                {(row) => (
+                  <li class="border-b border-border/60 last:border-b-0">
+                    <DevRow
+                      process={row.process()}
+                      now={now()}
+                      open={openId() === row.id}
+                      onToggle={() => setOpenId(openId() === row.id ? null : row.id)}
+                      busy={busy() === row.id}
+                      onStop={() => void stop(row.id)}
+                      onDelete={() => void remove(row.id)}
+                    />
+                    <Show when={openId() === row.id}>
+                      <DevRowDetail process={row.process()} />
+                      <ProcessLogs processId={row.id} />
+                    </Show>
+                  </li>
+                )}
+              </For>
+            </ul>
+            <div
+              aria-hidden="true"
+              class={`pointer-events-none absolute inset-x-0 top-0 h-4 bg-gradient-to-b from-background via-background/70 to-transparent transition-opacity duration-150 ${
+                listScrolled() ? "opacity-100" : "opacity-0"
+              }`}
+            />
+            <div
+              aria-hidden="true"
+              class="pointer-events-none absolute inset-x-0 bottom-0 h-4 bg-gradient-to-t from-background via-background/70 to-transparent"
+            />
+          </div>
         </Show>
       </Show>
     </div>

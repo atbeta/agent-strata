@@ -180,6 +180,7 @@ export function Sidebar(props: {
    * confirm button stays disabled until they do, so nothing is deleted on a
    * guess about what the delete would remove.
    */
+  const [listScrolled, setListScrolled] = createSignal(false);
   const [sessionDelete, setSessionDelete] = createSignal<{ id: string; title: string; data?: SessionData }>();
   /**
    * Which delete question is the current one. A read that settles after the
@@ -915,10 +916,12 @@ export function Sidebar(props: {
           {t("worktree.removing")}
         </p>
       </Show>
-      <div
-        ref={(el) => (scroller = el)}
-        class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-4 pt-1 [mask-image:linear-gradient(to_bottom,black_calc(100%-16px),transparent)]"
-      >
+      <div class="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={(el) => (scroller = el)}
+          class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-5 pt-1"
+          onScroll={(e) => setListScrolled(e.currentTarget.scrollTop > 2)}
+        >
         <For each={metaKeys()}>{renderGroup}</For>
         {/* The label of the list below, and the tools that decide what the
             list shows. They stay in sight: a control that hides until it is
@@ -1154,6 +1157,20 @@ export function Sidebar(props: {
             </div>
           </Show>
         </Show>
+        </div>
+        {/* Static gradient overlays rather than CSS mask-image on the scroller
+            so WebKit never re-composites the whole sidebar list while scrolling. */}
+        <div
+          aria-hidden="true"
+          class={cn(
+            "pointer-events-none absolute inset-x-0 top-0 h-6 bg-gradient-to-b from-sidebar via-sidebar/75 to-transparent transition-opacity duration-150",
+            listScrolled() ? "opacity-100" : "opacity-0",
+          )}
+        />
+        <div
+          aria-hidden="true"
+          class="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-sidebar via-sidebar/75 to-transparent"
+        />
       </div>
       {/* The archive has a fixed place at the foot of the rail. Inside the
           list it sank below every project and every session the reader had,

@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import type { SessionView } from "./api";
 import { DiffBlock } from "./diff";
 import { ChangeFileRow } from "./change-file-row";
@@ -14,6 +14,7 @@ export function SessionChangesPanel(props: {
   onOpenFile: (path: string | null) => void;
   onJumpToTurn: (turnIndex: number) => void;
 }) {
+  const [listScrolled, setListScrolled] = createSignal(false);
   const openFile = props.openFile;
   const setOpenFile = props.onOpenFile;
   const open = () => props.files().find((file) => file.path === openFile()) ?? null;
@@ -23,36 +24,53 @@ export function SessionChangesPanel(props: {
     <div class="@container flex min-h-0 flex-1 flex-col">
       <div class="flex min-h-0 flex-1 flex-col @min-[560px]:flex-row">
       <div
-        class={`min-h-0 overflow-x-hidden overflow-y-auto px-2 py-3 ${
+        class={`relative flex min-h-0 flex-col ${
           open()
             ? "max-h-[40%] shrink-0 border-b border-border @min-[560px]:max-h-none @min-[560px]:w-[clamp(200px,30%,280px)] @min-[560px]:border-b-0 @min-[560px]:border-r"
-            : "w-full px-3"
+            : "w-full flex-1"
         }`}
       >
-        <Show
-          when={props.files().length > 0}
-          fallback={<EmptyState icon="branch" class="py-12" title={t("rail.nothing")} />}
+        <div
+          class={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-3 ${
+            open() ? "px-2" : "px-3"
+          }`}
+          onScroll={(e) => setListScrolled(e.currentTarget.scrollTop > 2)}
         >
-          <ul class="space-y-0.5">
-            <For each={props.files()}>
-              {(file) => (
-                <li>
-                  <ChangeFileRow
-                    path={file.path}
-                    change={file.change}
-                    selected={openFile() === file.path}
-                    expanded={openFile() === file.path}
-                    changeCount={file.count}
-                    additions={file.additions}
-                    deletions={file.deletions}
-                    unexplained={file.unexplained}
-                    onClick={() => toggleFile(file.path)}
-                  />
-                </li>
-              )}
-            </For>
-          </ul>
-        </Show>
+          <Show
+            when={props.files().length > 0}
+            fallback={<EmptyState icon="branch" class="py-12" title={t("rail.nothing")} />}
+          >
+            <ul class="space-y-0.5">
+              <For each={props.files()}>
+                {(file) => (
+                  <li>
+                    <ChangeFileRow
+                      path={file.path}
+                      change={file.change}
+                      selected={openFile() === file.path}
+                      expanded={openFile() === file.path}
+                      changeCount={file.count}
+                      additions={file.additions}
+                      deletions={file.deletions}
+                      unexplained={file.unexplained}
+                      onClick={() => toggleFile(file.path)}
+                    />
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+        </div>
+        <div
+          aria-hidden="true"
+          class={`pointer-events-none absolute inset-x-0 top-0 h-4 bg-gradient-to-b from-background via-background/70 to-transparent transition-opacity duration-150 ${
+            listScrolled() ? "opacity-100" : "opacity-0"
+          }`}
+        />
+        <div
+          aria-hidden="true"
+          class="pointer-events-none absolute inset-x-0 bottom-0 h-4 bg-gradient-to-t from-background via-background/70 to-transparent"
+        />
       </div>
       <Show when={open()}>
         {(file) => (

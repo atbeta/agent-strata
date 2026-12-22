@@ -328,6 +328,13 @@ export function TranscriptView(props: {
             const turnIndex = segments()[owner.activeIndex()]?.turnIndex ?? 0;
             return promptAt(entries(), turnIndex)?.turnId;
           });
+          // Only feather the top once content actually extends past the top edge,
+          // so a short conversation keeps its first turn completely crisp.
+          const topFade = createMemo(() => {
+            if (!props.ready || props.turns.length === 0) return false;
+            if (owner.following()) return layout.end() > owner.viewport() + 2;
+            return owner.top() > 2;
+          });
 
           let cancelReveal: (() => void) | undefined;
           onCleanup(() => cancelReveal?.());
@@ -447,14 +454,19 @@ export function TranscriptView(props: {
                   </Show>
                 </div>
               </div>
-              {/* The edge above the dock fades instead of cutting a line in
-                  half. An overlay, not a mask on the scroller: masking the
+              {/* Top and bottom edges fade instead of cutting a line in half.
+                  Both are overlays, never a mask on the scroller: masking the
                   scroller re-composited it on every streamed frame (bench flow
-                  D, running-tail maxGap 15 → 61ms in WebKit). As tall as the
-                  content's bottom padding, so at the tail only padding fades. */}
+                  D, running-tail maxGap 15 → 61ms in WebKit). */}
               <div
                 aria-hidden="true"
-                class="pointer-events-none absolute inset-x-0 bottom-0 h-4 bg-gradient-to-t from-background"
+                class={`pointer-events-none absolute inset-x-0 top-0 h-7 bg-gradient-to-b from-background via-background/75 to-transparent transition-opacity duration-150 ${
+                  topFade() ? "opacity-100" : "opacity-0"
+                }`}
+              />
+              <div
+                aria-hidden="true"
+                class="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-background via-background/75 to-transparent"
               />
 
               <Show when={showNav()}>
@@ -483,7 +495,7 @@ export function TranscriptView(props: {
                     size="icon"
                     aria-label={t("nav.latest")}
                     aria-description={props.generating ? t("status.running") : undefined}
-                    class="group/latest surface-popover size-8 rounded-full border border-foreground/10 text-foreground/85 hover:text-foreground"
+                    class="group/latest surface-popover size-8 rounded-full border border-border/80 bg-card/95 text-foreground/80 hover:bg-card hover:text-foreground"
                     onClick={() => {
                       wheel?.cancel();
                       owner.toLatest();

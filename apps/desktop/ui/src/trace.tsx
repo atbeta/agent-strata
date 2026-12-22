@@ -782,7 +782,7 @@ function TraceList(props: {
 
   return (
     <div
-      class="border-t border-border/80"
+      class="relative border-t border-border/80"
       style={{ height: "min(40vh, 360px)" }}
       role="listbox"
       aria-label={t("trace.view")}
@@ -893,6 +893,16 @@ function TraceList(props: {
             </For>
           </div>
         </div>
+        <div
+          aria-hidden="true"
+          class={`pointer-events-none absolute inset-x-0 top-0 h-4 bg-gradient-to-b from-background via-background/70 to-transparent transition-opacity duration-150 ${
+            top() > 2 ? "opacity-100" : "opacity-0"
+          }`}
+        />
+        <div
+          aria-hidden="true"
+          class="pointer-events-none absolute inset-x-0 bottom-0 h-4 bg-gradient-to-t from-background via-background/70 to-transparent"
+        />
       </Show>
     </div>
   );

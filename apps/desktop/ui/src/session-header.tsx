@@ -155,7 +155,7 @@ export function SessionHeader(props: {
   return (
     <header
       ref={headerEl}
-      class="@container flex h-9 shrink-0 items-center gap-3 border-b border-border pr-2.5 pl-4 select-none"
+      class="@container flex h-9 shrink-0 items-center gap-3 border-b border-border/50 pr-2.5 pl-4 select-none"
       data-tauri-drag-region={inDesktopShell() ? "" : undefined}
     >
       <div class="@container/identity flex min-w-0 flex-1 items-baseline gap-1.5">
