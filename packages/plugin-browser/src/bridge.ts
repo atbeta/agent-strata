@@ -175,6 +175,44 @@ function isLoopbackPeer(peer: string | undefined): boolean {
   return !!mapped && mapped[1]!.startsWith("127.");
 }
 
+/** What the extension answers after opening or adopting a tab. */
+interface OpenedPage {
+  tabId?: number;
+  url?: string;
+  title?: string;
+  status?: number;
+  errorText?: string;
+  errorPage?: boolean;
+}
+
+interface OpenedTab {
+  clientId: string;
+  tabId: number;
+  sessionId: string;
+  /** The page that opened it. */
+  openerId: string;
+  url: string;
+  at: number;
+  /** The session has been told. */
+  told: boolean;
+}
+
+/** How long a session may still take over a tab its action opened. */
+const OPENED_TAB_TTL_MS = 10 * 60_000;
+
+/** Tools whose action can make a page open another tab. */
+const ACTING_TOOLS = new Set([
+  "click_element",
+  "drag_element",
+  "drop_files",
+  "evaluate_script",
+  "fill_element",
+  "fill_form_fields",
+  "insert_html",
+  "press_key",
+  "set_files",
+]);
+
 function normalizeTabs(raw: unknown): TabInfo[] {
   if (!Array.isArray(raw)) return [];
   const tabs: TabInfo[] = [];
@@ -211,6 +249,10 @@ export class BrowserBridge {
   /** The page each session last chose to work with; a convenience, not a lock. */
   private readonly activePage = new Map<string, string>();
   private readonly tabsByClient = new Map<string, Map<number, TabInfo>>();
+  /** The session whose action last ran on each page, by grant id. */
+  private readonly lastActor = new Map<string, string>();
+  /** Tabs a session's action opened, by the id that session can take them over with. */
+  private readonly openedTabs = new Map<string, OpenedTab>();
   private pairing: { code: string; expiresAt: number } | undefined;
   private sequence = 0;
 
@@ -332,6 +374,7 @@ export class BrowserBridge {
     const all = [...this.grants.values()];
     for (const grant of all) this.dropGrant(grant);
     this.excludedTabs.clear();
+    this.openedTabs.clear();
     this.store.clearAllResume();
     this.store.setAccessMode("strict");
     this.pushState();
@@ -576,6 +619,7 @@ export class BrowserBridge {
 
   private dropGrant(grant: BrowserGrant): void {
     this.grants.delete(grant.id);
+    this.lastActor.delete(grant.id);
     for (const [sessionId, pageId] of this.activePage) {
       if (pageId === grant.id) this.activePage.delete(sessionId);
     }
@@ -1083,11 +1127,18 @@ export class BrowserBridge {
       this.pushState(clientId);
       return;
     }
+    if (event.type === "opened") {
+      this.noteOpenedTab(clientId, event as unknown as Record<string, unknown>);
+      return;
+    }
     if (event.type === "closed") {
       const tabId = typeof event.tabId === "number" ? event.tabId : -1;
       const grant = this.grantForTab(clientId, tabId);
       this.tabsByClient.get(clientId)?.delete(tabId);
       this.excludedTabs.get(clientId)?.delete(tabId);
+      for (const [id, opened] of this.openedTabs) {
+        if (opened.clientId === clientId && opened.tabId === tabId) this.openedTabs.delete(id);
+      }
       if (grant) {
         this.dropGrant(grant);
         this.pushState(clientId);
@@ -1219,6 +1270,8 @@ export class BrowserBridge {
     this.tabsByClient.clear();
     this.grants.clear();
     this.excludedTabs.clear();
+    this.openedTabs.clear();
+    this.lastActor.clear();
     this.browserSessions.clear();
     this.pairing = undefined;
   }
@@ -1228,6 +1281,90 @@ export class BrowserBridge {
     // A page is shared: deleting a conversation must not take it away from
     // the others. Only that conversation's "current page" pointer goes.
     this.activePage.delete(sessionId);
+    for (const [id, opened] of this.openedTabs) if (opened.sessionId === sessionId) this.openedTabs.delete(id);
+  }
+
+  // -----------------------------------------------------------------------
+  // Tabs a page opened
+  // -----------------------------------------------------------------------
+
+  /** A tab opened by a session's action. It is not a grant: the session is told and may take it over. */
+  private noteOpenedTab(clientId: string, event: Record<string, unknown>): void {
+    const { tabId, openerTabId } = event;
+    if (typeof tabId !== "number" || typeof openerTabId !== "number") return;
+    const opener = this.grantForTab(clientId, openerTabId);
+    const sessionId = opener ? this.lastActor.get(opener.id) : undefined;
+    if (!opener || !sessionId) return;
+    for (const [id, opened] of this.openedTabs) if (this.now() - opened.at > OPENED_TAB_TTL_MS) this.openedTabs.delete(id);
+    this.openedTabs.set(`t_${randomBytes(4).toString("hex")}`, {
+      clientId,
+      tabId,
+      sessionId,
+      openerId: opener.id,
+      url: typeof event.url === "string" ? event.url : "",
+      at: this.now(),
+      told: false,
+    });
+  }
+
+  /**
+   * What this session still has to hear about tabs its actions opened.
+   *
+   * A shared-mode tab gets its page from the next tab list, so wait briefly
+   * for that instead of announcing a tab the session cannot name.
+   */
+  private async openedTabsNote(sessionId: string): Promise<string> {
+    const news = [...this.openedTabs].filter(([, opened]) => opened.sessionId === sessionId && !opened.told);
+    if (news.length === 0) return "";
+    if (this.store.accessMode() === "shared") {
+      const deadline = Date.now() + 1000;
+      while (Date.now() < deadline && news.some(([, opened]) => !this.grantForTab(opened.clientId, opened.tabId))) await Bun.sleep(50);
+    }
+    const lines: string[] = [];
+    for (const [id, opened] of news) {
+      if (!this.openedTabs.has(id)) continue;
+      opened.told = true;
+      const grant = this.grantForTab(opened.clientId, opened.tabId);
+      if (grant) {
+        lines.push(`Page ${opened.openerId} opened a new tab: page ${grant.id} (${grant.url}). Pass page: "${grant.id}" to work with it.`);
+        continue;
+      }
+      // The reader has not shared this tab, so name only its site.
+      const listed = this.tabsByClient.get(opened.clientId)?.get(opened.tabId)?.url;
+      const site = originOf(listed ?? "") ?? originOf(opened.url);
+      lines.push(
+        `Page ${opened.openerId} opened a new tab${site ? ` at ${site}` : ""}. It is not under Agent's control; if the task needs it, take it over with browser_open {"tab": "${id}"}.`,
+      );
+    }
+    return lines.map((line) => `\n${line}`).join("");
+  }
+
+  private async adoptTool(id: unknown, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const opened = typeof id === "string" ? this.openedTabs.get(id) : undefined;
+    if (!opened || opened.sessionId !== sessionId || this.now() - opened.at > OPENED_TAB_TTL_MS) {
+      throw new BrowserError(
+        "No such new tab. tab takes the id a result reported after this session's own action opened a tab; it expires after 10 minutes or when the tab closes.",
+        "no_such_tab",
+        404,
+      );
+    }
+    const conn = this.byClient.get(opened.clientId);
+    if (!conn?.welcomed) throw new BrowserError("Chrome is not connected.", "not_connected", 503);
+    const held = this.grantForTab(opened.clientId, opened.tabId);
+    if (held && held.createdBy !== "shared") {
+      this.activePage.set(sessionId, held.id);
+      return { output: `The new tab is already page ${held.id} (${held.url}). It is now this session's current page.` };
+    }
+    const result = await this.ask<OpenedPage>(conn, "page.adopt", { tabId: opened.tabId }, { signal });
+    if (!this.openedTabs.has(String(id))) throw new BrowserError("The new tab is no longer available.", "no_such_tab", 404);
+    const grant = this.grantOpenedPage(opened.clientId, opened.tabId, result, opened.url, sessionId);
+    this.openedTabs.delete(String(id));
+    return {
+      output:
+        `Took over the new tab as page ${grant.id} (${grant.title || "untitled"}): ${grant.url}. It is now this session's current page and browser_close can close it.` +
+        (grant.errorPage ? " Chrome shows its error page there." : "") +
+        "\nIts requests and console are recorded from now on; reload it to record its first load.",
+    };
   }
 
   // -----------------------------------------------------------------------
@@ -1240,9 +1377,24 @@ export class BrowserBridge {
     sessionId: string,
     signal?: AbortSignal,
   ): Promise<ToolCallResult> {
+    const result = await this.runTool(tool, input, sessionId, signal);
+    const note = await this.openedTabsNote(sessionId);
+    return note ? { ...result, output: result.output + note } : result;
+  }
+
+  private async runTool(
+    tool: string,
+    input: Record<string, unknown>,
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<ToolCallResult> {
     try {
       this.sweep();
       this.assertSession(sessionId);
+      if (ACTING_TOOLS.has(tool)) {
+        const target = this.resolveTargets(sessionId, input.page)[0];
+        if (target) this.lastActor.set(target.id, sessionId);
+      }
       switch (tool) {
         case "status":
           return this.statusTool(sessionId);
@@ -2382,18 +2534,15 @@ export class BrowserBridge {
   }
 
   private async openTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    if (input.tab !== undefined) {
+      if (input.url !== undefined) throw new BrowserError("Give url to open a page, or tab to take over a new tab, not both.", "bad_url", 400);
+      return await this.adoptTool(input.tab, sessionId, signal);
+    }
     if (!isHttpUrl(input.url)) throw new BrowserError("url must be an http(s) URL without embedded credentials", "bad_url", 400);
     const conn = this.pickConnection();
     // No Chrome tab group: its label took a chip's worth of the tab strip.
     // The extension shows a small badge dot for a controlled tab instead.
-    const result = await this.ask<{
-      tabId?: number;
-      url?: string;
-      title?: string;
-      status?: number;
-      errorText?: string;
-      errorPage?: boolean;
-    }>(
+    const result = await this.ask<OpenedPage>(
       conn,
       "page.open",
       { url: input.url },
@@ -2401,10 +2550,31 @@ export class BrowserBridge {
     );
     const tabId = typeof result?.tabId === "number" ? result.tabId : undefined;
     if (tabId === undefined) throw new BrowserError("Chrome did not return the new tab", "bad_open", 502);
-    const finalUrl = typeof result?.url === "string" && isHttpUrl(result.url) ? result.url : input.url;
+    const grant = this.grantOpenedPage(conn.clientId!, tabId, result, input.url, sessionId);
+    const errorPage = grant.errorPage === true;
+    const status = typeof result?.status === "number" ? ` · HTTP ${result.status}` : "";
+    const lines = [`Opened ${grant.url} as page ${grant.id} (${grant.title || "untitled"})${status}.`];
+    if (result?.errorText || errorPage) {
+      const http = typeof result?.status === "number";
+      const cause = result?.errorText ? ` (${result.errorText})` : "";
+      lines.push(
+        http
+          ? `Chrome shows its own error page${cause}: the server answered ${result.status} with no body. Page ${grant.id} is still usable — read it, reload, or navigate elsewhere.`
+          : `Chrome could not load it${cause} and shows its error page. Page ${grant.id} is still usable — reload, navigate elsewhere, or close it.`,
+      );
+    } else {
+      lines.push(
+        `It is shared with every allowed session; its requests and console were recorded from the first byte. Use browser_snapshot_page or browser_read_text with page ${grant.id} (or no page from this session) to read it.`,
+      );
+    }
+    return { output: lines.join("\n") };
+  }
+
+  /** Make a tab this session opened, or took over, its current page. */
+  private grantOpenedPage(clientId: string, tabId: number, result: OpenedPage | undefined, fallbackUrl: string, sessionId: string): BrowserGrant {
+    const finalUrl = typeof result?.url === "string" && isHttpUrl(result.url) ? result.url : fallbackUrl;
     const origin = originOf(finalUrl);
     if (!origin) throw new BrowserError("the new tab did not end up on an http(s) page", "bad_open", 502);
-    const clientId = conn.clientId!;
     const now = this.now();
     // In shared mode a tabs event can already have auto-granted this new tab
     // while page.open was loading it. Reuse that grant instead of leaving two
@@ -2441,22 +2611,7 @@ export class BrowserBridge {
     const tabs = this.tabsByClient.get(clientId);
     tabs?.set(tabId, { tabId, url: finalUrl, title: grant.title });
     this.pushState(clientId);
-    const status = typeof result?.status === "number" ? ` · HTTP ${result.status}` : "";
-    const lines = [`Opened ${finalUrl} as page ${grant.id} (${grant.title || "untitled"})${status}.`];
-    if (result?.errorText || errorPage) {
-      const http = typeof result?.status === "number";
-      const cause = result?.errorText ? ` (${result.errorText})` : "";
-      lines.push(
-        http
-          ? `Chrome shows its own error page${cause}: the server answered ${result.status} with no body. Page ${grant.id} is still usable — read it, reload, or navigate elsewhere.`
-          : `Chrome could not load it${cause} and shows its error page. Page ${grant.id} is still usable — reload, navigate elsewhere, or close it.`,
-      );
-    } else {
-      lines.push(
-        `It is shared with every allowed session; its requests and console were recorded from the first byte. Use browser_snapshot_page or browser_read_text with page ${grant.id} (or no page from this session) to read it.`,
-      );
-    }
-    return { output: lines.join("\n") };
+    return grant;
   }
 
   private async navigateTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {

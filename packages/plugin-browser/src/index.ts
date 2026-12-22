@@ -604,11 +604,13 @@ export const manifest: PluginManifest = {
     {
       name: "open",
       description:
-        "Open an http(s) URL in a new background tab. The tab is under Agent's control before it loads, so browser_network and browser_console_messages include the first document and every resource it pulled in. The new page is shared with every allowed session. A small blue dot on the extension toolbar icon marks the controlled tab. Use this when the page should not disturb the reader's own tab. localhost and 127.0.0.1 work.",
+        "Open an http(s) URL in a new background tab. The tab is under Agent's control before it loads, so browser_network and browser_console_messages include the first document and every resource it pulled in. The new page is shared with every allowed session. A small blue dot on the extension toolbar icon marks the controlled tab. Use this when the page should not disturb the reader's own tab. localhost and 127.0.0.1 work. When an action's result says the page opened a new tab, pass that tab's id as tab instead of url to take it over.",
       input: {
         type: "object",
-        properties: { url: { type: "string", description: "An http(s) URL." } },
-        required: ["url"],
+        properties: {
+          url: { type: "string", description: "An http(s) URL." },
+          tab: { type: "string", description: "Instead of url: the t_… id of a new tab that this session's own action opened." },
+        },
         additionalProperties: false,
       },
       policy: { default: "allow", risk: "network" },

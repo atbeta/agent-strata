@@ -151,6 +151,8 @@ export type ExtensionEvent =
   | { type: "tabs"; tabs: TabInfo[] }
   | { type: "navigated"; tabId: number; url: string; title?: string; errorPage?: boolean }
   | { type: "closed"; tabId: number }
+  /** An action on a granted page made that page open another tab (1.8+). */
+  | { type: "opened"; tabId: number; openerTabId: number; url: string }
   | { type: "detached"; tabId: number; reason: string; code?: string }
   | { type: "attach-failed"; tabId: number; reason: string }
   | { type: "cancel"; id: string };

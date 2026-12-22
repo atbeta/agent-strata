@@ -4,7 +4,7 @@
   "description": "Hand a Chrome tab to an Agent session.",
   "version": "1.7.0",
   "minimum_chrome_version": "120",
-  "permissions": ["debugger", "tabs", "storage", "alarms", "contextMenus", "offscreen"],
+  "permissions": ["debugger", "tabs", "storage", "alarms", "contextMenus", "offscreen", "webNavigation"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": {
     "default_popup": "popup.html",

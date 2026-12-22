@@ -2575,8 +2575,42 @@ function batchFieldCost(field: Record<string, unknown>): number {
   return 0;
 }
 
+/** Methods that can make a page open another tab. */
+const ACTING_METHODS = new Set([
+  "page.click",
+  "page.drag",
+  "page.drop_files",
+  "page.evaluate",
+  "page.fill",
+  "page.fill_form",
+  "page.insert_html",
+  "page.press",
+  "page.set_files",
+]);
+
+/** Chrome lets a page open a window for about this long after an input. */
+const OPENS_AFTER_ACTION_MS = 5000;
+
+/** Granted tabs with an agent action under way or just done: tabId -> until. */
+const actingUntil = new Map<number, number>();
+
+/** Tabs that an agent action made a granted page open; only these can be adopted. */
+const openedByAction = new Set<number>();
+
 async function runPageMethod(method: string, params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
+  if (!ACTING_METHODS.has(method) || typeof params.tabId !== "number") return dispatchPageMethod(method, params, signal);
+  const tabId = params.tabId;
+  actingUntil.set(tabId, Number.POSITIVE_INFINITY);
+  try {
+    return await dispatchPageMethod(method, params, signal);
+  } finally {
+    actingUntil.set(tabId, Date.now() + OPENS_AFTER_ACTION_MS);
+  }
+}
+
+async function dispatchPageMethod(method: string, params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
   if (method === "page.open") return pageOpen(params, signal);
+  if (method === "page.adopt") return pageAdopt(params, signal);
   if (method === "page.close") return pageClose(params);
   if (method === "tabs.list") {
     // The ordinary list is the grantable http(s) tabs; existingTabIds lets
@@ -4052,6 +4086,45 @@ async function pageOpen(
   };
 }
 
+/** Take control of a tab that an agent action opened. The bridge grants it next. */
+async function pageAdopt(
+  params: Record<string, unknown>,
+  signal: AbortSignal,
+): Promise<{ tabId: number; url: string; title: string; errorPage?: boolean }> {
+  const tabId = typeof params.tabId === "number" ? params.tabId : -1;
+  if (!openedByAction.has(tabId)) throw new PageError("NOT_OPENED", "no agent action opened this tab");
+  const read = async () => {
+    const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+    if (!tab) throw new PageError("CLOSED", "the new tab was closed");
+    if (tab.incognito) throw new PageError("INCOGNITO", "the new tab is in an incognito window");
+    return tab;
+  };
+  let tab = await read();
+  // A page often opens an empty window first and sends it somewhere later.
+  const deadline = Date.now() + 5000;
+  while (!isHttpUrl(tab.url ?? "") && !tab.url?.startsWith("chrome-error://") && Date.now() < deadline && !signal.aborted) {
+    await sleep(100);
+    tab = await read();
+  }
+  const errorPage = tab.url?.startsWith("chrome-error://") === true;
+  if (!errorPage && !isHttpUrl(tab.url ?? "")) {
+    throw new PageError("NOT_HTTP", `the new tab is on ${tab.url || "an empty page"}, not an http(s) page`);
+  }
+  opening.add(tabId);
+  setTimeout(() => {
+    opening.delete(tabId);
+    if (!grants.has(tabId)) void detachTab(tabId);
+  }, 20_000);
+  await attachDebugger(tabId, () => opening.has(tabId) || grants.has(tabId));
+  if (!runtimes.get(tabId)?.attached) {
+    throw new PageError("ATTACH_FAILED", "Chrome did not let Agent attach to the new tab; close DevTools on it and try again");
+  }
+  await waitForTabComplete(tabId, 8000, signal);
+  tab = await read();
+  const url = errorPage ? (errorPageUrls.get(tabId) ?? tab.pendingUrl ?? "") : (tab.url ?? "");
+  return { tabId, url, title: tab.title ?? "", ...(errorPage ? { errorPage: true } : {}) };
+}
+
 async function pageClose(params: Record<string, unknown>): Promise<{ ok: boolean; unloadBlocked?: boolean }> {
   const tabId = typeof params.tabId === "number" ? params.tabId : -1;
   if (tabId <= 0) throw new PageError("BAD_REQUEST", "tabId is required");
@@ -4237,12 +4310,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 // Chrome events and context menus
 // ---------------------------------------------------------------------------
 
+// tabs.onCreated cannot tell who opened a tab: window.open leaves openerTabId
+// out, and the reader's own Ctrl+T sets it. This event names the page itself.
+chrome.webNavigation.onCreatedNavigationTarget.addListener((details) => {
+  const { sourceTabId, tabId, url } = details;
+  if (!grants.has(sourceTabId) || Date.now() > (actingUntil.get(sourceTabId) ?? 0)) return;
+  openedByAction.add(tabId);
+  sendEvent({ type: "opened", tabId, openerTabId: sourceTabId, url });
+});
 chrome.tabs.onCreated.addListener(() => scheduleTabs());
 chrome.tabs.onUpdated.addListener(() => scheduleTabs());
 chrome.tabs.onActivated.addListener(() => scheduleTabs());
 chrome.tabs.onRemoved.addListener((tabId) => {
   tabs.delete(tabId);
   errorPageUrls.delete(tabId);
+  openedByAction.delete(tabId);
+  actingUntil.delete(tabId);
   const runtime = runtimes.get(tabId);
   if (runtime) {
     runtimes.delete(tabId);
