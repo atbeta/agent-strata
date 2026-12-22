@@ -372,6 +372,13 @@ async function main(): Promise<void> {
         event.currentTarget.innerHTML = policy.createHTML(event.clipboardData.getData("text/html"));
       });
     </script></body></html>`;
+  const pageRouteChild = (nested: string) => `<!doctype html><title>Route child</title><p id="first">loading</p><p id="again"></p>
+  <button id="ask">ask again</button>${nested}
+  <script>
+    const ask = (id) => fetch("/api/child").then((r) => r.text()).then((t) => { document.getElementById(id).textContent = id + ":" + t; });
+    ask("first");
+    document.getElementById("ask").onclick = () => ask("again");
+  </script>`;
   const pageShadow = `<!doctype html><html><head><meta charset="utf-8"><title>Shadow</title></head><body>
   <p>页首</p>
   <button id="twice" onclick="log('light twice')">外层按钮</button>
@@ -454,6 +461,24 @@ async function main(): Promise<void> {
       if (path === "/latefield") return html(pageLateField);
       if (path === "/keysform") return html(pageKeysForm);
       if (path === "/shadow") return html(pageShadow);
+      if (path === "/opens") {
+        return html(`<!doctype html><title>Opens</title>
+          <a id="blank" target="_blank" href="${otherOrigin}/popup?token=abc">new tab link</a>
+          <button id="win" onclick="window.open('/popup?n=2')">window.open</button>
+          <button id="late" onclick="setTimeout(() => window.open('/popup?n=3'), 900)">later</button>
+          <button id="empty" onclick="const w = window.open(''); setTimeout(() => { w.location = '/popup?n=4'; }, 700)">empty first</button>`);
+      }
+      if (path === "/popup") return html(`<!doctype html><title>Popup</title><p>popup body ${new URL(req.url).search}</p>`);
+      if (path === "/route-frames") {
+        return html(`<!doctype html><title>Route frames</title><p id="worker">worker silent</p>
+          <iframe src="${otherOrigin}/route-child" style="width:400px;height:200px"></iframe>
+          <script>
+            const w = new Worker(URL.createObjectURL(new Blob(["postMessage('worker alive')"])));
+            w.onmessage = (e) => { document.getElementById("worker").textContent = e.data; };
+          </script>`);
+      }
+      if (path === "/route-nested") return html(pageRouteChild(""));
+      if (path === "/api/child") return new Response("real");
       if (path === "/trusted") {
         return new Response(pageTrusted, {
           headers: { "content-type": "text/html", "content-security-policy": "require-trusted-types-for 'script'" },
@@ -639,6 +664,9 @@ async function main(): Promise<void> {
         const body = req.method === "POST" ? await req.text() : "";
         return Response.json({ ok: true, from: "other-origin", echoed: body });
       }
+      if (path === "/route-child") return html(pageRouteChild(`<iframe src="${origin}/route-nested" style="width:300px;height:80px"></iframe>`));
+      if (path === "/api/child") return new Response("real");
+      if (path === "/popup") return html(`<!doctype html><title>Popup</title><p>popup body ${new URL(req.url).search}</p>`);
       if (path === "/iframe") {
         return html(`<!doctype html><html><head><title>OOPIF Child</title></head><body>
           <h2>Inside OOPIF</h2>
@@ -2038,6 +2066,69 @@ async function main(): Promise<void> {
     check(shadowRoot.output.includes("删除") && !shadowRoot.output.includes("提交申请"), "a snapshot can be scoped to one component", shadowRoot.output);
     const shadowStale = await callTool("click_element", { page, ref: shadowRef("保存草稿") });
     check(shadowStale.is_error === true, "a new snapshot retires refs inside components", shadowStale.output);
+
+    // Mocks reach cross-origin frames, including what they ask for first.
+    await callTool("route", { page, url: "*/api/child*", body: "mocked" });
+    await callTool("navigate_page", { page, url: `${origin}/route-frames` });
+    const routeFrames = await until(
+      "both cross-origin route frames",
+      () => callTool("list_frames", { page }),
+      (r) => r.output.includes("/route-child") && r.output.includes("/route-nested"),
+      8000,
+    );
+    const routeAlias = (path: string) => new RegExp(`- (f\\d+) \\([^\\n]*${path}`).exec(routeFrames.output)?.[1];
+    for (const path of ["/route-child", "/route-nested"]) {
+      const first = await callTool("wait_for", { page, frame: routeAlias(path), text: "first:", timeout_ms: 5000 });
+      const text = await callTool("read_text", { page, frame: routeAlias(path) });
+      check(!first.is_error && text.output.includes("first:mocked"), `a route answers the first request of ${path}`, text.output);
+    }
+    const routeHits = await callTool("unroute", { page });
+    check(/hits 2\b/.test(routeHits.output), "each frame request is counted once", routeHits.output);
+    const workerText = await callTool("wait_for", { page, text: "worker alive", timeout_ms: 5000 });
+    check(workerText.output.includes("Condition met"), "a worker still starts while a route is active", workerText.output);
+    await callTool("unroute", { page, id: "all" });
+    await callTool("click_element", { page, frame: routeAlias("/route-child"), selector: "#ask" });
+    await callTool("wait_for", { page, frame: routeAlias("/route-child"), text: "again:", timeout_ms: 5000 });
+    const routeOff = await callTool("read_text", { page, frame: routeAlias("/route-child") });
+    check(routeOff.output.includes("again:real"), "removing the route frees the frame too", routeOff.output);
+    await callTool("route", { page, url: "*/api/child*", body: "added later", times: 1 });
+    await callTool("click_element", { page, frame: routeAlias("/route-child"), selector: "#ask" });
+    await callTool("wait_for", { page, frame: routeAlias("/route-child"), text: "added later", timeout_ms: 5000 });
+    const routeLater = await callTool("read_text", { page, frame: routeAlias("/route-child") });
+    check(routeLater.output.includes("again:added later"), "a route added later reaches a frame already open", routeLater.output);
+    await callTool("unroute", { page, id: "all" });
+
+    // A tab the agent's own action opened: reported, not shared, and adoptable.
+    await callTool("navigate_page", { page, url: `${origin}/opens` });
+    const newTabId = (output: string) => /"tab": "(t_[0-9a-f]+)"/.exec(output)?.[1];
+    const blankClick = await callTool("click_element", { page, selector: "#blank" });
+    check(
+      blankClick.output.includes(`opened a new tab at ${otherOrigin}`) && !blankClick.output.includes("token") && !!newTabId(blankClick.output),
+      "a click reports the tab it opened, by site only",
+      blankClick.output,
+    );
+    const beforeAdopt = await callTool("tabs", {});
+    check(!beforeAdopt.output.includes("/popup"), "the new tab is not shared until it is taken over", beforeAdopt.output);
+    const adopted = await callTool("open", { tab: newTabId(blankClick.output) });
+    const adoptedPage = /page (p_[0-9a-f]+)/.exec(adopted.output)?.[1];
+    const adoptedText = await callTool("read_text", { page: adoptedPage });
+    check(!adopted.is_error && adoptedText.output.includes("popup body ?token=abc"), "the new tab can be taken over and read", `${adopted.output} / ${adoptedText.output}`);
+    const adoptAgain = await callTool("open", { tab: newTabId(blankClick.output) });
+    check(adoptAgain.is_error === true && adoptAgain.output.includes("No such new tab"), "a new tab is taken over once", adoptAgain.output);
+    const adoptedClose = await callTool("close", { page: adoptedPage });
+    check(!adoptedClose.is_error, "a taken-over tab can be closed", adoptedClose.output);
+    const winClick = await callTool("click_element", { page, selector: "#win" });
+    check(winClick.output.includes(`opened a new tab at ${origin}`), "window.open is reported", winClick.output);
+    await callTool("click_element", { page, selector: "#late" });
+    await sleep(1300);
+    const lateNote = await callTool("read_text", { page });
+    check(lateNote.output.includes("opened a new tab"), "a tab opened after the click is reported by the next call", lateNote.output);
+    const emptyClick = await callTool("click_element", { page, selector: "#empty" });
+    const emptyId = newTabId(emptyClick.output);
+    const emptyAdopt = await callTool("open", { tab: emptyId });
+    check(!emptyAdopt.is_error && emptyAdopt.output.includes("/popup?n=4"), "a window opened empty is taken over where it lands", `${emptyClick.output} / ${emptyAdopt.output}`);
+    const noInput = await callTool("open", {});
+    check(noInput.is_error === true && noInput.output.includes("url must be"), "browser_open still needs a url or tab", noInput.output);
 
     // Verify end-to-end OpenCode v2 tool exposure (catches silent reserved-name
     // drops like browser_frames / browser_fill_form that direct API calls miss).

@@ -1190,3 +1190,72 @@ test("unsaved changes: navigate and close stay put and say so, and discard_unsav
   expect(closed.output).toContain(`Closed page ${page}`);
   expect(lastState(socket).grants.map((grant) => grant.id)).not.toContain(page);
 });
+
+test("a tab opened by a session's action is reported to it, stays unshared, and only it can take it over", async () => {
+  const { bridge, advance } = makeBridge();
+  await bridge.handleRoute(new Request("http://x/access-mode", { method: "PATCH", body: JSON.stringify({ mode: "strict" }) }), "/access-mode");
+  const { socket, handlers } = await pairClient(bridge, "client_v18_open", "bs_open_18", "1.8.0");
+  const event = (value: unknown) => handlers.message(socket as unknown as PluginSocket, JSON.stringify({ t: "event", event: value }));
+  const answer = async (method: string, value: unknown) => {
+    await Bun.sleep(5);
+    const req = [...framesOf(socket)].reverse().find((frame) => frame.t === "req" && frame.method === method) as { id: string; params: unknown };
+    handlers.message(socket as unknown as PluginSocket, JSON.stringify({ t: "res", id: req.id, ok: true, value }));
+    return req.params;
+  };
+  event({ type: "tabs", tabs: [{ tabId: 1, title: "App", url: "https://app.example/" }] });
+  await bridge.handleRoute(new Request("http://x/grants", { method: "POST", body: JSON.stringify({ tabId: 1 }) }), "/grants");
+  const page = lastState(socket).grants[0]!.id;
+
+  // Nobody acted on the page yet: a tab it opens is the reader's business.
+  event({ type: "opened", tabId: 2, openerTabId: 1, url: "https://other.example/" });
+  expect((await bridge.callTool("tabs", {}, "ses_1")).output).not.toContain("opened a new tab");
+
+  const clickThatOpens = async (tabId: number) => {
+    const click = bridge.callTool("click_element", { page, selector: "#link" }, "ses_1");
+    await Bun.sleep(5);
+    event({ type: "opened", tabId, openerTabId: 1, url: "https://login.example/start?token=secret" });
+    await answer("page.click", { ok: true });
+    return (await click).output;
+  };
+  const clicked = await clickThatOpens(3);
+  expect(clicked).toContain("opened a new tab at https://login.example.");
+  expect(clicked).not.toContain("secret");
+  expect(lastState(socket).grants).toHaveLength(1);
+  const id = /"tab": "(t_[0-9a-f]+)"/.exec(clicked)![1]!;
+  expect((await bridge.callTool("tabs", {}, "ses_1")).output).not.toContain("opened a new tab");
+
+  const stranger = await bridge.callTool("open", { tab: id }, "ses_2");
+  expect(stranger.isError).toBe(true);
+  expect(stranger.output).toContain("No such new tab");
+  expect((await bridge.callTool("open", { tab: id, url: "https://x.example/" }, "ses_1")).output).toContain("not both");
+
+  const adopting = bridge.callTool("open", { tab: id }, "ses_1");
+  expect(await answer("page.adopt", { tabId: 3, url: "https://login.example/form", title: "Login" })).toMatchObject({ tabId: 3 });
+  const adopted = await adopting;
+  expect(adopted.isError).toBeUndefined();
+  expect(adopted.output).toContain("https://login.example/form");
+  expect(lastState(socket).grants.find((grant) => grant.tabId === 3)).toMatchObject({ createdBy: "agent" });
+
+  const expiring = /"tab": "(t_[0-9a-f]+)"/.exec(await clickThatOpens(4))![1]!;
+  advance(11 * 60_000);
+  expect((await bridge.callTool("open", { tab: expiring }, "ses_1")).output).toContain("No such new tab");
+});
+
+test("in shared mode a new tab is announced with the page id it already has", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_v18_shared", "bs_shared_18", "1.8.0");
+  const event = (value: unknown) => handlers.message(socket as unknown as PluginSocket, JSON.stringify({ t: "event", event: value }));
+  const app = { tabId: 1, title: "App", url: "https://app.example/" };
+  event({ type: "tabs", tabs: [app] });
+  const page = lastState(socket).grants[0]!.id;
+  const click = bridge.callTool("click_element", { page, selector: "#link" }, "ses_1");
+  await Bun.sleep(5);
+  event({ type: "opened", tabId: 2, openerTabId: 1, url: "https://app.example/next" });
+  const req = framesOf(socket).find((frame) => frame.t === "req" && frame.method === "page.click") as { id: string };
+  handlers.message(socket as unknown as PluginSocket, JSON.stringify({ t: "res", id: req.id, ok: true, value: { ok: true } }));
+  await Bun.sleep(20);
+  event({ type: "tabs", tabs: [app, { tabId: 2, title: "Next", url: "https://app.example/next" }] });
+  const output = (await click).output;
+  const next = lastState(socket).grants.find((grant) => grant.tabId === 2)!.id;
+  expect(output).toContain(`opened a new tab: page ${next} (https://app.example/next)`);
+});
