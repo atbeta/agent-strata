@@ -837,11 +837,7 @@ async function attachDebugger(tabId: number, stillWanted: () => boolean): Promis
       runtime.domains.add("Network");
       // Auto-attach flattened child sessions so cross-origin iframes (OOPIFs)
       // can be listed, snapshotted, evaluated, clicked, and uploaded into.
-      await cdp(tabId, "Target.setAutoAttach", {
-        autoAttach: true,
-        waitForDebuggerOnStart: false,
-        flatten: true,
-      }).catch(() => {});
+      await autoAttachFrames(tabId, runtime).catch(() => {});
       await installTextObserver(tabId, runtime);
       void updateBadge();
     } catch (error) {
@@ -1146,6 +1142,23 @@ function onMainFrameNavigated(tabId: number, committed: string, unreachableUrl?:
   })();
 }
 
+/**
+ * Attach to child frames as they appear. While a route is active each new one
+ * starts paused, or its first requests would leave before Fetch is on there.
+ */
+function autoAttachFrames(tabId: number, runtime: TabRuntime, sessionId?: string): Promise<unknown> {
+  return cdp(
+    tabId,
+    "Target.setAutoAttach",
+    { autoAttach: true, waitForDebuggerOnStart: runtime.routes.length > 0, flatten: true },
+    sessionId,
+  );
+}
+
+function resumeTarget(tabId: number, sessionId: string): Promise<unknown> {
+  return cdp(tabId, "Runtime.runIfWaitingForDebugger", {}, sessionId).catch(() => {});
+}
+
 async function attachChildSession(
   tabId: number,
   runtime: TabRuntime,
@@ -1153,6 +1166,7 @@ async function attachChildSession(
   targetId: string,
   url: string,
   parentSessionId?: string,
+  waiting = false,
 ): Promise<void> {
   const info: ChildSessionInfo = {
     sessionId,
@@ -1165,6 +1179,14 @@ async function attachChildSession(
   };
   const task = (async () => {
     try {
+      if (waiting || runtime.routes.length > 0) {
+        try {
+          await syncFetchIn(tabId, runtime, sessionId);
+          await autoAttachFrames(tabId, runtime, sessionId);
+        } finally {
+          if (waiting) await resumeTarget(tabId, sessionId);
+        }
+      }
       await cdp(tabId, "Page.enable", {}, sessionId);
       const tree = await cdp(tabId, "Page.getFrameTree", {}, sessionId).catch(() => ({}) as Record<string, unknown>);
       const frame = isObject(tree.frameTree) && isObject(tree.frameTree.frame) ? tree.frameTree.frame : undefined;
@@ -1174,12 +1196,7 @@ async function attachChildSession(
       await cdp(tabId, "DOM.enable", {}, sessionId);
       await cdp(tabId, "Log.enable", {}, sessionId).catch(() => {});
       await cdp(tabId, "Network.enable", {}, sessionId).catch(() => {});
-      await cdp(
-        tabId,
-        "Target.setAutoAttach",
-        { autoAttach: true, waitForDebuggerOnStart: false, flatten: true },
-        sessionId,
-      ).catch(() => {});
+      await autoAttachFrames(tabId, runtime, sessionId).catch(() => {});
       await installTextObserver(tabId, runtime, sessionId);
     } catch {
       // Subframe navigated away or closed while attaching; drop if still registered.
@@ -1237,8 +1254,13 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   if (typeof tabId !== "number") return;
   const runtime = runtimes.get(tabId);
   const grant = grants.get(tabId);
-  if (!runtime || (!grant && !opening.has(tabId))) return;
   const data = isObject(params) ? params : {};
+  const waiting = method === "Target.attachedToTarget" && data.waitingForDebugger === true;
+  if (!runtime || (!grant && !opening.has(tabId))) {
+    // Nobody will set this target up, but it must not stay frozen.
+    if (waiting && typeof data.sessionId === "string") void resumeTarget(tabId, data.sessionId);
+    return;
+  }
   const sessionId = typeof (source as DebuggeeTarget).sessionId === "string"
     ? (source as DebuggeeTarget).sessionId
     : undefined;
@@ -1250,7 +1272,9 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     if (childSid && targetInfo.type === "iframe") {
       const targetId = typeof targetInfo.targetId === "string" ? targetInfo.targetId : "";
       const url = typeof targetInfo.url === "string" ? targetInfo.url : "";
-      void attachChildSession(tabId, runtime, childSid, targetId, url, sessionId);
+      void attachChildSession(tabId, runtime, childSid, targetId, url, sessionId, waiting);
+    } else if (childSid && waiting) {
+      void resumeTarget(tabId, childSid);
     }
     return;
   }
@@ -1299,7 +1323,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   }
 
   if (method === "Fetch.requestPaused") {
-    void onRequestPaused(tabId, runtime, data);
+    void onRequestPaused(tabId, runtime, data, sessionId);
     return;
   }
   if (method === "Tracing.tracingComplete") {
@@ -2387,16 +2411,32 @@ function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${body}$`);
 }
 
-async function syncFetch(tabId: number, runtime: TabRuntime): Promise<void> {
+async function syncFetchIn(tabId: number, runtime: TabRuntime, sessionId?: string): Promise<void> {
   if (runtime.routes.length === 0) {
-    await cdp(tabId, "Fetch.disable").catch(() => {});
-    runtime.domains.delete("Fetch");
+    await cdp(tabId, "Fetch.disable", {}, sessionId).catch(() => {});
     return;
   }
-  await cdp(tabId, "Fetch.enable", {
-    patterns: runtime.routes.map((route) => ({ urlPattern: route.pattern, requestStage: "Request" })),
-  });
-  runtime.domains.add("Fetch");
+  await cdp(
+    tabId,
+    "Fetch.enable",
+    { patterns: runtime.routes.map((route) => ({ urlPattern: route.pattern, requestStage: "Request" })) },
+    sessionId,
+  );
+}
+
+/** Apply the tab's routes to its main session and to every cross-origin frame. */
+async function syncFetch(tabId: number, runtime: TabRuntime): Promise<void> {
+  await syncFetchIn(tabId, runtime);
+  if (runtime.routes.length > 0) runtime.domains.add("Fetch");
+  else runtime.domains.delete("Fetch");
+  await autoAttachFrames(tabId, runtime).catch(() => {});
+  await Promise.all(
+    [...runtime.childSessions.keys()].map(async (sessionId) => {
+      // A frame can go away between the listing and the call.
+      await syncFetchIn(tabId, runtime, sessionId).catch(() => {});
+      await autoAttachFrames(tabId, runtime, sessionId).catch(() => {});
+    }),
+  );
 }
 
 function publicRoutes(runtime: TabRuntime) {
@@ -2411,7 +2451,12 @@ function publicRoutes(runtime: TabRuntime) {
 }
 
 /** A request matched a route's pattern: answer it, fail it, or let it through changed. */
-async function onRequestPaused(tabId: number, runtime: TabRuntime, data: Record<string, unknown>): Promise<void> {
+async function onRequestPaused(
+  tabId: number,
+  runtime: TabRuntime,
+  data: Record<string, unknown>,
+  sessionId: string | undefined,
+): Promise<void> {
   const requestId = typeof data.requestId === "string" ? data.requestId : "";
   if (!requestId) return;
   const request = isObject(data.request) ? data.request : {};
@@ -2421,7 +2466,7 @@ async function onRequestPaused(tabId: number, runtime: TabRuntime, data: Record<
   let resync = false;
   try {
     if (!route) {
-      await cdp(tabId, "Fetch.continueRequest", { requestId });
+      await cdp(tabId, "Fetch.continueRequest", { requestId }, sessionId);
       return;
     }
     route.hits += 1;
@@ -2430,14 +2475,19 @@ async function onRequestPaused(tabId: number, runtime: TabRuntime, data: Record<
       resync = true;
     }
     if (route.action === "abort") {
-      await cdp(tabId, "Fetch.failRequest", { requestId, errorReason: route.errorReason ?? "Failed" });
+      await cdp(tabId, "Fetch.failRequest", { requestId, errorReason: route.errorReason ?? "Failed" }, sessionId);
     } else if (route.action === "fulfill") {
-      await cdp(tabId, "Fetch.fulfillRequest", {
-        requestId,
-        responseCode: route.status,
-        responseHeaders: route.headers,
-        ...(route.body !== undefined ? { body: route.body } : {}),
-      });
+      await cdp(
+        tabId,
+        "Fetch.fulfillRequest",
+        {
+          requestId,
+          responseCode: route.status,
+          responseHeaders: route.headers,
+          ...(route.body !== undefined ? { body: route.body } : {}),
+        },
+        sessionId,
+      );
     } else {
       const original = isObject(request.headers) ? (request.headers as Record<string, unknown>) : {};
       const merged = new Map<string, { name: string; value: string }>();
@@ -2445,10 +2495,10 @@ async function onRequestPaused(tabId: number, runtime: TabRuntime, data: Record<
         if (typeof value === "string") merged.set(name.toLowerCase(), { name, value });
       }
       for (const [name, value] of Object.entries(route.requestHeaders ?? {})) merged.set(name.toLowerCase(), { name, value });
-      await cdp(tabId, "Fetch.continueRequest", { requestId, headers: [...merged.values()] });
+      await cdp(tabId, "Fetch.continueRequest", { requestId, headers: [...merged.values()] }, sessionId);
     }
   } catch {
-    await cdp(tabId, "Fetch.continueRequest", { requestId }).catch(() => {});
+    await cdp(tabId, "Fetch.continueRequest", { requestId }, sessionId).catch(() => {});
   } finally {
     // Re-sync Fetch only after this paused request is answered; Fetch.disable
     // racing with fulfill/fail would cancel the mock and let the request through.

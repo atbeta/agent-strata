@@ -701,7 +701,7 @@ export const manifest: PluginManifest = {
     {
       name: "route",
       description:
-        "Intercept this page's requests whose URL matches a pattern (* matches anything, ? one character, e.g. *://*/api/users*): fulfill them with a mocked response (status, json or body, headers), abort them with a network error, or continue them with request headers added or replaced (a Cookie or Authorization header scoped to this tab, without touching the reader's cookie jar). Only this tab is affected; routes end on browser_unroute, release, or stop. The newest matching route wins; times limits how often it applies.",
+        "Intercept this page's requests whose URL matches a pattern (* matches anything, ? one character, e.g. *://*/api/users*): fulfill them with a mocked response (status, json or body, headers), abort them with a network error, or continue them with request headers added or replaced (a Cookie or Authorization header scoped to this tab, without touching the reader's cookie jar). Only this tab is affected, including its cross-origin frames; routes end on browser_unroute, release, or stop. The newest matching route wins; times limits how often it applies.",
       input: {
         type: "object",
         properties: {
