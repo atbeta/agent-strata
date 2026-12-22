@@ -96,7 +96,7 @@ export class FakeExtension {
     this.send({
       t: "hello",
       protocol: options.protocol ?? 1,
-      extensionVersion: "1.6.0-test",
+      extensionVersion: "1.7.0-test",
       clientId: options.clientId,
       ...(options.browserSessionId !== undefined ? { browserSessionId: options.browserSessionId } : {}),
       ...(options.code !== undefined ? { code: options.code } : {}),

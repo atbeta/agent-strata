@@ -130,6 +130,8 @@ Bridge 复用现有 service 端口的插件 WS 升级路径，不另开端口。
 >
 > 1.6（2026-12-21）修正可靠性：等待跨越页面跳转、批量填表总预算、页面脚本只执行一次、对话框应答只对应目标动作；`browser_navigate_page` 与 `browser_close` 遇到未保存的修改会留在原页并说明，`discard_unsaved: true` 才放弃修改；富文本清洗移到扩展的 offscreen 文档（新增 `offscreen` 权限），启用 Trusted Types 的页面也能粘贴。细节见 [plugin-platform-status.md](plugin-platform-status.md) 的「1.6」一节。
 >
+> 1.7（2026-12-21）支持开放的 Shadow DOM：快照、定位、填写、等待、读取和提示捕获都能进入 Web Components；选择器在文档自身没有匹配时才查找组件内部，`宿主 >>> 内部` 可指定组件。封闭的 shadow root 仍不可见。细节见 [plugin-platform-status.md](plugin-platform-status.md) 的「1.7」一节。
+>
 > **运行边界与硬约束**：
 > - **后台标签节流**：Chrome 会节流未激活/隐藏标签页的 `requestAnimationFrame` 与定时器。附着时默认开启 `Emulation.setFocusEmulationEnabled` 以维持基本交互，但做视觉/过渡/动画时序校验前应调用 `browser_activate` 将标签页切到前台。
 > - **被动观测不回溯**：`browser_text_events`、`browser_network`、`browser_console_messages` 仅记录附着（attach）之后发生的事件，无法回溯首次附着前的页面历史（用 `browser_open` 新开页签会先附着再导航，因此包含首屏）。

@@ -29,7 +29,7 @@ const ref = {
 };
 const selector = {
   type: "string",
-  description: "CSS selector instead of ref; it must match exactly one element. Needs no snapshot.",
+  description: "CSS selector instead of ref; it must match exactly one element. Needs no snapshot. When the document itself has no match, open shadow roots are searched; \"host >>> inner\" steps into one component.",
 };
 const targetText = {
   type: "string",
@@ -61,7 +61,7 @@ const dialog = {
 export const manifest: PluginManifest = {
   id: "browser",
   name: "Chrome browser",
-  version: "1.6.0",
+  version: "1.7.0",
   description:
     "Work with tabs in the reader's own Chrome — every normal tab in shared mode, or the tabs the reader hands over in handoff mode: read page structure, click, type, navigate, screenshot, and inspect console or network output. Off until the reader enables it and pairs the Chrome extension.",
   summary: "Use tabs in the reader's Chrome",
@@ -318,7 +318,7 @@ export const manifest: PluginManifest = {
           frame,
           text: { type: "string", description: "Visible page text that must appear." },
           text_gone: { type: "string", description: "Visible page text that must disappear (a spinner, an error, 'Saving…')." },
-          selector: { type: "string", description: "CSS selector whose element must reach state." },
+          selector: { type: "string", description: "CSS selector whose element must reach state; reaches into open shadow roots like the action tools." },
           state: {
             type: "string",
             enum: ["attached", "detached", "visible", "hidden"],

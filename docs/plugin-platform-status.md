@@ -271,6 +271,13 @@ bun test packages && bun run test:ui
 - **`keys` 模式拒绝会误触的按键**：单行输入框里的换行会提交表单，制表符会跳到下一个字段，两者都改为明确报错。
 - **边界**：工具数仍为 30，扩展/插件版本 1.6.0；升级后需在 `chrome://extensions` 重新加载扩展。
 
+**1.7：开放的 Shadow DOM（2026-12-21）**
+
+- **组件内部可读可操作**：快照、`ref` / `selector` / `text` 定位、点击与遮挡检查、各种填写模式、富文本粘贴、`browser_wait_for`、`browser_read_text`（文本与 HTML）、`browser_text_events` 都会进入嵌套的开放 shadow root。文本按读者看到的顺序输出，插槽内容放在插槽的位置，隐藏内容不输出；HTML 用 `<template shadowrootmode="open">` 表示组件内部，脚本、样式和密码值照旧去掉。
+- **选择器规则**：文档自身有匹配时只用文档的匹配，原来唯一的选择器不会因此变得不唯一；文档没有匹配时才查找各个 shadow root。`宿主 >>> 内部` 指定进入哪个组件，快照的 `css` 建议在需要时会给出这种写法。
+- **可见性**：收起的 `<details>` 里的控件不再当作可见控件列出。
+- **边界**：封闭（closed）的 shadow root 仍不可见。没有 shadow root 的页面走原来的原生路径；1 万个控件的合成页面上，快照从 76 ms 变为 88 ms。没有新参数，工具数仍为 30，扩展/插件版本 1.7.0。
+
 **已记录的已知小问题（不阻塞使用）**
 
 - ~~首次 click 偶尔“报告 clicked 但没生效”~~（1.1 已修）：原因是 `scroll-behavior: smooth` 页面上 `scrollIntoView` 还没停，坐标是旧的。现在滚动用 `behavior: "instant"`，并且点击前要求两次相隔 60ms 读到的方框一致（见下方 auto-wait）。
