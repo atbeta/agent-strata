@@ -804,12 +804,7 @@ export function focusSelectExpression(target: Target): string {
       selected = false;
     }
     if (!selected) {
-      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-      const setter = Object.getOwnPropertyDescriptor(proto, "value");
-      if (setter && setter.set) setter.set.call(el, "");
-      else el.value = "";
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
+      return { ok: false, why: "the field does not support text selection (use mode 'text' instead of 'keys')", retry: false };
     }
   } else if (el.isContentEditable) {
     const range = document.createRange();

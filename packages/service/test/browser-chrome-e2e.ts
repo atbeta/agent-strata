@@ -1679,8 +1679,10 @@ async function main(): Promise<void> {
       fields: [{ selector: "#num-input", value: "45", mode: "keys" }],
     });
     check(
-      !numKeys.is_error && numKeys.output.includes('"selector":"#num-input","ok":true,"mode":"keys"'),
-      "fill_element keys mode fills a number input via the non-select fallback",
+      numKeys.is_error === true &&
+        numKeys.output.includes('"selector":"#num-input","ok":false,"mode":"keys"') &&
+        numKeys.output.includes("does not support text selection"),
+      "fill_element keys mode rejects non-selectable number inputs instead of silently appending",
       numKeys.output,
     );
     const numValue = await callTool("evaluate_script", {
@@ -1689,8 +1691,8 @@ async function main(): Promise<void> {
       expression: "(el) => el.value",
     });
     check(
-      numValue.output.trim().endsWith("\n45"),
-      "keys mode replaces the number input value instead of appending",
+      numValue.output.trim().endsWith("\n123"),
+      "rejected keys mode leaves the number input untouched",
       numValue.output,
     );
 
