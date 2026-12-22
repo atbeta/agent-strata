@@ -2685,7 +2685,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
               budget,
               signal,
             );
-            if (pasted.handled !== true && pasted.changed !== true) {
+            if (pasted.handled !== true) {
               throw new PageError(
                 "PASTE_UNHANDLED",
                 t(
@@ -3197,7 +3197,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
         waitBudget(params),
         signal,
       );
-      if (result.handled !== true && result.changed !== true) {
+      if (result.handled !== true) {
         throw new PageError(
           "PASTE_UNHANDLED",
           t(
@@ -3504,11 +3504,12 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
           if (entry.seq <= after) return false;
           if (wanted.size === 0) return true;
           const level = entry.level.toLowerCase();
-          if (wanted.has(level)) return true;
-          if (level === "assert" && wanted.has("error")) return true;
-          if (level === "warn" && wanted.has("warning")) return true;
-          if ((level === "verbose" || level === "trace") && wanted.has("debug")) return true;
-          return false;
+          let group = "log";
+          if (level === "error" || level === "assert") group = "error";
+          else if (level === "warning" || level === "warn") group = "warning";
+          else if (level === "info") group = "info";
+          else if (level === "debug" || level === "verbose" || level === "trace") group = "debug";
+          return wanted.has(group);
         })
         .slice(-limit);
       return { entries };

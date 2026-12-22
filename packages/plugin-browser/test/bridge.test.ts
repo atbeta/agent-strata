@@ -1065,6 +1065,13 @@ test("fill_element fields batch requires 1.5, normalizes text/paste/keys modes, 
   );
   expect(bothPaths.isError).toBe(true);
   expect(bothPaths.output).toContain("give paths or value, not both");
+  const withDialog = await bridge.callTool(
+    "fill_element",
+    { page: pageId, dialog: { action: "accept" }, fields: [{ selector: "#name", value: "Ada" }] },
+    "ses_batch_new",
+  );
+  expect(withDialog.isError).toBe(true);
+  expect(withDialog.output).toContain("dialog is only supported for a single-field fill_element");
 
   const batchPromise = bridge.callTool(
     "fill_element",

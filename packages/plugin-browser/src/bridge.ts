@@ -2189,6 +2189,9 @@ export class BrowserBridge {
       if (input.text !== undefined || input.ref !== undefined || input.selector !== undefined) {
         throw new BrowserError("Give fields for a batch, or ref/selector + text for one field, not both.", "bad_form", 400);
       }
+      if (input.dialog !== undefined) {
+        throw new BrowserError("dialog is only supported for a single-field fill_element, not fields batches.", "bad_dialog", 400);
+      }
       return await this.fillFieldsTool(input, sessionId, signal);
     }
     const frame = this.frameIn(input, grant);
