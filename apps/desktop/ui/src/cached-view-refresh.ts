@@ -1,13 +1,6 @@
 import { readViewTail, type SessionView, type ViewTail } from "./api";
 import { mergeViewTail } from "./live";
-import {
-  forgetView,
-  lookupView,
-  tailMatches,
-  TAIL_TURNS,
-  updateView,
-  type CachedView,
-} from "./view-cache";
+import { lookupView, tailMatches, TAIL_TURNS, updateView, type CachedView } from "./view-cache";
 
 /**
  * Bring a cached view up to date without a reader opening it.
@@ -17,14 +10,14 @@ import {
  * the next switch starts from fresh turns instead of drawing the old busy
  * snapshot until the switch's own tail request answers. It only touches an
  * entry that is still the exact one checked; a switch or another refresh that
- * got there first wins. An entry too far behind to merge is dropped rather
- * than left to paint stale — the next open loads its tail preview instead.
+ * got there first wins. An entry too far behind to merge is left untouched:
+ * dropping it would make the next visit take the cold-open tail preview before
+ * its full view, moving a remembered reading once the history arrives.
  */
 export function createCachedViewRefresh(deps: {
   readTail: (sessionId: string, turns: number, filesKey?: string) => Promise<ViewTail>;
   lookup: (id: string) => CachedView | undefined;
   update: (id: string, expected: SessionView, view: SessionView, filesKey?: string) => boolean;
-  forget: (id: string, expected?: SessionView) => boolean;
 }) {
   const inflight = new Map<string, Promise<void>>();
 
@@ -45,10 +38,7 @@ export function createCachedViewRefresh(deps: {
           return;
         }
         const merged = mergeViewTail(base, tail);
-        if (!merged) {
-          deps.forget(id, base);
-          return;
-        }
+        if (!merged) return;
         deps.update(id, base, merged, tail.files_key);
       } catch {
         // A failed background check leaves the cache for the switch's refresh.
@@ -63,5 +53,4 @@ export const refreshCachedView = createCachedViewRefresh({
   readTail: readViewTail,
   lookup: lookupView,
   update: updateView,
-  forget: forgetView,
 });
