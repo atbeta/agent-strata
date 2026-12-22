@@ -215,6 +215,7 @@ export class ScheduleEngine {
       const s = this.deps.file.load().find((x) => x.id === id);
       const timed = options.trigger === "schedule";
       if (!s || (timed && (!s.enabled || s.next_at === null))) return;
+      let note: string | undefined;
       const runOptions: FireOptions = {
         ...options,
         runId: options.runId ?? `run_${randomBytes(6).toString("hex")}`,
@@ -293,7 +294,7 @@ export class ScheduleEngine {
             ),
             controller,
           );
-          s.last_note = `new session ${created.sessionId}`;
+          note = `new session ${created.sessionId}`;
           runOptions.sessionId = created.sessionId;
           await this.operation(
             this.deps.control.prompt(created.sessionId, this.text(s, runOptions.runId!), {
@@ -320,7 +321,7 @@ export class ScheduleEngine {
         }
         this.deps.file.mutate((all) => {
           const cur = all.find((x) => x.id === id);
-          if (cur) this.settle(cur, now, result, s.last_note, s.last_code, runOptions);
+          if (cur) this.settle(cur, now, result, note, undefined, runOptions);
         });
       } catch (error) {
         this.deps.file.mutate((all) => {

@@ -12,7 +12,8 @@ import { cn } from "@/lib/utils";
 import { deleteSchedule, realWorkspace, runSchedule, scheduleCandidates, toggleSchedule, type ScheduleRow } from "./api";
 import { t } from "./i18n";
 import { ScheduleWorkspacePicker } from "./schedule-workspace-picker";
-import { dateTimeText, permissionByText, runStatusText, runStatusTone, scheduleFacts, whenText } from "./schedule-format";
+import { dateTimeText, runStatusText, runStatusTipText, runStatusTone, runTimeText, scheduleFacts, whenText } from "./schedule-format";
+import { Tip } from "./tip";
 import { ScheduleRowAction, ScheduleTarget } from "./schedule-row";
 import { latestScheduleRuns } from "./schedule-summary";
 import { ScheduleForm } from "./schedule-form";
@@ -351,61 +352,78 @@ export function AutomationsView(props: {
                               runsExpanded() ? "max-h-80 overflow-y-auto pr-1" : "overflow-hidden",
                             )}>
                               <For each={visibleRuns()}>
-                                {(run) => (
-                                  <li class="py-2 first:pt-1 last:pb-1">
-                                    <div class="flex items-center gap-2 text-2xs">
-                                      <span class={cn("shrink-0 font-medium", toneClass(runStatusTone(run)))}>{runStatusText(run) || run.result}</span>
-                                      <span class="shrink-0 text-faint-foreground">{t(`automation.trigger.${run.trigger}`)}</span>
-                                      <div class="ml-auto flex shrink-0 items-center gap-1.5">
-                                        <time class="text-faint-foreground tabular-nums">{dateTimeText(Date.parse(run.ran_at))}</time>
-                                        <Show when={run.session_id}>
-                                          <Button
-                                            type="button"
-                                            variant="quiet"
-                                            size="xs"
-                                            class="h-5 gap-1 px-1 text-2xs font-normal text-muted-foreground hover:text-foreground"
-                                            onClick={() => (location.hash = `/session/${encodeURIComponent(run.session_id!)}`)}
+                                {(run) => {
+                                  const statusLabel = () => runStatusText(run) || run.result;
+                                  const statusTip = () => runStatusTipText(run);
+                                  const sessionLabel = () => run.execution_status === "waiting-permission" ? t("automation.permission.handle") : t("automation.openSession");
+                                  const fullTime = () => dateTimeText(Date.parse(run.ran_at));
+                                  const timeText = () => runTimeText(Date.parse(run.ran_at), props.controller.now());
+                                  return (
+                                    <li class="py-1 first:pt-1 last:pb-1">
+                                      <div class="flex min-h-6 items-center gap-2 text-2xs">
+                                        <Tip label={statusTip()} disabled={statusTip() === statusLabel()}>
+                                          <span
+                                            tabIndex={0}
+                                            class={cn(
+                                              "rounded-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                              toneClass(runStatusTone(run)) ?? "text-foreground/85",
+                                            )}
                                           >
-                                            <Icon name="message" class="size-3.5" />{run.execution_status === "waiting-permission" ? t("automation.permission.handle") : t("automation.openSession")}
-                                          </Button>
-                                        </Show>
+                                            {statusLabel()}
+                                          </span>
+                                        </Tip>
+                                        <Tip label={t(`automation.trigger.${run.trigger}`)}>
+                                          <span role="img" aria-label={t(`automation.trigger.${run.trigger}`)} class="inline-flex text-faint-foreground">
+                                            <Icon name={run.trigger === "manual" ? "play" : "clock"} class="size-3.5" />
+                                          </span>
+                                        </Tip>
+                                        <div class="ml-auto flex shrink-0 items-center gap-1">
+                                          <Tip label={fullTime()} disabled={fullTime() === timeText()}>
+                                            <time dateTime={run.ran_at} class="px-1 text-faint-foreground tabular-nums">{timeText()}</time>
+                                          </Tip>
+                                          <Show when={run.execution_status === "permission-denied"}>
+                                            <Tip label={t("automation.permission.adjust")}>
+                                              <Button
+                                                type="button"
+                                                variant="quiet"
+                                                size="icon-xs"
+                                                aria-label={t("automation.permission.adjust")}
+                                                onClick={() => (location.hash = "/settings/permission")}
+                                              >
+                                                <Icon name="sliders" class="size-3.5" />
+                                              </Button>
+                                            </Tip>
+                                            <Tip label={t("automation.permission.retry")}>
+                                              <Button
+                                                type="button"
+                                                variant="quiet"
+                                                size="icon-xs"
+                                                aria-label={t("automation.permission.retry")}
+                                                disabled={busy()}
+                                                onClick={() => void act(() => runSchedule(row().id))}
+                                              >
+                                                <Icon name="replay" class="size-3.5" />
+                                              </Button>
+                                            </Tip>
+                                          </Show>
+                                          <Show when={run.session_id}>
+                                            <Tip label={sessionLabel()}>
+                                              <Button
+                                                type="button"
+                                                variant="quiet"
+                                                size="icon-xs"
+                                                aria-label={sessionLabel()}
+                                                onClick={() => (location.hash = `/session/${encodeURIComponent(run.session_id!)}`)}
+                                              >
+                                                <Icon name="message" class="size-3.5" />
+                                              </Button>
+                                            </Tip>
+                                          </Show>
+                                        </div>
                                       </div>
-                                    </div>
-                                    <Show when={run.note}>
-                                      <p class="mt-1 break-words text-2xs leading-4 text-muted-foreground">{run.note}</p>
-                                    </Show>
-                                    <Show when={run.execution_status}>
-                                      <div class={cn(
-                                        "mt-2 rounded-md px-2.5 py-2 text-2xs leading-4",
-                                        run.execution_status === "permission-denied"
-                                          ? "bg-destructive/10 text-destructive"
-                                          : "bg-status-cancelled/10 text-status-cancelled",
-                                      )}>
-                                        <p>
-                                          {run.execution_status === "waiting-permission"
-                                            ? t("automation.permission.waitingHint")
-                                            : permissionByText(run.permission_by) || t("automation.permission.denied")}
-                                        </p>
-                                        <Show when={run.permission_tool}>
-                                          <p class="mt-1 font-mono">{t("automation.permission.tool")}: {run.permission_tool}</p>
-                                        </Show>
-                                        <Show when={run.permission_reason && run.permission_reason !== "timeout"}>
-                                          <p class="mt-1 break-words">{run.permission_reason}</p>
-                                        </Show>
-                                        <Show when={run.execution_status === "permission-denied"}>
-                                          <div class="mt-2 flex flex-wrap gap-1.5">
-                                            <Button size="xs" variant="outline" onClick={() => (location.hash = "/settings/permission")}>
-                                              {t("automation.permission.adjust")}
-                                            </Button>
-                                            <Button size="xs" variant="outline" disabled={busy()} onClick={() => void act(() => runSchedule(row().id))}>
-                                              {t("automation.permission.retry")}
-                                            </Button>
-                                          </div>
-                                        </Show>
-                                      </div>
-                                    </Show>
-                                  </li>
-                                )}
+                                    </li>
+                                  );
+                                }}
                               </For>
                             </ol>
                             <Show when={selectedRuns().length > 5}>

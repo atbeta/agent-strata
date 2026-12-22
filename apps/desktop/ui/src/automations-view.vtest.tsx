@@ -101,8 +101,10 @@ test("the application page lists global schedules and their run history", async 
   await vi.waitFor(() => expect(host!.textContent).toContain("每日站会"));
   expect(host!.textContent).toContain("发布检查");
   expect(host!.textContent).toContain("运行记录");
-  expect(host!.textContent).toContain("手动触发");
-  expect(host!.textContent).toContain("已发送");
+  expect(host!.querySelector('ol [role="img"][aria-label="手动触发"]')).not.toBeNull();
+  const historyRow = host!.querySelector("ol li")!;
+  expect(historyRow.textContent).toContain("已发送");
+  expect(historyRow.textContent).not.toContain("手动触发");
   expect(host!.textContent).not.toContain("成功，1 小时前");
 });
 
@@ -176,6 +178,53 @@ test("run history starts with five compact rows and expands on request", async (
   expect(host!.querySelectorAll("ol li")).toHaveLength(5);
 });
 
+test("a skipped run keeps its reason in the status tooltip instead of a second text line", async () => {
+  setLocale("zh");
+  const data = payload();
+  data.runs = [
+    {
+      id: "run_busy",
+      schedule_id: "sch_daily",
+      trigger: "schedule",
+      ran_at: new Date(now - 60_000).toISOString(),
+      result: "skipped-busy",
+      code: "busy",
+      note: "session was busy; not queued",
+      session_id: "opencode:run1",
+    },
+    {
+      id: "run_stale",
+      schedule_id: "sch_daily",
+      trigger: "schedule",
+      ran_at: new Date(now - 120_000).toISOString(),
+      result: "ok",
+      code: "busy",
+      note: "session was busy; not queued",
+      session_id: "opencode:run1",
+    },
+  ];
+  mount(data);
+  await vi.waitFor(() => expect(host!.querySelectorAll("ol li")).toHaveLength(2));
+  const rows = host!.querySelectorAll<HTMLLIElement>("ol li");
+  expect(rows[0]!.textContent).not.toContain("session was busy");
+  expect(rows[0]!.textContent).toContain("会话忙，已跳过");
+  expect(rows[0]!.textContent).not.toContain("定时触发");
+  expect(rows[0]!.textContent).not.toContain("查看会话");
+
+  const busyStatus = rows[0]!.querySelector<HTMLElement>('span[tabindex="0"]')!;
+  expect(busyStatus.textContent).toBe("会话忙，已跳过");
+  busyStatus.focus();
+  await vi.waitFor(() => {
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain("会话正忙，本次触发未排队执行");
+  });
+
+  const staleStatus = rows[1]!.querySelector<HTMLElement>('span[tabindex="0"]')!;
+  expect(staleStatus.textContent).toBe("已发送");
+  staleStatus.focus();
+  await vi.waitFor(() => expect(document.body.querySelector('[role="tooltip"]')).toBeNull());
+  expect(rows[1]!.querySelector('button[aria-label="查看会话"]')).not.toBeNull();
+});
+
 test("a denied run exposes its reason, tool, and recovery actions", async () => {
   setLocale("zh");
   const data = payload();
@@ -188,11 +237,16 @@ test("a denied run exposes its reason, tool, and recovery actions", async () => 
     permission_by: "auto",
   };
   mount(data);
-  await vi.waitFor(() => expect(host!.textContent).toContain("权限被拒绝"));
-  expect(host!.textContent).toContain("已超时，自动拒绝");
-  expect(host!.textContent).toContain("bash");
-  expect(host!.textContent).toContain("调整权限");
-  expect(host!.textContent).toContain("重新运行");
+  await vi.waitFor(() => expect(host!.querySelector('ol span[tabindex="0"]')?.textContent).toBe("权限被拒绝"));
+  const status = host!.querySelector<HTMLElement>('ol span[tabindex="0"]')!;
+  status.focus();
+  await vi.waitFor(() => {
+    const tip = document.body.querySelector('[role="tooltip"]')?.textContent ?? "";
+    expect(tip).toContain("已超时，自动拒绝");
+    expect(tip).toContain("bash");
+  });
+  expect(host!.querySelector('button[aria-label="调整权限"]')).not.toBeNull();
+  expect(host!.querySelector('button[aria-label="重新运行"]')).not.toBeNull();
   expect(host!.textContent).not.toContain("已发送，1 小时前");
 });
 
@@ -206,9 +260,12 @@ test("a waiting run links directly to its permission request", async () => {
     permission_tool: "bash",
   };
   mount(data);
-  await vi.waitFor(() => expect(host!.textContent).toContain("等待授权"));
-  expect(host!.textContent).toContain("后端请求的时限由后端决定");
-  const handle = [...host!.querySelectorAll("button")].find((button) => button.textContent?.includes("处理授权"));
+  await vi.waitFor(() => expect(host!.querySelector('ol span[tabindex="0"]')?.textContent).toBe("等待授权"));
+  const status = host!.querySelector<HTMLElement>('ol span[tabindex="0"]')!;
+  status.focus();
+  await vi.waitFor(() => expect(document.body.querySelector('[role="tooltip"]')?.textContent).toContain("后端请求的时限由后端决定"));
+  const handle = host!.querySelector<HTMLButtonElement>('button[aria-label="处理授权"]');
+  expect(handle).not.toBeNull();
   handle!.click();
   expect(location.hash).toBe("#/session/opencode%3Arun1");
 });

@@ -5,8 +5,11 @@ import {
   fromLocalInputValue,
   parseClock,
   relativeTimeText,
+  runNoteText,
   runResultText,
   runResultTone,
+  runStatusTipText,
+  runTimeText,
   scheduleFacts,
   showsTargetLine,
   targetText,
@@ -78,6 +81,28 @@ describe("a run result", () => {
   test("an unknown result is not invented into a word", () => {
     expect(runResultText("something-new")).toBe("");
     expect(runResultText(undefined)).toBe("");
+  });
+
+  test("run notes translate by code or legacy text and never leak a stale skip note onto a sent run", () => {
+    withLocale("zh", () => {
+      expect(runNoteText({ result: "skipped-busy", code: "busy" })).toBe("会话正忙，本次触发未排队执行");
+      expect(runNoteText({ result: "skipped-busy", note: "session was busy; not queued" })).toContain("未排队");
+      expect(runNoteText({ result: "ok", note: "session was busy; not queued", code: "busy" })).toBe("");
+      expect(runNoteText({ result: "failed", code: "failed", note: "backend offline" })).toBe("backend offline");
+      expect(runStatusTipText({ result: "skipped-busy", code: "busy" })).toBe("会话忙，已跳过\n会话正忙，本次触发未排队执行");
+    });
+    withLocale("en", () => {
+      expect(runNoteText({ result: "skipped-busy", code: "busy" })).toContain("not queued");
+      expect(runNoteText({ result: "ok", note: "session was busy; not queued" })).toBe("");
+    });
+  });
+
+  test("run times show a bare clock today and keep the date across days", () => {
+    const base = new Date(2026, 11, 15, 23, 28).getTime();
+    const nextDay = new Date(2026, 11, 16, 8, 0).getTime();
+    expect(runTimeText(base, base + 20 * 60_000)).toBe("23:28");
+    expect(runTimeText(base, nextDay)).toBe(dateTimeText(base));
+    expect(runTimeText(Number.NaN, nextDay)).toBe("");
   });
 });
 

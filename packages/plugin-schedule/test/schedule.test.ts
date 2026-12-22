@@ -164,6 +164,27 @@ describe("engine", () => {
     expect(Date.parse(saved.next_at!)).toBeGreaterThan(NOW);
   });
 
+  test("a successful fire after a busy skip does not inherit the skip note or code", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sched-"));
+    const calls: ControlCalls = { created: [], prompted: [] };
+    let busy = true;
+    const deps = engineDeps(dir, {
+      control: control(calls),
+      view: () => view(busy),
+    });
+    const s = seed(dir, { when: { kind: "every", everyMs: 3600000 } });
+    const engine = new ScheduleEngine(deps);
+    await engine.runDue(false);
+    busy = false;
+    await engine.runNow(s.id);
+    await engine.stop();
+
+    const saved = deps.file.load().find((x) => x.id === s.id)!;
+    expect(saved.last_result).toBe("ok");
+    expect(saved.last_note).toBeUndefined();
+    expect(saved.last_code).toBeUndefined();
+  });
+
   test("a session parked on a person is skipped as waiting, not busy", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sched-"));
     const calls: ControlCalls = { created: [], prompted: [] };

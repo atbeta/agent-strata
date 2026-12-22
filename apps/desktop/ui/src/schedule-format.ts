@@ -116,6 +116,10 @@ export interface ScheduleRunStatusLike {
   result: string;
   execution_status?: string;
   permission_by?: string;
+  permission_tool?: string;
+  permission_reason?: string;
+  note?: string;
+  code?: string;
 }
 
 export function runStatusText(run: ScheduleRunStatusLike): string {
@@ -135,6 +139,59 @@ export function permissionByText(by: string | undefined): string {
   if (by === "auto") return t("automation.permission.byAuto");
   if (by === "user") return t("automation.permission.byUser");
   return "";
+}
+
+export function runNoteText(run: ScheduleRunStatusLike): string {
+  if (run.result === "ok") return "";
+  switch (run.code) {
+    case "busy":
+      return t("automation.runNote.busy");
+    case "waiting":
+      return t("automation.runNote.waiting");
+    case "missed-window":
+      return t("automation.runNote.missedWindow");
+    case "target-unreadable":
+      return t("automation.runNote.targetUnreadable");
+    case "target-out-of-scope":
+      return t("automation.runNote.targetOutOfScope");
+  }
+  const note = run.note?.trim();
+  if (!note) return "";
+  if (note === "session was busy; not queued") {
+    return run.result === "skipped-busy" ? t("automation.runNote.busy") : "";
+  }
+  if (note === "session was waiting on a person; not queued") {
+    return run.result === "skipped-waiting" ? t("automation.runNote.waiting") : "";
+  }
+  if (note === "service was down past the catch-up window") return t("automation.runNote.missedWindow");
+  if (note.startsWith("target session ") && note.endsWith(" is not readable")) return t("automation.runNote.targetUnreadable");
+  if (note === "schedule operation timed out") return t("automation.runNote.timeout");
+  return note;
+}
+
+export function runStatusTipText(run: ScheduleRunStatusLike): string {
+  const lines = [runStatusText(run) || run.result];
+  const note = runNoteText(run);
+  if (note) lines.push(note);
+  if (run.execution_status) {
+    const by = permissionByText(run.permission_by);
+    if (by) lines.push(by);
+    if (run.permission_tool) lines.push(`${t("automation.permission.tool")}: ${run.permission_tool}`);
+    if (run.permission_reason && run.permission_reason !== "timeout") lines.push(run.permission_reason);
+    if (run.execution_status === "waiting-permission") lines.push(t("automation.permission.waitingHint"));
+  }
+  return lines.join("\n");
+}
+
+export function runTimeText(ms: number, now: number = Date.now()): string {
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const n = new Date(now);
+  const sameDay =
+    d.getFullYear() === n.getFullYear() &&
+    d.getMonth() === n.getMonth() &&
+    d.getDate() === n.getDate();
+  return sameDay ? clockText(d.getHours(), d.getMinutes()) : dateTimeText(ms);
 }
 
 /**
