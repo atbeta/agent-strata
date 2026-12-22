@@ -39,7 +39,7 @@ export function createCachedViewRefresh(deps: {
         const tail = await deps.readTail(id, TAIL_TURNS, hit.filesKey);
         if (tail.session_id !== id) return;
         const current = deps.lookup(id);
-        if (!current || current.view !== base) return;
+        if (!current || current.view !== base || current.filesKey !== hit.filesKey) return;
         if (tailMatches(base, tail)) {
           deps.update(id, base, base, tail.files_key);
           return;
