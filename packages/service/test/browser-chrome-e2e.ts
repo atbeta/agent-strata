@@ -907,6 +907,25 @@ async function main(): Promise<void> {
     check(!clicked.is_error, "browser_click_element succeeds with a real mouse event", clicked);
     const waited = await callTool("wait_for", { text: "clicked:Ada", timeout_ms: 3000 });
     check(waited.output.includes("Condition met"), "the click's effect is observable by browser_wait_for", waited);
+    const expectedClick = await callTool("click_element", {
+      ref: buttonRef,
+      expect: { response: { url: "*/api", method: "GET", status: 200 }, text: "clicked:Ada", timeout_ms: 3000 },
+    });
+    check(
+      !expectedClick.is_error && expectedClick.output.includes("PASS Response:") && expectedClick.output.includes("PASS Page conditions met"),
+      "click expect observes its fast API response and page effect",
+      expectedClick,
+    );
+    const asserted = await callTool("assert", { text: "clicked:Ada", timeout_ms: 500 });
+    check(!asserted.is_error && asserted.output.includes("Assertion passed"), "browser_assert accepts a satisfied condition", asserted);
+    const failedAssertion = await callTool("assert", { selector: "#does-not-exist", state: "visible", timeout_ms: 100 });
+    check(failedAssertion.is_error === true && failedAssertion.output.includes("Assertion failed"), "browser_assert fails a missing element", failedAssertion);
+    const actionHistory = await callTool("history", { limit: 10 });
+    check(
+      actionHistory.output.includes("click_element") && actionHistory.output.includes("assert") && !actionHistory.output.includes("Ada"),
+      "browser_history records outcomes without action input text",
+      actionHistory,
+    );
 
     const shot = await callTool("take_screenshot", {});
     check(!shot.is_error && shot.attachments?.[0]?.mime === "image/png", "browser_take_screenshot returns an image attachment", shot.is_error ? shot : shot.attachments?.[0]?.mime);

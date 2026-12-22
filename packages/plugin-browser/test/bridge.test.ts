@@ -169,6 +169,21 @@ function framesOf(socket: { sent: string[] }): Record<string, unknown>[] {
   return socket.sent.map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
+function latestRequest(socket: { sent: string[] }, method: string): { id: string; params: Record<string, unknown> } {
+  const request = [...framesOf(socket)].reverse().find((frame) => frame.t === "req" && frame.method === method);
+  if (!request) throw new Error(`missing ${method} request`);
+  return request as unknown as { id: string; params: Record<string, unknown> };
+}
+
+function answerRequest(
+  handlers: UpgradeHandlers,
+  socket: { sent: string[] },
+  request: { id: string },
+  value: unknown,
+): void {
+  handlers.message(socket as unknown as PluginSocket, JSON.stringify({ t: "res", id: request.id, ok: true, value }));
+}
+
 function lastState(socket: { sent: string[] }): { mode?: string; grants: { id: string; tabId: number; createdBy: string }[] } {
   const states = framesOf(socket).filter((frame) => frame.t === "state");
   return (states.at(-1) ?? { grants: [] }) as { mode?: string; grants: { id: string; tabId: number; createdBy: string }[] };
@@ -1399,4 +1414,167 @@ test("fill_element single html, insert_html at:end, and snapshot filter share 1.
   expect(filtered.isError).toBeUndefined();
   expect(filtered.output).toContain('Interactive elements matching "button | 下一页" (1 shown of 3):');
   expect(filtered.output).toContain('offset=1, filter=["button","下一页"]');
+});
+
+
+test("structured failures and per-session history omit sensitive action inputs", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_failure", "bs_failure", "1.6.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 31, title: "Form", url: "https://form.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+  const result = await bridge.callTool(
+    "click_element",
+    { page, selector: '[data-secret="do-not-record"]', button: "sideways" },
+    "ses_failure",
+  );
+  expect(result.isError).toBe(true);
+  expect(result.output).toContain('"code":"bad_button"');
+  expect(result.output).toContain('"actionSent":false');
+  expect(result.output).toContain('"outcome":"not_sent"');
+  expect(result.output).toContain('"retryable":false');
+
+  const history = await bridge.callTool("history", { failed_only: true }, "ses_failure");
+  expect(history.output).toContain("click_element");
+  expect(history.output).toContain("not_sent");
+  expect(history.output).toContain("code=bad_button");
+  expect(history.output).not.toContain("do-not-record");
+  expect(history.output).not.toContain("Sensitive label");
+  const other = await bridge.callTool("history", {}, "ses_other");
+  expect(other.output).toContain("No matching");
+});
+
+test("wait_response filters by sequence and redacts the matched URL", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_response", "bs_response", "1.6.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 32, title: "API", url: "https://api.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+  const pending = bridge.callTool(
+    "wait_response",
+    { page, url: "*://*/api/save*", method: "post", status: 201, after: 40, timeout_ms: 1000 },
+    "ses_response",
+  );
+  await Bun.sleep(5);
+  const request = latestRequest(socket, "page.wait_response");
+  expect(request.params).toMatchObject({ url: "*://*/api/save*", method: "POST", status: 201, after: 40 });
+  answerRequest(handlers, socket, request, {
+    met: true,
+    waitedMs: 12,
+    entry: { seq: 42, method: "POST", url: "https://api.example/api/save?token=secret", status: 201, durationMs: 18 },
+  });
+  const result = await pending;
+  expect(result.output).toContain("#42 POST https://api.example/api/save → HTTP 201");
+  expect(result.output).not.toContain("token=secret");
+});
+
+test("expect captures a response baseline before the action and checks all conditions", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_expect", "bs_expect", "1.6.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 33, title: "Save", url: "https://save.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+  const pending = bridge.callTool(
+    "click_element",
+    {
+      page,
+      ref: "e7",
+      expect: { response: { url: "*://*/api/save*", method: "POST", status: 200 }, text: "Saved", timeout_ms: 1000 },
+    },
+    "ses_expect",
+  );
+  await Bun.sleep(5);
+  const baseline = latestRequest(socket, "page.network");
+  answerRequest(handlers, socket, baseline, { entries: [{ seq: 41 }] });
+  await Bun.sleep(5);
+  const click = latestRequest(socket, "page.click");
+  const frames = framesOf(socket);
+  expect(frames.findIndex((frame) => frame.id === baseline.id)).toBeLessThan(frames.findIndex((frame) => frame.id === click.id));
+  answerRequest(handlers, socket, click, { ok: true });
+  await Bun.sleep(5);
+  const response = latestRequest(socket, "page.wait_response");
+  const dom = latestRequest(socket, "page.wait");
+  expect(response.params.after).toBe(41);
+  expect(dom.params.text).toBe("Saved");
+  answerRequest(handlers, socket, response, {
+    met: true,
+    entry: { seq: 42, method: "POST", url: "https://save.example/api/save?key=hidden", status: 200 },
+  });
+  answerRequest(handlers, socket, dom, { met: false, waitedMs: 1000 });
+  const result = await pending;
+  expect(result.isError).toBe(true);
+  expect(result.output).toContain("PASS Response: #42");
+  expect(result.output).toContain("FAIL Page conditions not met");
+  expect(result.output).not.toContain("key=hidden");
+});
+
+test("a failed write is unknown once sent and does not run its expectation", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_unknown", "bs_unknown", "1.6.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 34, title: "Unknown", url: "https://unknown.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+  const pending = bridge.callTool(
+    "press_key",
+    { page, key: "Enter", expect: { response: { url: "*://*/submit*" } } },
+    "ses_unknown",
+  );
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.network"), { entries: [{ seq: 8 }] });
+  await Bun.sleep(5);
+  const press = latestRequest(socket, "page.press");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "res", id: press.id, ok: false, error: { code: "PAGE_ERROR", message: "target crashed" } }),
+  );
+  const result = await pending;
+  expect(result.isError).toBe(true);
+  expect(result.output).toContain('"outcome":"unknown"');
+  expect(result.output).toContain('"retryable":false');
+  expect(result.output).toContain("Do not retry automatically");
+  expect(framesOf(socket).some((frame) => frame.method === "page.wait_response")).toBe(false);
+  const history = await bridge.callTool("history", {}, "ses_unknown");
+  expect(history.output).toContain("unknown");
+  expect(history.output).toContain("code=page_error");
+
+  const stalePending = bridge.callTool("click_element", { page, ref: "e99" }, "ses_unknown");
+  await Bun.sleep(5);
+  const stale = latestRequest(socket, "page.click");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "res", id: stale.id, ok: false, error: { code: "STALE_REF", message: "stale ref" } }),
+  );
+  const staleResult = await stalePending;
+  expect(staleResult.output).toContain('"outcome":"not_sent"');
+  expect(staleResult.output).toContain('"actionSent":false');
+});
+
+test("assert reports a failed condition without turning it into an unknown action", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_assert", "bs_assert", "1.6.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 35, title: "Assert", url: "https://assert.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+  const pending = bridge.callTool("assert", { page, selector: "#saved", state: "visible" }, "ses_assert");
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.wait"), { met: false, waitedMs: 5000 });
+  const result = await pending;
+  expect(result.isError).toBe(true);
+  expect(result.output).toContain("Assertion failed");
+  expect(result.output).toContain("FAIL Page conditions not met");
+  expect(result.output).not.toContain("Failure:");
+  const history = await bridge.callTool("history", {}, "ses_assert");
+  expect(history.output).toContain("assert");
+  expect(history.output).toContain("failed");
+  expect(history.output).not.toContain("#saved");
 });

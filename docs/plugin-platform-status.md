@@ -249,6 +249,14 @@ bun test packages && bun run test:ui
 - **快照消歧、响应体缓存与元素截图**：`snapshot_page` 自动为同名按钮附带行/卡片上下文 `ctx="..."`，新增 `detail: "interactive" | "with-text" | "tree"`；扩展主动按 LRU（单条 ≤512KB、总量 ≤20MB）缓存文本/JSON XHR/Fetch/Document 响应体，主页面 reload 后仍可读旧 seq 详情；`take_screenshot` 支持元素裁剪（含 OOPIF）与 `format: "png" | "jpeg" | "webp"` + `quality`。
 - **前台激活与运行边界**：新增 `browser_activate` 切换前台标签并采样 rAF 帧率；后台标签提示区分 `visibilityState=hidden` 与 focus-emulated 非激活页。独立 `run_code` 暂未引入（由 `browser_evaluate_script` 覆盖）。工具数 24 → 30，扩展/插件版本 1.4.0。
 
+**1.6：动作验证、结构化失败与动作历史（2026-12-23）**
+
+- **响应等待与断言**：新增 `browser_wait_response` 和 `browser_assert`。响应按完整 URL glob、方法、状态与 frame 匹配，可传 `after` 排除旧请求；先查最近 250 条网络缓冲再等待，快速响应不会丢。断言复用 `wait_for` 的 text/text_gone/selector/state/url_contains，失败返回 `isError`，不执行任意 JavaScript。
+- **动作级 `expect`**：click/fill/press/navigate 可在同一调用里要求响应和页面条件。Bridge 在动作前通过现有网络列表记录序号基线，动作成功后并行等待两类条件；动作失败则不检查 expect。shared 页签内响应只表示序号窗口内匹配，不声称已证明请求与动作的因果关系。
+- **结构化失败**：工具错误保留可读消息，并追加 `Failure: {code, action, actionSent, outcome, retryable, hint}`。扩展明确的前置错误标为 `not_sent`；已发送请求的异常、超时与中断标为 `unknown`，写操作不自动重试。
+- **动作历史**：`browser_history` 每会话内存保留最近 50 次调用，记录工具、opaque page id、耗时、outcome、code 和 retryable，可限页/只看失败；不记录输入文本、selector、URL、Cookie、headers 或 body，会话删除时清除。
+- **版本与验证**：工具数 30 → 33，插件/扩展 1.6.0。Bridge 用例覆盖基线顺序、部分 expect 失败、已发送写操作不自动重试、stale ref 的 not_sent、history 隔离与脱敏；真实 Chrome 用例覆盖快速 `/api` 响应 + 页面文本的联合 expect、断言成败和 history 脱敏。
+
 **1.5.1：单目标富文本、粘贴兜底与快照过滤（2026-12-22）**
 
 - **单目标 `html`**：`browser_fill_element` 单字段支持 `html` 布尔；`true` 交给 `insert_html` 同路径（需要 contenteditable，且不能同时传 `dialog`），`false`/省略为纯文本，与 `fields[].html` 语义一致；`fields` 批次出现顶层 `html` 时明确报错。

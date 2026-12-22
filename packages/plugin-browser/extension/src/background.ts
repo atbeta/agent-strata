@@ -3153,6 +3153,53 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
       }
       return { met: false, waitedMs: Date.now() - started };
     }
+    case "page.wait_response": {
+      const runtime = await requireAttached(tabId);
+      if (typeof params.url !== "string" || !params.url || params.url.length > 2000) {
+        throw new PageError("BAD_REQUEST", "url must be a non-empty full-URL glob of at most 2000 characters");
+      }
+      const regex = globToRegExp(params.url);
+      const method = typeof params.method === "string" ? params.method.toUpperCase() : "";
+      const status =
+        typeof params.status === "number" && Number.isInteger(params.status) && params.status >= 100 && params.status <= 599
+          ? params.status
+          : undefined;
+      const after =
+        typeof params.after === "number" && Number.isFinite(params.after) ? Math.max(0, Math.floor(params.after)) : 0;
+      const timeout = Math.min(30_000, Math.max(50, typeof params.timeout_ms === "number" ? Math.floor(params.timeout_ms) : 5000));
+      const frame =
+        typeof params.frame === "string" && params.frame
+          ? (await resolveTargetFrame(tabId, runtime, params.frame)).frame.alias
+          : undefined;
+      const started = Date.now();
+      for (;;) {
+        assertStillGranted(grant);
+        const entry = runtime.networkEntries.find((item) => {
+          if (item.seq <= after || !regex.test(item.url)) return false;
+          if (method && item.method.toUpperCase() !== method) return false;
+          if (status !== undefined && item.status !== status) return false;
+          if (frame && (item.frame ?? "f0") !== frame) return false;
+          return status !== undefined ? item.status === status : item.status !== undefined || item.failed !== undefined;
+        });
+        if (entry) {
+          return {
+            met: true,
+            waitedMs: Date.now() - started,
+            entry: {
+              seq: entry.seq,
+              method: entry.method,
+              url: entry.url,
+              ...(entry.frame ? { frame: entry.frame } : {}),
+              ...(entry.status !== undefined ? { status: entry.status } : {}),
+              ...(entry.durationMs !== undefined ? { durationMs: entry.durationMs } : {}),
+              ...(entry.failed !== undefined ? { failed: entry.failed } : {}),
+            },
+          };
+        }
+        if (Date.now() - started >= timeout) return { met: false, waitedMs: Date.now() - started };
+        await sleepUnlessAborted(Math.min(100, timeout - (Date.now() - started)), signal);
+      }
+    }
     case "page.click": {
       const runtime = await requireAttached(tabId);
       const force = params.force === true;

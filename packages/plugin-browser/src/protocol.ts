@@ -183,6 +183,7 @@ export type PageMethod =
   | "page.text"
   | "page.evaluate"
   | "page.wait"
+  | "page.wait_response"
   | "page.click"
   | "page.hover"
   | "page.drag"

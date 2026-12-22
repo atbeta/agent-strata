@@ -23,6 +23,7 @@ describe("browser plugin protocol", () => {
       [
         "status",
         "tabs",
+        "history",
         "list_frames",
         "activate",
         "set_files",
@@ -30,6 +31,8 @@ describe("browser plugin protocol", () => {
         "text_events",
         "snapshot_page",
         "wait_for",
+        "wait_response",
+        "assert",
         "click_element",
         "hover_element",
         "drag_element",

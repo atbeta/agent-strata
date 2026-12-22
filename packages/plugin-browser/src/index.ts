@@ -57,11 +57,39 @@ const dialog = {
   required: ["action"],
   additionalProperties: false,
 };
+const responseCondition = {
+  type: "object",
+  description:
+    "Match a network response by full-URL glob (* and ?), optional HTTP method, status and frame. The URL match may include a query string, but the result is redacted.",
+  properties: {
+    url: { type: "string", description: "Full-URL glob, for example *://*/api/save*." },
+    method: { type: "string", description: "HTTP method, case-insensitive; omit for any method." },
+    status: { type: "integer", minimum: 100, maximum: 599, description: "Required HTTP status; omit for any response or network failure." },
+    frame: { type: "string", description: "Optional frame alias from browser_list_frames; omit to match every frame." },
+  },
+  required: ["url"],
+  additionalProperties: false,
+};
+const expectation = {
+  type: "object",
+  description:
+    "Verify the action before treating it as successful. response is matched from a network-sequence baseline captured before the action; DOM conditions reuse browser_wait_for. All supplied conditions must pass within one shared timeout (default 5000 ms).",
+  properties: {
+    text: { type: "string" },
+    text_gone: { type: "string" },
+    selector: { type: "string" },
+    state: { type: "string", enum: ["attached", "detached", "visible", "hidden"] },
+    url_contains: { type: "string" },
+    response: responseCondition,
+    timeout_ms: { type: "integer", minimum: 50, maximum: 30000 },
+  },
+  additionalProperties: false,
+};
 
 export const manifest: PluginManifest = {
   id: "browser",
   name: "Chrome browser",
-  version: "1.5.1",
+  version: "1.6.0",
   description:
     "Work with tabs in the reader's own Chrome — every normal tab in shared mode, or the tabs the reader hands over in handoff mode: read page structure, click, type, navigate, screenshot, and inspect console or network output. Off until the reader enables it and pairs the Chrome extension.",
   summary: "Use tabs in the reader's Chrome",
@@ -80,6 +108,7 @@ export const manifest: PluginManifest = {
     toolRenderers: {
       status: { kind: "generic", icon: "globe" },
       tabs: { kind: "generic", icon: "globe" },
+      history: { kind: "generic", icon: "globe" },
       list_frames: { kind: "generic", icon: "globe" },
       activate: { kind: "generic", icon: "globe" },
       set_files: { kind: "generic", icon: "globe" },
@@ -94,6 +123,8 @@ export const manifest: PluginManifest = {
       record_trace: { kind: "generic", icon: "globe" },
       save_pdf: { kind: "generic", icon: "globe" },
       wait_for: { kind: "generic", icon: "globe" },
+      wait_response: { kind: "generic", icon: "globe" },
+      assert: { kind: "generic", icon: "globe" },
       click_element: { kind: "generic", icon: "globe" },
       hover_element: { kind: "generic", icon: "globe" },
       drag_element: { kind: "generic", icon: "globe" },
@@ -124,6 +155,22 @@ export const manifest: PluginManifest = {
       description:
         "List the Chrome pages available to Agent: page id, title, URL and status. In handoff mode only tabs the reader handed over appear; in shared mode every normal tab does. Pages are shared by every allowed session; this session's current page is marked.",
       input: { type: "object", properties: {}, additionalProperties: false },
+      policy: { default: "allow", risk: "read" },
+      timeout_ms: 30_000,
+    },
+    {
+      name: "history",
+      description:
+        "List this session's recent browser calls for recovery: tool, opaque page id, duration, outcome and stable error code. Keeps at most 50 entries in memory. Input text, selectors, URLs, cookies, headers and bodies are never recorded. Optionally filter by page or failed_only.",
+      input: {
+        type: "object",
+        properties: {
+          page: { type: "string", description: "Optional page id to filter; omit for every page used by this session." },
+          limit: { type: "integer", minimum: 1, maximum: 50, description: "Default 20, newest first." },
+          failed_only: { type: "boolean" },
+        },
+        additionalProperties: false,
+      },
       policy: { default: "allow", risk: "read" },
       timeout_ms: 30_000,
     },
@@ -347,6 +394,36 @@ export const manifest: PluginManifest = {
       timeout_ms: 45_000,
     },
     {
+      name: "wait_response",
+      description:
+        "Wait for a network response or network failure in an authorized page, including cross-origin iframes. Match the full URL with a glob (* and ?), optionally method, status and frame. The recent buffer is checked first, so a fast response is not missed; after=<seq> excludes older requests (use a #number from browser_network). Returns the request seq, redacted URL, status/failure and duration, never headers or bodies. A timeout is a normal negative result.",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          ...responseCondition.properties,
+          after: { type: "integer", minimum: 0, description: "Only match requests newer than this network sequence number. Default 0." },
+          timeout_ms: { type: "integer", minimum: 50, maximum: 30000, description: "Default 5000." },
+        },
+        required: ["url"],
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "read" },
+      timeout_ms: 45_000,
+    },
+    {
+      name: "assert",
+      description:
+        "Assert page state or a network response, waiting up to timeout_ms (default 5000) like browser_wait_for. Give at least one of text, text_gone, selector+state, url_contains, or response. All conditions must hold. A failed assertion returns isError with the unmet conditions; unlike a thrown action failure, the page action itself is not unknown. No arbitrary JavaScript is executed.",
+      input: {
+        type: "object",
+        properties: { page, frame, ...expectation.properties },
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "read" },
+      timeout_ms: 45_000,
+    },
+    {
       name: "click_element",
       description:
         "Click an element with a real trusted mouse event, named by ref (including frame-prefixed refs like f2:e12), unique CSS selector, visible text, or explicit viewport position {x, y} (with optional frame). By default it waits until the element is visible, enabled, holding still and not covered; pass force: true for continuously animating elements or custom overlays (e.g. cdk-overlay). Refs are stale after a refresh or navigation; take a fresh snapshot instead of guessing. A click may submit data — only act on what the reader authorized.",
@@ -391,12 +468,13 @@ export const manifest: PluginManifest = {
             description: "Keys held during the click, e.g. [\"control\"] for multi-select or [\"shift\", \"control\"].",
           },
           dialog,
+          expect: expectation,
           timeout_ms: actionWait,
         },
         additionalProperties: false,
       },
       policy: { default: "allow", risk: "write" },
-      timeout_ms: 30_000,
+      timeout_ms: 60_000,
     },
     {
       name: "hover_element",
@@ -526,12 +604,13 @@ export const manifest: PluginManifest = {
             },
           },
           dialog,
+          expect: expectation,
           timeout_ms: actionWait,
         },
         additionalProperties: false,
       },
       policy: { default: "allow", risk: "write" },
-      timeout_ms: 60_000,
+      timeout_ms: 90_000,
     },
     {
       name: "insert_html",
@@ -600,12 +679,13 @@ export const manifest: PluginManifest = {
           ref: { type: "string", description: "Optional element ref from the latest browser_snapshot_page to focus first." },
           selector: { type: "string", description: "Optional unique CSS selector to focus first, instead of ref." },
           dialog,
+          expect: expectation,
           timeout_ms: actionWait,
         },
         additionalProperties: false,
       },
       policy: { default: "allow", risk: "write" },
-      timeout_ms: 30_000,
+      timeout_ms: 60_000,
     },
     {
       name: "scroll_page",
@@ -658,12 +738,13 @@ export const manifest: PluginManifest = {
             type: "boolean",
             description: "Leave even when the page warns about unsaved changes, losing them (default false: the page stays open and nothing is lost).",
           },
+          expect: expectation,
         },
         additionalProperties: false,
       },
       policy: { default: "allow", risk: "network" },
       guards: { url: "net" },
-      timeout_ms: 60_000,
+      timeout_ms: 90_000,
     },
     {
       name: "read_text",

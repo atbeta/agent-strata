@@ -47,13 +47,19 @@ import { PairingStore, hashToken, newClientId, newToken, type PairedClient } fro
 
 /** A refusal a caller can show to a person (HTTP route or tool result). */
 export class BrowserError extends Error {
+  readonly actionSent: boolean;
+  readonly outcome: "not_sent" | "unknown";
+
   constructor(
     message: string,
     readonly code = "browser_error",
     readonly status = 400,
+    actionSent = false,
   ) {
     super(message);
     this.name = "BrowserError";
+    this.actionSent = actionSent;
+    this.outcome = actionSent ? "unknown" : "not_sent";
   }
 }
 
@@ -197,6 +203,30 @@ interface OpenedTab {
   told: boolean;
 }
 
+interface HistoryEntry {
+  seq: number;
+  at: number;
+  tool: string;
+  page?: string;
+  durationMs: number;
+  outcome: "completed" | "failed" | "not_sent" | "unknown";
+  code?: string;
+  retryable?: boolean;
+}
+
+interface ResponseCondition {
+  url: string;
+  method?: string;
+  status?: number;
+  frame?: string;
+}
+
+interface Expectation {
+  response?: ResponseCondition;
+  wait: Record<string, unknown>;
+  timeoutMs: number;
+}
+
 /** How long a session may still take over a tab its action opened. */
 const OPENED_TAB_TTL_MS = 10 * 60_000;
 
@@ -211,6 +241,56 @@ const ACTING_TOOLS = new Set([
   "insert_html",
   "press_key",
   "set_files",
+]);
+const WRITE_TOOLS = new Set([
+  ...ACTING_TOOLS,
+  "activate",
+  "batch",
+  "close",
+  "emulate",
+  "handoff",
+  "navigate_page",
+  "open",
+  "paste_secret",
+  "release",
+  "resize",
+  "route",
+  "scroll_page",
+  "unroute",
+]);
+const EXPECT_TOOLS = new Set(["click_element", "fill_element", "press_key", "navigate_page"]);
+const HISTORY_LIMIT = 50;
+const ACTION_NOT_SENT_CODES = new Set([
+  "ACCEPT_MISMATCH",
+  "AMBIGUOUS_FRAME",
+  "ATTACH_FAILED",
+  "BAD_FRAME",
+  "BAD_HTML",
+  "BAD_KEY",
+  "BAD_REF",
+  "BAD_REQUEST",
+  "BAD_ROOT",
+  "BAD_TARGET",
+  "BAD_URL",
+  "FRAME_CONTEXT_MISSING",
+  "FRAME_OFFSET_FAILED",
+  "INCOGNITO",
+  "NO_GRANT",
+  "NO_HISTORY",
+  "NO_ROUTE",
+  "NO_SUCH_FRAME",
+  "NOT_ATTACHED",
+  "NOT_FOUND",
+  "NOT_HTTP",
+  "NOT_MULTIPLE",
+  "NOT_OPENED",
+  "NOT_READY",
+  "NOT_TRACING",
+  "PAUSED",
+  "STALE_REF",
+  "STOPPED",
+  "TRACING",
+  "UNKNOWN_METHOD",
 ]);
 
 function normalizeTabs(raw: unknown): TabInfo[] {
@@ -253,8 +333,10 @@ export class BrowserBridge {
   private readonly lastActor = new Map<string, string>();
   /** Tabs a session's action opened, by the id that session can take them over with. */
   private readonly openedTabs = new Map<string, OpenedTab>();
+  private readonly histories = new Map<string, HistoryEntry[]>();
   private pairing: { code: string; expiresAt: number } | undefined;
   private sequence = 0;
+  private historySequence = 0;
 
   constructor(options: BrowserBridgeOptions) {
     this.options = options;
@@ -1000,7 +1082,15 @@ export class BrowserBridge {
         );
         return;
       }
-      pending.reject(new BrowserError(error?.message || "The Chrome extension refused the request", error?.code || "extension_error", 500));
+      const code = error?.code || "extension_error";
+      pending.reject(
+        new BrowserError(
+          error?.message || "The Chrome extension refused the request",
+          code,
+          500,
+          !ACTION_NOT_SENT_CODES.has(code.toUpperCase()),
+        ),
+      );
     }
   }
 
@@ -1195,7 +1285,7 @@ export class BrowserBridge {
       };
       const timer = setTimeout(() => {
         const pending = this.pending.get(id);
-        if (pending) finish(new BrowserError(`Chrome did not answer ${method} within ${Math.round(timeoutMs / 1000)} seconds.`, "timeout", 504));
+        if (pending) finish(new BrowserError(`Chrome did not answer ${method} within ${Math.round(timeoutMs / 1000)} seconds.`, "timeout", 504, true));
         try {
           conn.ws.send(JSON.stringify({ t: "event", event: { type: "cancel", id } }));
         } catch {}
@@ -1204,7 +1294,7 @@ export class BrowserBridge {
       if (opts?.signal) {
         const signal = opts.signal;
         entry.onAbort = () => {
-          finish(new BrowserError("The action was interrupted.", "aborted", 499));
+          finish(new BrowserError("The action was interrupted; its page outcome is unknown.", "aborted", 499, true));
           try {
             conn.ws.send(JSON.stringify({ t: "event", event: { type: "cancel", id } }));
           } catch {}
@@ -1272,6 +1362,7 @@ export class BrowserBridge {
     this.excludedTabs.clear();
     this.openedTabs.clear();
     this.lastActor.clear();
+    this.histories.clear();
     this.browserSessions.clear();
     this.pairing = undefined;
   }
@@ -1281,6 +1372,7 @@ export class BrowserBridge {
     // A page is shared: deleting a conversation must not take it away from
     // the others. Only that conversation's "current page" pointer goes.
     this.activePage.delete(sessionId);
+    this.histories.delete(sessionId);
     for (const [id, opened] of this.openedTabs) if (opened.sessionId === sessionId) this.openedTabs.delete(id);
   }
 
@@ -1377,8 +1469,20 @@ export class BrowserBridge {
     sessionId: string,
     signal?: AbortSignal,
   ): Promise<ToolCallResult> {
-    const result = await this.runTool(tool, input, sessionId, signal);
-    const note = await this.openedTabsNote(sessionId);
+    const started = this.now();
+    let result: ToolCallResult;
+    let failure: BrowserError | undefined;
+    try {
+      result = await this.runTool(tool, input, sessionId, signal);
+    } catch (error) {
+      failure =
+        error instanceof BrowserError
+          ? error
+          : new BrowserError(`browser tool failed: ${errorMessage(error)}`, "browser_error", 500, WRITE_TOOLS.has(tool));
+      result = this.failureResult(tool, failure);
+    }
+    if (tool !== "history") this.recordHistory(tool, input, sessionId, started, result, failure);
+    const note = await this.openedTabsNote(sessionId).catch(() => "");
     return note ? { ...result, output: result.output + note } : result;
   }
 
@@ -1388,83 +1492,164 @@ export class BrowserBridge {
     sessionId: string,
     signal?: AbortSignal,
   ): Promise<ToolCallResult> {
-    try {
-      this.sweep();
-      this.assertSession(sessionId);
-      if (ACTING_TOOLS.has(tool)) {
-        const target = this.resolveTargets(sessionId, input.page)[0];
-        if (target) this.lastActor.set(target.id, sessionId);
-      }
-      switch (tool) {
-        case "status":
-          return this.statusTool(sessionId);
-        case "tabs":
-          return this.tabsTool(sessionId);
-        case "list_frames":
-          return await this.framesTool(input, sessionId, signal);
-        case "activate":
-          return await this.activateTool(input, sessionId, signal);
-        case "set_files":
-          return await this.setFilesTool(input, sessionId, signal);
-        case "drop_files":
-          return await this.dropFilesTool(input, sessionId, signal);
-        case "fill_form_fields":
-          return await this.fillFieldsTool(input, sessionId, signal);
-        case "text_events":
-          return await this.textEventsTool(input, sessionId, signal);
-        case "snapshot_page":
-          return await this.snapshotTool(input, sessionId, signal);
-        case "read_text":
-          return await this.readTextTool(input, sessionId, signal);
-        case "evaluate_script":
-          return await this.evaluateTool(input, sessionId, signal);
-        case "resize":
-          return await this.resizeTool(input, sessionId, signal);
-        case "route":
-          return await this.routeTool(input, sessionId, signal);
-        case "unroute":
-          return await this.unrouteTool(input, sessionId, signal);
-        case "record_trace":
-          return await this.traceTool(input, sessionId, signal);
-        case "save_pdf":
-          return await this.pdfTool(input, sessionId, signal);
-        case "wait_for":
-          return await this.waitTool(input, sessionId, signal);
-        case "click_element":
-          return await this.clickTool(input, sessionId, signal);
-        case "hover_element":
-          return await this.hoverTool(input, sessionId, signal);
-        case "drag_element":
-          return await this.dragTool(input, sessionId, signal);
-        case "fill_element":
-          return await this.fillTool(input, sessionId, signal);
-        case "insert_html":
-          return await this.insertHtmlTool(input, sessionId, signal);
-        case "press_key":
-          return await this.pressTool(input, sessionId, signal);
-        case "scroll_page":
-          return await this.scrollTool(input, sessionId, signal);
-        case "open":
-          return await this.openTool(input, sessionId, signal);
-        case "navigate_page":
-          return await this.navigateTool(input, sessionId, signal);
-        case "take_screenshot":
-          return await this.screenshotTool(input, sessionId, signal);
-        case "console_messages":
-          return await this.consoleTool(input, sessionId, signal);
-        case "network":
-          return await this.networkTool(input, sessionId, signal);
-        case "release":
-          return this.releaseTool(input, sessionId);
-        case "close":
-          return await this.closeTool(input, sessionId, signal);
-        default:
-          return { output: `unknown browser tool ${tool}`, isError: true };
-      }
-    } catch (error) {
-      if (error instanceof BrowserError) return { output: error.message, isError: true };
-      return { output: `browser tool failed: ${errorMessage(error)}`, isError: true };
+    this.sweep();
+    this.assertSession(sessionId);
+    if (ACTING_TOOLS.has(tool)) {
+      const target = this.resolveTargets(sessionId, input.page)[0];
+      if (target) this.lastActor.set(target.id, sessionId);
     }
+    const expected = input.expect === undefined ? undefined : this.expectationIn(input.expect);
+    if (expected && !EXPECT_TOOLS.has(tool)) {
+      throw new BrowserError(`expect is not supported for ${tool}.`, "bad_expect", 400);
+    }
+    let grant: BrowserGrant | undefined;
+    let responseAfter = 0;
+    if (expected) {
+      grant = this.resolveTargets(sessionId, input.page)[0]!;
+      this.requireActive(grant);
+      this.requireExtensionFor(grant, [1, 6], "action expectations");
+      if (expected.response) responseAfter = await this.networkBaseline(grant, signal);
+    }
+    const result = await this.dispatchTool(tool, input, sessionId, signal);
+    if (!expected || !grant) return result;
+    if (result.isError) return { ...result, output: `${result.output}\nExpectation was not checked because the action failed.` };
+    const checked = await this.checkExpectation(grant, expected, this.frameIn(input, grant), responseAfter, signal);
+    return {
+      output: `${result.output}\n${checked.output}`,
+      ...(checked.isError ? { isError: true } : {}),
+    };
+  }
+
+  private async dispatchTool(
+    tool: string,
+    input: Record<string, unknown>,
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<ToolCallResult> {
+    switch (tool) {
+      case "status":
+        return this.statusTool(sessionId);
+      case "tabs":
+        return this.tabsTool(sessionId);
+      case "history":
+        return this.historyTool(input, sessionId);
+      case "list_frames":
+        return await this.framesTool(input, sessionId, signal);
+      case "activate":
+        return await this.activateTool(input, sessionId, signal);
+      case "set_files":
+        return await this.setFilesTool(input, sessionId, signal);
+      case "drop_files":
+        return await this.dropFilesTool(input, sessionId, signal);
+      case "fill_form_fields":
+        return await this.fillFieldsTool(input, sessionId, signal);
+      case "text_events":
+        return await this.textEventsTool(input, sessionId, signal);
+      case "snapshot_page":
+        return await this.snapshotTool(input, sessionId, signal);
+      case "read_text":
+        return await this.readTextTool(input, sessionId, signal);
+      case "evaluate_script":
+        return await this.evaluateTool(input, sessionId, signal);
+      case "resize":
+        return await this.resizeTool(input, sessionId, signal);
+      case "route":
+        return await this.routeTool(input, sessionId, signal);
+      case "unroute":
+        return await this.unrouteTool(input, sessionId, signal);
+      case "record_trace":
+        return await this.traceTool(input, sessionId, signal);
+      case "save_pdf":
+        return await this.pdfTool(input, sessionId, signal);
+      case "wait_for":
+        return await this.waitTool(input, sessionId, signal);
+      case "wait_response":
+        return await this.waitResponseTool(input, sessionId, signal);
+      case "assert":
+        return await this.assertTool(input, sessionId, signal);
+      case "click_element":
+        return await this.clickTool(input, sessionId, signal);
+      case "hover_element":
+        return await this.hoverTool(input, sessionId, signal);
+      case "drag_element":
+        return await this.dragTool(input, sessionId, signal);
+      case "fill_element":
+        return await this.fillTool(input, sessionId, signal);
+      case "insert_html":
+        return await this.insertHtmlTool(input, sessionId, signal);
+      case "press_key":
+        return await this.pressTool(input, sessionId, signal);
+      case "scroll_page":
+        return await this.scrollTool(input, sessionId, signal);
+      case "open":
+        return await this.openTool(input, sessionId, signal);
+      case "navigate_page":
+        return await this.navigateTool(input, sessionId, signal);
+      case "take_screenshot":
+        return await this.screenshotTool(input, sessionId, signal);
+      case "console_messages":
+        return await this.consoleTool(input, sessionId, signal);
+      case "network":
+        return await this.networkTool(input, sessionId, signal);
+      case "release":
+        return this.releaseTool(input, sessionId);
+      case "close":
+        return await this.closeTool(input, sessionId, signal);
+      default:
+        return { output: `unknown browser tool ${tool}`, isError: true };
+    }
+  }
+
+  private failureResult(tool: string, error: BrowserError): ToolCallResult {
+    const retryable = this.retryable(tool, error);
+    const failure = {
+      code: error.code.toLowerCase(),
+      action: tool,
+      actionSent: error.actionSent,
+      outcome: error.outcome,
+      retryable,
+      message: error.message,
+      hint: this.failureHint(tool, error, retryable),
+    };
+    return { output: `${error.message}\nFailure: ${JSON.stringify(failure)}`, isError: true };
+  }
+
+  private retryable(tool: string, error: BrowserError): boolean {
+    if (WRITE_TOOLS.has(tool)) return !error.actionSent && error.code === "not_connected";
+    return ["not_connected", "timeout", "not_attached", "page_error"].includes(error.code.toLowerCase());
+  }
+
+  private failureHint(tool: string, error: BrowserError, retryable: boolean): string {
+    const code = error.code.toLowerCase();
+    if (code === "stale_ref") return "Take a fresh browser_snapshot_page and use its new ref.";
+    if (code === "extension_outdated") return "Reload the extension in chrome://extensions, then retry.";
+    if (["stopped", "paused", "blocked", "no_grant"].includes(code)) return "Ask the reader to grant or resume the page; do not repeat the action.";
+    if (WRITE_TOOLS.has(tool) && error.actionSent) return "Do not retry automatically. Inspect browser_history, page state and network first; the action may already have run.";
+    if (retryable) return "Restore the connection or page attachment, then retry once.";
+    if (code.startsWith("bad_")) return "Correct the arguments before calling the tool again.";
+    return "Use browser_history, then inspect the current snapshot or network state before deciding the next step.";
+  }
+
+  private recordHistory(
+    tool: string,
+    input: Record<string, unknown>,
+    sessionId: string,
+    started: number,
+    result: ToolCallResult,
+    failure?: BrowserError,
+  ): void {
+    const entries = this.histories.get(sessionId) ?? [];
+    const rawPage = typeof input.page === "string" && input.page !== "all" ? input.page : this.activePage.get(sessionId);
+    entries.push({
+      seq: ++this.historySequence,
+      at: started,
+      tool,
+      ...(rawPage ? { page: textIn(rawPage, "", 100) } : {}),
+      durationMs: Math.max(0, this.now() - started),
+      outcome: failure?.outcome ?? (result.isError ? "failed" : "completed"),
+      ...(failure ? { code: failure.code.toLowerCase(), retryable: this.retryable(tool, failure) } : result.isError ? { code: "tool_failed" } : {}),
+    });
+    this.histories.set(sessionId, entries.slice(-HISTORY_LIMIT));
   }
 
   private allGrants(): BrowserGrant[] {
@@ -1546,6 +1731,24 @@ export class BrowserBridge {
       }
     }
     return { output: lines.join("\n") };
+  }
+
+  private historyTool(input: Record<string, unknown>, sessionId: string): ToolCallResult {
+    const limit = intIn(input.limit, 20, 1, HISTORY_LIMIT);
+    const page = typeof input.page === "string" && input.page ? input.page : undefined;
+    const failedOnly = input.failed_only === true;
+    const entries = (this.histories.get(sessionId) ?? [])
+      .filter((entry) => (!page || entry.page === page) && (!failedOnly || entry.outcome !== "completed"))
+      .slice(-limit)
+      .reverse();
+    if (entries.length === 0) return { output: "No matching browser actions in this session's history." };
+    const lines = entries.map((entry) => {
+      const pageText = entry.page ? ` page ${entry.page}` : "";
+      const code = entry.code ? ` code=${entry.code}` : "";
+      const retry = entry.retryable !== undefined ? ` retryable=${entry.retryable}` : "";
+      return `#${entry.seq} ${new Date(entry.at).toISOString()} ${entry.tool}${pageText} · ${entry.outcome} · ${Math.round(entry.durationMs)} ms${code}${retry}`;
+    });
+    return { output: `Browser history for this session (${entries.length}, newest first):\n${lines.join("\n")}` };
   }
 
   private summaryLine(grant: BrowserGrant): string {
@@ -2113,6 +2316,160 @@ export class BrowserBridge {
     );
     this.touch(grant);
     return { output: this.formatSnapshot(grant, result, root, filterTerms) };
+  }
+
+  private responseConditionIn(raw: unknown): ResponseCondition {
+    if (!isObject(raw)) throw new BrowserError("response must be an object with a url glob.", "bad_response", 400);
+    if (typeof raw.url !== "string" || !raw.url.trim() || raw.url.length > 2000) {
+      throw new BrowserError("response.url must be a non-empty full-URL glob of at most 2000 characters.", "bad_response", 400);
+    }
+    if (raw.method !== undefined && (typeof raw.method !== "string" || !/^[A-Za-z]{1,20}$/.test(raw.method))) {
+      throw new BrowserError("response.method must be an HTTP method name.", "bad_response", 400);
+    }
+    if (
+      raw.status !== undefined &&
+      (typeof raw.status !== "number" || !Number.isInteger(raw.status) || raw.status < 100 || raw.status > 599)
+    ) {
+      throw new BrowserError("response.status must be an integer from 100 to 599.", "bad_response", 400);
+    }
+    if (raw.frame !== undefined && (typeof raw.frame !== "string" || !raw.frame.trim() || raw.frame.length > 500)) {
+      throw new BrowserError("response.frame must be a frame alias from browser_list_frames.", "bad_response", 400);
+    }
+    return {
+      url: raw.url,
+      ...(typeof raw.method === "string" ? { method: raw.method.toUpperCase() } : {}),
+      ...(typeof raw.status === "number" ? { status: raw.status } : {}),
+      ...(typeof raw.frame === "string" ? { frame: raw.frame.trim() } : {}),
+    };
+  }
+
+  private expectationIn(raw: unknown): Expectation {
+    if (!isObject(raw)) throw new BrowserError("expect must be an object.", "bad_expect", 400);
+    const expected: Expectation = { wait: {}, timeoutMs: intIn(raw.timeout_ms, 5000, 50, 30_000) };
+    for (const key of ["text", "text_gone", "selector", "url_contains"] as const) {
+      if (raw[key] === undefined) continue;
+      if (typeof raw[key] !== "string" || !raw[key]) {
+        throw new BrowserError(`${key} must be a non-empty string.`, "bad_expect", 400);
+      }
+      expected.wait[key] = raw[key];
+    }
+    if (raw.state !== undefined) {
+      if (!["attached", "detached", "visible", "hidden"].includes(String(raw.state))) {
+        throw new BrowserError("state must be attached, detached, visible or hidden.", "bad_expect", 400);
+      }
+      if (typeof raw.selector !== "string") {
+        throw new BrowserError("state requires selector.", "bad_expect", 400);
+      }
+      expected.wait.state = raw.state;
+    }
+    if (raw.response !== undefined) expected.response = this.responseConditionIn(raw.response);
+    if (!expected.response && Object.keys(expected.wait).length === 0) {
+      throw new BrowserError("Give at least one page or response condition.", "bad_expect", 400);
+    }
+    return expected;
+  }
+
+  private async networkBaseline(grant: BrowserGrant, signal?: AbortSignal): Promise<number> {
+    const result = await this.sendToGrant<{ entries?: unknown }>(grant, "page.network", { limit: 1 }, signal);
+    const entries = Array.isArray(result?.entries) ? result.entries : [];
+    const last = entries.length > 0 && isObject(entries.at(-1)) ? entries.at(-1)! : {};
+    return typeof last.seq === "number" && Number.isInteger(last.seq) ? last.seq : 0;
+  }
+
+  private responseLine(raw: unknown): string {
+    const entry = isObject(raw) ? raw : {};
+    const seq = typeof entry.seq === "number" ? `#${entry.seq} ` : "";
+    const method = textIn(entry.method, "GET", 20);
+    const url = redactUrl(textIn(entry.url, "", 2000));
+    const status =
+      typeof entry.status === "number"
+        ? `HTTP ${entry.status}`
+        : typeof entry.failed === "string"
+          ? `failed: ${textIn(entry.failed, "", 300)}`
+          : "pending";
+    const duration = typeof entry.durationMs === "number" ? ` · ${Math.round(entry.durationMs)} ms` : "";
+    const frame = typeof entry.frame === "string" && entry.frame !== "f0" ? ` · ${entry.frame}` : "";
+    return `${seq}${method} ${url} → ${status}${duration}${frame}`;
+  }
+
+  private async waitResponseTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 6], "browser_wait_response");
+    const condition = this.responseConditionIn(input);
+    const after = intIn(input.after, 0, 0, Number.MAX_SAFE_INTEGER);
+    const result = await this.sendToGrant<{ met?: boolean; waitedMs?: number; entry?: unknown }>(
+      grant,
+      "page.wait_response",
+      { ...condition, after, timeout_ms: intIn(input.timeout_ms, 5000, 50, 30_000) },
+      signal,
+      45_000,
+    );
+    this.touch(grant);
+    const waited = Math.round(result?.waitedMs ?? 0);
+    return {
+      output: result?.met
+        ? `Response matched after ${waited} ms: ${this.responseLine(result.entry)}`
+        : `No matching response within ${waited} ms (after request #${after}).`,
+    };
+  }
+
+  private async assertTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 6], "browser_assert");
+    const expected = this.expectationIn(input);
+    const checked = await this.checkExpectation(grant, expected, this.frameIn(input, grant), 0, signal);
+    return { ...checked, output: `${checked.isError ? "Assertion failed" : "Assertion passed"}:\n${checked.output}` };
+  }
+
+  private async checkExpectation(
+    grant: BrowserGrant,
+    expected: Expectation,
+    frame: { frame?: string },
+    responseAfter: number,
+    signal?: AbortSignal,
+  ): Promise<ToolCallResult> {
+    const checks: Promise<{ ok: boolean; text: string }>[] = [];
+    if (expected.response) {
+      const condition = expected.response;
+      checks.push(
+        this.sendToGrant<{ met?: boolean; waitedMs?: number; entry?: unknown }>(
+          grant,
+          "page.wait_response",
+          { ...condition, after: responseAfter, timeout_ms: expected.timeoutMs },
+          signal,
+          45_000,
+        ).then((result) => ({
+          ok: result?.met === true,
+          text: result?.met
+            ? `Response: ${this.responseLine(result.entry)}`
+            : `Response not matched after #${responseAfter}: ${JSON.stringify(condition)}`,
+        })),
+      );
+    }
+    if (Object.keys(expected.wait).length > 0) {
+      checks.push(
+        this.sendToGrant<{ met?: boolean; waitedMs?: number }>(
+          grant,
+          "page.wait",
+          { ...frame, ...expected.wait, timeout_ms: expected.timeoutMs },
+          signal,
+          45_000,
+        ).then((result) => ({
+          ok: result?.met === true,
+          text: result?.met
+            ? `Page conditions met: ${JSON.stringify(expected.wait)}`
+            : `Page conditions not met: ${JSON.stringify(expected.wait)}`,
+        })),
+      );
+    }
+    const results = await Promise.all(checks);
+    this.touch(grant);
+    return {
+      output: results.map((result) => `${result.ok ? "PASS" : "FAIL"} ${result.text}`).join("\n"),
+      ...(results.every((result) => result.ok) ? {} : { isError: true }),
+    };
   }
 
   private async waitTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
