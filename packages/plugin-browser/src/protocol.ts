@@ -184,6 +184,8 @@ export type PageMethod =
   | "page.evaluate"
   | "page.wait"
   | "page.wait_response"
+  | "page.doctor"
+  | "page.handoff"
   | "page.click"
   | "page.hover"
   | "page.drag"

@@ -249,6 +249,13 @@ bun test packages && bun run test:ui
 - **快照消歧、响应体缓存与元素截图**：`snapshot_page` 自动为同名按钮附带行/卡片上下文 `ctx="..."`，新增 `detail: "interactive" | "with-text" | "tree"`；扩展主动按 LRU（单条 ≤512KB、总量 ≤20MB）缓存文本/JSON XHR/Fetch/Document 响应体，主页面 reload 后仍可读旧 seq 详情；`take_screenshot` 支持元素裁剪（含 OOPIF）与 `format: "png" | "jpeg" | "webp"` + `quality`。
 - **前台激活与运行边界**：新增 `browser_activate` 切换前台标签并采样 rAF 帧率；后台标签提示区分 `visibilityState=hidden` 与 focus-emulated 非激活页。独立 `run_code` 暂未引入（由 `browser_evaluate_script` 覆盖）。工具数 24 → 30，扩展/插件版本 1.4.0。
 
+**1.7：人工接管、只读诊断与运行期指引（2026-12-23）**
+
+- **`browser_handoff`**：给页面显示纯文本原因与恢复提示，然后走扩展本地 `stops`、detach、`grant.revoke`；Bridge 在 shared 模式把 tab 加入排除列表并持久化，标签页不关闭，后续动作拒绝，读者显式 re-grant 才恢复。横幅注入失败不影响停止。未增加全局快捷键。
+- **`browser_doctor`**：只读汇总扩展版本、grant/attach、脱敏文档地址、最近 5 个失败请求与控制台错误、pending/route/emulation/trace 状态及本会话最近失败；paused/blocked 页也可诊断，不返回 headers/body，不执行修复。
+- **运行期指引**：manifest 启用现有 `systemPrompt` hook，注入快照 → expect/assert → history/doctor → handoff 的短流程，以及未知写操作不自动重试；`sessionBlocked` 命中的远程/无人值守会话不注入。
+- **版本与验证**：工具数 33 → 35，插件/扩展 1.7.0。Bridge 用例覆盖 blocked 页诊断、URL 脱敏、handoff 后 shared 同步不复活及显式 re-grant；真实 Chrome 覆盖 doctor、横幅、撤权、后续动作拒绝与标签保留。
+
 **1.6：动作验证、结构化失败与动作历史（2026-12-23）**
 
 - **响应等待与断言**：新增 `browser_wait_response` 和 `browser_assert`。响应按完整 URL glob、方法、状态与 frame 匹配，可传 `after` 排除旧请求；先查最近 250 条网络缓冲再等待，快速响应不会丢。断言复用 `wait_for` 的 text/text_gone/selector/state/url_contains，失败返回 `isError`，不执行任意 JavaScript。

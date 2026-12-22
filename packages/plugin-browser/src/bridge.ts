@@ -1533,6 +1533,8 @@ export class BrowserBridge {
         return this.tabsTool(sessionId);
       case "history":
         return this.historyTool(input, sessionId);
+      case "doctor":
+        return await this.doctorTool(input, sessionId, signal);
       case "list_frames":
         return await this.framesTool(input, sessionId, signal);
       case "activate":
@@ -1593,6 +1595,8 @@ export class BrowserBridge {
         return await this.networkTool(input, sessionId, signal);
       case "release":
         return this.releaseTool(input, sessionId);
+      case "handoff":
+        return await this.handoffTool(input, sessionId, signal);
       case "close":
         return await this.closeTool(input, sessionId, signal);
       default:
@@ -1749,6 +1753,69 @@ export class BrowserBridge {
       return `#${entry.seq} ${new Date(entry.at).toISOString()} ${entry.tool}${pageText} · ${entry.outcome} · ${Math.round(entry.durationMs)} ms${code}${retry}`;
     });
     return { output: `Browser history for this session (${entries.length}, newest first):\n${lines.join("\n")}` };
+  }
+
+  private async doctorTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireExtensionFor(grant, [1, 7], "browser_doctor");
+    const conn = this.connFor(grant);
+    const result = await this.sendToGrant<{
+      attached?: boolean;
+      lastDocument?: { url?: string; status?: number };
+      failedRequests?: unknown;
+      consoleErrors?: unknown;
+      pendingRequests?: number;
+      routeCount?: number;
+      emulated?: boolean;
+      tracing?: boolean;
+    }>(grant, "page.doctor", {}, signal);
+    const lines = [
+      `Diagnosis for page ${grant.id}:`,
+      `- Extension: v${conn.extensionVersion ?? "unknown"}; grant ${grant.status}; debugger ${result.attached ? "attached" : "not attached"}.`,
+      `- Page: ${redactUrl(grant.url)}${grant.errorPage ? " · Chrome error page" : ""}${grant.reason ? ` · ${grant.reason}` : ""}`,
+    ];
+    if (result.lastDocument) {
+      lines.push(
+        `- Last document: ${redactUrl(textIn(result.lastDocument.url, "", 2000))}${typeof result.lastDocument.status === "number" ? ` · HTTP ${result.lastDocument.status}` : ""}`,
+      );
+    }
+    lines.push(
+      `- Runtime: ${result.pendingRequests ?? 0} pending request(s), ${result.routeCount ?? 0} route(s), emulation ${result.emulated ? "on" : "off"}, trace ${result.tracing ? "recording" : "off"}.`,
+    );
+    const failed = Array.isArray(result.failedRequests) ? result.failedRequests.filter(isObject) : [];
+    if (failed.length > 0) {
+      lines.push("Recent failed requests:");
+      for (const entry of failed) {
+        const seq = typeof entry.seq === "number" ? entry.seq : 0;
+        const state = typeof entry.status === "number" ? `HTTP ${entry.status}` : textIn(entry.failed, "failed", 200);
+        lines.push(`- #${seq} ${textIn(entry.method, "GET", 20)} ${redactUrl(textIn(entry.url, "", 2000))} → ${state}`);
+      }
+      lines.push("Use browser_network with a listed seq for detail; inspect before repeating any write.");
+    }
+    const consoleErrors = Array.isArray(result.consoleErrors) ? result.consoleErrors.filter(isObject) : [];
+    if (consoleErrors.length > 0) {
+      lines.push("Recent console/page errors:");
+      for (const entry of consoleErrors) {
+        const seq = typeof entry.seq === "number" ? entry.seq : 0;
+        lines.push(`- #${seq} ${textIn(entry.text, "", 500).replace(/\s+/g, " ")}`);
+      }
+      lines.push("Use browser_console_messages with level=error for more context.");
+    }
+    const recent = (this.histories.get(sessionId) ?? [])
+      .filter((entry) => entry.page === grant.id && entry.outcome !== "completed")
+      .slice(-5)
+      .reverse();
+    if (recent.length > 0) {
+      lines.push("Recent session failures:");
+      for (const entry of recent) {
+        lines.push(`- #${entry.seq} ${entry.tool}: ${entry.outcome}${entry.code ? ` · ${entry.code}` : ""}${entry.retryable === true ? " · retryable" : ""}`);
+      }
+    }
+    if (failed.length === 0 && consoleErrors.length === 0 && recent.length === 0 && result.attached) {
+      lines.push("No recent console, network or session failures were recorded.");
+    }
+    lines.push("No repair action was taken.");
+    return { output: lines.join("\n") };
   }
 
   private summaryLine(grant: BrowserGrant): string {
@@ -3615,6 +3682,27 @@ export class BrowserBridge {
       lines.push(`Response body: unavailable (${textIn(value.responseBodyError, "", 300)})`);
     }
     return lines.join("\n");
+  }
+
+  private async handoffTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    if (input.page === "all") throw new BrowserError("handoff needs one page, not all.", "bad_page", 400);
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 7], "browser_handoff");
+    if (input.reason !== undefined && (typeof input.reason !== "string" || input.reason.length > 500)) {
+      throw new BrowserError("reason must be a string of at most 500 characters.", "bad_reason", 400);
+    }
+    const reason = textIn(input.reason, "The agent needs you to complete a step in this page.", 500).trim() ||
+      "The agent needs you to complete a step in this page.";
+    const result = await this.sendToGrant<{ banner?: boolean }>(grant, "page.handoff", { reason }, signal);
+    if (this.grants.has(grant.id)) this.releaseGrant(grant);
+    this.pushState(grant.clientId);
+    return {
+      output:
+        `Page ${grant.id} was handed back to the reader. Automation is stopped and the tab stays open; in shared mode it stays excluded until the reader grants it again.` +
+        `\nReader instruction: ${reason}` +
+        (result?.banner === false ? "\nThe in-page banner could not be displayed; the stop still took effect." : ""),
+    };
   }
 
   private releaseTool(input: Record<string, unknown>, sessionId: string): ToolCallResult {

@@ -138,6 +138,8 @@ Bridge 复用现有 service 端口的插件 WS 升级路径，不另开端口。
 >
 > 1.6（2026-12-23）补任务闭环与恢复：新增 `browser_wait_response`（完整 URL glob、方法、状态、frame、`after` 序号、最长 30 秒等待，先查已有缓冲再等新响应，结果不带 headers/body）与 `browser_assert`（页面条件与响应条件共用等待语义，未满足返回 `isError`）；`click_element` / `fill_element` / `press_key` / `navigate_page` 新增 `expect`，动作前先记录网络序号基线，再并行验证响应与页面条件。新增 `browser_history`，每会话内存保留最近 50 次调用的工具、页面、耗时、结果和错误码，不记录输入正文、selector、URL、Cookie、headers 或 body。所有抛出的工具失败保留可读消息并追加 `Failure: {code, action, actionSent, outcome, retryable, hint}`；已发出或结果未知的写操作禁止自动重试，明确的前置错误（如 stale ref）标为 `not_sent`。工具数 30 → 33，扩展/插件版本 1.6.0。
 >
+> 1.7（2026-12-23）补人工接管与只读诊断：新增 `browser_handoff`，在页面顶部显示纯文本原因后复用扩展本地停止、detach 和撤权路径；shared 模式下该页持续排除，只有读者显式重新授权才能恢复，标签页保持打开。新增 `browser_doctor`，可诊断 paused/blocked 页，汇总扩展、grant、attach、文档、最近失败请求、控制台错误和会话 history，返回 network/console 的 seq 指针，不自动修复。插件通过现有 `systemPrompt` hook 注入简短工作流（快照 → 动作 expect → assert；失败查 history/doctor；人工步骤 handoff；结果未知不重试），远程/无人值守等被禁止会话不注入。工具数 33 → 35，扩展/插件版本 1.7.0。
+>
 > **运行边界与硬约束**：
 > - **后台标签节流**：Chrome 会节流未激活/隐藏标签页的 `requestAnimationFrame` 与定时器。附着时默认开启 `Emulation.setFocusEmulationEnabled` 以维持基本交互，但做视觉/过渡/动画时序校验前应调用 `browser_activate` 将标签页切到前台。
 > - **被动观测不回溯**：`browser_text_events`、`browser_network`、`browser_console_messages` 仅记录附着（attach）之后发生的事件，无法回溯首次附着前的页面历史（用 `browser_open` 新开页签会先附着再导航，因此包含首屏）。

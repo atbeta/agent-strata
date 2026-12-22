@@ -2302,6 +2302,32 @@ async function main(): Promise<void> {
       );
     }
 
+    // Human handoff: diagnose, show an in-page notice, revoke without closing.
+    const handoffOpen = await callTool("open", { url: `${origin}/second` });
+    const handoffPage = handoffOpen.output.match(/page (p_[a-f0-9]+)/)?.[1];
+    check(!!handoffPage, "open a page for the handoff check", handoffOpen.output);
+    if (handoffPage) {
+      const diagnosed = await callTool("doctor", { page: handoffPage });
+      check(
+        !diagnosed.is_error && diagnosed.output.includes("debugger attached") && diagnosed.output.includes("No repair action was taken"),
+        "browser_doctor reports a healthy attached page without changing it",
+        diagnosed,
+      );
+      const handed = await callTool("handoff", { page: handoffPage, reason: "Complete the human check" });
+      check(!handed.is_error && handed.output.includes("stays excluded"), "browser_handoff revokes the page", handed);
+      await until("handoff to clear the grant", async () => (await state()).grants.some((entry: any) => entry.id === handoffPage), (found) => !found, 5000);
+      const afterHandoff = await callTool("snapshot_page", { page: handoffPage });
+      check(afterHandoff.is_error === true, "the handed-off page rejects later agent actions", afterHandoff);
+      const handoffTarget = (await list()).find((target) => target.url === `${origin}/second`);
+      check(!!handoffTarget, "handoff leaves the tab open", handoffTarget);
+      if (handoffTarget?.webSocketDebuggerUrl) {
+        const direct = await Cdp.connect(handoffTarget.webSocketDebuggerUrl);
+        const banner = await direct.evaluate('document.getElementById("agent-handoff-notice") !== null');
+        check(banner === true, "handoff leaves a plain-text in-page notice", banner);
+        direct.close();
+      }
+    }
+
     // Put the reader's tab back where the stop-all checks below expect it.
     await callTool("navigate_page", { page, url: `${otherOrigin}/` });
 

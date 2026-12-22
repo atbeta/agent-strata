@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { loadManifest } from "@agent-strata/plugin-sdk";
-import { manifest } from "../src/index";
+import { createBrowserPlugin, manifest } from "../src/index";
 import {
   BROWSER_PROTOCOL,
   displayPairingCode,
@@ -18,12 +18,14 @@ describe("browser plugin protocol", () => {
     expect(loaded.id).toBe("browser");
     expect(loaded.default).toBe("disabled");
     expect(loaded.selfAuthenticatedUpgrade).toEqual(["/bridge"]);
+    expect(loaded.hooks?.systemPrompt).toBe(true);
     const names = loaded.tools.map((tool) => tool.name);
     expect(names.sort()).toEqual(
       [
         "status",
         "tabs",
         "history",
+        "doctor",
         "list_frames",
         "activate",
         "set_files",
@@ -46,6 +48,7 @@ describe("browser plugin protocol", () => {
         "console_messages",
         "network",
         "release",
+        "handoff",
         "close",
         "read_text",
         "evaluate_script",
@@ -56,6 +59,14 @@ describe("browser plugin protocol", () => {
         "save_pdf",
       ].sort(),
     );
+  });
+
+  test("runtime guidance teaches recovery and is withheld from blocked sessions", async () => {
+    const plugin = createBrowserPlugin({ sessionBlocked: (sessionId) => sessionId.startsWith("remote:") ? "remote" : undefined });
+    const guidance = await plugin.systemPrompt?.("local:one");
+    expect(guidance).toContain("browser_handoff");
+    expect(guidance).toContain("never retry");
+    expect(await plugin.systemPrompt?.("remote:one")).toBeUndefined();
   });
 
   test("no tool name collides with OpenCode's own browser namespace", () => {

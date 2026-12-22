@@ -1578,3 +1578,76 @@ test("assert reports a failed condition without turning it into an unknown actio
   expect(history.output).toContain("failed");
   expect(history.output).not.toContain("#saved");
 });
+
+
+test("doctor diagnoses a blocked page and redacts request URLs", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_doctor", "bs_doctor", "1.7.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 41, title: "Doctor", url: "https://doctor.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "event",
+      event: { type: "detached", tabId: 41, reason: "DevTools opened", code: "replaced_with_devtools" },
+    }),
+  );
+  const pending = bridge.callTool("doctor", { page }, "ses_doctor");
+  await Bun.sleep(5);
+  const request = latestRequest(socket, "page.doctor");
+  answerRequest(handlers, socket, request, {
+    attached: false,
+    failedRequests: [{ seq: 9, method: "POST", url: "https://doctor.example/api?token=secret", status: 500 }],
+    consoleErrors: [{ seq: 4, text: "save failed" }],
+    pendingRequests: 0,
+    routeCount: 0,
+    emulated: false,
+    tracing: false,
+  });
+  const result = await pending;
+  expect(result.isError).toBeUndefined();
+  expect(result.output).toContain("grant blocked");
+  expect(result.output).toContain("debugger not attached");
+  expect(result.output).toContain("#9 POST https://doctor.example/api → HTTP 500");
+  expect(result.output).toContain("save failed");
+  expect(result.output).not.toContain("token=secret");
+  expect(result.output).toContain("No repair action was taken");
+});
+
+test("handoff stops a shared tab until the reader explicitly grants it again", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_handoff", "bs_handoff", "1.7.0");
+  const tabs = [{ tabId: 42, title: "Login", url: "https://login.example/" }];
+  handlers.message(socket as unknown as PluginSocket, JSON.stringify({ t: "event", event: { type: "tabs", tabs } }));
+  const page = lastState(socket).grants[0]!.id;
+  const pending = bridge.callTool("handoff", { page, reason: "Complete the CAPTCHA" }, "ses_handoff");
+  await Bun.sleep(5);
+  const request = latestRequest(socket, "page.handoff");
+  expect(request.params.reason).toBe("Complete the CAPTCHA");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "req", id: "local_handoff_revoke", method: "grant.revoke", params: { tabId: 42 } }),
+  );
+  answerRequest(handlers, socket, request, { ok: true, banner: true });
+  const result = await pending;
+  expect(result.isError).toBeUndefined();
+  expect(result.output).toContain("stays excluded");
+  expect(result.output).toContain("Complete the CAPTCHA");
+  expect(lastState(socket).grants).toEqual([]);
+
+  handlers.message(socket as unknown as PluginSocket, JSON.stringify({ t: "event", event: { type: "tabs", tabs } }));
+  expect(lastState(socket).grants).toEqual([]);
+  const refused = await bridge.callTool("snapshot_page", { page }, "ses_handoff");
+  expect(refused.isError).toBe(true);
+  expect(refused.output).toContain("Failure:");
+
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "req", id: "local_handoff_grant", method: "grant.create", params: { tabId: 42 } }),
+  );
+  const restored = lastState(socket).grants.find((grant) => grant.tabId === 42);
+  expect(restored?.createdBy).toBe("user");
+});

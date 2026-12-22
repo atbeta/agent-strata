@@ -2597,6 +2597,76 @@ const actingUntil = new Map<number, number>();
 /** Tabs that an agent action made a granted page open; only these can be adopted. */
 const openedByAction = new Set<number>();
 
+async function pageDoctor(tabId: number): Promise<Record<string, unknown>> {
+  needGrant(tabId, true, true);
+  const runtime = runtimes.get(tabId);
+  if (!runtime?.attached) return { attached: false };
+  return {
+    attached: true,
+    ...(runtime.lastDocument ? { lastDocument: runtime.lastDocument } : {}),
+    failedRequests: runtime.networkEntries
+      .filter((entry) => entry.failed !== undefined || (entry.status ?? 0) >= 400)
+      .slice(-5)
+      .map((entry) => ({
+        seq: entry.seq,
+        method: entry.method,
+        url: entry.url,
+        ...(entry.frame ? { frame: entry.frame } : {}),
+        ...(entry.status !== undefined ? { status: entry.status } : {}),
+        ...(entry.failed !== undefined ? { failed: entry.failed } : {}),
+      })),
+    consoleErrors: runtime.consoleEntries
+      .filter((entry) => ["error", "assert"].includes(entry.level.toLowerCase()))
+      .slice(-5)
+      .map((entry) => ({ seq: entry.seq, text: entry.text.slice(0, 500), ...(entry.frame ? { frame: entry.frame } : {}) })),
+    pendingRequests: runtime.networkEntries.filter((entry) => entry.status === undefined && entry.failed === undefined).length,
+    routeCount: runtime.routes.length,
+    emulated: runtime.emulated !== undefined,
+    tracing: runtime.tracing !== undefined,
+  };
+}
+
+async function showHandoffBanner(tabId: number, reason: string): Promise<boolean> {
+  const title = t("已交还人工控制", "Control handed back to you");
+  const hint = t("完成后可通过 Agent Handoff 扩展重新授权此页。", "When finished, use the Agent Handoff extension to grant this page again.");
+  const dismiss = t("关闭提示", "Dismiss notice");
+  const result = await evaluate(
+    tabId,
+    `(() => {
+      const reason = ${JSON.stringify(reason)};
+      document.getElementById("agent-handoff-notice")?.remove();
+      const host = document.createElement("div");
+      host.id = "agent-handoff-notice";
+      host.style.cssText = "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;max-width:min(680px,calc(100vw - 32px));font-family:system-ui,sans-serif";
+      const root = host.attachShadow({ mode: "closed" });
+      const box = document.createElement("div");
+      box.style.cssText = "display:flex;align-items:flex-start;gap:12px;padding:14px 16px;border:1px solid #d69e2e;border-radius:12px;background:#fffbeb;color:#451a03;box-shadow:0 8px 30px #0003;font-size:14px;line-height:1.45";
+      const copy = document.createElement("div");
+      const heading = document.createElement("strong");
+      heading.textContent = ${JSON.stringify(title)};
+      heading.style.display = "block";
+      const detail = document.createElement("div");
+      detail.textContent = reason;
+      detail.style.marginTop = "4px";
+      const hint = document.createElement("div");
+      hint.textContent = ${JSON.stringify(hint)};
+      hint.style.cssText = "margin-top:4px;opacity:.8;font-size:12px";
+      copy.append(heading, detail, hint);
+      const close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "×";
+      close.setAttribute("aria-label", ${JSON.stringify(dismiss)});
+      close.style.cssText = "border:0;background:transparent;color:inherit;font-size:22px;cursor:pointer;padding:0 2px;line-height:1";
+      close.addEventListener("click", () => host.remove());
+      box.append(copy, close);
+      root.append(box);
+      (document.documentElement || document.body).append(host);
+      return host.isConnected;
+    })()`,
+  );
+  return result === true;
+}
+
 async function runPageMethod(method: string, params: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
   if (!ACTING_METHODS.has(method) || typeof params.tabId !== "number") return dispatchPageMethod(method, params, signal);
   const tabId = params.tabId;
@@ -2626,6 +2696,7 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
   const tabId = typeof params.tabId === "number" ? params.tabId : -1;
   if (tabId <= 0) throw new PageError("BAD_REQUEST", "tabId is required");
   if (method === "page.navigate") return pageNavigate(tabId, params, signal);
+  if (method === "page.doctor") return pageDoctor(tabId);
   const grant = needGrant(tabId);
 
   switch (method) {
@@ -3910,6 +3981,12 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
         ...(responseBodyTruncated ? { responseBodyTruncated: true } : {}),
         ...(responseBodyError ? { responseBodyError } : {}),
       };
+    }
+    case "page.handoff": {
+      const reason = typeof params.reason === "string" ? params.reason.slice(0, 500) : "The agent needs you to complete a step in this page.";
+      const banner = await showHandoffBanner(tabId, reason).catch(() => false);
+      await stopTabLocal(tabId);
+      return { ok: true, banner };
     }
     case "page.release":
       return { ok: true };
