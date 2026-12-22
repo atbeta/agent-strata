@@ -488,7 +488,7 @@ export const manifest: PluginManifest = {
                   type: "string",
                   enum: ["text", "paste", "keys"],
                   description:
-                    "How to apply a string value: text = native setter + input/change (default; contenteditable plain text); paste = rich HTML clipboard paste (contenteditable only); keys = real per-character keydown/keyup typing (for chips/typeahead; needs a text-selectable input or contenteditable — number/date controls are rejected, use text mode).",
+                    "How to apply a string value: text = native setter + input/change (default; contenteditable plain text); paste = rich HTML clipboard paste (contenteditable only); keys = real per-character keydown/keyup typing (for chips/typeahead; needs a text-selectable input or contenteditable — number/date controls are rejected, use text mode). In keys mode a line break presses Enter: allowed in a textarea or contenteditable, refused in a single-line input; tabs are refused.",
                 },
                 delay_ms: {
                   type: "integer",
@@ -561,7 +561,7 @@ export const manifest: PluginManifest = {
           text: {
             type: "string",
             description:
-              "Type this text one character at a time using real key events (max 1000 characters). Types at the caret after optional focus; does not clear existing text. Cannot be combined with key.",
+              "Type this text one character at a time using real key events (max 1000 characters). A line break presses Enter (which can submit a form) and a tab presses Tab. Types at the caret after optional focus; does not clear existing text. Cannot be combined with key.",
             maxLength: 1000,
           },
           delay_ms: {

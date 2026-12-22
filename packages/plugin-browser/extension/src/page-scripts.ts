@@ -826,8 +826,13 @@ export function focusExpression(target: Target): string {
 })()`;
 }
 
-/** Focus a field and select its current content so typing replaces it. */
-export function focusSelectExpression(target: Target): string {
+/**
+ * Focus a field and select its current content so typing replaces it.
+ *
+ * With `newlines` the text to type has line breaks. Each is an Enter key, and
+ * in a single-line input that submits the form, so refuse it there.
+ */
+export function focusSelectExpression(target: Target, newlines = false): string {
   return `(() => {
   ${resolver(target)}
   const found = resolve();
@@ -836,6 +841,13 @@ export function focusSelectExpression(target: Target): string {
   if (el.disabled === true || el.getAttribute("aria-disabled") === "true") return { ok: false, why: "the element is disabled", retry: true };
   if (el.readOnly === true) return { ok: false, why: "the element is read-only", retry: true };
   if (!visible(el)) return { ok: false, why: "the element is not visible", retry: true };
+  ${
+    newlines
+      ? `if (el instanceof HTMLInputElement) {
+    return { ok: false, why: "a line break in a single-line input would press Enter and could submit the form; remove it, or press Enter with browser_press_key when that is wanted", retry: false };
+  }`
+      : ""
+  }
   el.focus();
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
     if (el instanceof HTMLInputElement) {

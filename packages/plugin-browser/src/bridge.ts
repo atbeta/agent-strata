@@ -1654,6 +1654,13 @@ export class BrowserBridge {
         if (typeof raw.value !== "string") throw new BrowserError(`field #${i + 1}: mode "keys" needs a string value`, "bad_form", 400);
         if (raw.value.length === 0) throw new BrowserError(`field #${i + 1}: mode "keys" needs a non-empty value`, "bad_form", 400);
         if (raw.value.length > 1000) throw new BrowserError(`field #${i + 1}: keys value is too long (max 1000 characters)`, "bad_text", 400);
+        if (raw.value.includes("\t")) {
+          throw new BrowserError(
+            `field #${i + 1}: a tab in mode "keys" would press Tab and move to the next field; remove it or use mode "text"`,
+            "bad_text",
+            400,
+          );
+        }
         if (
           raw.delay_ms !== undefined &&
           (typeof raw.delay_ms !== "number" || !Number.isInteger(raw.delay_ms) || raw.delay_ms < 0 || raw.delay_ms > 500)

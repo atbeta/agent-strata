@@ -2768,7 +2768,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
           } else if (field.kind === "keys") {
             const text = typeof field.text === "string" ? field.text : "";
             const delay = Math.min(500, Math.max(0, typeof field.delay_ms === "number" ? Math.floor(field.delay_ms) : 0));
-            await untilReady(tabId, runtime, frame, target, () => focusSelectExpression(target), budget, signal);
+            await untilReady(tabId, runtime, frame, target, () => focusSelectExpression(target, /[\r\n]/.test(text)), budget, signal);
             typed = await typeText(tabId, text, delay, signal);
           } else {
             const text = typeof field.text === "string" ? field.text : "";
