@@ -1541,6 +1541,25 @@ function needGrant(tabId: number, allowPaused = false, allowBlocked = false): Wi
   throw new PageError("PAUSED", grant.reason ?? t("这个页面已暂停。", "This page is paused."));
 }
 
+/**
+ * Re-check a grant inside a long wait. Every state frame rebuilds the grant
+ * map with new objects (a navigation or another tab's title is enough), so the
+ * grant is the same one when its id is, not when the object is.
+ */
+function assertStillGranted(grant: WireGrant): void {
+  if (grants.get(grant.tabId)?.id !== grant.id) {
+    throw new PageError("STOPPED", t("用户已停止这个页面的自动化。", "The reader stopped automation for this page."));
+  }
+  needGrant(grant.tabId);
+}
+
+/** Chrome's own errors for a document that is being replaced while a read is running. */
+function isMidNavigationError(error: unknown): boolean {
+  return /Inspected target navigated or closed|Cannot find (default execution )?context|Execution context was destroyed|Promise was collected|Session with given id not found/i.test(
+    chromeError(error),
+  );
+}
+
 async function requireAttached(tabId: number): Promise<TabRuntime> {
   let runtime = runtimes.get(tabId);
   if (!runtime?.attached) {
@@ -2763,9 +2782,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const started = Date.now();
       while (entries.length === 0 && waitMs > 0 && Date.now() - started < waitMs) {
         if (signal.aborted) throw new PageError("ABORTED", t("等待文本事件被中断。", "Waiting for a text event was interrupted."));
-        if (grants.get(tabId) !== grant || isLocallyStopped(grant)) {
-          throw new PageError("STOPPED", t("用户已停止这个页面的自动化。", "The reader stopped automation for this page."));
-        }
+        assertStillGranted(grant);
         await sleep(50);
         entries = collect();
       }
@@ -2935,16 +2952,18 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const expression = waitExpression(conditions);
       while (Date.now() - started < timeout) {
         if (signal.aborted) throw new PageError("ABORTED", "wait was interrupted");
-        if (grants.get(tabId) !== grant || isLocallyStopped(grant)) {
-          throw new PageError("STOPPED", t("用户已停止这个页面的自动化。", "The reader stopped automation for this page."));
-        }
+        assertStillGranted(grant);
         let met = false;
         try {
           const { frame } = await resolveTargetFrame(tabId, runtime, params.frame);
           met = (await evaluateInFrame(tabId, runtime, frame, expression)) === true;
         } catch (error) {
-          if (error instanceof PageError && (error.code === "PAGE_ERROR" || error.code === "NO_SUCH_FRAME" || error.code === "FRAME_CONTEXT_MISSING")) {
-            // A page or subframe that is mid-navigation may not have a document yet.
+          // A page or subframe that is mid-navigation may not have a document yet.
+          const pending =
+            error instanceof PageError
+              ? error.code === "PAGE_ERROR" || error.code === "NO_SUCH_FRAME" || error.code === "FRAME_CONTEXT_MISSING"
+              : isMidNavigationError(error);
+          if (pending) {
             met = false;
           } else throw error;
         }
