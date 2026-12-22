@@ -134,6 +134,8 @@ Bridge 复用现有 service 端口的插件 WS 升级路径，不另开端口。
 >
 > 1.5 起，动作打开新标签页时会在结果里说明，并可用 `browser_open {tab}` 接管；`browser_route` 覆盖跨域 iframe，包括它们最早发出的请求。新增 `webNavigation` 权限。细节见 [plugin-platform-status.md](plugin-platform-status.md) 的「1.5：新标签页接管与跨域 iframe 的接口模拟」一节。
 >
+> 1.5.1（2026-12-22）对齐四个一致性细节：`browser_fill_element` 单目标新增 `html: true`（`text` 按富文本 HTML 走 `insert_html` 的消毒 + 剪贴板粘贴路径，`html:false` 仍为纯文本；`fields` 用每项 `html`）；`browser_insert_html` 在页面未处理 paste 时回退 `document.execCommand("insertHTML")`（无 paste 监听的 contenteditable 也可用），并新增 `at: "end"`（配合 `replace:false` 追加到编辑器末尾；默认 `caret` 为当前光标/选区插入）；`browser_snapshot_page` 新增 `filter`（role / tag / 可访问名的大小写不敏感子串过滤，字符串或数组，`offset`/`max_elements` 基于过滤后的集合；不做正则避免 ReDoS）。`at` / `filter` 需扩展 1.5.1+。
+>
 > **运行边界与硬约束**：
 > - **后台标签节流**：Chrome 会节流未激活/隐藏标签页的 `requestAnimationFrame` 与定时器。附着时默认开启 `Emulation.setFocusEmulationEnabled` 以维持基本交互，但做视觉/过渡/动画时序校验前应调用 `browser_activate` 将标签页切到前台。
 > - **被动观测不回溯**：`browser_text_events`、`browser_network`、`browser_console_messages` 仅记录附着（attach）之后发生的事件，无法回溯首次附着前的页面历史（用 `browser_open` 新开页签会先附着再导航，因此包含首屏）。

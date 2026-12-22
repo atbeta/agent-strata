@@ -249,6 +249,12 @@ bun test packages && bun run test:ui
 - **快照消歧、响应体缓存与元素截图**：`snapshot_page` 自动为同名按钮附带行/卡片上下文 `ctx="..."`，新增 `detail: "interactive" | "with-text" | "tree"`；扩展主动按 LRU（单条 ≤512KB、总量 ≤20MB）缓存文本/JSON XHR/Fetch/Document 响应体，主页面 reload 后仍可读旧 seq 详情；`take_screenshot` 支持元素裁剪（含 OOPIF）与 `format: "png" | "jpeg" | "webp"` + `quality`。
 - **前台激活与运行边界**：新增 `browser_activate` 切换前台标签并采样 rAF 帧率；后台标签提示区分 `visibilityState=hidden` 与 focus-emulated 非激活页。独立 `run_code` 暂未引入（由 `browser_evaluate_script` 覆盖）。工具数 24 → 30，扩展/插件版本 1.4.0。
 
+**1.5.1：单目标富文本、粘贴兜底与快照过滤（2026-12-22）**
+
+- **单目标 `html`**：`browser_fill_element` 单字段支持 `html` 布尔；`true` 交给 `insert_html` 同路径（需要 contenteditable，且不能同时传 `dialog`），`false`/省略为纯文本，与 `fields[].html` 语义一致；`fields` 批次出现顶层 `html` 时明确报错。
+- **`insert_html` 兜底与 `at:"end"`**：paste 未被 `preventDefault` 时回退 `document.execCommand("insertHTML")`（复用已选选区；只有 handled 或 fallback 才算成功）；`replace:false` 默认仍按当前光标/选区插入，新增 `at:"end"` 先折叠到编辑器末尾再插（仅 `replace:false` 有效，需扩展 1.5.1+）。
+- **`snapshot_page` 的 `filter`**：一个或多个大小写不敏感子串，匹配控件的 role、tag 或可访问名；支持字符串/数组，先过滤再计数与分页（`offset` 页保留过滤后的全局序号），不做正则避免页面侧 ReDoS；结果头与下一页提示带 filter；需扩展 1.5.1+。工具数仍 30，插件/扩展 1.5.1。
+
 **1.5：快照分页与容器聚焦（2026-12-22）**
 
 - **`snapshot_page` 新增 `root` 与 `offset`**：`root` 接受唯一 CSS 选择器或上一轮快照的元素 ref（ref 随本次快照消费；`root` 内的 ref 从 `e1` 重新编号），只列举该容器内的交互控件；`offset`（0–10000，默认 0）与 `max_elements`（1–500，默认 200）配合分页，`offset` 页保留全局序号（例如第 201 个控件是 `e201`）。`root` / `offset` 需扩展 1.5+；旧扩展仍按原样快照并给出升级提示。

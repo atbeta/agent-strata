@@ -1569,6 +1569,25 @@ async function main(): Promise<void> {
     const pagerNextOk = await callTool("wait_for", { page, text: "page 4", timeout_ms: 1500 });
     check(pagerNext.is_error !== true && pagerNextOk.output.includes("Condition met"), "root-scoped pager button clicks", pagerNext.output);
 
+    const filteredOne = await callTool("snapshot_page", { page, filter: "下一页" });
+    check(
+      !filteredOne.is_error &&
+        filteredOne.output.includes('Interactive elements matching "下一页" (1 shown):') &&
+        filteredOne.output.includes('[e1] button "下一页"') &&
+        !filteredOne.output.includes("操作"),
+      "snapshot_page filter narrows controls by role/tag/name and renumbers refs",
+      filteredOne.output,
+    );
+    const filteredMany = await callTool("snapshot_page", { page, filter: ["上一页", "下一页"] });
+    check(
+      !filteredMany.is_error &&
+        filteredMany.output.includes('Interactive elements matching "上一页 | 下一页" (2 shown):') &&
+        filteredMany.output.includes('[e1] button "上一页"') &&
+        filteredMany.output.includes('[e2] button "下一页"'),
+      "snapshot_page filter accepts an array of substrings",
+      filteredMany.output,
+    );
+
     const badRoot = await callTool("snapshot_page", { page, root: ".missing" });
     check(badRoot.is_error === true && badRoot.output.includes("matches no elements"), "snapshot_page reports a missing root selector", badRoot.output);
 
@@ -1749,17 +1768,67 @@ async function main(): Promise<void> {
       "insert_html replaces existing content by default",
       replaced.output,
     );
-    const unhandled = await callTool("insert_html", {
+    const singleHtml = await callTool("fill_element", {
       page,
-      selector: "#plain-editor",
-      html: "<p>没有 paste 监听</p>",
-      wait_ms: 100,
+      selector: "#rich-editor",
+      text: "<p>单目标甲</p><p>单目标乙</p>",
+      html: true,
     });
     check(
-      unhandled.is_error === true && unhandled.output.includes("did not handle the paste event"),
-      "insert_html reports an editor that ignores paste instead of assigning innerHTML",
-      unhandled.output,
+      !singleHtml.is_error &&
+        singleHtml.output.includes("2 paragraph blocks") &&
+        singleHtml.output.includes("<p>单目标甲</p>"),
+      "fill_element single html:true uses the rich HTML paste path",
+      singleHtml.output,
     );
+    const singleHtmlOut = await callTool("evaluate_script", {
+      page,
+      selector: "#rich-editor",
+      expression: "(el) => el.innerHTML",
+    });
+    check(
+      singleHtmlOut.output.includes("<p>单目标甲</p><p>单目标乙</p>"),
+      "single html:true creates real paragraph elements",
+      singleHtmlOut.output,
+    );
+    const endPaste = await callTool("insert_html", {
+      page,
+      selector: "#rich-editor",
+      html: "<p>末尾追加</p>",
+      replace: false,
+      at: "end",
+      wait_ms: 500,
+    });
+    const endHtml = await callTool("evaluate_script", {
+      page,
+      selector: "#rich-editor",
+      expression: "(el) => el.innerHTML",
+    });
+    check(
+      !endPaste.is_error &&
+        endHtml.output.includes("<p>单目标乙</p>") &&
+        endHtml.output.includes("<p>末尾追加</p>") &&
+        endHtml.output.indexOf("<p>单目标乙</p>") < endHtml.output.indexOf("<p>末尾追加</p>"),
+      "insert_html at:'end' appends after the existing editor content",
+      endHtml.output,
+    );
+    const plainPaste = await callTool("insert_html", {
+      page,
+      selector: "#plain-editor",
+      html: "<p>回退甲</p><p>回退乙</p>",
+      wait_ms: 300,
+    });
+    check(
+      !plainPaste.is_error &&
+        plainPaste.output.includes("2 paragraph blocks") &&
+        plainPaste.output.includes("<p>回退甲</p>"),
+      "insert_html falls back to execCommand on a plain contenteditable without a paste listener",
+      plainPaste.output,
+    );
+    await callTool("evaluate_script", {
+      page,
+      expression: "() => { window.__realExecCommand = document.execCommand; document.execCommand = () => false; }",
+    });
     const mutatingPaste = await callTool("insert_html", {
       page,
       selector: "#mutating-editor",
@@ -1768,9 +1837,13 @@ async function main(): Promise<void> {
     });
     check(
       mutatingPaste.is_error === true && mutatingPaste.output.includes("did not handle the paste event"),
-      "insert_html does not treat unrelated editor mutations as a handled paste",
+      "insert_html does not treat unrelated editor mutations as a successful paste or fallback",
       mutatingPaste.output,
     );
+    await callTool("evaluate_script", {
+      page,
+      expression: "() => { if (window.__realExecCommand) document.execCommand = window.__realExecCommand; }",
+    });
 
     const batchModes = await callTool("fill_element", {
       page,

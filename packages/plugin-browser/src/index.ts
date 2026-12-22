@@ -61,7 +61,7 @@ const dialog = {
 export const manifest: PluginManifest = {
   id: "browser",
   name: "Chrome browser",
-  version: "1.5.0",
+  version: "1.5.1",
   description:
     "Work with tabs in the reader's own Chrome — every normal tab in shared mode, or the tabs the reader hands over in handoff mode: read page structure, click, type, navigate, screenshot, and inspect console or network output. Off until the reader enables it and pairs the Chrome extension.",
   summary: "Use tabs in the reader's Chrome",
@@ -266,7 +266,7 @@ export const manifest: PluginManifest = {
     {
       name: "snapshot_page",
       description:
-        "Read a page's (or child frame's) interactive elements (not its full text — use browser_read_text for that). Each gets a short ref (e1, e2… in the top frame; f2:e1… in child frames) for click/fill/press/set_files. Hidden <input type=\"file\"> controls are also included (marked hidden) so browser_set_files can target them by ref. When two or more controls share the same role and name (e.g. multiple 'Delete' buttons), nearest row/card context is attached automatically. Use detail='with-text' for context on every element, or detail='tree' to also include a compact accessibility outline with static text (the tree detail stays frame-wide). Besides native controls and ARIA roles it keeps cursor: pointer / onclick heuristics for custom div/li controls. Only the first max_elements (default 200, max 500) matching controls are listed, in document order: pass offset to page through a long list, or root (a unique CSS selector or a ref from the previous snapshot) to snapshot just one container — pagination and footer controls at the end of a long list are reachable that way instead of being cut off. Refs belong to one document: take a fresh snapshot after a refresh, navigation or page change. Password values are never returned.",
+        "Read a page's (or child frame's) interactive elements (not its full text — use browser_read_text for that). Each gets a short ref (e1, e2… in the top frame; f2:e1… in child frames) for click/fill/press/set_files. Hidden <input type=\"file\"> controls are also included (marked hidden) so browser_set_files can target them by ref. When two or more controls share the same role and name (e.g. multiple 'Delete' buttons), nearest row/card context is attached automatically. Use detail='with-text' for context on every element, or detail='tree' to also include a compact accessibility outline with static text (the tree detail stays frame-wide). Besides native controls and ARIA roles it keeps cursor: pointer / onclick heuristics for custom div/li controls. Only the first max_elements (default 200, max 500) matching controls are listed, in document order: pass offset to page through a long list, or root (a unique CSS selector or a ref from the previous snapshot) to snapshot just one container — pagination and footer controls at the end of a long list are reachable that way instead of being cut off. Pass filter to narrow a dense page to controls whose role, tag or name contains one of the given case-insensitive substrings (plain text, no regex; offset pages the filtered set). Refs belong to one document: take a fresh snapshot after a refresh, navigation or page change. Password values are never returned.",
       input: {
         type: "object",
         properties: {
@@ -284,6 +284,20 @@ export const manifest: PluginManifest = {
             maximum: 10000,
             description:
               "Skip this many interactive controls before listing (default 0). Use with max_elements to page through long lists; the output gives the next offset.",
+          },
+          filter: {
+            oneOf: [
+              { type: "string", maxLength: 200 },
+              {
+                type: "array",
+                items: { type: "string", maxLength: 200 },
+                minItems: 1,
+                maxItems: 20,
+                uniqueItems: true,
+              },
+            ],
+            description:
+              "Only list controls whose role, tag name or accessible name contains one of these case-insensitive substrings (plain text, not a regular expression). Accepts one string or an array; offset/max_elements apply to the filtered set.",
           },
           detail: {
             type: "string",
@@ -444,7 +458,7 @@ export const manifest: PluginManifest = {
     {
       name: "fill_element",
       description:
-        "Fill one form control or a batch of fields in one call. Single field: pass ref/selector (including f2:e12 for child frames) and text to fill a text input, textarea, select or contenteditable element from the latest snapshot or a unique CSS selector (optional frame); it waits until the field is visible and editable. Batch: pass fields (1–50 items) to fill multiple controls in one call. A field's value is a string (text/select/contenteditable, or HTML when mode='paste'), a boolean (checkbox/radio checked state), or paths (files for <input type=\"file\">). Batch fields support mode='text' (native setter + input/change; contenteditable stays plain text), mode='paste' (sanitized rich HTML through the editor's clipboard paste path; html:true shorthand) and mode='keys' (real per-character keydown/keyup typing with optional delay_ms, for chips/typeahead). Every batch field is attempted and returned individually as one JSON line with selector, ok, mode, paragraphs (for text/paste contenteditable), lists (for paste), and error on failure — one bad field does not hide the others. contenteditable text mode flattens newlines/lists; use mode='paste' or browser_insert_html to preserve paragraphs/lists. dialog applies only to a single-field fill (batches reject it). Does not submit the form.",
+        "Fill one form control or a batch of fields in one call. Single field: pass ref/selector (including f2:e12 for child frames) and text to fill a text input, textarea, select or contenteditable element from the latest snapshot or a unique CSS selector (optional frame); it waits until the field is visible and editable. With html:true (single field, contenteditable only) text is sanitized rich HTML pasted through the editor's clipboard path, exactly like browser_insert_html; html:false is plain text. Batch: pass fields (1–50 items) to fill multiple controls in one call. A field's value is a string (text/select/contenteditable, or HTML when mode='paste'), a boolean (checkbox/radio checked state), or paths (files for <input type=\"file\">). Batch fields support mode='text' (native setter + input/change; contenteditable stays plain text), mode='paste' (sanitized rich HTML through the editor's clipboard paste path; html:true shorthand) and mode='keys' (real per-character keydown/keyup typing with optional delay_ms, for chips/typeahead). Every batch field is attempted and returned individually as one JSON line with selector, ok, mode, paragraphs (for text/paste contenteditable), lists (for paste), and error on failure — one bad field does not hide the others. contenteditable text mode flattens newlines/lists; use mode='paste', html:true or browser_insert_html to preserve paragraphs/lists. dialog applies only to a single-field plain-text fill (batches and html:true reject it). Does not submit the form.",
       input: {
         type: "object",
         properties: {
@@ -453,6 +467,11 @@ export const manifest: PluginManifest = {
           ref,
           selector,
           text: { type: "string", description: "Single-field content. Cannot be combined with fields." },
+          html: {
+            type: "boolean",
+            description:
+              "Single-field only: true treats text as sanitized rich HTML and pastes it into a contenteditable editor (same as browser_insert_html); false fills plain text (default). With fields, set html on each field instead.",
+          },
           fields: {
             type: "array",
             minItems: 1,
@@ -517,7 +536,7 @@ export const manifest: PluginManifest = {
     {
       name: "insert_html",
       description:
-        "Paste rich HTML (paragraphs, lists, headings, links, inline formatting) into a contenteditable or rich-text editor (e.g. Quill) by dispatching a paste event carrying clipboard text/html and text/plain — the editor's normal clipboard path, not innerHTML assignment. Use this instead of browser_fill_element when newlines must become separate paragraphs or lists; one call per field. It focuses the target, selects all first when replace is true (default), waits for the editor to change (up to wait_ms, default 1500 ms), and returns the resulting innerHTML, paragraph-block count and list count. The HTML is sanitized first: script/style/iframe/form elements, event-handler attributes and javascript:/vbscript:/data: URLs are removed. Target must be the contenteditable element itself (ref or unique CSS selector, optional frame). A paste can add external links/images — only insert content the reader authorized.",
+        "Paste rich HTML (paragraphs, lists, headings, links, inline formatting) into a contenteditable or rich-text editor (e.g. Quill) by dispatching a paste event carrying clipboard text/html and text/plain — the editor's normal clipboard path, not innerHTML assignment. If the page does not handle the paste event, falls back to document.execCommand('insertHTML') at the same selection (works for plain contenteditable editors too). Use this instead of browser_fill_element when newlines must become separate paragraphs or lists; one call per field. It focuses the target, selects all first when replace is true (default), waits for the editor to change (up to wait_ms, default 1500 ms), and returns the resulting innerHTML, paragraph-block count and list count. The HTML is sanitized first: script/style/iframe/form elements, event-handler attributes and javascript:/vbscript:/data: URLs are removed. Target must be the contenteditable element itself (ref or unique CSS selector, optional frame). A paste can add external links/images — only insert content the reader authorized.",
       input: {
         type: "object",
         properties: {
@@ -532,7 +551,14 @@ export const manifest: PluginManifest = {
           },
           replace: {
             type: "boolean",
-            description: "Replace all editor contents (default true). false inserts at the current caret/selection.",
+            description:
+              "Replace all editor contents (default true). false inserts at the current caret/selection; pair with at:'end' to append at the end of the editor.",
+          },
+          at: {
+            type: "string",
+            enum: ["caret", "end"],
+            description:
+              "With replace:false: caret (default) inserts at the current caret/selection inside the editor; end collapses the selection to the end of the editor and appends there. Only valid with replace:false.",
           },
           wait_ms: {
             type: "integer",

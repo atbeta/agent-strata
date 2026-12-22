@@ -1959,7 +1959,7 @@ export class BrowserBridge {
     return { output: `Text events for page ${grant.id} (${entries.length}${waited}, timestamps UTC):\n${lines.join("\n")}` };
   }
 
-  private formatSnapshot(grant: BrowserGrant, value: unknown, root?: string): string {
+  private formatSnapshot(grant: BrowserGrant, value: unknown, root?: string, filter: string[] = []): string {
     if (!isObject(value)) throw new BrowserError("Chrome returned an empty snapshot", "bad_snapshot", 502);
     const doc = typeof value.doc === "string" ? value.doc : "?";
     const url = typeof value.url === "string" ? value.url : grant.url;
@@ -1977,6 +1977,8 @@ export class BrowserBridge {
       moreFlag ||
       (total !== undefined ? offset + shown < total : remaining !== undefined ? remaining > 0 : legacyTruncated > 0);
     const rootTag = root ? ` in ${JSON.stringify(root)}` : "";
+    const filterText = filter.join(" | ");
+    const filterTag = filter.length > 0 ? ` matching ${JSON.stringify(filterText)}` : "";
     const lines = [`Page ${grant.id}${frameTag}: ${title || "(untitled)"}`, `URL: ${url}`, `Document: ${doc}`];
     if (grant.errorPage) lines.push("Chrome is showing its own error page for this URL; browser_navigate_page can go elsewhere, back or reload.");
     if (typeof value.dialog === "string" && value.dialog) {
@@ -1984,7 +1986,11 @@ export class BrowserBridge {
     }
     if (shown === 0) {
       if (offset > 0) {
-        lines.push(`No interactive elements at offset ${offset}${total !== undefined ? ` (${total} in total)` : ""}.`);
+        lines.push(
+          `No interactive elements at offset ${offset}${filter.length > 0 ? ` matching ${JSON.stringify(filterText)}` : ""}${total !== undefined ? ` (${total} in total)` : ""}.`,
+        );
+      } else if (filter.length > 0) {
+        lines.push(`No interactive elements matched filter ${JSON.stringify(filterText)}.`);
       } else {
         lines.push("No interactive elements were found.");
       }
@@ -2007,7 +2013,7 @@ export class BrowserBridge {
       } else {
         count = offset > 0 ? span : `${shown} shown`;
       }
-      lines.push(`Interactive elements${rootTag} (${count}):`);
+      lines.push(`Interactive elements${rootTag}${filterTag} (${count}):`);
       for (const element of elements) {
         const ref = textIn(element.ref, "?", 20);
         const role = textIn(element.role, "element", 40);
@@ -2034,8 +2040,10 @@ export class BrowserBridge {
       if (pagingResponse && shown > 0) {
         const nextOffset = offset + shown;
         const rootArg = root ? `, root=${JSON.stringify(root)}` : "";
+        const filterArg =
+          filter.length > 0 ? `, filter=${JSON.stringify(filter.length === 1 ? filter[0]! : filter)}` : "";
         lines.push(
-          `More elements: call browser_snapshot_page with offset=${nextOffset}${rootArg} (same page/frame) to list the next page; controls not listed can still be targeted with selector or visible text.`,
+          `More elements: call browser_snapshot_page with offset=${nextOffset}${rootArg}${filterArg} (same page/frame) to list the next page; controls not listed can still be targeted with selector or visible text.`,
         );
       } else if (legacyTruncated > 0) {
         lines.push("More elements exist; controls not listed can still be targeted with selector or visible text.");
@@ -2064,6 +2072,25 @@ export class BrowserBridge {
       throw new BrowserError("offset must be an integer from 0 to 10000.", "bad_offset", 400);
     }
     const offset = rawOffset === undefined ? 0 : rawOffset;
+    let filterTerms: string[] = [];
+    if (input.filter !== undefined) {
+      const rawFilters = Array.isArray(input.filter) ? input.filter : [input.filter];
+      if (rawFilters.length === 0 || rawFilters.length > 20) {
+        throw new BrowserError("filter must be a non-empty string or an array of up to 20 strings.", "bad_filter", 400);
+      }
+      for (const raw of rawFilters) {
+        if (typeof raw !== "string") {
+          throw new BrowserError("filter entries must be strings.", "bad_filter", 400);
+        }
+        const term = raw.trim();
+        if (!term || term.length > 200) {
+          throw new BrowserError("filter entries must be 1–200 characters.", "bad_filter", 400);
+        }
+        const lower = term.toLowerCase();
+        if (!filterTerms.includes(lower)) filterTerms.push(lower);
+      }
+    }
+    if (filterTerms.length > 0) this.requireExtensionFor(grant, [1, 5, 1], "snapshot text filtering");
     if (root || offset > 0) {
       this.requireExtensionFor(grant, [1, 5], root ? "snapshot root scoping" : "snapshot offset paging");
     }
@@ -2080,11 +2107,12 @@ export class BrowserBridge {
         ...(detail !== "interactive" ? { detail } : {}),
         ...(root ? { root } : {}),
         ...(offset > 0 ? { offset } : {}),
+        ...(filterTerms.length > 0 ? { filter: filterTerms } : {}),
       },
       signal,
     );
     this.touch(grant);
-    return { output: this.formatSnapshot(grant, result, root) };
+    return { output: this.formatSnapshot(grant, result, root, filterTerms) };
   }
 
   private async waitTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
@@ -2330,14 +2358,21 @@ export class BrowserBridge {
   }
 
   /** New action options need the extension build that understands them; never silently run a plain click instead. */
-  private requireExtensionFor(grant: BrowserGrant, minimum: [number, number], what: string): void {
+  private requireExtensionFor(grant: BrowserGrant, minimum: [number, number, number?], what: string): void {
     const conn = this.connFor(grant);
-    const match = /^(\d+)\.(\d+)/.exec(conn.extensionVersion ?? "");
+    const match = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(conn.extensionVersion ?? "");
     const major = match ? Number(match[1]) : -1;
     const minor = match ? Number(match[2]) : -1;
-    if (major > minimum[0] || (major === minimum[0] && minor >= minimum[1])) return;
+    const patch = match ? Number(match[3] ?? 0) : -1;
+    const minPatch = minimum[2] ?? 0;
+    const ok =
+      major > minimum[0] ||
+      (major === minimum[0] &&
+        (minor > minimum[1] || (minor === minimum[1] && patch >= minPatch)));
+    if (ok) return;
+    const need = minPatch > 0 ? `v${minimum[0]}.${minimum[1]}.${minPatch}` : `v${minimum[0]}.${minimum[1]}`;
     throw new BrowserError(
-      `${what} needs the current Agent Handoff extension (v${minimum[0]}.${minimum[1]} or newer). Reload it in chrome://extensions (the desktop app writes the current build there on start), then try again.`,
+      `${what} needs the current Agent Handoff extension (${need} or newer). Reload it in chrome://extensions (the desktop app writes the current build there on start), then try again.`,
       "extension_outdated",
       409,
     );
@@ -2360,7 +2395,26 @@ export class BrowserBridge {
       if (input.dialog !== undefined) {
         throw new BrowserError("dialog is only supported for a single-field fill_element, not fields batches.", "bad_dialog", 400);
       }
+      if (input.html !== undefined) {
+        throw new BrowserError("Set html on each field when using fields, not at the top level.", "bad_html", 400);
+      }
       return await this.fillFieldsTool(input, sessionId, signal);
+    }
+    if (input.html !== undefined && typeof input.html !== "boolean") {
+      throw new BrowserError("html must be a boolean.", "bad_html", 400);
+    }
+    if (input.html === true) {
+      if (typeof input.text !== "string") {
+        throw new BrowserError("text must be a string when html is true.", "bad_text", 400);
+      }
+      if (input.dialog !== undefined) {
+        throw new BrowserError("dialog is only supported for plain-text fill_element, not html:true.", "bad_dialog", 400);
+      }
+      return await this.insertHtmlTool(
+        { page: input.page, frame: input.frame, ref: input.ref, selector: input.selector, html: input.text, replace: true },
+        sessionId,
+        signal,
+      );
     }
     const frame = this.frameIn(input, grant);
     const target = this.targetIn(input, true, grant);
@@ -2398,6 +2452,9 @@ export class BrowserBridge {
     if (input.replace !== undefined && typeof input.replace !== "boolean") {
       throw new BrowserError("replace must be a boolean.", "bad_replace", 400);
     }
+    if (input.at !== undefined && input.at !== "caret" && input.at !== "end") {
+      throw new BrowserError('at must be "caret" or "end".', "bad_at", 400);
+    }
     if (
       input.wait_ms !== undefined &&
       (typeof input.wait_ms !== "number" || !Number.isInteger(input.wait_ms) || input.wait_ms < 0 || input.wait_ms > 5000)
@@ -2405,6 +2462,11 @@ export class BrowserBridge {
       throw new BrowserError("wait_ms must be an integer from 0 to 5000.", "bad_wait", 400);
     }
     const replace = input.replace !== false;
+    const at = input.at === "end" ? "end" : "caret";
+    if (at === "end" && replace) {
+      throw new BrowserError('at:"end" is only valid with replace:false.', "bad_at", 400);
+    }
+    if (input.at !== undefined) this.requireExtensionFor(grant, [1, 5, 1], "insert_html at placement");
     const waitMs = input.wait_ms === undefined ? 1500 : input.wait_ms;
     const result = await this.sendToGrant<{
       paragraphs?: unknown;
@@ -2414,7 +2476,12 @@ export class BrowserBridge {
       htmlChars?: unknown;
       handled?: unknown;
       changed?: unknown;
-    }>(grant, "page.insert_html", { ...frame, ...target.params, html: input.html, replace, wait_ms: waitMs }, signal);
+    }>(
+      grant,
+      "page.insert_html",
+      { ...frame, ...target.params, html: input.html, replace, wait_ms: waitMs, ...(at === "end" ? { at } : {}) },
+      signal,
+    );
     this.touch(grant);
     const paragraphs = typeof result?.paragraphs === "number" ? result.paragraphs : 0;
     const listItems = typeof result?.listItems === "number" ? result.listItems : 0;

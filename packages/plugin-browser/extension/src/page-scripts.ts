@@ -35,7 +35,9 @@ export function snapshotExpression(
   detail: "interactive" | "with-text" | "tree" = "interactive",
   root: { ref?: string; selector?: string } = {},
   offset = 0,
+  filter: string[] = [],
 ): string {
+  const filterTerms = filter.map((term) => term.trim().toLowerCase()).filter(Boolean);
   return `(() => {${SHADOW_DOM_SOURCE}
   const REF = "data-strata-ref";
   const PREFIX = ${JSON.stringify(refPrefix)};
@@ -46,6 +48,7 @@ export function snapshotExpression(
   const ROOT_REF = ${JSON.stringify(root.ref ?? "")};
   const ROOT_SELECTOR = ${JSON.stringify(root.selector ?? "")};
   const OFFSET = ${JSON.stringify(Math.max(0, Math.floor(offset)))};
+  const FILTER = ${JSON.stringify(filterTerms)};
   const doc = (window.__strataDocId ||= (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()));
   let rootEl = null;
   if (ROOT_REF) {
@@ -103,6 +106,16 @@ export function snapshotExpression(
       if (v && v.trim()) return [v.trim().slice(0, 240), attr];
     }
     return ["", ""];
+  };
+  const matchesFilter = (el) => {
+    if (FILTER.length === 0) return true;
+    const role = roleOf(el).toLowerCase();
+    const tag = el.tagName.toLowerCase();
+    const name = (named(el)[0] || "").toLowerCase();
+    for (const term of FILTER) {
+      if (role.includes(term) || tag.includes(term) || name.includes(term)) return true;
+    }
+    return false;
   };
   const q = (text) => JSON.stringify(text);
   // Unique for whoever reads it back: a test's locator looks inside open
@@ -194,6 +207,7 @@ export function snapshotExpression(
     if (!isShown && !isFileInput) continue;
     primaryEls.add(el);
     for (let n = parentOf(el); n && n !== document.documentElement; n = parentOf(n)) primaryAncestors.add(n);
+    if (!matchesFilter(el)) continue;
     primaryTotal += 1;
     const index = primaryTotal;
     if (index <= OFFSET) continue;
@@ -236,6 +250,7 @@ export function snapshotExpression(
     if (ownText.length > 240) continue;
     if (!named(el)[0]) continue;
     customEls.add(el);
+    if (!matchesFilter(el)) continue;
     total += 1;
     const index = total;
     if (index <= OFFSET) continue;
@@ -681,6 +696,7 @@ export function insertHtmlExpression(
   content: { safe: string; plain: string },
   replace: boolean,
   waitMs: number,
+  atEnd = false,
 ): string {
   return `(async () => {
   ${resolver(target)}
@@ -688,6 +704,7 @@ export function insertHtmlExpression(
   const plain = ${JSON.stringify(content.plain)};
   const REPLACE = ${JSON.stringify(replace)};
   const WAIT_MS = ${JSON.stringify(Math.max(0, Math.floor(waitMs)))};
+  const AT_END = ${JSON.stringify(atEnd)};
   const found = resolve();
   if (!found.el) return { ok: false, why: found.why, retry: !!found.retry };
   const el = found.el;
@@ -718,6 +735,11 @@ export function insertHtmlExpression(
       range.selectNodeContents(el);
       selection.removeAllRanges();
       selection.addRange(range);
+    } else if (AT_END) {
+      range.selectNodeContents(el);
+      range.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(range);
     } else if (!hasRangeInside) {
       range.selectNodeContents(el);
       range.collapse(false);
@@ -740,8 +762,17 @@ export function insertHtmlExpression(
   }
   el.dispatchEvent(pasteEvent);
   const handled = pasteEvent.defaultPrevented === true;
+  let fallback = false;
+  if (!handled) {
+    try {
+      fallback = document.execCommand("insertHTML", false, safe) === true;
+    } catch (error) {
+      fallback = false;
+    }
+  }
+  const applied = handled || fallback;
   const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
-  if (handled) {
+  if (applied) {
     await sleep(25);
     const deadline = Date.now() + WAIT_MS;
     while (Date.now() < deadline && el.innerHTML === before) await sleep(50);
@@ -765,6 +796,7 @@ export function insertHtmlExpression(
     ok: true,
     doc: found.doc,
     handled,
+    fallback,
     changed: htmlOut !== before,
     paragraphs,
     listItems,

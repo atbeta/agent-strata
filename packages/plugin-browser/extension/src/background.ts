@@ -2856,12 +2856,12 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
               budget,
               signal,
             );
-            if (pasted.handled !== true) {
+            if (pasted.handled !== true && pasted.fallback !== true) {
               throw new PageError(
                 "PASTE_UNHANDLED",
                 t(
-                  "页面没有处理 paste 事件，目标可能不是可接收粘贴的富文本编辑器。",
-                  "The page did not handle the paste event; the target may not be an editor that accepts pasted HTML.",
+                  "页面没有处理 paste 事件，insertHTML 回退也未生效；目标可能不是可接收粘贴的富文本编辑器。",
+                  "The page did not handle the paste event and the insertHTML fallback did not apply; the target may not be an editor that accepts pasted HTML.",
                 ),
               );
             }
@@ -2948,6 +2948,16 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
         10_000,
         Math.max(0, typeof params.offset === "number" && Number.isFinite(params.offset) ? Math.floor(params.offset) : 0),
       );
+      const rawFilter = Array.isArray(params.filter)
+        ? params.filter
+        : typeof params.filter === "string"
+          ? [params.filter]
+          : [];
+      const filterTerms = rawFilter
+        .filter((term): term is string => typeof term === "string")
+        .map((term) => term.trim().toLowerCase())
+        .filter(Boolean)
+        .slice(0, 20);
       // A root ref may carry a frame prefix (f2:e12); let it choose the frame
       // when frame is omitted and reject a conflicting frame argument.
       const { frame } = await resolveTargetFrame(tabId, runtime, params.frame, rootRaw || undefined);
@@ -2969,7 +2979,7 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
         tabId,
         runtime,
         frame,
-        snapshotExpression(max, params.locators === true, prefix, detail, rootSpec, offset),
+        snapshotExpression(max, params.locators === true, prefix, detail, rootSpec, offset, filterTerms),
       );
       if (!isObject(value)) throw new PageError("PAGE_ERROR", "the page returned no snapshot");
       if (typeof value.rootError === "string") throw new PageError("BAD_ROOT", value.rootError);
@@ -3388,6 +3398,13 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
       if (typeof html !== "string") throw new PageError("BAD_REQUEST", t("html 必须是字符串。", "html must be a string."));
       if (html.length > 200_000) throw new PageError("BAD_REQUEST", t("html 太长（最多 200000 字符）。", "html is too long (max 200000 characters)."));
       const replace = params.replace !== false;
+      const at = typeof params.at === "string" ? params.at : "caret";
+      if (at !== "caret" && at !== "end") {
+        throw new PageError("BAD_REQUEST", t('at 只能是 "caret" 或 "end"。', 'at must be "caret" or "end".'));
+      }
+      if (at === "end" && replace) {
+        throw new PageError("BAD_REQUEST", t('at:"end" 只能和 replace:false 一起用。', 'at:"end" is only valid with replace:false.'));
+      }
       const waitMs = Math.min(5000, Math.max(0, typeof params.wait_ms === "number" ? Math.floor(params.wait_ms) : 1500));
       const content = await cleanForPaste(html, frame.url);
       const result = await untilReady(
@@ -3395,16 +3412,16 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
         runtime,
         frame,
         target,
-        () => insertHtmlExpression(target, content, replace, waitMs),
+        () => insertHtmlExpression(target, content, replace, waitMs, at === "end"),
         waitBudget(params),
         signal,
       );
-      if (result.handled !== true) {
+      if (result.handled !== true && result.fallback !== true) {
         throw new PageError(
           "PASTE_UNHANDLED",
           t(
-            "页面没有处理 paste 事件，目标可能不是可接收粘贴的富文本编辑器。",
-            "The page did not handle the paste event; the target may not be an editor that accepts pasted HTML.",
+            "页面没有处理 paste 事件，insertHTML 回退也未生效；目标可能不是可接收粘贴的富文本编辑器。",
+            "The page did not handle the paste event and the insertHTML fallback did not apply; the target may not be an editor that accepts pasted HTML.",
           ),
         );
       }

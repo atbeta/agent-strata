@@ -1259,3 +1259,144 @@ test("in shared mode a new tab is announced with the page id it already has", as
   const next = lastState(socket).grants.find((grant) => grant.tabId === 2)!.id;
   expect(output).toContain(`opened a new tab: page ${next} (https://app.example/next)`);
 });
+
+test("fill_element single html, insert_html at:end, and snapshot filter share 1.5.1 semantics", async () => {
+  const { bridge } = makeBridge();
+  const old = await pairClient(bridge, "client_v15_rich2", "bs_rich2_15", "1.5.0");
+  old.handlers.message(
+    old.socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 1, title: "Old 1.5", url: "https://rich2.example/" }] } }),
+  );
+  const oldPage = (lastState(old.socket).grants[0] as { id: string }).id;
+  const oldFilter = await bridge.callTool("snapshot_page", { page: oldPage, filter: "button" }, "ses_rich2_old");
+  expect(oldFilter.isError).toBe(true);
+  expect(oldFilter.output).toContain("v1.5.1");
+  const oldAt = await bridge.callTool("insert_html", { page: oldPage, selector: "#e", replace: false, at: "end", html: "<p>a</p>" }, "ses_rich2_old");
+  expect(oldAt.isError).toBe(true);
+  expect(oldAt.output).toContain("v1.5.1");
+
+  const { socket, handlers } = await pairClient(bridge, "client_v151_rich2", "bs_rich2_151", "1.5.1");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 12, title: "Rich 1.6", url: "https://rich2.example/edit" }] } }),
+  );
+  const pageId = (lastState(socket).grants[0] as { id: string }).id;
+  const latestRequest = (method: string) =>
+    [...framesOf(socket)]
+      .reverse()
+      .find((frame) => frame.t === "req" && frame.method === method) as
+      | { id: string; params: Record<string, unknown> }
+      | undefined;
+
+  const batchHtml = await bridge.callTool(
+    "fill_element",
+    { page: pageId, fields: [{ selector: "#e", value: "<p>x</p>", html: true }], html: true },
+    "ses_rich2_new",
+  );
+  expect(batchHtml.isError).toBe(true);
+  expect(batchHtml.output).toContain("Set html on each field when using fields");
+  const badHtml = await bridge.callTool(
+    "fill_element",
+    { page: pageId, selector: "#e", text: "<p>x</p>", html: "yes" },
+    "ses_rich2_new",
+  );
+  expect(badHtml.isError).toBe(true);
+  expect(badHtml.output).toContain("html must be a boolean");
+  const htmlDialog = await bridge.callTool(
+    "fill_element",
+    { page: pageId, selector: "#e", text: "<p>x</p>", html: true, dialog: { action: "accept" } },
+    "ses_rich2_new",
+  );
+  expect(htmlDialog.isError).toBe(true);
+  expect(htmlDialog.output).toContain("dialog is only supported for plain-text fill_element");
+
+  const singleHtmlPromise = bridge.callTool(
+    "fill_element",
+    { page: pageId, selector: "#e", text: "<p>一</p><p>二</p>", html: true },
+    "ses_rich2_new",
+  );
+  await Bun.sleep(5);
+  const singleHtmlReq = latestRequest("page.insert_html");
+  expect(singleHtmlReq?.params.selector).toBe("#e");
+  expect(singleHtmlReq?.params.html).toBe("<p>一</p><p>二</p>");
+  expect(singleHtmlReq?.params.replace).toBe(true);
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "res",
+      id: singleHtmlReq!.id,
+      ok: true,
+      value: { ok: true, paragraphs: 2, lists: 0, listItems: 0, html: "<p>一</p><p>二</p>", htmlChars: 22, handled: true, changed: true },
+    }),
+  );
+  const singleHtml = await singleHtmlPromise;
+  expect(singleHtml.isError).toBeUndefined();
+  expect(singleHtml.output).toContain("pasted HTML into #e");
+  expect(singleHtml.output).toContain("2 paragraph blocks");
+  expect(singleHtml.output).toContain("HTML: <p>一</p><p>二</p>");
+
+  const badAt = await bridge.callTool("insert_html", { page: pageId, selector: "#e", html: "<p>x</p>", at: "somewhere" }, "ses_rich2_new");
+  expect(badAt.isError).toBe(true);
+  expect(badAt.output).toContain('at must be "caret" or "end"');
+  const endNeedsReplaceFalse = await bridge.callTool("insert_html", { page: pageId, selector: "#e", html: "<p>x</p>", at: "end" }, "ses_rich2_new");
+  expect(endNeedsReplaceFalse.isError).toBe(true);
+  expect(endNeedsReplaceFalse.output).toContain('at:"end" is only valid with replace:false');
+
+  const atEndPromise = bridge.callTool(
+    "insert_html",
+    { page: pageId, selector: "#e", html: "<p>尾</p>", replace: false, at: "end" },
+    "ses_rich2_new",
+  );
+  await Bun.sleep(5);
+  const atEndReq = latestRequest("page.insert_html");
+  expect(atEndReq?.params.at).toBe("end");
+  expect(atEndReq?.params.replace).toBe(false);
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "res",
+      id: atEndReq!.id,
+      ok: true,
+      value: { ok: true, paragraphs: 1, lists: 0, listItems: 0, html: "<p>尾</p>", htmlChars: 10, handled: true, fallback: false, changed: true },
+    }),
+  );
+  const atEnd = await atEndPromise;
+  expect(atEnd.isError).toBeUndefined();
+  expect(atEnd.output).toContain("pasted HTML into #e");
+
+  const badFilter = await bridge.callTool("snapshot_page", { page: pageId, filter: [] }, "ses_rich2_new");
+  expect(badFilter.isError).toBe(true);
+  expect(badFilter.output).toContain("filter must be a non-empty string or an array");
+
+  const filterPromise = bridge.callTool(
+    "snapshot_page",
+    { page: pageId, filter: ["Button", "下一页"] },
+    "ses_rich2_new",
+  );
+  await Bun.sleep(5);
+  const filterReq = latestRequest("page.snapshot");
+  expect(filterReq?.params.filter).toEqual(["button", "下一页"]);
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "res",
+      id: filterReq!.id,
+      ok: true,
+      value: {
+        url: "https://rich2.example/edit",
+        title: "Rich 1.6",
+        doc: "d-filter",
+        offset: 0,
+        total: 3,
+        more: true,
+        remaining: 2,
+        truncated: 2,
+        elements: [{ ref: "e1", role: "button", name: "下一页", tag: "button" }],
+      },
+    }),
+  );
+  const filtered = await filterPromise;
+  expect(filtered.isError).toBeUndefined();
+  expect(filtered.output).toContain('Interactive elements matching "button | 下一页" (1 shown of 3):');
+  expect(filtered.output).toContain('offset=1, filter=["button","下一页"]');
+});
