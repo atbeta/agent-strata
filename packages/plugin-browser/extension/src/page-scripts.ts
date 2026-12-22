@@ -792,18 +792,21 @@ export function focusSelectExpression(target: Target): string {
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
     if (el instanceof HTMLInputElement) {
       const type = (el.getAttribute("type") || "text").toLowerCase();
-      if (["checkbox", "radio", "file", "button", "submit", "reset", "range", "color", "hidden", "image"].includes(type)) {
-        return { ok: false, why: "the element is not a text field", retry: false };
+      if (!["text", "search", "url", "tel", "password", "email"].includes(type)) {
+        return {
+          ok: false,
+          why: "keys mode needs a text-selectable input or contenteditable (input type " + type + " is not supported; use mode 'text')",
+          retry: false,
+        };
       }
     }
-    let selected = false;
     try {
       el.select();
-      selected = el.selectionStart === 0 && el.selectionEnd === el.value.length;
     } catch (error) {
-      selected = false;
+      return { ok: false, why: "the field does not support text selection (use mode 'text' instead of 'keys')", retry: false };
     }
-    if (!selected) {
+    const isEmail = el instanceof HTMLInputElement && (el.getAttribute("type") || "text").toLowerCase() === "email";
+    if (!isEmail && (el.selectionStart !== 0 || el.selectionEnd !== el.value.length)) {
       return { ok: false, why: "the field does not support text selection (use mode 'text' instead of 'keys')", retry: false };
     }
   } else if (el.isContentEditable) {
