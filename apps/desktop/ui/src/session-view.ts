@@ -91,6 +91,14 @@ export function useSessionView(
   // older full view and leave the files list behind the key the server holds.
   let running: Promise<void> | undefined;
   let nextRefresh: "tail" | "full" | undefined;
+  /**
+   * Which session the current refresh chain belongs to. Switching sessions
+   * starts a new chain immediately instead of making the new session wait for
+   * the old session's request to settle; a late answer from the old chain
+   * exits at its next checkpoint and never clears or writes the new one's
+   * state.
+   */
+  let sessionEpoch = 0;
   const waitWhileLoading = () =>
     new Promise<void>((resolve) => {
       const tick = () => {
@@ -102,49 +110,50 @@ export function useSessionView(
   /** settles once the view reflects this request, queued behind a running one or not */
   const refreshView = (full = false): Promise<void> => {
     if (replayPos() !== null) return Promise.resolve();
+    const id = props.id;
     if (running) {
       if (full || !nextRefresh) nextRefresh = full ? "full" : "tail";
       return running;
     }
-    running = loadView(full);
+    running = loadView(id, full, sessionEpoch);
     return running;
   };
-  const loadView = async (full: boolean): Promise<void> => {
+  const loadView = async (id: string, full: boolean, epoch: number): Promise<void> => {
     let wantFull = full;
+    const current = () => viewAlive && epoch === sessionEpoch && props.id === id && replayPos() === null;
     try {
       for (;;) {
-        if (!viewAlive || replayPos() !== null) return;
+        if (!current()) return;
         if (view.loading) {
           if (wantFull) nextRefresh = "full";
           else if (!nextRefresh) nextRefresh = "tail";
           await waitWhileLoading();
-          if (!viewAlive) return;
+          if (!current()) return;
           if (!nextRefresh) break;
           wantFull = nextRefresh === "full";
           nextRefresh = undefined;
           continue;
         }
-        const current = settled(view);
-        if (wantFull || !current) {
-          if (replayPos() !== null) return;
+        const base = settled(view);
+        if (wantFull || !base) {
           filesKey = undefined;
           forceFull = true;
           await refetch();
-          if (!viewAlive || replayPos() !== null) return;
+          if (!current()) return;
         } else {
-          const id = props.id;
-          const outcome = await viewLoader.refreshTail(id, filesKey, () => settled(view) ?? current, (next, keyOf, changed) => {
+          const outcome = await viewLoader.refreshTail(id, filesKey, () => settled(view) ?? base, (next, keyOf, changed) => {
             filesKey = keyOf;
             if (changed) mutate(next);
             rememberView(id, next, keyOf);
           });
-          if (!viewAlive || replayPos() !== null || outcome === "stale") return;
+          if (!current() || outcome === "stale") return;
           if (outcome === "full") {
             filesKey = undefined;
             wantFull = true;
             continue;
           }
         }
+        if (!current()) return;
         if (!nextRefresh) break;
         wantFull = nextRefresh === "full";
         nextRefresh = undefined;
@@ -152,11 +161,13 @@ export function useSessionView(
     } catch {
       // the next event or the head poll asks again
     } finally {
-      running = undefined;
-      if (nextRefresh) {
-        const again = nextRefresh === "full";
-        nextRefresh = undefined;
-        queueMicrotask(() => void refreshView(again));
+      if (epoch === sessionEpoch) {
+        running = undefined;
+        if (nextRefresh) {
+          const again = nextRefresh === "full";
+          nextRefresh = undefined;
+          queueMicrotask(() => void refreshView(again));
+        }
       }
     }
   };
@@ -247,6 +258,9 @@ export function useSessionView(
   };
   /** A different session in this pane: paint its cached view now, if there is one. */
   const resetView = (id: string) => {
+    sessionEpoch += 1;
+    running = undefined;
+    nextRefresh = undefined;
     frames.cancel();
     const hit = peekView(id);
     filesKey = hit?.filesKey;
