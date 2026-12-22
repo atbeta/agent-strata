@@ -202,7 +202,7 @@ function supportingFiles(base: string): string[] {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) visit(path, depth + 1);
       else if (entry.isFile() && !(dir === base && entry.name === "SKILL.md")) {
-        files.push(relative(base, path));
+        files.push(relative(base, path).split(sep).join("/"));
       }
     }
   };
