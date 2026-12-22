@@ -19,9 +19,12 @@
 // built with join(), and path-link.test.ts carries such a path as test
 // data. Neither is an import, and neither is flagged.
 import { existsSync, readdirSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 const root = join(import.meta.dir, "..");
+
+/** Repo paths are compared and reported with forward slashes on every platform. */
+const slashed = (path: string) => path.split(sep).join("/");
 
 /**
  * Relative specifiers that may cross a package boundary anyway, keyed by the
@@ -100,7 +103,8 @@ const report = (file: string, index: number, content: string, message: string) =
 };
 
 for (const top of scannedDirs) {
-  for await (const rel of new Bun.Glob("**/*").scan({ cwd: join(root, top), onlyFiles: true })) {
+  for await (const found of new Bun.Glob("**/*").scan({ cwd: join(root, top), onlyFiles: true })) {
+    const rel = slashed(found);
     if (skipped.test(rel) || !/\.tsx?$/.test(rel)) continue;
     const relPath = `${top}/${rel}`;
     const file = join(root, relPath);
@@ -113,7 +117,7 @@ for (const top of scannedDirs) {
         const target = resolveSpecifier(file, specifier);
         if (!target) continue; // tsc reports unresolvable imports itself
         if (packageDirOf(target) === importerPkg) continue;
-        const targetRel = relative(root, target);
+        const targetRel = slashed(relative(root, target));
         if (allowedCrossings.get(relPath)?.has(targetRel)) continue;
         report(relPath, at, content, `"${specifier}" crosses into ${relative(root, packageDirOf(target)) || "."} (${targetRel}) — import by package name instead`);
         continue;
