@@ -997,3 +997,123 @@ test("insert_html requires 1.5, validates input, forwards paste params, and fill
   expect(filled.output).toContain("newlines/lists are flattened");
   expect(filled.output).toContain("browser_insert_html");
 });
+
+test("fill_element fields batch requires 1.5, normalizes text/paste/keys modes, and reports per-field results", async () => {
+  const { bridge, dir: workDir } = makeBridge();
+  const upload = join(workDir, "upload.txt");
+  writeFileSync(upload, "ok");
+
+  const old = await pairClient(bridge, "client_v14_batch", "bs_batch_14", "1.4.0");
+  old.handlers.message(
+    old.socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 1, title: "Old Batch", url: "https://batch.example/" }] } }),
+  );
+  const oldPage = (lastState(old.socket).grants[0] as { id: string }).id;
+  const oldBatch = await bridge.callTool(
+    "fill_element",
+    { page: oldPage, fields: [{ selector: "#name", value: "Ada" }] },
+    "ses_batch_old",
+  );
+  expect(oldBatch.isError).toBe(true);
+  expect(oldBatch.output).toContain("v1.5");
+
+  const { socket, handlers } = await pairClient(bridge, "client_v15_batch", "bs_batch_15", "1.5.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 12, title: "Batch", url: "https://batch.example/form" }] } }),
+  );
+  const pageId = (lastState(socket).grants[0] as { id: string }).id;
+  const latestRequest = (method: string) =>
+    [...framesOf(socket)]
+      .reverse()
+      .find((frame) => frame.t === "req" && frame.method === method) as
+      | { id: string; params: Record<string, unknown> }
+      | undefined;
+
+  const mixed = await bridge.callTool(
+    "fill_element",
+    { page: pageId, selector: "#name", text: "Ada", fields: [{ selector: "#name", value: "Ada" }] },
+    "ses_batch_new",
+  );
+  expect(mixed.isError).toBe(true);
+  expect(mixed.output).toContain("Give fields for a batch, or ref/selector + text for one field, not both.");
+  const badMode = await bridge.callTool(
+    "fill_element",
+    { page: pageId, fields: [{ selector: "#name", value: "Ada", mode: "magic" }] },
+    "ses_batch_new",
+  );
+  expect(badMode.isError).toBe(true);
+  expect(badMode.output).toContain('mode must be "text", "paste" or "keys"');
+  const conflict = await bridge.callTool(
+    "fill_element",
+    { page: pageId, fields: [{ selector: "#rich", value: "<p>x</p>", mode: "text", html: true }] },
+    "ses_batch_new",
+  );
+  expect(conflict.isError).toBe(true);
+  expect(conflict.output).toContain("conflicts with html: true");
+  const badDelay = await bridge.callTool(
+    "fill_element",
+    { page: pageId, fields: [{ selector: "#keys", value: "1", delay_ms: 5 }] },
+    "ses_batch_new",
+  );
+  expect(badDelay.isError).toBe(true);
+  expect(badDelay.output).toContain('delay_ms is only valid with mode "keys"');
+  const bothPaths = await bridge.callTool(
+    "fill_element",
+    { page: pageId, fields: [{ selector: "#file", value: "x", paths: [upload] }] },
+    "ses_batch_new",
+  );
+  expect(bothPaths.isError).toBe(true);
+  expect(bothPaths.output).toContain("give paths or value, not both");
+
+  const batchPromise = bridge.callTool(
+    "fill_element",
+    {
+      page: pageId,
+      fields: [
+        { selector: "#name", value: "Ada" },
+        { selector: "#rich", value: "<p>one</p><p>two</p>", html: true },
+        { selector: "#keys", value: "123", mode: "keys", delay_ms: 5 },
+        { selector: "#cb", value: true },
+        { selector: "#file", paths: [upload] },
+      ],
+    },
+    "ses_batch_new",
+  );
+  await Bun.sleep(5);
+  const req = latestRequest("page.fill_form");
+  const sent = req?.params.fields as Record<string, unknown>[];
+  expect(sent).toHaveLength(5);
+  expect(sent[0]).toMatchObject({ selector: "#name", kind: "text", mode: "text", text: "Ada" });
+  expect(sent[1]).toMatchObject({ selector: "#rich", kind: "paste", mode: "paste", text: "<p>one</p><p>two</p>" });
+  expect(sent[2]).toMatchObject({ selector: "#keys", kind: "keys", mode: "keys", text: "123", delay_ms: 5 });
+  expect(sent[3]).toMatchObject({ selector: "#cb", kind: "checked", mode: "text", checked: true });
+  expect(sent[4]).toMatchObject({ selector: "#file", kind: "file", mode: "files", files: [upload] });
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "res",
+      id: req!.id,
+      ok: true,
+      value: {
+        ok: true,
+        filled: 4,
+        results: [
+          { label: "#name", ok: true, mode: "text" },
+          { label: "#rich", ok: true, mode: "paste", paragraphs: 2, lists: 1, listItems: 2 },
+          { label: "#keys", ok: true, mode: "keys", typed: 3 },
+          { label: "#cb", ok: false, mode: "text", error: "the target is not a checkbox" },
+          { label: "#file", ok: true, mode: "files" },
+        ],
+      },
+    }),
+  );
+  const batch = await batchPromise;
+  expect(batch.isError).toBe(true);
+  expect(batch.output).toContain("filled 4/5 fields:");
+  expect(batch.output).toContain('{"selector":"#name","ok":true,"mode":"text"}');
+  expect(batch.output).toContain('{"selector":"#rich","ok":true,"mode":"paste","paragraphs":2,"lists":1,"listItems":2}');
+  expect(batch.output).toContain('{"selector":"#keys","ok":true,"mode":"keys"}');
+  expect(batch.output).toContain('{"selector":"#cb","ok":false,"mode":"text","error":"the target is not a checkbox"}');
+  expect(batch.output).toContain('{"selector":"#file","ok":true,"mode":"files"}');
+});

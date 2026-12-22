@@ -34,6 +34,7 @@ import {
   fileInputProbeExpression,
   fillExpression,
   focusExpression,
+  focusSelectExpression,
   insertHtmlExpression,
   rafSampleExpression,
   readTextExpression,
@@ -2593,14 +2594,29 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const fields = Array.isArray(params.fields) ? params.fields.filter(isObject) : [];
       if (fields.length === 0) throw new PageError("BAD_REQUEST", "fields is required");
       const budget = waitBudget(params);
+      const results: Record<string, unknown>[] = [];
       let filled = 0;
       for (let i = 0; i < fields.length; i++) {
         if (signal.aborted) throw new PageError("ABORTED", "the action was interrupted");
         const field = fields[i]!;
-        const target = targetFrom(field, true)!;
-        const { frame } = await resolveTargetFrame(tabId, runtime, field.frame, field.ref);
         const label = typeof field.label === "string" ? field.label : `field #${i + 1}`;
+        const mode =
+          typeof field.mode === "string"
+            ? field.mode
+            : field.kind === "paste"
+              ? "paste"
+              : field.kind === "keys"
+                ? "keys"
+                : field.kind === "file"
+                  ? "files"
+                  : "text";
+        let paragraphs: number | undefined;
+        let lists: number | undefined;
+        let listItems: number | undefined;
+        let typed: number | undefined;
         try {
+          const target = targetFrom(field, true)!;
+          const { frame } = await resolveTargetFrame(tabId, runtime, field.frame, field.ref);
           if (field.kind === "file") {
             const files = Array.isArray(field.files)
               ? field.files.filter((p): p is string => typeof p === "string" && p.length > 0)
@@ -2657,9 +2673,38 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
               budget,
               signal,
             );
+          } else if (field.kind === "paste") {
+            const html = typeof field.text === "string" ? field.text : "";
+            const waitMs = Math.min(5000, Math.max(0, typeof field.wait_ms === "number" ? Math.floor(field.wait_ms) : 1500));
+            const pasted = await untilReady(
+              tabId,
+              runtime,
+              frame,
+              target,
+              () => insertHtmlExpression(target, html, true, waitMs),
+              budget,
+              signal,
+            );
+            if (pasted.handled !== true && pasted.changed !== true) {
+              throw new PageError(
+                "PASTE_UNHANDLED",
+                t(
+                  "页面没有处理 paste 事件，目标可能不是可接收粘贴的富文本编辑器。",
+                  "The page did not handle the paste event; the target may not be an editor that accepts pasted HTML.",
+                ),
+              );
+            }
+            if (typeof pasted.paragraphs === "number") paragraphs = pasted.paragraphs;
+            if (typeof pasted.lists === "number") lists = pasted.lists;
+            if (typeof pasted.listItems === "number") listItems = pasted.listItems;
+          } else if (field.kind === "keys") {
+            const text = typeof field.text === "string" ? field.text : "";
+            const delay = Math.min(500, Math.max(0, typeof field.delay_ms === "number" ? Math.floor(field.delay_ms) : 0));
+            await untilReady(tabId, runtime, frame, target, () => focusSelectExpression(target), budget, signal);
+            typed = await typeText(tabId, text, delay, signal);
           } else {
             const text = typeof field.text === "string" ? field.text : "";
-            await untilReady(
+            const filledResult = await untilReady(
               tabId,
               runtime,
               frame,
@@ -2668,17 +2713,25 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
               budget,
               signal,
             );
+            if (filledResult.contenteditable === true) {
+              paragraphs = typeof filledResult.paragraphs === "number" ? filledResult.paragraphs : 1;
+            }
           }
+          const result: Record<string, unknown> = { label, ok: true, mode };
+          if (paragraphs !== undefined) result.paragraphs = paragraphs;
+          if (lists !== undefined && lists > 0) result.lists = lists;
+          if (listItems !== undefined && listItems > 0) result.listItems = listItems;
+          if (typed !== undefined) result.typed = typed;
+          results.push(result);
           filled += 1;
         } catch (error) {
+          const code = error instanceof PageError ? error.code : "FORM_ERROR";
           const msg = error instanceof PageError ? error.message : chromeError(error);
-          throw new PageError(
-            error instanceof PageError ? error.code : "FORM_ERROR",
-            `filled ${filled}/${fields.length}; failed on ${label}: ${msg}`,
-          );
+          if (code === "ABORTED" || code === "STOPPED") throw new PageError(code, msg);
+          results.push({ label, ok: false, mode, error: msg, code });
         }
       }
-      return { ok: true, filled };
+      return { ok: true, filled, results };
     }
     case "page.text_events": {
       const runtime = await requireAttached(tabId);

@@ -1335,7 +1335,7 @@ async function main(): Promise<void> {
     const dropOk = await callTool("wait_for", { page, text: "dropped:hello.txt", timeout_ms: 2000 });
     check(dropOk.output.includes("Condition met"), "dropzone receives File[] from browser_drop_files", dropOk.output);
 
-    const batched = await callTool("fill_form_fields", {
+    const batched = await callTool("fill_element", {
       page,
       fields: [
         { selector: "#f-name", value: "Grace Hopper" },
@@ -1345,7 +1345,16 @@ async function main(): Promise<void> {
         { selector: "#f-file", paths: [txtFile] },
       ],
     });
-    check(!batched.is_error && batched.output.includes("filled 5"), "browser_fill_form_fields fills mixed text/select/controlled-checkbox/radio/file fields in one call", batched.output);
+    check(
+      !batched.is_error &&
+        batched.output.includes("filled 5/5 fields") &&
+        batched.output.includes('"selector":"#f-name","ok":true,"mode":"text"') &&
+        batched.output.includes('"selector":"#f-file","ok":true,"mode":"files"') &&
+        batched.output.includes('"selector":"#f-role","ok":true,"mode":"text"') &&
+        batched.output.includes('"selector":"#f-agree","ok":true,"mode":"text"'),
+      "fill_element fields fills mixed text/select/controlled-checkbox/radio/file fields with per-field results",
+      batched.output,
+    );
     const formOk = await callTool("wait_for", { page, text: "Grace Hopper|pm|true|b|hello.txt", timeout_ms: 2000 });
     check(formOk.output.includes("Condition met"), "all 5 batched form fields fired real click/change events (React-controlled compatible)", formOk.output);
 
@@ -1561,6 +1570,34 @@ async function main(): Promise<void> {
       unhandled.is_error === true && unhandled.output.includes("did not handle the paste event"),
       "insert_html reports an editor that ignores paste instead of assigning innerHTML",
       unhandled.output,
+    );
+
+    const batchModes = await callTool("fill_element", {
+      page,
+      timeout_ms: 500,
+      fields: [
+        { selector: "#keys-input", value: "ab", mode: "keys", delay_ms: 5 },
+        { selector: "#rich-editor", value: "<p>批量甲</p><p>批量乙</p>", html: true },
+        { selector: "#plain-editor", value: "文本模式", html: false },
+        { selector: "#missing-field", value: "x" },
+      ],
+    });
+    check(
+      batchModes.is_error === true &&
+        batchModes.output.includes("filled 3/4 fields:") &&
+        batchModes.output.includes('"selector":"#keys-input","ok":true,"mode":"keys"') &&
+        batchModes.output.includes('"selector":"#rich-editor","ok":true,"mode":"paste"') &&
+        batchModes.output.includes('"paragraphs":2') &&
+        batchModes.output.includes('"selector":"#plain-editor","ok":true,"mode":"text"') &&
+        batchModes.output.includes('"selector":"#missing-field","ok":false,"mode":"text"'),
+      "fill_element fields applies keys/paste/text modes, reports each result, and continues after a failure",
+      batchModes.output,
+    );
+    const batchKeysLog = await callTool("read_text", { page, selector: "#keys-log" });
+    check(
+      batchKeysLog.output.includes("last:b|value:ab"),
+      "fill_element keys mode selects prior content and types the replacement",
+      batchKeysLog.output,
     );
 
     const toastClick = await callTool("click_element", { page, selector: "#wait-toast-btn" });
