@@ -172,6 +172,8 @@ interface TabRuntime {
   dialog?: string;
   /** One-shot answer for the next JavaScript dialog an action opens. */
   dialogPlan?: { action: "accept" | "dismiss"; promptText?: string };
+  /** The agent's own navigation in progress: decides a "leave site?" prompt. */
+  leaving?: { discardUnsaved: boolean; onBlocked: () => void };
   /** The dialog handled during the current action, reported in its result. */
   lastDialog?: DialogRecord;
   consoleEntries: ConsoleEntry[];
@@ -1363,6 +1365,12 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     const type = typeof data.type === "string" ? data.type : "alert";
     const message = typeof data.message === "string" ? data.message : "JavaScript dialog";
     const defaultPrompt = typeof data.defaultPrompt === "string" ? data.defaultPrompt : "";
+    const leaving = runtime.leaving;
+    if (type === "beforeunload" && leaving) {
+      if (!leaving.discardUnsaved) leaving.onBlocked();
+      void cdp(tabId, "Page.handleJavaScriptDialog", { accept: leaving.discardUnsaved }).catch(() => {});
+      return;
+    }
     const plan = runtime.dialogPlan;
     runtime.dialogPlan = undefined;
     const accept = plan?.action === "accept";
@@ -3793,6 +3801,8 @@ function focusFreeProbe(target: Target): string {
   return readTextExpression(target, "text", 0, 100);
 }
 
+const ABORTED_LOAD = "net::ERR_ABORTED";
+
 /**
  * Go somewhere: a URL, back, forward, or a reload.
  *
@@ -3839,22 +3849,41 @@ async function pageNavigate(tabId: number, params: Record<string, unknown>, sign
   runtime.lastDocument = undefined;
   const gate = waitForNav(tabId, 10_000, signal);
   let errorText: string | undefined;
-  if (action === "goto") {
-    const result = await cdp(tabId, "Page.navigate", { url });
-    if (typeof result.errorText === "string" && result.errorText) errorText = result.errorText;
-  } else if (action === "reload") {
-    await cdp(tabId, "Page.reload", { ignoreCache: params.ignore_cache === true });
-  } else {
-    const history = await cdp(tabId, "Page.getNavigationHistory");
-    const entries = Array.isArray(history.entries) ? (history.entries as { id?: number }[]) : [];
-    const index = (typeof history.currentIndex === "number" ? history.currentIndex : 0) + (action === "back" ? -1 : 1);
-    const entry = entries[index];
-    if (!entry || typeof entry.id !== "number") {
-      throw new PageError("NO_HISTORY", action === "back" ? "there is no earlier page in this tab" : "there is no later page in this tab");
+  let unloadBlocked = false;
+  let arrived = false;
+  let onBlocked = () => {};
+  const blocked = new Promise<boolean>((resolve) => {
+    onBlocked = () => {
+      unloadBlocked = true;
+      resolve(false);
+    };
+  });
+  const leaving = { discardUnsaved: params.discard_unsaved === true, onBlocked };
+  runtime.leaving = leaving;
+  try {
+    if (action === "goto") {
+      const result = await cdp(tabId, "Page.navigate", { url });
+      if (typeof result.errorText === "string" && result.errorText) errorText = result.errorText;
+    } else if (action === "reload") {
+      await cdp(tabId, "Page.reload", { ignoreCache: params.ignore_cache === true });
+    } else {
+      const history = await cdp(tabId, "Page.getNavigationHistory");
+      const entries = Array.isArray(history.entries) ? (history.entries as { id?: number }[]) : [];
+      const index = (typeof history.currentIndex === "number" ? history.currentIndex : 0) + (action === "back" ? -1 : 1);
+      const entry = entries[index];
+      if (!entry || typeof entry.id !== "number") {
+        throw new PageError("NO_HISTORY", action === "back" ? "there is no earlier page in this tab" : "there is no later page in this tab");
+      }
+      await cdp(tabId, "Page.navigateToHistoryEntry", { entryId: entry.id });
     }
-    await cdp(tabId, "Page.navigateToHistoryEntry", { entryId: entry.id });
+    const outcomes = [gate, blocked];
+    // An aborted load (a download, a 204) never commits, so do not sit out
+    // the whole wait; a commit already on its way still gets a moment.
+    if (errorText === ABORTED_LOAD) outcomes.push(sleep(1500).then(() => false));
+    arrived = await Promise.race(outcomes);
+  } finally {
+    if (runtime.leaving === leaving) runtime.leaving = undefined;
   }
-  const arrived = await gate;
   if (arrived) await waitForTabComplete(tabId, 8000, signal);
   let current = url;
   let errorPage = errorPageUrls.has(tabId);
@@ -3870,11 +3899,13 @@ async function pageNavigate(tabId: number, params: Record<string, unknown>, sign
     }
   } catch {}
   const document = runtimes.get(tabId)?.lastDocument;
+  const aborted = !arrived && !unloadBlocked && errorText === ABORTED_LOAD;
   return {
     url: current,
     arrived,
-    ...(document ? { status: document.status } : {}),
-    ...(errorText ? { errorText } : {}),
+    ...(document && !unloadBlocked && !aborted ? { status: document.status } : {}),
+    ...(errorText && !unloadBlocked ? { errorText } : {}),
+    ...(unloadBlocked ? { unloadBlocked: true } : {}),
     ...(errorPage ? { errorPage: true } : {}),
   };
 }

@@ -2470,6 +2470,13 @@ export class BrowserBridge {
       params.url = input.url;
     }
     if (action === "reload" && input.ignore_cache === true) params.ignore_cache = true;
+    if (input.discard_unsaved !== undefined && typeof input.discard_unsaved !== "boolean") {
+      throw new BrowserError("discard_unsaved must be a boolean.", "bad_discard", 400);
+    }
+    if (input.discard_unsaved === true) {
+      this.requireExtensionFor(grant, [1, 6], "discard_unsaved");
+      params.discard_unsaved = true;
+    }
     const result = await this.sendToGrant<{
       url?: string;
       arrived?: boolean;
@@ -2477,6 +2484,7 @@ export class BrowserBridge {
       errorText?: string;
       errorPage?: boolean;
       reattached?: boolean;
+      unloadBlocked?: boolean;
     }>(
       grant,
       "page.navigate",
@@ -2496,6 +2504,22 @@ export class BrowserBridge {
       this.pushState(grant.clientId);
     } else if (result?.errorPage !== undefined) {
       grant.errorPage = result.errorPage === true;
+    }
+    if (result?.unloadBlocked === true) {
+      return {
+        output:
+          `Page ${grant.id}: stayed on ${where}. The page has unsaved changes and asked before leaving; nothing was discarded. Save them first, or repeat the call with discard_unsaved: true to leave and lose them.` +
+          this.pauseNote(grant),
+        isError: true,
+      };
+    }
+    if (result?.errorText === "net::ERR_ABORTED" && result.arrived === false) {
+      return {
+        output:
+          `Page ${grant.id}: still on ${where}. Chrome aborted the load of ${String(input.url ?? where)} (net::ERR_ABORTED) and the page did not change: the URL is a download, the server answered without a document (such as 204), or the load was cancelled.` +
+          this.pauseNote(grant),
+        isError: true,
+      };
     }
     const verb = action === "goto" ? "navigated to" : action === "reload" ? "reloaded" : `went ${action} to`;
     const status = typeof result?.status === "number" ? ` (HTTP ${result.status})` : "";

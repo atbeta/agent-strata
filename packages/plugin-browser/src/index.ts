@@ -618,7 +618,7 @@ export const manifest: PluginManifest = {
     {
       name: "navigate_page",
       description:
-        "Navigate an authorized page: to an http(s) URL, back, forward, or reload. Reports the main document's HTTP status. A failed load or an HTTP error with no body leaves the tab on Chrome's error page; the page stays usable and this tool is the way out. The page stays active when it moves to another origin — the tab is the whole grant. Reload a page the reader handed over to record its first load in browser_network. Take a fresh snapshot after navigating.",
+        "Navigate an authorized page: to an http(s) URL, back, forward, or reload. Reports the main document's HTTP status. A failed load or an HTTP error with no body leaves the tab on Chrome's error page; the page stays usable and this tool is the way out. The page stays active when it moves to another origin — the tab is the whole grant. Reload a page the reader handed over to record its first load in browser_network. A page with unsaved changes stays open and says so; discard_unsaved leaves it anyway. Take a fresh snapshot after navigating.",
       input: {
         type: "object",
         properties: {
@@ -626,6 +626,10 @@ export const manifest: PluginManifest = {
           url: { type: "string", description: "An http(s) URL (for action goto, the default)." },
           action: { type: "string", enum: ["goto", "back", "forward", "reload"], description: "Default goto." },
           ignore_cache: { type: "boolean", description: "With reload: bypass the cache." },
+          discard_unsaved: {
+            type: "boolean",
+            description: "Leave even when the page warns about unsaved changes, losing them (default false: the page stays open and nothing is lost).",
+          },
         },
         additionalProperties: false,
       },
