@@ -67,13 +67,6 @@ function store(initial?: Record<string, CachedView>) {
       calls.push(`update:${id}`);
       return true;
     },
-    forget: (id: string, expected?: SessionView) => {
-      const current = slots.get(id);
-      if (!current || (expected && current.view !== expected)) return false;
-      slots.delete(id);
-      calls.push(`forget:${id}`);
-      return true;
-    },
   };
 }
 
@@ -90,7 +83,6 @@ describe("background cached-view refresh", () => {
       },
       lookup: s.lookup,
       update: s.update,
-      forget: s.forget,
     });
 
     await refresh("B");
@@ -109,7 +101,6 @@ describe("background cached-view refresh", () => {
       readTail: () => pending.promise,
       lookup: s.lookup,
       update: s.update,
-      forget: s.forget,
     });
     const running = refresh("B");
     const newer = view("B", ["B-t0", "B-t1", "B-t2-new"], false);
@@ -131,7 +122,6 @@ describe("background cached-view refresh", () => {
       readTail: () => pending.promise,
       lookup: s.lookup,
       update: s.update,
-      forget: s.forget,
     });
     const running = refresh("B");
     s.slots.set("B", { view: base, filesKey: "9:9" });
@@ -144,7 +134,7 @@ describe("background cached-view refresh", () => {
     expect(s.calls).toEqual([]);
   });
 
-  test("a cached view too far behind to merge is dropped rather than painted stale", async () => {
+  test("a cached view too far behind to merge waits for the switch's full refresh", async () => {
     const base = view("B", ["B-t0", "B-t1", "B-t2"], true);
     const s = store({ B: { view: base, filesKey: "1:0" } });
     const staleTail: ViewTail = {
@@ -156,13 +146,13 @@ describe("background cached-view refresh", () => {
       readTail: async () => staleTail,
       lookup: s.lookup,
       update: s.update,
-      forget: s.forget,
     });
 
     await refresh("B");
 
-    expect(s.slots.has("B")).toBe(false);
-    expect(s.calls).toEqual(["forget:B"]);
+    expect(s.slots.get("B")?.view).toBe(base);
+    expect(s.slots.get("B")?.filesKey).toBe("1:0");
+    expect(s.calls).toEqual([]);
   });
 
   test("a session with no cached view does not read the service", async () => {
@@ -175,7 +165,6 @@ describe("background cached-view refresh", () => {
       },
       lookup: s.lookup,
       update: s.update,
-      forget: s.forget,
     });
 
     await refresh("B");
