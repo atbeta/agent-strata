@@ -37,6 +37,7 @@ import { settled } from "./resource";
 import { inDesktopShell } from "./shell";
 import { useDismiss } from "./dismiss";
 import { TraceDrawer, TracePanel } from "./trace";
+import { ReplayBar } from "./replay-bar";
 import { useTraceReplay } from "./trace-replay";
 import { TerminalPane } from "./terminal";
 import { TurnBlock } from "./transcript";
@@ -124,12 +125,16 @@ export function SessionDetail(props: {
     traceBlock,
     traceParent,
     traceGap,
+    canStepPrev,
+    canStepNext,
     toggleTrace,
     selectTrace,
+    stepTrace,
     deselectTrace,
     resetTrace,
     resequenceTrace,
   } = useTraceReplay(props, maxSeq);
+  const replaying = () => replayPos() !== null;
   const [terminalOn, setTerminalOn] = createSignal(false);
   const toggleTerminal = () => setTerminalOn((on) => !on);
   const {
@@ -346,8 +351,15 @@ export function SessionDetail(props: {
           : undefined,
   });
 
+  const returnToLive = () => {
+    deselectTrace();
+    queueMicrotask(() => composer.focusDraft());
+  };
+  const liveSessionBusy = () =>
+    relatedSessions().find((row) => row.summary.session_id === props.id)?.busy === true;
+
   const transcriptWritable = () =>
-    displayed()?.parent_session_id === undefined && displayed()?.archived !== true;
+    !replaying() && displayed()?.parent_session_id === undefined && displayed()?.archived !== true;
   const openModelSettings = () => {
     location.hash = "/settings/models";
   };
@@ -508,7 +520,7 @@ export function SessionDetail(props: {
    */
   const canWithdraw = createMemo(() => {
     const v = settled(view);
-    return caps()?.inbox === true && !v?.parent_session_id && v?.archived !== true;
+    return !replaying() && caps()?.inbox === true && !v?.parent_session_id && v?.archived !== true;
   });
 
   /**
@@ -647,6 +659,23 @@ export function SessionDetail(props: {
       void tools.reloadTools();
     };
     window.addEventListener("strata-mcp-changed", onMcp);
+    const onReplayEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || !replaying()) return;
+      if (search.searchOpen() || tools.mcpOpen() || tools.skillsOpen() || schedulesOpen()) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target instanceof HTMLInputElement ||
+          target instanceof HTMLTextAreaElement ||
+          target instanceof HTMLSelectElement ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      returnToLive();
+    };
+    window.addEventListener("keydown", onReplayEscape);
     const poll = setInterval(() => {
       if (replayPos() !== null) return;
       // This is the fallback for a dropped stream message, not the main path —
@@ -830,6 +859,7 @@ export function SessionDetail(props: {
       window.removeEventListener("strata-connections", onConns);
       window.removeEventListener("strata-skills-changed", onSkills);
       window.removeEventListener("strata-mcp-changed", onMcp);
+      window.removeEventListener("keydown", onReplayEscape);
     });
   });
 
@@ -847,6 +877,7 @@ export function SessionDetail(props: {
   };
 
   const revertTurn = (turnId: string) => {
+    if (!transcriptWritable()) return;
     const v = settled(view);
     const turns = v?.turns ?? [];
     // A message still waiting in the inbox comes back by itself. Revert would
@@ -1021,8 +1052,9 @@ export function SessionDetail(props: {
                   bindPanel={(el) => (skillsPanelEl = el)}
                   onSkill={(name) => {
                     tools.closePanels();
+                    if (replaying()) deselectTrace();
                     composer.setDraft((d) => skillDraft(d, name));
-                    composer.focusDraft();
+                    queueMicrotask(() => composer.focusDraft());
                   }}
                 />
               </Show>
@@ -1062,8 +1094,8 @@ export function SessionDetail(props: {
                     active={paneWorkspace().focusedPaneId === paneId && sessionId === props.id}
                     replayTurns={replayTurns}
                     decorateTurns={composer.decorateTurns}
-                    onEdit={composer.editTurn}
-                    onRevert={caps()?.revert ? revertTurn : undefined}
+                    onEdit={transcriptWritable() ? composer.editTurn : undefined}
+                    onRevert={transcriptWritable() && caps()?.revert ? revertTurn : undefined}
                     onEditQueued={canWithdraw() ? composer.editQueuedTurn : undefined}
                     onCancelQueued={canWithdraw() ? composer.cancelQueuedTurn : undefined}
                     onOpenModelSettings={transcriptWritable() ? openModelSettings : undefined}
@@ -1148,8 +1180,8 @@ export function SessionDetail(props: {
                         runStatus={runStatus}
                         childOf={childOf}
                         onOpenChild={openChild}
-                        onEdit={composer.editTurn}
-                        onRevert={caps()?.revert ? revertTurn : undefined}
+                        onEdit={transcriptWritable() ? composer.editTurn : undefined}
+                        onRevert={transcriptWritable() && caps()?.revert ? revertTurn : undefined}
                         onEditQueued={canWithdraw() ? composer.editQueuedTurn : undefined}
                         onCancelQueued={canWithdraw() ? composer.cancelQueuedTurn : undefined}
                         onOpenModelSettings={transcriptWritable() ? openModelSettings : undefined}
@@ -1167,7 +1199,21 @@ export function SessionDetail(props: {
                 )}
               />
 
-              <Show when={replayPos() === null}>
+              <Show
+                when={!replaying()}
+                fallback={
+                  <ReplayBar
+                    block={traceBlock()}
+                    hasDraft={composer.draft().trim().length > 0 || composer.attachments().length > 0}
+                    liveRunning={liveSessionBusy()}
+                    canStepPrev={canStepPrev()}
+                    canStepNext={canStepNext()}
+                    onStepPrev={() => stepTrace(-1)}
+                    onStepNext={() => stepTrace(1)}
+                    onReturnLive={returnToLive}
+                  />
+                }
+              >
                 <SessionDock
                   promptsFailed={promptsFailed()}
                   onRetryPrompts={() => {

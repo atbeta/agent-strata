@@ -314,9 +314,9 @@ export function SessionHeader(props: {
               </PanelToggle>
             </Tip>
           </Show>
-          <Tip label={props.traceOn ? t("trace.live") : t("trace.replay")}>
+          <Tip label={props.traceOn ? t("trace.close") : t("trace.replay")}>
             <PanelToggle
-              label={props.traceOn ? t("trace.live") : t("trace.replay")}
+              label={props.traceOn ? t("trace.close") : t("trace.replay")}
               on={props.traceOn}
               pressed={props.traceOn}
               onClick={props.onToggleTrace}
@@ -383,7 +383,7 @@ export function SessionHeader(props: {
               </Show>
               <DropdownMenuItem onSelect={props.onToggleTrace}>
                 <Icon name="replay" class="size-3.5 text-muted-foreground" />
-                <span class="flex-1">{props.traceOn ? t("trace.live") : t("trace.replay")}</span>
+                <span class="flex-1">{props.traceOn ? t("trace.close") : t("trace.replay")}</span>
                 <Show when={props.traceOn}><Icon name="check" class="size-3.5" /></Show>
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={exportSession}>

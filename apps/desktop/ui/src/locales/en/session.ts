@@ -193,6 +193,7 @@ export default {
 
   // The replay / trace toggle, which is one control with two labels.
   "trace.replay": "Replay",
+  "trace.close": "Close replay",
   "trace.live": "Return to live session",
 
   // In-session search. This is what windowing the transcript took away.

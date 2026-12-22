@@ -30,23 +30,30 @@ export function useTraceReplay(props: { id: string }, head: Accessor<number | un
     enabled: traceOn,
   });
   /** the block behind the drawer — resolved by key so live data flows in */
-  const traceBlock = createMemo(() => {
+  const traceIndex = createMemo(() => {
     const key = traceKey();
-    if (!key) return null;
-    return trace.blocks().find((b) => b.key === key) ?? null;
+    if (!key) return -1;
+    return trace.blocks().findIndex((b) => b.key === key);
   });
+  const traceBlock = createMemo(() => {
+    const i = traceIndex();
+    return i >= 0 ? (trace.blocks()[i] ?? null) : null;
+  });
+  const canStepPrev = () => traceIndex() > 0;
+  const canStepNext = () => {
+    const i = traceIndex();
+    return i >= 0 && i < trace.blocks().length - 1;
+  };
   const traceParent = createMemo(() => {
     const b = traceBlock();
     return b?.parentKey ? trace.blocks().find((x) => x.key === b.parentKey) : undefined;
   });
   /** idle time between the previous block's end and the selected one's start */
   const traceGap = createMemo(() => {
+    const i = traceIndex();
     const b = traceBlock();
-    if (!b) return undefined;
-    const all = trace.blocks();
-    const i = all.indexOf(b);
-    if (i <= 0) return undefined;
-    return Math.max(0, b.startTs - all[i - 1]!.endTs);
+    if (!b || i <= 0) return undefined;
+    return Math.max(0, b.startTs - trace.blocks()[i - 1]!.endTs);
   });
 
   // Keyboard selection moves fast; the replay view fetch must not fire per
@@ -84,6 +91,15 @@ export function useTraceReplay(props: { id: string }, head: Accessor<number | un
     setTraceKey(block.key);
     requestReplay(block.seq, opts?.debounce === true);
   };
+  /** Step to the previous or next block in the timeline without toggling off. */
+  const stepTrace = (dir: -1 | 1) => {
+    const i = traceIndex();
+    if (i < 0) return;
+    const next = trace.blocks()[i + dir];
+    if (!next) return;
+    setTraceKey(next.key);
+    requestReplay(next.seq, false);
+  };
   /** Back to the live transcript, the trace still open. */
   const deselectTrace = () => {
     setTraceKey(null);
@@ -106,8 +122,11 @@ export function useTraceReplay(props: { id: string }, head: Accessor<number | un
     traceBlock,
     traceParent,
     traceGap,
+    canStepPrev,
+    canStepNext,
     toggleTrace,
     selectTrace,
+    stepTrace,
     deselectTrace,
     resetTrace,
     resequenceTrace,

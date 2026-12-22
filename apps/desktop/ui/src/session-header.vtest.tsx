@@ -22,7 +22,12 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function mount(opts: { attention?: "error" | "pending"; width?: number; skills?: { name: string; description: string; location: string }[] } = {}) {
+function mount(opts: {
+  attention?: "error" | "pending";
+  width?: number;
+  traceOn?: boolean;
+  skills?: { name: string; description: string; location: string }[];
+} = {}) {
   const host = document.body.appendChild(document.createElement("div"));
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(opts.width ?? 1000);
   const tools = {
@@ -56,7 +61,7 @@ function mount(opts: { attention?: "error" | "pending"; width?: number; skills?:
         terminalAvailable={false}
         terminalOn={false}
         onToggleTerminal={() => {}}
-        traceOn={false}
+        traceOn={opts.traceOn ?? false}
         onToggleTrace={() => {}}
         panelVisible={false}
         onTogglePanel={() => {}}
@@ -99,6 +104,15 @@ test("wide header shows MCP, skills, replay, and export directly with no More bu
   expect(replay).not.toBeNull();
   expect(exp).not.toBeNull();
   expect(more).toBeNull();
+});
+
+test("header labels the replay toggle as close while the trace panel is open", () => {
+  setLocale("zh");
+  const host = mount({ width: 1000, traceOn: true });
+  const closeReplay = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("trace.close")}"]`);
+  expect(closeReplay).not.toBeNull();
+  expect(closeReplay?.getAttribute("aria-pressed")).toBe("true");
+  expect(host.querySelector(`button[aria-label="${t("trace.live")}"]`)).toBeNull();
 });
 
 test("compact header folds secondary controls into More and carries the MCP attention mark there", () => {

@@ -165,9 +165,10 @@ export function useSessionComposer(args: {
 }) {
   const opencode = () => args.caps()?.extension === "opencode";
   const connected = () => args.caps()?.connected !== false;
-  /** A read-only session refuses at the logic layer too: a readonly textarea
-   *  still fires Enter, and cite/edit paths send without touching the box. */
-  const writable = () => args.readOnly?.() === undefined;
+  /** A read-only session or a historical replay snapshot refuses at the logic
+   *  layer too: a readonly textarea still fires Enter, and cite/edit/quick-command
+   *  paths act without touching the box. */
+  const writable = () => args.readOnly?.() === undefined && args.replayPos() === null;
   const initialSessionId = args.sessionId();
   const sessionQueues = createSessionQueues<Outgoing>(initialSessionId);
   const [draft, setDraft] = createSignal(restoreColdDraft(initialSessionId));
@@ -1125,6 +1126,7 @@ export function useSessionComposer(args: {
   onCleanup(sessionStop.dispose);
 
   const editTurn = (turnId: string, text: string) => {
+    if (!writable()) return;
     setDraft(text);
     setPicked([]);
     setAttachments([]);
@@ -1488,6 +1490,7 @@ export function useSessionComposer(args: {
   };
 
   const runQuickCommand = (name: string) => {
+    if (!writable()) return;
     void Promise.resolve(args.onBuiltin(name, "")).catch((err) => {
       setSendErr(explain(err, "error.command"));
     });

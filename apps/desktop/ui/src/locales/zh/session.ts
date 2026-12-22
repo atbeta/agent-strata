@@ -193,6 +193,7 @@ export default {
 
   // The replay / trace toggle, which is one control with two labels.
   "trace.replay": "回放",
+  "trace.close": "关闭回放",
   "trace.live": "返回实时会话",
 
   // In-session search. This is what windowing the transcript took away.
