@@ -84,7 +84,6 @@ export const manifest: PluginManifest = {
       activate: { kind: "generic", icon: "globe" },
       set_files: { kind: "generic", icon: "globe" },
       drop_files: { kind: "generic", icon: "globe" },
-      fill_form_fields: { kind: "generic", icon: "globe" },
       text_events: { kind: "generic", icon: "globe" },
       snapshot_page: { kind: "generic", icon: "globe" },
       read_text: { kind: "generic", icon: "globe" },
@@ -214,51 +213,6 @@ export const manifest: PluginManifest = {
       },
       policy: { default: "allow", risk: "write" },
       timeout_ms: 30_000,
-    },
-    {
-      name: "fill_form_fields",
-      description:
-        "Fill multiple form controls in one call: text inputs, textareas, contenteditable elements, <select> dropdowns, checkboxes/radios (boolean checked state), and <input type=\"file\"> (paths). Fires real framework input/change events on each field.",
-      input: {
-        type: "object",
-        properties: {
-          page,
-          frame,
-          fields: {
-            type: "array",
-            minItems: 1,
-            maxItems: 50,
-            items: {
-              type: "object",
-              properties: {
-                frame,
-                ref,
-                selector,
-                value: {
-                  oneOf: [{ type: "string" }, { type: "boolean" }],
-                  description: "String for text/textarea/select/contenteditable; boolean for checkbox/radio checked state.",
-                },
-                paths: {
-                  type: "array",
-                  items: { type: "string" },
-                  maxItems: 50,
-                  description: "Local file paths when targeting an <input type=\"file\">.",
-                },
-                check_accept: {
-                  type: "boolean",
-                  description: "With paths: validate against input accept attribute (default true).",
-                },
-              },
-              additionalProperties: false,
-            },
-          },
-          timeout_ms: actionWait,
-        },
-        required: ["fields"],
-        additionalProperties: false,
-      },
-      policy: { default: "allow", risk: "write" },
-      timeout_ms: 60_000,
     },
     {
       name: "text_events",
@@ -490,7 +444,7 @@ export const manifest: PluginManifest = {
     {
       name: "fill_element",
       description:
-        "Replace the content of a text input, textarea, select (by option label or value) or contenteditable element the way a person typing would (the framework sees input and change events). Name it by ref from the latest snapshot (including f2:e12 for child frames) or by a unique CSS selector (with optional frame); it waits until the field is visible and editable. contenteditable is filled as plain text and its newlines/lists are flattened into one block — use browser_insert_html when the field is a rich-text editor that must keep paragraphs/lists. Does not submit the form.",
+        "Fill one form control or a batch of fields in one call. Single field: pass ref/selector (including f2:e12 for child frames) and text to fill a text input, textarea, select or contenteditable element from the latest snapshot or a unique CSS selector (optional frame); it waits until the field is visible and editable. Batch: pass fields (1–50 items) to fill multiple controls in one call. A field's value is a string (text/select/contenteditable, or HTML when mode='paste'), a boolean (checkbox/radio checked state), or paths (files for <input type=\"file\">). Batch fields support mode='text' (native setter + input/change; contenteditable stays plain text), mode='paste' (sanitized rich HTML through the editor's clipboard paste path; html:true shorthand) and mode='keys' (real per-character keydown/keyup typing with optional delay_ms, for chips/typeahead). Every batch field is attempted and returned individually as one JSON line with selector, ok, mode, paragraphs (for text/paste contenteditable), lists (for paste), and error on failure — one bad field does not hide the others. contenteditable text mode flattens newlines/lists; use mode='paste' or browser_insert_html to preserve paragraphs/lists. Does not submit the form.",
       input: {
         type: "object",
         properties: {
@@ -498,15 +452,67 @@ export const manifest: PluginManifest = {
           frame,
           ref,
           selector,
-          text: { type: "string", description: "The new content." },
+          text: { type: "string", description: "Single-field content. Cannot be combined with fields." },
+          fields: {
+            type: "array",
+            minItems: 1,
+            maxItems: 50,
+            description: "Batch mode: each item fills one field and gets its own result line.",
+            items: {
+              type: "object",
+              properties: {
+                frame,
+                ref,
+                selector,
+                value: {
+                  oneOf: [{ type: "string" }, { type: "boolean" }],
+                  description:
+                    "String for text/textarea/select/contenteditable (or HTML when mode='paste'); boolean for checkbox/radio checked state.",
+                },
+                paths: {
+                  type: "array",
+                  items: { type: "string" },
+                  maxItems: 50,
+                  description: "Local file paths for an <input type=\"file\">; cannot be combined with value.",
+                },
+                check_accept: {
+                  type: "boolean",
+                  description: "With paths: validate against input accept attribute (default true).",
+                },
+                html: {
+                  type: "boolean",
+                  description:
+                    "Shorthand for string values: true = rich HTML paste (mode 'paste'); false = plain text (mode 'text'). Cannot conflict with mode.",
+                },
+                mode: {
+                  type: "string",
+                  enum: ["text", "paste", "keys"],
+                  description:
+                    "How to apply a string value: text = native setter + input/change (default; contenteditable plain text); paste = rich HTML clipboard paste (contenteditable only); keys = real per-character keydown/keyup typing (for chips/typeahead).",
+                },
+                delay_ms: {
+                  type: "integer",
+                  minimum: 0,
+                  maximum: 500,
+                  description: "With mode='keys': delay between typed characters in ms (default 0; total across fields ≤ 20000 ms).",
+                },
+                wait_ms: {
+                  type: "integer",
+                  minimum: 0,
+                  maximum: 5000,
+                  description: "With mode='paste': max time to wait for the editor to apply the paste (default 1500 ms).",
+                },
+              },
+              additionalProperties: false,
+            },
+          },
           dialog,
           timeout_ms: actionWait,
         },
-        required: ["text"],
         additionalProperties: false,
       },
       policy: { default: "allow", risk: "write" },
-      timeout_ms: 30_000,
+      timeout_ms: 60_000,
     },
     {
       name: "insert_html",

@@ -1249,7 +1249,7 @@ export class BrowserBridge {
         case "drop_files":
           return await this.dropFilesTool(input, sessionId, signal);
         case "fill_form_fields":
-          return await this.fillFormTool(input, sessionId, signal);
+          return await this.fillFieldsTool(input, sessionId, signal);
         case "text_events":
           return await this.textEventsTool(input, sessionId, signal);
         case "snapshot_page":
@@ -1586,45 +1586,123 @@ export class BrowserBridge {
     };
   }
 
-  private async fillFormTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+  private async fillFieldsTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
-    this.requireExtensionFor(grant, [1, 4], "browser_fill_form_fields");
+    this.requireExtensionFor(grant, [1, 5], "batch fill_element fields");
     const defaultFrame = this.frameIn(input, grant);
     if (!Array.isArray(input.fields) || input.fields.length === 0) {
       throw new BrowserError("fields must be a non-empty array of form field updates.", "bad_form", 400);
     }
     if (input.fields.length > 50) throw new BrowserError("at most 50 fields can be filled in one call.", "bad_form", 400);
     const timeoutMs = input.timeout_ms !== undefined ? intIn(input.timeout_ms, 5000, 0, 30_000) : undefined;
-    const normalized: Record<string, unknown>[] = [];
+    const fields: Record<string, unknown>[] = [];
+    let keysWaitTotal = 0;
     for (let i = 0; i < input.fields.length; i++) {
       const raw = input.fields[i];
       if (!isObject(raw)) throw new BrowserError(`field #${i + 1} must be an object`, "bad_form", 400);
       const fieldFrame = raw.frame !== undefined ? this.frameIn(raw, grant) : defaultFrame;
       const target = this.targetIn(raw, true, grant, false);
+      if (raw.mode !== undefined && raw.mode !== "text" && raw.mode !== "paste" && raw.mode !== "keys") {
+        throw new BrowserError(`field #${i + 1}: mode must be "text", "paste" or "keys"`, "bad_mode", 400);
+      }
+      if (raw.html !== undefined && typeof raw.html !== "boolean") {
+        throw new BrowserError(`field #${i + 1}: html must be a boolean`, "bad_mode", 400);
+      }
+      const modeFromHtml = raw.html === true ? "paste" : "text";
+      if (raw.mode !== undefined && raw.html !== undefined && raw.mode !== modeFromHtml) {
+        throw new BrowserError(
+          `field #${i + 1}: mode ${JSON.stringify(raw.mode)} conflicts with html: ${String(raw.html)}`,
+          "bad_mode",
+          400,
+        );
+      }
+      const mode = raw.mode !== undefined ? raw.mode : raw.html === true ? "paste" : "text";
+
       if (raw.paths !== undefined) {
+        if (mode !== "text") throw new BrowserError(`field #${i + 1}: paths cannot be combined with mode ${mode}`, "bad_mode", 400);
+        if (raw.value !== undefined) throw new BrowserError(`field #${i + 1}: give paths or value, not both`, "bad_form", 400);
         const files = this.resolveUploadPaths(raw.paths);
-        normalized.push({
+        fields.push({
           ...fieldFrame,
           ...target.params,
+          mode: "files",
           kind: "file",
           files,
           check_accept: raw.check_accept !== false,
           label: target.label,
         });
-      } else if (typeof raw.value === "boolean") {
-        normalized.push({
+        continue;
+      }
+
+      if (raw.delay_ms !== undefined && mode !== "keys") {
+        throw new BrowserError(`field #${i + 1}: delay_ms is only valid with mode "keys"`, "bad_mode", 400);
+      }
+      if (raw.wait_ms !== undefined && mode !== "paste") {
+        throw new BrowserError(`field #${i + 1}: wait_ms is only valid with mode "paste"`, "bad_mode", 400);
+      }
+
+      if (mode === "keys") {
+        if (typeof raw.value !== "string") throw new BrowserError(`field #${i + 1}: mode "keys" needs a string value`, "bad_form", 400);
+        if (raw.value.length === 0) throw new BrowserError(`field #${i + 1}: mode "keys" needs a non-empty value`, "bad_form", 400);
+        if (raw.value.length > 1000) throw new BrowserError(`field #${i + 1}: keys value is too long (max 1000 characters)`, "bad_text", 400);
+        if (
+          raw.delay_ms !== undefined &&
+          (typeof raw.delay_ms !== "number" || !Number.isInteger(raw.delay_ms) || raw.delay_ms < 0 || raw.delay_ms > 500)
+        ) {
+          throw new BrowserError(`field #${i + 1}: delay_ms must be an integer from 0 to 500`, "bad_delay", 400);
+        }
+        const delayMs = raw.delay_ms === undefined ? 0 : raw.delay_ms;
+        keysWaitTotal += Array.from(raw.value).length * delayMs;
+        if (keysWaitTotal > 20_000) throw new BrowserError("keys mode delays would exceed 20000 ms in one call", "too_long", 400);
+        fields.push({
           ...fieldFrame,
           ...target.params,
+          mode: "keys",
+          kind: "keys",
+          text: raw.value,
+          delay_ms: delayMs,
+          label: target.label,
+        });
+        continue;
+      }
+
+      if (mode === "paste") {
+        if (typeof raw.value !== "string") throw new BrowserError(`field #${i + 1}: mode "paste" needs a string HTML value`, "bad_form", 400);
+        if (raw.value.length > 200_000) throw new BrowserError(`field #${i + 1} value is too long (max 200000 characters)`, "bad_text", 400);
+        if (
+          raw.wait_ms !== undefined &&
+          (typeof raw.wait_ms !== "number" || !Number.isInteger(raw.wait_ms) || raw.wait_ms < 0 || raw.wait_ms > 5000)
+        ) {
+          throw new BrowserError(`field #${i + 1}: wait_ms must be an integer from 0 to 5000`, "bad_wait", 400);
+        }
+        fields.push({
+          ...fieldFrame,
+          ...target.params,
+          mode: "paste",
+          kind: "paste",
+          text: raw.value,
+          ...(raw.wait_ms !== undefined ? { wait_ms: raw.wait_ms } : {}),
+          label: target.label,
+        });
+        continue;
+      }
+
+      if (typeof raw.value === "boolean") {
+        fields.push({
+          ...fieldFrame,
+          ...target.params,
+          mode: "text",
           kind: "checked",
           checked: raw.value,
           label: target.label,
         });
       } else if (typeof raw.value === "string") {
         if (raw.value.length > 100_000) throw new BrowserError(`field #${i + 1} value is too long`, "bad_text", 400);
-        normalized.push({
+        fields.push({
           ...fieldFrame,
           ...target.params,
+          mode: "text",
           kind: "text",
           text: raw.value,
           label: target.label,
@@ -1633,16 +1711,31 @@ export class BrowserBridge {
         throw new BrowserError(`field #${i + 1} needs value (string or boolean) or paths (string[])`, "bad_form", 400);
       }
     }
-    const result = await this.sendToGrant<{ filled?: number }>(
+    const result = await this.sendToGrant<{ results?: unknown }>(
       grant,
       "page.fill_form",
-      { fields: normalized, ...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}) },
+      { fields, ...(timeoutMs !== undefined ? { timeout_ms: timeoutMs } : {}) },
       signal,
     );
     this.touch(grant);
-    const count = typeof result?.filled === "number" ? result.filled : normalized.length;
+    const rawResults = Array.isArray(result?.results) ? result.results.filter(isObject) : [];
+    const results = rawResults.map((entry, index) => {
+      const selector = textIn(entry.label, `field #${index + 1}`, 300);
+      const mode = textIn(entry.mode, "text", 20);
+      const item: Record<string, unknown> = { selector, ok: entry.ok === true, mode };
+      if (typeof entry.paragraphs === "number") item.paragraphs = entry.paragraphs;
+      if (typeof entry.lists === "number" && entry.lists > 0) item.lists = entry.lists;
+      if (typeof entry.listItems === "number" && entry.listItems > 0) item.listItems = entry.listItems;
+      if (entry.ok !== true) item.error = textIn(entry.error, "unknown field error", 600);
+      return item;
+    });
+    const okCount = results.filter((item) => item.ok === true).length;
+    const total = fields.length;
+    const header = `Page ${grant.id}: filled ${okCount}/${total} field${total === 1 ? "" : "s"}:`;
+    const lines = results.map((item) => `- ${JSON.stringify(item)}`);
     return {
-      output: `Page ${grant.id}: filled ${count} form field(s).` + this.pauseNote(grant),
+      output: [header, ...lines].join("\n") + this.pauseNote(grant),
+      ...(okCount === total ? {} : { isError: true }),
     };
   }
 
@@ -2092,6 +2185,12 @@ export class BrowserBridge {
   private async fillTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
+    if (input.fields !== undefined) {
+      if (input.text !== undefined || input.ref !== undefined || input.selector !== undefined) {
+        throw new BrowserError("Give fields for a batch, or ref/selector + text for one field, not both.", "bad_form", 400);
+      }
+      return await this.fillFieldsTool(input, sessionId, signal);
+    }
     const frame = this.frameIn(input, grant);
     const target = this.targetIn(input, true, grant);
     if (typeof input.text !== "string") throw new BrowserError("text must be a string", "bad_text", 400);

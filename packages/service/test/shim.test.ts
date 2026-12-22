@@ -200,7 +200,6 @@ describe("the shim with a service", () => {
         "browser_activate",
         "browser_set_files",
         "browser_drop_files",
-        "browser_fill_form_fields",
         "browser_text_events",
         "browser_snapshot_page",
         "browser_wait_for",

@@ -777,6 +777,32 @@ export function focusExpression(target: Target): string {
 })()`;
 }
 
+/** Focus a field and select its current content so typing replaces it. */
+export function focusSelectExpression(target: Target): string {
+  return `(() => {
+  ${resolver(target)}
+  const found = resolve();
+  if (!found.el) return { ok: false, why: found.why, retry: !!found.retry };
+  const el = found.el;
+  if (el.disabled === true || el.getAttribute("aria-disabled") === "true") return { ok: false, why: "the element is disabled", retry: true };
+  if (el.readOnly === true) return { ok: false, why: "the element is read-only", retry: true };
+  if (!visible(el)) return { ok: false, why: "the element is not visible", retry: true };
+  el.focus();
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+    try { el.select(); } catch (error) {}
+  } else if (el.isContentEditable) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const selection = window.getSelection();
+    if (selection) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+  }
+  return { ok: true, doc: found.doc };
+})()`;
+}
+
 /**
  * The page's text (or sanitized HTML) for browser_read_text.
  *
