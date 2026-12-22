@@ -1132,9 +1132,9 @@ test("fill_element fields batch requires 1.5, normalizes text/paste/keys modes, 
   expect(batch.output).toContain('{"selector":"#file","ok":true,"mode":"files"}');
 });
 
-test("unsaved changes: navigate and close stay put and say so, and discard_unsaved needs 1.6", async () => {
+test("unsaved changes: navigate and close stay put and say so, and discard_unsaved needs 1.5", async () => {
   const { bridge } = makeBridge();
-  const old = await pairClient(bridge, "client_v15_unsaved", "bs_unsaved_15", "1.5.0");
+  const old = await pairClient(bridge, "client_v14_unsaved", "bs_unsaved_14", "1.4.0");
   old.handlers.message(
     old.socket as unknown as PluginSocket,
     JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 1, title: "Old", url: "https://form.example/" }] } }),
@@ -1142,10 +1142,10 @@ test("unsaved changes: navigate and close stay put and say so, and discard_unsav
   const oldPage = lastState(old.socket).grants[0]!.id;
   const gated = await bridge.callTool("navigate_page", { page: oldPage, url: "https://form.example/next", discard_unsaved: true }, "ses_1");
   expect(gated.isError).toBe(true);
-  expect(gated.output).toContain("v1.6");
+  expect(gated.output).toContain("v1.5");
   old.handlers.close(old.socket as unknown as PluginSocket);
 
-  const { socket, handlers } = await pairClient(bridge, "client_v16_unsaved", "bs_unsaved_16", "1.6.0");
+  const { socket, handlers } = await pairClient(bridge, "client_v15_unsaved", "bs_unsaved_15", "1.5.0");
   const answer = async (method: string, value: unknown): Promise<Record<string, unknown>> => {
     await Bun.sleep(5);
     const req = [...framesOf(socket)].reverse().find((frame) => frame.t === "req" && frame.method === method) as
@@ -1194,7 +1194,7 @@ test("unsaved changes: navigate and close stay put and say so, and discard_unsav
 test("a tab opened by a session's action is reported to it, stays unshared, and only it can take it over", async () => {
   const { bridge, advance } = makeBridge();
   await bridge.handleRoute(new Request("http://x/access-mode", { method: "PATCH", body: JSON.stringify({ mode: "strict" }) }), "/access-mode");
-  const { socket, handlers } = await pairClient(bridge, "client_v18_open", "bs_open_18", "1.8.0");
+  const { socket, handlers } = await pairClient(bridge, "client_v15_open", "bs_open_15", "1.5.0");
   const event = (value: unknown) => handlers.message(socket as unknown as PluginSocket, JSON.stringify({ t: "event", event: value }));
   const answer = async (method: string, value: unknown) => {
     await Bun.sleep(5);
@@ -1243,7 +1243,7 @@ test("a tab opened by a session's action is reported to it, stays unshared, and 
 
 test("in shared mode a new tab is announced with the page id it already has", async () => {
   const { bridge } = makeBridge();
-  const { socket, handlers } = await pairClient(bridge, "client_v18_shared", "bs_shared_18", "1.8.0");
+  const { socket, handlers } = await pairClient(bridge, "client_v15_shared", "bs_shared_15", "1.5.0");
   const event = (value: unknown) => handlers.message(socket as unknown as PluginSocket, JSON.stringify({ t: "event", event: value }));
   const app = { tabId: 1, title: "App", url: "https://app.example/" };
   event({ type: "tabs", tabs: [app] });

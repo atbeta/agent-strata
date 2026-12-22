@@ -2636,7 +2636,7 @@ export class BrowserBridge {
       throw new BrowserError("discard_unsaved must be a boolean.", "bad_discard", 400);
     }
     if (input.discard_unsaved === true) {
-      this.requireExtensionFor(grant, [1, 6], "discard_unsaved");
+      this.requireExtensionFor(grant, [1, 5], "discard_unsaved");
       params.discard_unsaved = true;
     }
     const result = await this.sendToGrant<{
@@ -3218,7 +3218,7 @@ export class BrowserBridge {
       throw new BrowserError("discard_unsaved must be a boolean.", "bad_discard", 400);
     }
     const discard = input.discard_unsaved === true;
-    if (discard) for (const grant of closable) this.requireExtensionFor(grant, [1, 6], "discard_unsaved");
+    if (discard) for (const grant of closable) this.requireExtensionFor(grant, [1, 5], "discard_unsaved");
     const closed: string[] = [];
     const unsaved: string[] = [];
     for (const grant of closable) {
