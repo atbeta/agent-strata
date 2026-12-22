@@ -488,7 +488,7 @@ export const manifest: PluginManifest = {
                   type: "string",
                   enum: ["text", "paste", "keys"],
                   description:
-                    "How to apply a string value: text = native setter + input/change (default; contenteditable plain text); paste = rich HTML clipboard paste (contenteditable only); keys = real per-character keydown/keyup typing (for chips/typeahead).",
+                    "How to apply a string value: text = native setter + input/change (default; contenteditable plain text); paste = rich HTML clipboard paste (contenteditable only); keys = real per-character keydown/keyup typing (for chips/typeahead; needs a text-selectable input or contenteditable — number/date controls are rejected, use text mode).",
                 },
                 delay_ms: {
                   type: "integer",
