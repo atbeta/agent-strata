@@ -3793,6 +3793,36 @@ textarea {
     max-width: calc(var(--reading-width) + 2 * var(--gutter));
   }
 
+  /* Suppress hover feedback while the sidebar list is actively scrolling so
+     passing rows do not flash backgrounds, swap timestamps for action menus,
+     or morph folder icons into chevrons under a stationary pointer. Clicks
+     stay live because pointer-events remain enabled; hover resumes cleanly
+     once scrolling settles. */
+  [data-sidebar-scroll][data-scrolling] :is([role="button"], button, [data-section-hdr]) {
+    transition-duration: 0s !important;
+  }
+  [data-sidebar-scroll][data-scrolling] [role="button"]:not([aria-current="true"]):hover,
+  [data-sidebar-scroll][data-scrolling] button[data-at="false"]:hover,
+  [data-sidebar-scroll][data-scrolling] [data-section-hdr]:hover {
+    background-color: transparent !important;
+  }
+  [data-sidebar-scroll][data-scrolling] .group:hover [data-row-time] {
+    visibility: visible !important;
+  }
+  [data-sidebar-scroll][data-scrolling] .group:hover [data-row-menu]:not([aria-expanded="true"]) {
+    visibility: hidden !important;
+  }
+  [data-sidebar-scroll][data-scrolling] .group\/section:hover .sidebar-section-action:not([aria-expanded="true"]) {
+    opacity: 0 !important;
+  }
+  [data-sidebar-scroll][data-scrolling] .group\/hdr:hover .sidebar-folder-icon {
+    opacity: 1 !important;
+  }
+  [data-sidebar-scroll][data-scrolling] .group\/hdr:hover .sidebar-folder-chevron,
+  [data-sidebar-scroll][data-scrolling] .group\/hdr:hover .sidebar-lane-chevron {
+    opacity: 0 !important;
+  }
+
   .surface-card {
     box-shadow: var(--card-shadow);
   }

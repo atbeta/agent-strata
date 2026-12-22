@@ -70,14 +70,14 @@ export function SectionHeader(props: {
               class={cn(
                 "size-3.5",
                 foldsOnIcon() &&
-                  "transition-opacity group-hover/hdr:opacity-0 group-focus-visible/hdr:opacity-0",
+                  "sidebar-folder-icon transition-opacity group-hover/hdr:opacity-0 group-focus-visible/hdr:opacity-0",
               )}
             />
             <Show when={foldsOnIcon()}>
               <Icon
                 name="chevron"
                 class={cn(
-                  "absolute inset-0 size-3.5 text-muted-foreground opacity-0 transition-[opacity,transform] group-hover/hdr:opacity-100 group-focus-visible/hdr:opacity-100",
+                  "sidebar-folder-chevron absolute inset-0 size-3.5 text-muted-foreground opacity-0 transition-[opacity,transform] group-hover/hdr:opacity-100 group-focus-visible/hdr:opacity-100",
                   !props.open && "-rotate-90",
                 )}
               />
@@ -114,6 +114,7 @@ export function SectionHeader(props: {
   );
   return (
     <h2
+      data-section-hdr={props.onToggle && !props.lane ? "" : undefined}
       class={cn(
         "flex gap-1.5 px-2",
         props.onToggle && !props.lane
@@ -152,7 +153,7 @@ export function SectionHeader(props: {
             <Icon
               name="chevron"
               class={cn(
-                "size-3 shrink-0 text-faint-foreground opacity-0 transition-[opacity,transform] group-hover/hdr:opacity-100 group-focus-visible/hdr:opacity-100",
+                "sidebar-lane-chevron size-3 shrink-0 text-faint-foreground opacity-0 transition-[opacity,transform] group-hover/hdr:opacity-100 group-focus-visible/hdr:opacity-100",
                 props.open === false && "-rotate-90",
               )}
             />

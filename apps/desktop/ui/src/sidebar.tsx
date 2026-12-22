@@ -38,6 +38,7 @@ import {
   writeSidebarWidth,
 } from "./sidebar-width";
 import type { WorkspaceCtl } from "./use-workspace";
+import { createWheelSmoother, type WheelSmoother } from "./smooth-wheel";
 import { SessionListItem } from "./sidebar-row";
 import { ComparePick } from "./compare-pick";
 import { ArchivedSection } from "./archived-section";
@@ -333,7 +334,22 @@ export function Sidebar(props: {
   const groupsByKey = createMemo(() => new Map(list().groups().map((g) => [g.key, g])));
   /** The scrolling list, and the top group held in place while it grows. */
   let scroller: HTMLDivElement | undefined;
+  let wheel: WheelSmoother | undefined;
+  let scrollEndTimer: ReturnType<typeof setTimeout> | undefined;
+  const markScrolling = (el: HTMLDivElement) => {
+    if (!el.hasAttribute("data-scrolling")) el.setAttribute("data-scrolling", "");
+    clearTimeout(scrollEndTimer);
+    scrollEndTimer = setTimeout(() => {
+      scrollEndTimer = undefined;
+      el.removeAttribute("data-scrolling");
+    }, 140);
+  };
+  onCleanup(() => {
+    wheel?.dispose();
+    clearTimeout(scrollEndTimer);
+  });
   const holdPlace = (action: () => Promise<void> | void, anchorKey?: string): Promise<void> => {
+    wheel?.cancel();
     const el = scroller;
     if (!el) return Promise.resolve(action()).then(() => {}, () => {});
     const groupOf = (group: HTMLElement) => group.dataset.group ?? "";
@@ -473,7 +489,7 @@ export function Sidebar(props: {
     /** the hover-revealed buttons share one look: quiet until the section is hovered */
     const ghost = (extra?: string) =>
       cn(
-        "size-4 shrink-0 text-faint-foreground opacity-0 transition-opacity",
+        "sidebar-section-action size-4 shrink-0 text-faint-foreground opacity-0 transition-opacity",
         menuOpen() && "opacity-100",
         "group-hover/section:opacity-100 focus-visible:opacity-100 hover:text-foreground",
         extra,
@@ -918,9 +934,18 @@ export function Sidebar(props: {
       </Show>
       <div class="relative flex min-h-0 flex-1 flex-col">
         <div
-          ref={(el) => (scroller = el)}
-          class="min-h-0 flex-1 overflow-y-auto px-1.5 pb-5 pt-1"
-          onScroll={(e) => setListScrolled(e.currentTarget.scrollTop > 2)}
+          ref={(el) => {
+            scroller = el;
+            wheel?.dispose();
+            wheel = createWheelSmoother(el);
+          }}
+          data-sidebar-scroll=""
+          class="min-h-0 flex-1 overflow-y-auto overscroll-contain px-1.5 pb-5 pt-1"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            setListScrolled(el.scrollTop > 2);
+            markScrolling(el);
+          }}
         >
         <For each={metaKeys()}>{renderGroup}</For>
         {/* The label of the list below, and the tools that decide what the

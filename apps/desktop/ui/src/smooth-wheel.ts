@@ -175,7 +175,10 @@ export interface WheelSmoother {
 }
 
 export function createWheelSmoother(el: HTMLElement): WheelSmoother {
-  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const reduced =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)")
+      : undefined;
   let target: number | null = null;
   let written = 0;
   let prev = 0;
@@ -249,7 +252,7 @@ export function createWheelSmoother(el: HTMLElement): WheelSmoother {
     const now = performance.now();
     const since = now - lastWheelAt;
     lastWheelAt = now;
-    if (reduced.matches || !isSmoothingCandidate(e)) {
+    if (reduced?.matches || !isSmoothingCandidate(e)) {
       // A small delta behind a notch means this is a trackpad after all (or a
       // pinch/shift/horizontal gesture): hand the rest of the gesture back.
       if (target !== null) cancel();
@@ -291,13 +294,13 @@ export function createWheelSmoother(el: HTMLElement): WheelSmoother {
   };
   const onPointerDown = () => cancel();
   const onReduced = () => {
-    if (reduced.matches) cancel();
+    if (reduced?.matches) cancel();
   };
 
   el.addEventListener("wheel", onWheel, { passive: false });
   el.addEventListener("scroll", onScroll, { passive: true });
   el.addEventListener("pointerdown", onPointerDown, { passive: true });
-  reduced.addEventListener("change", onReduced);
+  reduced?.addEventListener("change", onReduced);
   return {
     active: () => target !== null,
     nudge,
@@ -307,7 +310,7 @@ export function createWheelSmoother(el: HTMLElement): WheelSmoother {
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("scroll", onScroll);
       el.removeEventListener("pointerdown", onPointerDown);
-      reduced.removeEventListener("change", onReduced);
+      reduced?.removeEventListener("change", onReduced);
     },
   };
 }

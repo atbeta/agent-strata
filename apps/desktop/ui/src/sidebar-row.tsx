@@ -54,7 +54,6 @@ export function SessionListItem(props: {
 }) {
   const [editing, setEditing] = createSignal(false);
   const [draft, setDraft] = createSignal(props.title);
-  const [hot, setHot] = createSignal(false);
   const [menuOpen, setMenuOpen] = createSignal(false);
   // A fast session lookup can open the confirmation while the exiting menu
   // still owns focus. Let the menu restore focus before starting the lookup.
@@ -64,9 +63,9 @@ export function SessionListItem(props: {
     deleteRequested = false;
     queueMicrotask(() => props.onDelete());
   };
-  // Pointer hover is immediate; group-focus-within below offers the same control
-  // to keyboard navigation. An open portal menu also counts as staying on the row.
-  const reveal = () => hot() || menuOpen();
+  // Hover and keyboard focus reveal the action button via pure CSS (`group-hover`
+  // / `group-focus-within`) so scrolling the sidebar under a stationary pointer
+  // triggers zero reactive updates per row; only an open portal menu needs JS.
   const offline = () => props.source?.connected === false;
 
   createEffect(() => {
@@ -135,8 +134,6 @@ export function SessionListItem(props: {
           active={props.active}
           onOpen={props.onOpen}
           disabled={editing() || props.deleting}
-          onMouseEnter={() => setHot(true)}
-          onMouseLeave={() => setHot(false)}
           class={cn("group", offline() && !props.active && "opacity-55")}
         >
           {/* Left of everything and outside the row's flow: a colour the eye
@@ -189,8 +186,9 @@ export function SessionListItem(props: {
             {/* Keep the time in flow even when the menu replaces it. A short
                 time only needs enough room for the action button. */}
             <span
-              class={`pointer-events-none min-w-[var(--control-icon-sm)] shrink-0 whitespace-nowrap text-right text-2xs text-faint-foreground tabular-nums group-focus-within:invisible ${
-                reveal() ? "invisible" : ""
+              data-row-time=""
+              class={`pointer-events-none min-w-[var(--control-icon-sm)] shrink-0 whitespace-nowrap text-right text-2xs text-faint-foreground tabular-nums group-hover:invisible group-focus-within:invisible ${
+                menuOpen() ? "invisible" : ""
               }`}
             >
               {props.deleting ? t("sidebar.session.deleting") : props.time}
@@ -201,9 +199,9 @@ export function SessionListItem(props: {
                 size="icon-xs"
                 disabled={props.deleting}
                 class={`absolute inset-y-0 right-1 my-auto hover:bg-background ${
-                  reveal()
+                  menuOpen()
                     ? ""
-                    : "invisible pointer-events-none group-focus-within:visible group-focus-within:pointer-events-auto"
+                    : "invisible pointer-events-none group-hover:visible group-hover:pointer-events-auto group-focus-within:visible group-focus-within:pointer-events-auto"
                 }`}
                 aria-label={t("sidebar.session.actions")}
                 data-row-menu=""
