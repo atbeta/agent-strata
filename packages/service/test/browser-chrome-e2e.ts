@@ -372,6 +372,60 @@ async function main(): Promise<void> {
         event.currentTarget.innerHTML = policy.createHTML(event.clipboardData.getData("text/html"));
       });
     </script></body></html>`;
+  const pageShadow = `<!doctype html><html><head><meta charset="utf-8"><title>Shadow</title></head><body>
+  <p>页首</p>
+  <button id="twice" onclick="log('light twice')">外层按钮</button>
+  <x-app></x-app>
+  <x-row id="row-1"></x-row><x-row id="row-2"></x-row>
+  <p>页尾</p>
+  <pre id="log"></pre>
+  <script>
+    function log(line) { document.getElementById("log").textContent += line + "\\n"; }
+    const define = (tag, markup, setup) => customElements.define(tag, class extends HTMLElement {
+      constructor() { super(); this.attachShadow({ mode: "open" }).innerHTML = markup; }
+      connectedCallback() { if (setup) setup(this.shadowRoot, this); }
+    });
+    define("x-button", "<style>button { padding: 6px }</style><button><slot></slot></button>");
+    define("x-row", '<div>一行 <button name="del">删除</button></div>', (root, host) => {
+      root.querySelector("button").onclick = () => log("delete " + host.id);
+    });
+    define("x-form", \`
+      <label>姓名 <input id="name"></label>
+      <input id="code" placeholder="编号">
+      <input id="secret" type="password" value="hunter2" placeholder="口令">
+      <label><input id="agree" type="checkbox">接收通知</label>
+      <div id="rich" contenteditable="true" style="min-height:20px;border:1px solid"></div>
+      <div id="plain-rich" contenteditable="true" style="min-height:20px;border:1px solid">旧内容</div>
+      <button id="submit">提交申请</button>
+      <button id="later">稍后显示</button>
+      <button id="twice">内层按钮</button>
+      <div style="position:relative;width:120px;height:30px"><button id="covered">被遮住</button><div style="position:absolute;inset:0;background:#eee"></div></div>
+      <div id="out"></div>\`, (root) => {
+      root.getElementById("submit").onclick = () => log("submit");
+      root.getElementById("twice").onclick = () => log("inner twice");
+      const rich = root.getElementById("rich");
+      rich.addEventListener("paste", (event) => { event.preventDefault(); rich.innerHTML = event.clipboardData.getData("text/html"); });
+      root.getElementById("later").onclick = () => {
+        setTimeout(() => {
+          root.getElementById("out").innerHTML = '<b id="late-result">延迟出现的结果</b>';
+          document.body.append(document.createElement("x-toast"));
+          document.body.append(document.createElement("x-lazy"));
+          setTimeout(() => define("x-lazy", '<div role="alert">晚定义组件的提示</div>'), 300);
+        }, 500);
+      };
+    });
+    define("x-toast", '<div role="status"></div>', (root) => {
+      setTimeout(() => { root.firstChild.textContent = "组件提示：已保存"; }, 200);
+    });
+    define("x-app", \`<h1>应用标题</h1><x-form></x-form>
+      <x-button id="save"><span>保存草稿</span></x-button>
+      <x-row style="display:none">隐藏的内容</x-row>
+      <x-plain>未分配插槽</x-plain>
+      <details><summary>更多</summary><x-button>折叠的内容</x-button></details>\`, (root) => {
+      root.getElementById("save").onclick = () => log("save");
+    });
+    define("x-plain", "<i>组件自己的文字</i>");
+  </script></body></html>`;
   const pageKeysForm = `<!doctype html><html><head><title>Keys form</title></head><body>
     <form onsubmit="event.preventDefault(); document.getElementById('sent').textContent = 'submitted'">
       <input id="one-line" value="before"><textarea id="many-lines"></textarea><button>Send</button>
@@ -399,6 +453,7 @@ async function main(): Promise<void> {
       if (path === "/unsaved") return html(pageUnsaved);
       if (path === "/latefield") return html(pageLateField);
       if (path === "/keysform") return html(pageKeysForm);
+      if (path === "/shadow") return html(pageShadow);
       if (path === "/trusted") {
         return new Response(pageTrusted, {
           headers: { "content-type": "text/html", "content-security-policy": "require-trusted-types-for 'script'" },
@@ -1914,6 +1969,75 @@ async function main(): Promise<void> {
       "a batch with many missing fields still answers with every result",
       `${Date.now() - batchAt} ms: ${slowBatch.output}`,
     );
+
+    // Web components: everything lives in nested open shadow roots.
+    await callTool("navigate_page", { page, url: `${origin}/shadow` });
+    const shadowLog = async () =>
+      (await callTool("evaluate_script", { page, expression: "document.getElementById('log').textContent" })).output;
+    const shadowSnap = await callTool("snapshot_page", { page, locators: true });
+    const shadowRef = (name: string, from = shadowSnap.output) => new RegExp(`\\[?(e\\d+)\\]?[^\\n]*${name}`).exec(from)?.[1];
+    check(
+      ["姓名", "提交申请", "保存草稿", "接收通知"].every((name) => shadowSnap.output.includes(name)) && !/hunter2|折叠的内容/.test(shadowSnap.output),
+      "a snapshot lists controls inside nested components by name",
+      shadowSnap.output,
+    );
+    check(shadowSnap.output.includes("#row-2 >>> button"), "a snapshot offers a selector that goes through the host", shadowSnap.output);
+    const shadowRefClick = await callTool("click_element", { page, ref: shadowRef("提交申请") });
+    check(!shadowRefClick.is_error && (await shadowLog()).includes("submit"), "a ref inside a component can be clicked", shadowRefClick.output);
+    const shadowTextClick = await callTool("click_element", { page, text: "保存草稿" });
+    check(!shadowTextClick.is_error && (await shadowLog()).includes("save"), "text slotted into a component's button can be clicked", shadowTextClick.output);
+    const shadowHost = await callTool("click_element", { page, selector: "#row-2 >>> button" });
+    check(!shadowHost.is_error && (await shadowLog()).includes("delete row-2"), "host >>> inner names one of several like components", shadowHost.output);
+    const shadowMany = await callTool("click_element", { page, selector: "button[name=del]" });
+    check(shadowMany.is_error === true && shadowMany.output.includes("matches 3 elements"), "a selector matching several components is refused", shadowMany.output);
+    const shadowOwn = await callTool("click_element", { page, selector: "#twice" });
+    check(!shadowOwn.is_error && (await shadowLog()).includes("light twice"), "the document's own match wins over one inside a component", shadowOwn.output);
+    const shadowCovered = await callTool("click_element", { page, selector: "#covered", timeout_ms: 300 });
+    check(shadowCovered.is_error === true && shadowCovered.output.includes("another element would receive the click"), "an overlay inside a component is noticed", shadowCovered.output);
+    const shadowFill = await callTool("fill_element", {
+      page,
+      fields: [
+        { selector: "#name", value: "林晓" },
+        { selector: "#code", value: "K-42", mode: "keys" },
+        { selector: "#agree", value: true },
+        { selector: "#rich", value: "<p>第一段</p><p>第二段</p>", html: true },
+        { selector: "#plain-rich", value: "typed", mode: "keys" },
+      ],
+    });
+    const shadowValues = await callTool("evaluate_script", {
+      page,
+      expression:
+        "() => { const f = document.querySelector('x-app').shadowRoot.querySelector('x-form').shadowRoot; const v = (s) => f.querySelector(s); return [v('#name').value, v('#code').value, v('#agree').checked, v('#rich').innerHTML, v('#plain-rich').textContent].join('|'); }",
+    });
+    check(
+      !shadowFill.is_error && shadowValues.output.includes("林晓|K-42|true|<p>第一段</p><p>第二段</p>|typed"),
+      "every fill mode works inside a component",
+      `${shadowFill.output} / ${shadowValues.output}`,
+    );
+    const shadowText = await callTool("read_text", { page });
+    const shadowOrder = ["页首", "应用标题", "姓名", "提交申请", "保存草稿", "页尾"].map((part) => shadowText.output.indexOf(part));
+    check(
+      shadowOrder.every((at, i) => at >= 0 && (i === 0 || at > shadowOrder[i - 1]!)) && !/隐藏的内容|未分配插槽|折叠的内容/.test(shadowText.output),
+      "read_text reads components in page order without what is hidden",
+      shadowText.output,
+    );
+    const shadowHtml = await callTool("read_text", { page, format: "html", selector: "x-app" });
+    check(
+      shadowHtml.output.includes('<template shadowrootmode="open">') && shadowHtml.output.includes("应用标题") && !/hunter2|data-strata-ref|<style/.test(shadowHtml.output),
+      "read_text html carries the shadow roots, still scrubbed",
+      shadowHtml.output,
+    );
+    await callTool("click_element", { page, selector: "#later" });
+    const shadowWait = await callTool("wait_for", { page, text: "延迟出现的结果", selector: "#late-result", state: "visible", timeout_ms: 5000 });
+    check(!shadowWait.is_error && !shadowWait.output.includes("not met"), "wait_for sees text and selectors inside a component", shadowWait.output);
+    const shadowToast = await callTool("text_events", { page, text: "组件提示", wait_ms: 4000 });
+    check(shadowToast.output.includes("组件提示：已保存"), "text_events hears a toast inside a component", shadowToast.output);
+    const shadowLate = await callTool("text_events", { page, text: "晚定义", wait_ms: 4000 });
+    check(shadowLate.output.includes("晚定义组件的提示"), "text_events hears a component defined after it was added", shadowLate.output);
+    const shadowRoot = await callTool("snapshot_page", { page, root: "#row-1" });
+    check(shadowRoot.output.includes("删除") && !shadowRoot.output.includes("提交申请"), "a snapshot can be scoped to one component", shadowRoot.output);
+    const shadowStale = await callTool("click_element", { page, ref: shadowRef("保存草稿") });
+    check(shadowStale.is_error === true, "a new snapshot retires refs inside components", shadowStale.output);
 
     // Verify end-to-end OpenCode v2 tool exposure (catches silent reserved-name
     // drops like browser_frames / browser_fill_form that direct API calls miss).

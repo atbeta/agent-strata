@@ -8,6 +8,8 @@
 // bound to the document: every snapshot stamps the window with a random doc
 // id, and an action refuses a ref from another document.
 
+import { SHADOW_DOM_SOURCE } from "./shadow-dom";
+
 const SELECTOR = [
   "a[href]",
   "button",
@@ -34,7 +36,7 @@ export function snapshotExpression(
   root: { ref?: string; selector?: string } = {},
   offset = 0,
 ): string {
-  return `(() => {
+  return `(() => {${SHADOW_DOM_SOURCE}
   const REF = "data-strata-ref";
   const PREFIX = ${JSON.stringify(refPrefix)};
   const DETAIL = ${JSON.stringify(detail)};
@@ -47,18 +49,20 @@ export function snapshotExpression(
   const doc = (window.__strataDocId ||= (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()));
   let rootEl = null;
   if (ROOT_REF) {
-    rootEl = document.querySelector('[data-strata-ref="' + ROOT_REF + '"]');
+    rootEl = matchAll('[data-strata-ref="' + ROOT_REF + '"]')[0] || null;
     if (!rootEl) return { rootError: "root ref " + ROOT_REF + " is not on the page; take a fresh snapshot or pass a CSS selector" };
   } else if (ROOT_SELECTOR) {
     let foundRoots;
-    try { foundRoots = document.querySelectorAll(ROOT_SELECTOR); } catch (error) {
+    try { foundRoots = matchAll(ROOT_SELECTOR); } catch (error) {
       return { rootError: "invalid root selector: " + (error && error.message ? error.message : String(error)) };
     }
     if (foundRoots.length === 0) return { rootError: "root selector " + JSON.stringify(ROOT_SELECTOR) + " matches no elements" };
     if (foundRoots.length > 1) return { rootError: "root selector " + JSON.stringify(ROOT_SELECTOR) + " matches " + foundRoots.length + " elements; make it unique" };
     rootEl = foundRoots[0];
   }
-  document.querySelectorAll("[" + REF + "]").forEach((el) => el.removeAttribute(REF));
+  for (const tree of noShadow ? [document] : [document, ...openRoots(document)]) {
+    tree.querySelectorAll("[" + REF + "]").forEach((el) => el.removeAttribute(REF));
+  }
   const TAG_ROLE = { a: "link", button: "button", select: "combobox", textarea: "textbox", summary: "button" };
   const INPUT_ROLE = { button: "button", checkbox: "checkbox", radio: "radio", range: "slider", submit: "button", reset: "button", search: "searchbox", file: "file" };
   const roleOf = (el) => {
@@ -78,7 +82,7 @@ export function snapshotExpression(
     const by = el.getAttribute("aria-labelledby");
     if (by) {
       const text = by.split(/\\s+/)
-        .map((id) => { const node = document.getElementById(id); return node && node.textContent ? node.textContent.trim() : ""; })
+        .map((id) => { const node = el.getRootNode().getElementById(id); return node && node.textContent ? node.textContent.trim() : ""; })
         .filter(Boolean).join(" ");
       if (text) return [text.slice(0, 240), "aria"];
     }
@@ -86,7 +90,7 @@ export function snapshotExpression(
     if (labels.length > 0) return [labels.join(" ").replace(/\\s+/g, " ").slice(0, 240), "label"];
     const tag = el.tagName.toLowerCase();
     const type = tag === "input" ? (el.getAttribute("type") || "text").toLowerCase() : "";
-    const own = tag === "input" || tag === "select" || tag === "textarea" ? "" : (el.innerText || el.textContent || "").trim();
+    const own = tag === "input" || tag === "select" || tag === "textarea" ? "" : textOf(el).trim();
     if (own) return [own.replace(/\\s+/g, " ").slice(0, 240), "text"];
     // A password field's value is never a name, and an ordinary input's
     // prefilled value is page data — use only the author-provided labels.
@@ -101,7 +105,10 @@ export function snapshotExpression(
     return ["", ""];
   };
   const q = (text) => JSON.stringify(text);
-  const uniqueCss = (css) => { try { return document.querySelectorAll(css).length === 1; } catch { return false; } };
+  // Unique for whoever reads it back: a test's locator looks inside open
+  // shadow roots too, so a second match there counts.
+  const uniqueCss = (css) => { try { return deepAll(document, css).length === 1; } catch { return false; } };
+  const names = (css, el) => { try { const found = matchAll(css); return found.length === 1 && found[0] === el; } catch { return false; } };
   // A Playwright locator a test could keep, strongest signal first. It is a
   // suggestion: roles and names here approximate the accessibility tree.
   const locatorOf = (el, role, name, source) => {
@@ -122,18 +129,26 @@ export function snapshotExpression(
     return "";
   };
   // A short CSS selector the action tools accept, when one is unique.
+  // Inside a component whose parts repeat on the page, it goes through the host.
   const cssOf = (el) => {
-    if (el.id && uniqueCss("#" + CSS.escape(el.id))) return "#" + CSS.escape(el.id);
+    const options = [];
+    if (el.id) options.push("#" + CSS.escape(el.id));
     for (const attr of ["data-testid", "data-test", "data-test-id", "data-qa", "name"]) {
       const v = el.getAttribute(attr);
-      const css = v ? el.tagName.toLowerCase() + "[" + attr + "=" + q(v) + "]" : "";
-      if (css && uniqueCss(css)) return css;
+      if (v) options.push(el.tagName.toLowerCase() + "[" + attr + "=" + q(v) + "]");
     }
+    for (const css of options) if (names(css, el)) return css;
+    if (shadowOf(el) && el.localName.includes("-") && names(el.localName, el)) return el.localName;
+    const root = el.getRootNode();
+    const host = options.length > 0 && root instanceof ShadowRoot ? cssOf(root.host) : "";
+    if (host) for (const css of options) if (names(host + " >>> " + css, el)) return host + " >>> " + css;
     return "";
   };
   const visible = (el) => {
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return false;
+    // A closed <details> keeps the size of what it hides.
+    if (el.checkVisibility && !el.checkVisibility()) return false;
     const style = getComputedStyle(el);
     if (style.visibility === "hidden" || style.display === "none") return false;
     if (style.opacity === "0") return false;
@@ -173,12 +188,12 @@ export function snapshotExpression(
   let kept = 0;
   const primaryEls = new Set();
   const primaryAncestors = new Set();
-  for (const el of scope.querySelectorAll(SELECTOR)) {
+  for (const el of deepAll(scope, SELECTOR)) {
     const isFileInput = el.tagName.toLowerCase() === "input" && (el.getAttribute("type") || "").toLowerCase() === "file";
     const isShown = visible(el);
     if (!isShown && !isFileInput) continue;
     primaryEls.add(el);
-    for (let n = el.parentElement; n && n !== document.documentElement; n = n.parentElement) primaryAncestors.add(n);
+    for (let n = parentOf(el); n && n !== document.documentElement; n = parentOf(n)) primaryAncestors.add(n);
     primaryTotal += 1;
     const index = primaryTotal;
     if (index <= OFFSET) continue;
@@ -199,25 +214,25 @@ export function snapshotExpression(
   // navigation into one giant "control").
   const customEls = new Set();
   const insideCandidate = (el) => {
-    for (let n = el; n && n !== document.documentElement; n = n.parentElement) {
+    for (let n = el; n && n !== document.documentElement; n = parentOf(n)) {
       if (primaryEls.has(n) || customEls.has(n)) return true;
     }
     return false;
   };
   let stopped = false;
-  const candidates = rootEl ? rootEl.querySelectorAll("*") : document.querySelectorAll("body *");
+  const candidates = deepAll(rootEl || document.body || document, "*");
   for (const el of candidates) {
-    if (el.closest("[" + REF + "]")) continue;
+    if (closestOf(el, "[" + REF + "]")) continue;
     if (primaryEls.has(el) || primaryAncestors.has(el) || customEls.has(el)) continue;
     const labelled = el.getAttribute("aria-label") !== null || el.getAttribute("aria-labelledby") !== null;
     if (!labelled) {
-      const text = (el.textContent || "").trim();
+      const text = (el.textContent || (noShadow ? "" : visibleText(el))).trim();
       if (!text || text.length > 400) continue;
     }
     if (typeof el.onclick !== "function" && getComputedStyle(el).cursor !== "pointer") continue;
     if (!visible(el)) continue;
     if (insideCandidate(el)) continue;
-    const ownText = (el.innerText || el.textContent || "").trim();
+    const ownText = textOf(el).trim();
     if (ownText.length > 240) continue;
     if (!named(el)[0]) continue;
     customEls.add(el);
@@ -238,12 +253,13 @@ export function snapshotExpression(
   // to every control.
   const contextOf = (el, ownName, limit) => {
     const own = (ownName || "").trim();
-    const rowLike = el.closest("tr,li,[role='row'],[role='listitem'],article,section,fieldset,form,dl");
-    const candidates = rowLike ? [rowLike, el.parentElement] : [el.parentElement, el.parentElement && el.parentElement.parentElement];
+    const parent = parentOf(el);
+    const rowLike = closestOf(el, "tr,li,[role='row'],[role='listitem'],article,section,fieldset,form,dl");
+    const candidates = rowLike ? [rowLike, parent] : [parent, parent && parentOf(parent)];
     for (const node of candidates) {
       if (!node || node === document.body || node === document.documentElement) continue;
-      if (rootEl && (node === rootEl || !rootEl.contains(node))) continue;
-      let raw = (node.innerText || node.textContent || "").replace(/\\s+/g, " ").trim();
+      if (rootEl && (node === rootEl || !inside(rootEl, node))) continue;
+      let raw = textOf(node).replace(/\\s+/g, " ").trim();
       if (!raw) continue;
       if (own && raw === own) continue;
       if (own && raw.includes(own)) {
@@ -318,10 +334,12 @@ export type Target = { ref: string } | { selector: string } | { text: string; ex
  * (auto-wait); one that matches several is a mistake to report, never a guess.
  */
 function resolver(target: Target): string {
-  return `const TARGET = ${JSON.stringify(target)};
+  return `${SHADOW_DOM_SOURCE}
+  const TARGET = ${JSON.stringify(target)};
   const visible = (el) => {
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return false;
+    if (el.checkVisibility && !el.checkVisibility()) return false;
     const style = getComputedStyle(el);
     return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
   };
@@ -334,14 +352,14 @@ function resolver(target: Target): string {
     if (TARGET.ref) {
       const doc = window.__strataDocId || "";
       if (!doc) return { why: "no snapshot for this document" };
-      const el = document.querySelector('[data-strata-ref="' + TARGET.ref + '"]');
+      const el = matchAll('[data-strata-ref="' + TARGET.ref + '"]')[0];
       return el ? { el, doc } : { why: "not on the page (the snapshot is stale)" };
     }
     if (typeof TARGET.text === "string") {
       const want = TARGET.text.replace(/\\s+/g, " ").trim();
       const exact = TARGET.exact === true;
       const matches = [];
-      const nodes = document.querySelectorAll("button,a,input,label,[role],li,span,div,td,th,p,h1,h2,h3,h4,h5,h6,summary");
+      const nodes = deepAll(document, "button,a,input,label,[role],li,span,div,td,th,p,h1,h2,h3,h4,h5,h6,summary");
       for (const el of nodes) {
         if (!visible(el)) continue;
         const tag = el.tagName.toLowerCase();
@@ -351,16 +369,16 @@ function resolver(target: Target): string {
           if (t === "button" || t === "submit" || t === "reset") txt = el.getAttribute("value") || "";
           else txt = el.getAttribute("aria-label") || el.getAttribute("placeholder") || "";
         } else {
-          txt = el.innerText || el.textContent || el.getAttribute("aria-label") || "";
+          txt = textOf(el) || el.getAttribute("aria-label") || "";
         }
         const norm = txt.replace(/\\s+/g, " ").trim();
         if (!norm) continue;
         if (exact ? norm === want : norm.includes(want)) matches.push(el);
       }
-      const narrow = matches.filter((el) => !matches.some((other) => other !== el && el.contains(other)));
+      const narrow = matches.filter((el) => !matches.some((other) => other !== el && inside(el, other)));
       const dedup = [];
       for (const el of narrow) {
-        const interactive = el.closest("button,a,[role='button'],[role='link'],[role='menuitem'],[role='tab'],[role='option'],summary");
+        const interactive = closestOf(el, "button,a,[role='button'],[role='link'],[role='menuitem'],[role='tab'],[role='option'],summary");
         const pick = interactive && matches.includes(interactive) ? interactive : el;
         if (!dedup.includes(pick)) dedup.push(pick);
       }
@@ -369,7 +387,7 @@ function resolver(target: Target): string {
       return { el: dedup[0], doc: window.__strataDocId || "" };
     }
     let list;
-    try { list = document.querySelectorAll(TARGET.selector); } catch (e) { return { why: "invalid selector: " + (e && e.message) }; }
+    try { list = matchAll(TARGET.selector); } catch (e) { return { why: "invalid selector: " + (e && e.message) }; }
     if (list.length === 0) return { why: "no element matches " + TARGET.selector, retry: true };
     if (list.length > 1) return { why: TARGET.selector + " matches " + list.length + " elements; make it unique" };
     return { el: list[0], doc: window.__strataDocId || "" };
@@ -405,10 +423,16 @@ export function boxExpression(
   const y = POS ? rect.top + POS.y : rect.top + rect.height / 2;
   ${scroll ? "" : 'if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return { ok: false, why: "the element is outside the viewport", retry: false };'}
   if (!FORCE) {
-    const root = el.getRootNode();
-    const hit = (root && root.elementFromPoint ? root : document).elementFromPoint(x, y);
-    if (hit && hit !== el && !el.contains(hit)) {
-      const label = hit.closest ? hit.closest("label") : null;
+    // The document only names a component's host; ask each root for what is
+    // really on top inside it.
+    let hit = document.elementFromPoint(x, y);
+    while (hit && shadowOf(hit)) {
+      const inner = shadowOf(hit).elementFromPoint(x, y);
+      if (!inner || inner.getRootNode() !== shadowOf(hit)) break;
+      hit = inner;
+    }
+    if (hit && !inside(el, hit)) {
+      const label = closestOf(hit, "label");
       if (!(label && label.control === el)) {
         return { ok: false, why: "another element would receive the click: " + describe(hit), retry: true };
       }
@@ -438,7 +462,7 @@ export function containerScrollInfoExpression(target: Target): string {
  */
 export const TEXT_OBSERVER_SCRIPT = `(() => {
   if (window.__strataTextObserverInstalled) return;
-  window.__strataTextObserverInstalled = true;
+  window.__strataTextObserverInstalled = true;${SHADOW_DOM_SOURCE}
   const ALERT_SEL = "[role='alert'],[role='alertdialog']";
   const LIVE_SEL = "[aria-live='polite'],[aria-live='assertive'],[role='status']";
   const TOAST_SEL = [
@@ -497,7 +521,7 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
   const emit = (el, kind, fromAttr, batchSeen) => {
     if (!el) return;
     if (batchSeen && batchSeen.has(el)) return;
-    const text = (el.innerText || el.textContent || "").replace(/\\s+/g, " ").trim();
+    const text = textOf(el).replace(/\\s+/g, " ").trim();
     if (!text || text.length > 1000) return;
     const now = Date.now();
     const prev = lastByEl.get(el);
@@ -508,16 +532,16 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
     sendPayload(JSON.stringify({ kind, text, ts: now, url: location.href }));
   };
   const inspect = (node, fromAttr, batchSeen) => {
-    const el = node && node.nodeType === 1 ? node : node && node.parentElement ? node.parentElement : null;
+    const el = node && node.nodeType === 1 ? node : node ? parentOf(node) : null;
     if (!el || !el.closest) return;
-    const host = el.closest(ALL_SEL);
+    const host = closestOf(el, ALL_SEL);
     if (host) {
       const kind = classify(host);
       if (kind) emit(host, kind, fromAttr, batchSeen);
       return;
     }
     if (el.querySelectorAll) {
-      const hits = el.querySelectorAll(ALL_SEL);
+      const hits = deepAll(el, ALL_SEL);
       for (let i = 0; i < hits.length && i < 10; i++) {
         const hit = hits[i];
         const kind = classify(hit);
@@ -528,15 +552,52 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
   const scanExisting = () => {
     if (!document || !document.querySelectorAll) return;
     const batchSeen = new Set();
-    const hits = document.querySelectorAll(ALL_SEL);
+    const hits = deepAll(document, ALL_SEL);
     for (let i = 0; i < hits.length && i < 20; i++) {
       const hit = hits[i];
       const kind = classify(hit);
       if (kind) emit(hit, kind, false, batchSeen);
     }
   };
+  const OBSERVED = {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ["role", "aria-live", "class"],
+  };
+  // A MutationObserver stops at a shadow boundary, so each open root needs its
+  // own registration. A component not defined yet gets its root later.
+  const observedRoots = new WeakSet();
+  const awaitedTags = new Set();
+  const watchRoots = (from) => {
+    for (const root of openRoots(from)) {
+      noShadow = false;
+      if (observedRoots.has(root)) continue;
+      observedRoots.add(root);
+      observer.observe(root, OBSERVED);
+    }
+    const undefinedIn = Array.from(from.querySelectorAll(":not(:defined)"));
+    if (from.matches && from.matches(":not(:defined)")) undefinedIn.push(from);
+    for (const el of undefinedIn) {
+      const tag = el.localName;
+      if (awaitedTags.has(tag) || !tag.includes("-")) continue;
+      awaitedTags.add(tag);
+      customElements.whenDefined(tag).then(() => {
+        for (const late of deepAll(document, tag)) {
+          if (!shadowOf(late) || observedRoots.has(shadowOf(late))) continue;
+          watchRoots(late);
+          inspect(late, false, new Set());
+        }
+      }).catch(() => {});
+    }
+  };
   const observer = new MutationObserver((records) => {
     const batchSeen = new Set();
+    for (const rec of records) {
+      if (rec.type !== "childList") continue;
+      for (const added of rec.addedNodes) if (added.nodeType === 1) watchRoots(added);
+    }
     for (const rec of records) {
       if (rec.type === "characterData") {
         inspect(rec.target, false, batchSeen);
@@ -550,17 +611,12 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
   // Observe document directly at document-start (when documentElement is still
   // null) so SSR flash banners and parse-time inline scripts before
   // DOMContentLoaded are captured.
-  observer.observe(document, {
-    childList: true,
-    subtree: true,
-    characterData: true,
-    attributes: true,
-    attributeFilter: ["role", "aria-live", "class"],
-  });
+  observer.observe(document, OBSERVED);
+  watchRoots(document);
   if (document.readyState !== "loading") {
     scanExisting();
   } else {
-    document.addEventListener("DOMContentLoaded", () => { flushPending(); }, { once: true });
+    document.addEventListener("DOMContentLoaded", () => { flushPending(); watchRoots(document); }, { once: true });
   }
 })();`;
 
@@ -648,7 +704,9 @@ export function insertHtmlExpression(
     return { ok: false, why: "the element is not visible", retry: true };
   }
   el.focus();
-  const selection = window.getSelection();
+  // Seen from the document, a selection inside a component is only its host.
+  const tree = el.getRootNode();
+  const selection = tree.getSelection ? tree.getSelection() : window.getSelection();
   if (selection) {
     const range = document.createRange();
     let hasRangeInside = false;
@@ -815,7 +873,8 @@ export function focusSelectExpression(target: Target, newlines = false): string 
   } else if (el.isContentEditable) {
     const range = document.createRange();
     range.selectNodeContents(el);
-    const selection = window.getSelection();
+    const tree = el.getRootNode();
+    const selection = tree.getSelection ? tree.getSelection() : window.getSelection();
     if (selection) {
       selection.removeAllRanges();
       selection.addRange(range);
@@ -841,24 +900,46 @@ export function readTextExpression(
   maxChars: number,
 ): string {
   return `(() => {
-  ${target ? resolver(target) : "const resolve = () => ({ el: document.body || document.documentElement, doc: '' });"}
+  ${target ? resolver(target) : SHADOW_DOM_SOURCE + "const resolve = () => ({ el: document.body || document.documentElement, doc: '' });"}
   const found = resolve();
   if (!found.el) return { ok: false, why: found.why, retry: !!found.retry };
   const root = found.el;
   let text = "";
   if (${JSON.stringify(format)} === "html") {
-    const clone = root.cloneNode(true);
-    clone.querySelectorAll("script,style,noscript,template").forEach((node) => node.remove());
+    const DROP = "script,style,noscript,template";
     const scrubPassword = (input) => {
       if ((input.getAttribute("type") || "").toLowerCase() === "password") input.removeAttribute("value");
     };
-    if (clone.tagName && clone.tagName.toLowerCase() === "input") scrubPassword(clone);
-    clone.querySelectorAll("input").forEach(scrubPassword);
-    if (clone.removeAttribute) clone.removeAttribute("data-strata-ref");
-    clone.querySelectorAll("[data-strata-ref]").forEach((node) => node.removeAttribute("data-strata-ref"));
-    text = clone.outerHTML || "";
+    const cleanClone = (source) => {
+      const clone = source.cloneNode(true);
+      if (source.nodeType !== 1) return clone;
+      // A clone leaves shadow roots behind; carry each one as the declarative
+      // template that would create it.
+      const shadows = [];
+      if (!noShadow) {
+        const copies = [clone, ...clone.querySelectorAll("*")];
+        [source, ...source.querySelectorAll("*")].forEach((el, i) => {
+          if (shadowOf(el)) shadows.push([copies[i], shadowOf(el)]);
+        });
+      }
+      clone.querySelectorAll(DROP).forEach((node) => node.remove());
+      if (clone.tagName.toLowerCase() === "input") scrubPassword(clone);
+      clone.querySelectorAll("input").forEach(scrubPassword);
+      clone.removeAttribute("data-strata-ref");
+      clone.querySelectorAll("[data-strata-ref]").forEach((node) => node.removeAttribute("data-strata-ref"));
+      for (const [copy, shadow] of shadows) {
+        const template = document.createElement("template");
+        template.setAttribute("shadowrootmode", "open");
+        for (const child of shadow.childNodes) {
+          if (child.nodeType !== 1 || !child.matches(DROP)) template.content.appendChild(cleanClone(child));
+        }
+        copy.prepend(template);
+      }
+      return clone;
+    };
+    text = cleanClone(root).outerHTML || "";
   } else {
-    text = (root.innerText !== undefined ? root.innerText : root.textContent) || "";
+    text = visibleText(root);
     text = text.replace(/[ \\t]+\\n/g, "\\n").replace(/\\n{3,}/g, "\\n\\n");
   }
   const offset = ${JSON.stringify(offset)};
@@ -950,10 +1031,10 @@ export function rafSampleExpression(durationMs = 200): string {
 /** Boolean expression for browser_wait_for; all given conditions must hold. */
 export function waitExpression(conditions: WaitConditions): string {
   const parts: string[] = [];
-  const bodyText = `(document.body ? (document.body.innerText || "") : "")`;
+  const bodyText = `(document.body ? visibleText(document.body) : "")`;
   if (typeof conditions.selector === "string") {
-    const el = `document.querySelector(${JSON.stringify(conditions.selector)})`;
-    const shown = `((el) => { if (!el) return false; const r = el.getBoundingClientRect(); if (!r.width || !r.height) return false; const s = getComputedStyle(el); return s.visibility !== "hidden" && s.display !== "none" && s.opacity !== "0"; })`;
+    const el = `matchAll(${JSON.stringify(conditions.selector)})[0]`;
+    const shown = `((el) => { if (!el) return false; const r = el.getBoundingClientRect(); if (!r.width || !r.height || (el.checkVisibility && !el.checkVisibility())) return false; const s = getComputedStyle(el); return s.visibility !== "hidden" && s.display !== "none" && s.opacity !== "0"; })`;
     const state = conditions.state ?? "attached";
     if (state === "attached") parts.push(`!!${el}`);
     else if (state === "detached") parts.push(`!${el}`);
@@ -969,5 +1050,7 @@ export function waitExpression(conditions: WaitConditions): string {
   if (typeof conditions.url_contains === "string") {
     parts.push(`location.href.includes(${JSON.stringify(conditions.url_contains)})`);
   }
-  return `(${parts.length > 0 ? parts.join(" && ") : "false"})`;
+  return `(() => {${SHADOW_DOM_SOURCE}
+  return ${parts.length > 0 ? parts.join(" && ") : "false"};
+})()`;
 }
