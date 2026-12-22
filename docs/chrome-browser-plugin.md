@@ -128,6 +128,8 @@ Bridge 复用现有 service 端口的插件 WS 升级路径，不另开端口。
 >
 > 1.5（2026-12-22）补齐长页面快照的可达性与输入/等待/控制台/富文本细节：`browser_snapshot_page` 新增 `root`（唯一 CSS 选择器或上一轮快照的元素 ref）与 `offset`（0–10000）参数，可分页读取超过 `max_elements`（默认 200）的长列表，或只快照一个容器；截断输出会给出下一页 `offset`，并提示可用 `selector` / 可见文本直接定位未列出的控件。`root` 内 ref 从 `e1` 重新编号，`offset` 页保留全局序号（如 `e201`）；`detail: "tree"` 的无障碍大纲仍是整帧范围。`browser_press_key` 新增 `text`（≤1000 字符）与 `delay_ms`（0–500 ms）逐字真实按键输入；`browser_text_events` 新增 `text` 子串过滤与 `wait_ms`（≤30000 ms）阻塞等待（先查已捕获缓冲，再等新事件）；`browser_console_messages` 新增 `level` 过滤（`error` / `warning` / `info` / `log` / `debug`，可传单值或数组）；新增 `browser_insert_html` 通过合成 `paste`（`text/html` + `text/plain`）向 contenteditable 富文本编辑器插入经消毒的段落/列表 HTML（非 `innerHTML` 赋值），返回段落/列表计数与 innerHTML；`browser_fill_form_fields` 并入 `browser_fill_element` 的 `fields` 批量模式（`mode: text|paste|keys`、逐项 JSON 结果）。这些新增参数/工具需要扩展 1.5+。细节见 [plugin-platform-status.md](plugin-platform-status.md) 的「1.5」一节。
 >
+> 1.6（2026-12-21）修正可靠性：等待跨越页面跳转、批量填表总预算、页面脚本只执行一次、对话框应答只对应目标动作；`browser_navigate_page` 与 `browser_close` 遇到未保存的修改会留在原页并说明，`discard_unsaved: true` 才放弃修改；富文本清洗移到扩展的 offscreen 文档（新增 `offscreen` 权限），启用 Trusted Types 的页面也能粘贴。细节见 [plugin-platform-status.md](plugin-platform-status.md) 的「1.6」一节。
+>
 > **运行边界与硬约束**：
 > - **后台标签节流**：Chrome 会节流未激活/隐藏标签页的 `requestAnimationFrame` 与定时器。附着时默认开启 `Emulation.setFocusEmulationEnabled` 以维持基本交互，但做视觉/过渡/动画时序校验前应调用 `browser_activate` 将标签页切到前台。
 > - **被动观测不回溯**：`browser_text_events`、`browser_network`、`browser_console_messages` 仅记录附着（attach）之后发生的事件，无法回溯首次附着前的页面历史（用 `browser_open` 新开页签会先附着再导航，因此包含首屏）。

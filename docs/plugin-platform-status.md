@@ -260,6 +260,17 @@ bun test packages && bun run test:ui
 - **`fill_element` 统一单字段与批量**：`browser_fill_form_fields` 并入 `browser_fill_element` 并从工具清单移除（工具数 31 → 30）。`fill_element` 既可单字段 `ref/selector + text`，也可 `fields`（1–50 项）批量：每项支持 `value`（string/boolean）、`paths`（文件）、`mode: "text" | "paste" | "keys"` 与 `html` 简写、`delay_ms` / `wait_ms`；`text` 走原生 setter + input/change（contenteditable 仍为纯文本），`paste` 走消毒后的 contenteditable 剪贴板粘贴，`keys` 先全选已有内容再逐字符真实键击（仅限可文本选择的输入或 contenteditable，`number`/`date` 等明确报错并提示改用 `text`，不会清空字段）。每项都会尝试并返回一行 JSON `{"selector","ok","mode","paragraphs"?,"lists"?,"listItems"?,"error"?}`；单项失败不掩盖后续项，存在失败时整体 `isError`，`mode` 还包含文件的 `files`；批量模式不接受 `dialog`（单字段才支持）。旧名 `fill_form_fields` 仍在 bridge 中作为无清单直连兼容入口保留。
 - **边界**：`detail: "tree"` 的无障碍大纲仍是整帧范围（`root` / `offset` 只作用于交互控件列表）；工具数 30，扩展/插件版本 1.5.0；真机 e2e 用 600 按钮 + 页脚分页器验证默认截断提示、`offset` 分页拿到尾部 `e601`–`e603` 并点击、`root=ref` / `root=#pager` 聚焦后 ref 从 `e1` 编号并可点击；另验证 `fill_element` 打开 ng-select 风格候选、`press_key(text)` 触发真实 keydown/keyup（含中文字符）、`text_events(wait_ms)` 等到 1.2 秒延迟 toast 且超时/缓冲区命中行为正确、`console_messages(level=...)` 对 error/warning/log/info 与 `console.assert` 的分级过滤、`insert_html` 的段落/列表粘贴/消毒/默认替换/未处理 paste 报错，以及 `fill_element {fields}` 的批量 text/paste/keys 模式、逐项 JSON 结果与部分失败继续执行。
 
+**1.6：等待、离页与粘贴的可靠性（2026-12-21）**
+
+- **等待不再误报**：`browser_wait_for` 与 `browser_text_events(wait_ms)` 期间页面跳转、或服务推送新的授权状态，不再被当成「授权已失效」；授权按 `id` 比较，跳转中的瞬时执行错误会继续等到新文档。
+- **批量填表有总预算**：`fill_element {fields}` 的自动等待共用 38 秒，50 秒后不再开始新字段，剩余字段逐项返回失败；服务侧等待 55 秒，已填的结果不会因为整体超时而丢失。
+- **`evaluate_script` 只执行一次**：表达式先编译判断再执行，返回函数时才调用它；有副作用的脚本不再跑两遍。
+- **对话框应答只对应目标动作**：`fill_element` 先等字段就绪，再设定 `dialog` 应答，等待期间出现的无关弹窗按默认方式取消。
+- **未保存的页面**：`browser_navigate_page` 与 `browser_close` 遇到「离开此网站？」时立即返回「仍在原页、未丢弃任何内容」，不再卡满超时；`discard_unsaved: true`（需扩展 1.6+）才会放弃修改。`page: "all"` 关闭时，其余页面照常关闭。下载链接与 204 返回「仍在原页」，不再谎报已导航。
+- **粘贴清洗移到扩展的 offscreen 文档**：新增 `offscreen` 权限（无安装警告）。启用 Trusted Types 的页面会拦截 `DOMParser`，CDP 隔离环境也不例外；清洗会重复到结果稳定，避免清洗后再解析又生成危险标签。
+- **`keys` 模式拒绝会误触的按键**：单行输入框里的换行会提交表单，制表符会跳到下一个字段，两者都改为明确报错。
+- **边界**：工具数仍为 30，扩展/插件版本 1.6.0；升级后需在 `chrome://extensions` 重新加载扩展。
+
 **已记录的已知小问题（不阻塞使用）**
 
 - ~~首次 click 偶尔“报告 clicked 但没生效”~~（1.1 已修）：原因是 `scroll-behavior: smooth` 页面上 `scrollIntoView` 还没停，坐标是旧的。现在滚动用 `behavior: "instant"`，并且点击前要求两次相隔 60ms 读到的方框一致（见下方 auto-wait）。
