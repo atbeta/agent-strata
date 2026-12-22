@@ -13,6 +13,7 @@ const expressions: Record<string, string> = {
   fill: scripts.fillExpression(target, "a\n\"b\""),
   fillProbe: scripts.fillExpression(target, "a", true),
   insertHtml: scripts.insertHtmlExpression(target, { safe: "<p>a</p>", plain: "a" }, true, 100),
+  pasteSecret: scripts.pasteSecretExpression(target, "not-a-real-secret", true),
   setChecked: scripts.setCheckedExpression(target, true),
   focus: scripts.focusExpression({ ref: "e1" }),
   focusSelect: scripts.focusSelectExpression(target, true),

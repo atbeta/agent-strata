@@ -2,9 +2,9 @@
   "manifest_version": 3,
   "name": "Agent Handoff",
   "description": "Hand a Chrome tab to an Agent session.",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "minimum_chrome_version": "120",
-  "permissions": ["debugger", "tabs", "storage", "alarms", "contextMenus", "offscreen", "webNavigation"],
+  "permissions": ["debugger", "tabs", "storage", "alarms", "contextMenus", "offscreen", "webNavigation", "downloads", "clipboardRead"],
   "background": { "service_worker": "background.js", "type": "module" },
   "action": {
     "default_popup": "popup.html",

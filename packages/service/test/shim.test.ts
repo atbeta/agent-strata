@@ -171,9 +171,8 @@ describe("the shim with a service", () => {
 
   test("the legacy shim lists every browser tool under its own name", async () => {
     // OpenCode 1 has no Code Mode and no built-in `browser` namespace: these
-    // stay direct, unprefixed tools. All 15 must arrive — the v2 shim needs a
-    // `strata` namespace only because OpenCode 2's own browser tools claim
-    // nine of these names.
+    // stay direct, unprefixed tools. Every one must arrive — the v2 shim needs
+    // a `strata` namespace only because OpenCode 2 claims some of these names.
     const enabled = await fetch(`${base}/plugins/browser/lifecycle`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -196,6 +195,8 @@ describe("the shim with a service", () => {
       [
         "browser_status",
         "browser_tabs",
+        "browser_history",
+        "browser_doctor",
         "browser_list_frames",
         "browser_activate",
         "browser_set_files",
@@ -203,6 +204,9 @@ describe("the shim with a service", () => {
         "browser_text_events",
         "browser_snapshot_page",
         "browser_wait_for",
+        "browser_wait_response",
+        "browser_assert",
+        "browser_batch",
         "browser_click_element",
         "browser_hover_element",
         "browser_drag_element",
@@ -215,11 +219,15 @@ describe("the shim with a service", () => {
         "browser_take_screenshot",
         "browser_console_messages",
         "browser_network",
+        "browser_downloads",
+        "browser_paste_secret",
         "browser_release",
+        "browser_handoff",
         "browser_close",
         "browser_read_text",
         "browser_evaluate_script",
         "browser_resize",
+        "browser_emulate",
         "browser_route",
         "browser_unroute",
         "browser_record_trace",

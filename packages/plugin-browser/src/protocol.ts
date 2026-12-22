@@ -130,6 +130,8 @@ export interface StateFrame {
   grants: WireGrant[];
   /** The bridge's current authorization mode for this extension. */
   mode: BrowserAccessMode;
+  /** Exact origins whose writes require a one-use approval credential. */
+  protectedOrigins?: string[];
 }
 
 export interface RequestFrame {
@@ -185,6 +187,10 @@ export type PageMethod =
   | "page.wait"
   | "page.wait_response"
   | "page.doctor"
+  | "page.approve"
+  | "page.emulate"
+  | "page.downloads"
+  | "page.paste_secret"
   | "page.handoff"
   | "page.click"
   | "page.hover"

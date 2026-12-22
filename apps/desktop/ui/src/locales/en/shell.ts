@@ -518,6 +518,8 @@ export default {
   "plugin.browser.installStore": "Install from Chrome Web Store",
   "plugin.browser.title": "Chrome browser",
   "plugin.browser.disabled": "The plugin is off. Pairings and grants are kept; turn it back on to use them.",
+  "plugin.browser.protectedOrigins": "Protected origins",
+  "plugin.browser.protectedOrigins.description": "Comma- or newline-separated exact http(s) origins. Every write or script execution on these pages needs fresh approval.",
   "plugin.browser.enableAgain": "Enable again",
   "plugin.browser.loading": "Reading the Chrome connection…",
   "plugin.browser.connected": "Chrome extension connected",

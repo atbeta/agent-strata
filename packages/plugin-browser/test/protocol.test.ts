@@ -35,6 +35,7 @@ describe("browser plugin protocol", () => {
         "wait_for",
         "wait_response",
         "assert",
+        "batch",
         "click_element",
         "hover_element",
         "drag_element",
@@ -47,12 +48,15 @@ describe("browser plugin protocol", () => {
         "take_screenshot",
         "console_messages",
         "network",
+        "downloads",
+        "paste_secret",
         "release",
         "handoff",
         "close",
         "read_text",
         "evaluate_script",
         "resize",
+        "emulate",
         "route",
         "unroute",
         "record_trace",
@@ -84,8 +88,8 @@ describe("browser plugin protocol", () => {
     expect(ours.filter((name) => opencode.includes(name))).toEqual([]);
   });
 
-  test("every tool follows the reader's posture: no manifest floor above allow", () => {
-    for (const tool of manifest.tools) expect(tool.policy?.default).toBe("allow");
+  test("tools follow the reader's posture except clipboard secrets, which always ask", () => {
+    for (const tool of manifest.tools) expect(tool.policy?.default).toBe(tool.name === "paste_secret" ? "ask" : "allow");
   });
 
   test("every browser tool declares a uniform globe renderer icon", () => {

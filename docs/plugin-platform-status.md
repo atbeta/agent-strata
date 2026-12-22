@@ -249,6 +249,15 @@ bun test packages && bun run test:ui
 - **快照消歧、响应体缓存与元素截图**：`snapshot_page` 自动为同名按钮附带行/卡片上下文 `ctx="..."`，新增 `detail: "interactive" | "with-text" | "tree"`；扩展主动按 LRU（单条 ≤512KB、总量 ≤20MB）缓存文本/JSON XHR/Fetch/Document 响应体，主页面 reload 后仍可读旧 seq 详情；`take_screenshot` 支持元素裁剪（含 OOPIF）与 `format: "png" | "jpeg" | "webp"` + `quality`。
 - **前台激活与运行边界**：新增 `browser_activate` 切换前台标签并采样 rAF 帧率；后台标签提示区分 `visibilityState=hidden` 与 focus-emulated 非激活页。独立 `run_code` 暂未引入（由 `browser_evaluate_script` 覆盖）。工具数 24 → 30，扩展/插件版本 1.4.0。
 
+**1.8：受限仿真、下载、秘密粘贴与逐步授权 batch（2026-12-23）**
+
+- **`browser_emulate`**：color_scheme/reduced_motion/forced_colors、online/offline/slow-3g/fast-3g、cpu_rate；只改指定字段，reset 清媒体/网络/CPU，viewport 仍由 resize 独立管理，release/stop/detach 随运行时清除。
+- **`browser_downloads`**：`Page.downloadWillBegin/Progress` 只在受控页动作时间窗内记录，按 frame 所属 tab 归属；Chrome downloads 事件只更新已关联记录，工具不列用户既有历史、不读文件。测试 Chrome 的下载目录固定在临时 profile。
+- **受保护来源**：设置 `protectedOrigins` 接受逗号/换行分隔的精确 http(s) origin，非法值使启动失败并可见。统一 authorizer 新增动态 `approvalFor`、批准后的内部 `approved` 凭据和 `nested` 展开；动态 ask 不被静态 allow/auto 绕过。Bridge 签发 30 秒、tab+tool 绑定的一次性票据，扩展消费；直接 Bridge 调用无票据同样拒绝，frame 目标保守要求审批。
+- **`browser_paste_secret`**：每次真实权限问答。Chrome 要求剪贴板读取文档聚焦，因此批准后短暂打开聚焦的扩展小窗、读取一次、关闭，再经 paste/insertText 写入；不返回内容、长度或字段值，history/审计不含秘密和 selector，clipboard 不变。新增 `clipboardRead`，不申请 clipboardWrite。
+- **`browser_batch`**：1–12 个白名单步骤，禁止 batch 嵌套及 navigate/open/evaluate/route/close；宿主先逐步跑 deny/allow/动态审批并把票据保留在展开计划中，Bridge 顺序执行并逐步写 history。失败、取消、90 秒预算或 main-frame navEpoch 改变即停。
+- **版本与验证**：工具数 35 → 39，插件/扩展 1.8.0。相关单元 71 项通过；真实 Chrome 验证 CSS 媒体、offline/恢复、重命名下载、受保护 deny/allow、batch 两次独立审批、秘密粘贴与受保护脚本审批、history 脱敏。新增权限为 `downloads` 和 `clipboardRead`。
+
 **1.7：人工接管、只读诊断与运行期指引（2026-12-23）**
 
 - **`browser_handoff`**：给页面显示纯文本原因与恢复提示，然后走扩展本地 `stops`、detach、`grant.revoke`；Bridge 在 shared 模式把 tab 加入排除列表并持久化，标签页不关闭，后续动作拒绝，读者显式 re-grant 才恢复。横幅注入失败不影响停止。未增加全局快捷键。

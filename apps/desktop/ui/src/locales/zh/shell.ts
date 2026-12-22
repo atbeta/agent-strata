@@ -518,6 +518,8 @@ export default {
   "plugin.browser.installStore": "从 Chrome 应用商店安装",
   "plugin.browser.title": "Chrome 浏览器",
   "plugin.browser.disabled": "插件已停用。配对与授权仍保留，重新启用后可继续使用。",
+  "plugin.browser.protectedOrigins": "受保护站点",
+  "plugin.browser.protectedOrigins.description": "用逗号或换行分隔精确的 http(s) 来源。这些页面上的每次写入或脚本执行都需要重新确认。",
   "plugin.browser.enableAgain": "重新启用",
   "plugin.browser.loading": "正在读取 Chrome 连接状态…",
   "plugin.browser.connected": "Chrome 扩展已连接",

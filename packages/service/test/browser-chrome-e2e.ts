@@ -129,8 +129,8 @@ class Cdp {
     });
   }
 
-  async evaluate(expression: string, awaitPromise = true): Promise<any> {
-    const result = await this.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise });
+  async evaluate(expression: string, awaitPromise = true, userGesture = false): Promise<any> {
+    const result = await this.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise, userGesture });
     if (result.exceptionDetails) {
       const text = result.exceptionDetails.exception?.description ?? result.exceptionDetails.text ?? "evaluation failed";
       throw new Error(String(text));
@@ -155,6 +155,13 @@ async function main(): Promise<void> {
     fs.mkdirSync(profile, { recursive: true });
     fs.mkdirSync(work, { recursive: true });
   });
+  const downloadsDir = join(temp, "downloads");
+  mkdirSync(downloadsDir, { recursive: true });
+  mkdirSync(join(profile, "Default"), { recursive: true });
+  writeFileSync(
+    join(profile, "Default", "Preferences"),
+    JSON.stringify({ download: { default_directory: downloadsDir, prompt_for_download: false } }),
+  );
 
   // Two origins so a cross-origin navigation is genuinely cross-origin.
   const pageMain = `<!doctype html><html><head><title>Strata E2E</title></head><body>
@@ -743,9 +750,41 @@ async function main(): Promise<void> {
   const callTool = async (tool: string, input: Record<string, unknown> = {}) =>
     (await (await api(`/plugins/browser/tools/${tool}`, { method: "POST", body: JSON.stringify({ session_id: SESSION, input }) })).json()) as {
       output: string;
+      error?: string;
       is_error?: boolean;
       attachments?: { type: string; mime: string; data: string }[];
     };
+  const callToolWithApprovals = async (
+    tool: string,
+    input: Record<string, unknown>,
+    decisions: ("allow" | "deny")[] = ["allow"],
+  ) => {
+    let settled = false;
+    const pending = callTool(tool, input).finally(() => {
+      settled = true;
+    });
+    const seen = new Set<string>();
+    const answered: string[] = [];
+    const deadline = Date.now() + 15_000;
+    while (!settled && Date.now() < deadline) {
+      const asks = (await (await api("/permissions")).json()) as {
+        pending: { request_id: string; tool: string }[];
+      };
+      for (const ask of asks.pending) {
+        if (seen.has(ask.request_id)) continue;
+        seen.add(ask.request_id);
+        const decision = decisions[Math.min(answered.length, decisions.length - 1)]!;
+        answered.push(ask.tool);
+        await api(`/permissions/${encodeURIComponent(ask.request_id)}/respond`, {
+          method: "POST",
+          body: JSON.stringify({ decision, scope: "once" }),
+        });
+      }
+      await sleep(25);
+    }
+    if (!settled) throw new Error(`tool ${tool} did not settle after its permission responses`);
+    return { result: await pending, answered };
+  };
 
   let chrome: ReturnType<typeof Bun.spawn> | undefined;
   let cdp: Cdp | undefined;
@@ -1107,6 +1146,31 @@ async function main(): Promise<void> {
     await callTool("resize", { page, reset: true });
     const wideText = await callTool("read_text", { page });
     check(wideText.output.includes("layout:wide"), "reset returns to the window's own size", wideText.output);
+
+    const emulated = await callTool("emulate", {
+      page,
+      color_scheme: "dark",
+      reduced_motion: "reduce",
+      forced_colors: true,
+      network: "offline",
+      cpu_rate: 2,
+    });
+    check(!emulated.is_error && emulated.output.includes("offline"), "browser_emulate applies scoped test conditions", emulated);
+    const mediaState = await callTool("evaluate_script", {
+      page,
+      expression: "({ dark: matchMedia('(prefers-color-scheme: dark)').matches, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches, forced: matchMedia('(forced-colors: active)').matches })",
+    });
+    check(
+      mediaState.output.includes('"dark": true') && mediaState.output.includes('"reduced": true') && mediaState.output.includes('"forced": true'),
+      "emulate changes real CSS media queries",
+      mediaState,
+    );
+    const offline = await callTool("evaluate_script", { page, expression: "fetch('/api').then(() => 'online').catch(() => 'offline')" });
+    check(offline.output.endsWith("\noffline"), "emulate offline really blocks page requests", offline);
+    const emulationReset = await callTool("emulate", { page, reset: true });
+    check(!emulationReset.is_error && emulationReset.output.includes("cleared"), "emulate reset restores media, network and CPU", emulationReset);
+    const backOnline = await callTool("evaluate_script", { page, expression: "fetch('/api').then((r) => r.status)" });
+    check(backOnline.output.endsWith("\n200"), "emulate reset restores network access", backOnline);
 
     // Mocks and scoped request headers.
     await callTool("navigate_page", { page, url: `${origin}/data` });
@@ -2036,6 +2100,12 @@ async function main(): Promise<void> {
       "navigate_page says a download did not change the page",
       `${Date.now() - downloadAt} ms: ${download.output}`,
     );
+    const downloaded = await callTool("downloads", { page, wait_ms: 5000 });
+    check(
+      !downloaded.is_error && /a(?: \(\d+\))?\.csv/.test(downloaded.output) && downloaded.output.includes("complete"),
+      "browser_downloads confirms only the action-triggered file",
+      downloaded,
+    );
 
     // Pasting under Trusted Types, and URLs that hide their scheme.
     await callTool("navigate_page", { page, url: `${origin}/trusted` });
@@ -2330,6 +2400,77 @@ async function main(): Promise<void> {
 
     // Put the reader's tab back where the stop-all checks below expect it.
     await callTool("navigate_page", { page, url: `${otherOrigin}/` });
+
+    // Protected origins and clipboard secrets use real permission requests.
+    const protectedSettings = await api("/plugins/browser/settings", {
+      method: "POST",
+      body: JSON.stringify({ values: { protectedOrigins: origin } }),
+    });
+    check(protectedSettings.status === 200, "protected origins can be saved in plugin settings", await protectedSettings.text());
+    await until("the browser plugin to reconnect after its settings restart", async () => (await state()).connected, Boolean, 10_000);
+    const protectedOpen = await callTool("open", { url: `${origin}/` });
+    const protectedPage = protectedOpen.output.match(/page (p_[a-f0-9]+)/)?.[1];
+    check(!!protectedPage, "open a protected-origin page for approval checks", protectedOpen.output);
+    if (protectedPage) {
+      const denied = await callToolWithApprovals("click_element", { page: protectedPage, selector: "#go" }, ["deny"]);
+      check(
+        denied.result.error === "permission denied" && denied.answered.length === 1,
+        "a protected write honors a real denial",
+        denied,
+      );
+      const allowed = await callToolWithApprovals("click_element", { page: protectedPage, selector: "#go" }, ["allow"]);
+      check(
+        !allowed.result.is_error && allowed.answered.join(",") === "browser_click_element",
+        "one approval authorizes one protected click",
+        allowed,
+      );
+      const batch = await callToolWithApprovals(
+        "batch",
+        {
+          page: protectedPage,
+          steps: [
+            { tool: "fill_element", input: { selector: "#name", text: "BatchAda" } },
+            {
+              tool: "click_element",
+              input: { selector: "#go", expect: { response: { url: "*/api", status: 200 }, text: "clicked:BatchAda" } },
+            },
+          ],
+        },
+        ["allow", "allow"],
+      );
+      check(
+        !batch.result.is_error && batch.result.output.includes("Batch completed: 2/2") && batch.answered.length === 2,
+        "batch asks for and executes each authorized write step",
+        batch,
+      );
+
+      for (const name of ["clipboard-read", "clipboard-write"]) {
+        await popup.send("Browser.setPermission", {
+          permission: { name },
+          setting: "granted",
+          origin: `chrome-extension://${extensionId}`,
+        });
+      }
+      await popup.send("Page.bringToFront");
+      await popup.evaluate('navigator.clipboard.writeText("e2e-one-time-secret")', true, true);
+      const pasted = await callToolWithApprovals("paste_secret", { page: protectedPage, selector: "#pass" }, ["allow"]);
+      check(
+        !pasted.result.is_error && pasted.answered.join(",") === "browser_paste_secret" && !pasted.result.output.includes("e2e-one-time-secret"),
+        "clipboard paste gets fresh approval without returning its value",
+        pasted,
+      );
+      const secretState = await callToolWithApprovals("evaluate_script", {
+        page: protectedPage,
+        expression: "document.getElementById('pass').value",
+      });
+      check(
+        secretState.result.output.endsWith("\ne2e-one-time-secret") && secretState.answered.join(",") === "browser_evaluate_script",
+        "the approved clipboard value reached the protected password field",
+        secretState,
+      );
+      const secretHistory = await callTool("history", { page: protectedPage });
+      check(!secretHistory.output.includes("e2e-one-time-secret") && !secretHistory.output.includes("#pass"), "secret and selector stay out of history", secretHistory);
+    }
 
     // Stop everything from the Strata side.
     const stopped = await api("/plugins/browser/stop-all", { method: "POST" });

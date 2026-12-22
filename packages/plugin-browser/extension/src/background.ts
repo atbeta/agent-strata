@@ -36,6 +36,7 @@ import {
   focusExpression,
   focusSelectExpression,
   insertHtmlExpression,
+  pasteSecretExpression,
   rafSampleExpression,
   readTextExpression,
   resolveElementExpression,
@@ -147,6 +148,20 @@ interface CachedResponseBody {
   bytes: number;
 }
 
+interface DownloadRecord {
+  id: string;
+  guid: string;
+  url: string;
+  startedAt: number;
+  state: "in_progress" | "complete" | "interrupted";
+  bytesReceived: number;
+  totalBytes: number;
+  downloadId?: number;
+  filename?: string;
+  exists?: boolean;
+  error?: string;
+}
+
 interface TabRuntime {
   attached: boolean;
   domains: Set<string>;
@@ -189,6 +204,10 @@ interface TabRuntime {
   routes: Route[];
   routeSeq: number;
   emulated?: { width: number; height: number; deviceScaleFactor: number; mobile: boolean };
+  mediaEmulation?: { colorScheme?: string; reducedMotion?: string; forcedColors?: boolean };
+  networkEmulation?: string;
+  cpuRate?: number;
+  downloads: DownloadRecord[];
   tracing?: { startedAt: number };
   traceDone?: (stream: string | undefined) => void;
 }
@@ -214,6 +233,8 @@ class PageError extends Error {
 let clientId = "";
 let browserSessionId = "";
 let accessMode: BrowserAccessMode = "strict";
+let protectedOrigins = new Set<string>();
+const protectedApprovals = new Map<string, { tabId: number; tool: string; expiresAt: number }>();
 let server: string | undefined;
 let token: string | undefined;
 let pendingCode: string | undefined;
@@ -346,6 +367,7 @@ function runtimeFor(tabId: number): TabRuntime {
       networkExtras: new Map(),
       routes: [],
       routeSeq: 0,
+      downloads: [],
     };
     runtimes.set(tabId, runtime);
   }
@@ -735,6 +757,9 @@ function requestBridge<T = unknown>(method: string, params: Record<string, unkno
 
 async function applyState(frame: StateFrame): Promise<void> {
   if (frame.mode === "strict" || frame.mode === "shared") accessMode = frame.mode;
+  if (Array.isArray(frame.protectedOrigins)) {
+    protectedOrigins = new Set(frame.protectedOrigins.filter((origin): origin is string => typeof origin === "string" && isHttpUrl(origin)));
+  }
   const next = new Map<number, WireGrant>();
   for (const grant of frame.grants) {
     if (isLocallyStopped(grant)) {
@@ -1249,6 +1274,34 @@ function clearStaleChildSessions(runtime: TabRuntime, beforeEpoch: number): void
   }
 }
 
+function syncChromeDownload(item: chrome.downloads.DownloadItem): void {
+  const started = Date.parse(item.startTime);
+  for (const runtime of runtimes.values()) {
+    for (const record of runtime.downloads) {
+      const matchesId = record.downloadId === item.id;
+      const matchesUrl = record.downloadId === undefined && (record.url === item.url || record.url === item.finalUrl) &&
+        Number.isFinite(started) && Math.abs(started - record.startedAt) <= 15_000;
+      if (!matchesId && !matchesUrl) continue;
+      record.downloadId = item.id;
+      record.filename = item.filename || record.filename;
+      record.state = item.state === "complete" ? "complete" : item.state === "interrupted" ? "interrupted" : "in_progress";
+      record.bytesReceived = item.bytesReceived;
+      record.totalBytes = item.totalBytes;
+      record.exists = item.exists;
+      record.error = item.error;
+    }
+  }
+}
+
+chrome.downloads.onCreated.addListener((item) => syncChromeDownload(item));
+chrome.downloads.onChanged.addListener((delta) => {
+  const known = [...runtimes.values()].some((runtime) => runtime.downloads.some((record) => record.downloadId === delta.id));
+  if (!known) return;
+  void chrome.downloads.search({ id: delta.id }).then((items) => {
+    if (items[0]) syncChromeDownload(items[0]);
+  });
+});
+
 chrome.debugger.onEvent.addListener((source, method, params) => {
   const tabId = source.tabId;
   if (typeof tabId !== "number") return;
@@ -1444,6 +1497,38 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
       typeof entry.text === "string" ? entry.text : "",
       frameAliasForSession(runtime, sessionId),
     );
+    return;
+  }
+  if (method === "Page.downloadWillBegin") {
+    const guid = typeof data.guid === "string" ? data.guid : "";
+    const url = typeof data.url === "string" ? data.url : "";
+    const activeUntil = actingUntil.get(tabId) ?? 0;
+    if (!guid || !url || activeUntil < Date.now()) return;
+    const record: DownloadRecord = {
+      id: `d_${guid}`,
+      guid,
+      url,
+      startedAt: Date.now(),
+      state: "in_progress",
+      bytesReceived: 0,
+      totalBytes: -1,
+    };
+    runtime.downloads.push(record);
+    if (runtime.downloads.length > 20) runtime.downloads.shift();
+    void chrome.downloads.search({ url }).then((items) => {
+      for (const item of items.slice(-5)) syncChromeDownload(item);
+    }).catch(() => {});
+    return;
+  }
+  if (method === "Page.downloadProgress") {
+    const guid = typeof data.guid === "string" ? data.guid : "";
+    const record = runtime.downloads.find((item) => item.guid === guid);
+    if (!record) return;
+    if (data.state === "completed") record.state = "complete";
+    else if (data.state === "canceled") record.state = "interrupted";
+    else record.state = "in_progress";
+    if (typeof data.receivedBytes === "number") record.bytesReceived = data.receivedBytes;
+    if (typeof data.totalBytes === "number") record.totalBytes = data.totalBytes;
     return;
   }
   if (method === "Network.requestWillBeSent") {
@@ -1966,7 +2051,7 @@ async function evaluateInFrame(
   return evaluate(tabId, expression, frame.sessionId, contextId);
 }
 
-let cleaning: Promise<unknown> = Promise.resolve();
+let offscreenQueue: Promise<unknown> = Promise.resolve();
 
 /** Clean HTML for a paste in the offscreen document, which is open only for the call. */
 function cleanForPaste(html: string, baseUrl: string): Promise<CleanHtml> {
@@ -1991,8 +2076,42 @@ function cleanForPaste(html: string, baseUrl: string): Promise<CleanHtml> {
       await chrome.offscreen.closeDocument().catch(() => {});
     }
   };
-  const next = cleaning.then(run);
-  cleaning = next.catch(() => {});
+  const next = offscreenQueue.then(run);
+  offscreenQueue = next.catch(() => {});
+  return next;
+}
+
+function readClipboardSecret(): Promise<string> {
+  const run = async (): Promise<string> => {
+    const helper = await chrome.windows.create({
+      url: chrome.runtime.getURL("offscreen.html"),
+      type: "popup",
+      focused: true,
+      width: 240,
+      height: 120,
+    });
+    if (!helper || typeof helper.id !== "number") throw new PageError("CLIPBOARD_READ", "Chrome could not open the focused clipboard helper window.");
+    try {
+      let reply: unknown;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        reply = await chrome.runtime.sendMessage({ type: "read-clipboard" }).catch(() => undefined);
+        if (isObject(reply) && reply.ok === true) break;
+        if (isObject(reply) && typeof reply.error === "string" && !/not focused/i.test(reply.error)) break;
+        await sleep(50);
+      }
+      if (!isObject(reply) || reply.ok !== true || typeof reply.text !== "string") {
+        const reason = isObject(reply) && typeof reply.error === "string" ? `: ${reply.error.slice(0, 300)}` : "";
+        throw new PageError("CLIPBOARD_READ", `Chrome did not allow clipboard reading; check the extension permission and try again after approval${reason}`);
+      }
+      if (!reply.text) throw new PageError("CLIPBOARD_EMPTY", "The clipboard contains no text to paste.");
+      if (reply.text.length > 100_000) throw new PageError("CLIPBOARD_TOO_LARGE", "Clipboard text is limited to 100000 characters.");
+      return reply.text;
+    } finally {
+      if (typeof helper.id === "number") await chrome.windows.remove(helper.id).catch(() => {});
+    }
+  };
+  const next = offscreenQueue.then(run);
+  offscreenQueue = next.catch(() => {});
   return next;
 }
 
@@ -2584,6 +2703,8 @@ const ACTING_METHODS = new Set([
   "page.fill",
   "page.fill_form",
   "page.insert_html",
+  "page.navigate",
+  "page.paste_secret",
   "page.press",
   "page.set_files",
 ]);
@@ -2596,6 +2717,60 @@ const actingUntil = new Map<number, number>();
 
 /** Tabs that an agent action made a granted page open; only these can be adopted. */
 const openedByAction = new Set<number>();
+
+const PROTECTED_METHODS = new Set([
+  "page.activate",
+  "page.click",
+  "page.close",
+  "page.drag",
+  "page.drop_files",
+  "page.emulate",
+  "page.evaluate",
+  "page.fill",
+  "page.fill_form",
+  "page.insert_html",
+  "page.navigate",
+  "page.press",
+  "page.resize",
+  "page.route",
+  "page.scroll",
+  "page.set_files",
+  "page.unroute",
+]);
+
+function protectedUrl(raw: string | undefined): boolean {
+  if (!raw) return false;
+  try {
+    return protectedOrigins.has(new URL(raw).origin);
+  } catch {
+    return false;
+  }
+}
+
+async function enforceProtectedAction(tabId: number, grant: WireGrant, method: string, params: Record<string, unknown>): Promise<void> {
+  const requiredByMethod = method === "page.paste_secret";
+  if (!requiredByMethod && !PROTECTED_METHODS.has(method)) return;
+  let framed = false;
+  let frameProtected = false;
+  const frameSpec = typeof params.frame === "string" ? params.frame : parseElementRef(params.ref)?.frameAlias;
+  if (frameSpec) {
+    framed = true;
+    const runtime = await requireAttached(tabId);
+    const { frame } = await resolveTargetFrame(tabId, runtime, frameSpec, params.ref);
+    frameProtected = protectedUrl(frame.url);
+  }
+  const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+  const topProtected = protectedUrl(tab?.url) || protectedUrl(grant.url);
+  const required = requiredByMethod || topProtected || frameProtected || (framed && protectedOrigins.size > 0);
+  if (!required) return;
+  const token = typeof params.approval === "string" ? params.approval : "";
+  const tool = typeof params.approvalTool === "string" ? params.approvalTool : "";
+  const approval = protectedApprovals.get(token);
+  if (!approval || approval.expiresAt < Date.now() || approval.tabId !== tabId || approval.tool !== tool) {
+    throw new PageError("PROTECTED_CONFIRM", "This page or clipboard action needs fresh reader approval through Strata.");
+  }
+  protectedApprovals.delete(token);
+}
 
 async function pageDoctor(tabId: number): Promise<Record<string, unknown>> {
   needGrant(tabId, true, true);
@@ -2621,7 +2796,9 @@ async function pageDoctor(tabId: number): Promise<Record<string, unknown>> {
       .map((entry) => ({ seq: entry.seq, text: entry.text.slice(0, 500), ...(entry.frame ? { frame: entry.frame } : {}) })),
     pendingRequests: runtime.networkEntries.filter((entry) => entry.status === undefined && entry.failed === undefined).length,
     routeCount: runtime.routes.length,
-    emulated: runtime.emulated !== undefined,
+    navEpoch: runtime.navEpoch,
+    emulated:
+      runtime.emulated !== undefined || runtime.mediaEmulation !== undefined || runtime.networkEmulation !== undefined || runtime.cpuRate !== undefined,
     tracing: runtime.tracing !== undefined,
   };
 }
@@ -2695,9 +2872,25 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
 
   const tabId = typeof params.tabId === "number" ? params.tabId : -1;
   if (tabId <= 0) throw new PageError("BAD_REQUEST", "tabId is required");
-  if (method === "page.navigate") return pageNavigate(tabId, params, signal);
   if (method === "page.doctor") return pageDoctor(tabId);
+  if (method === "page.approve") {
+    needGrant(tabId);
+    const token = typeof params.approval === "string" ? params.approval : "";
+    const tool = typeof params.approvalTool === "string" ? params.approvalTool : "";
+    if (!/^ba_[A-Za-z0-9_-]{20,100}$/.test(token) || !/^[a-z][a-z0-9_]*$/.test(tool)) {
+      throw new PageError("BAD_REQUEST", "a valid approval token and tool are required");
+    }
+    for (const [id, approval] of protectedApprovals) if (approval.expiresAt < Date.now()) protectedApprovals.delete(id);
+    protectedApprovals.set(token, { tabId, tool, expiresAt: Date.now() + 30_000 });
+    return { ok: true };
+  }
+  if (method === "page.navigate") {
+    const grant = needGrant(tabId, true, true);
+    await enforceProtectedAction(tabId, grant, method, params);
+    return pageNavigate(tabId, params, signal);
+  }
   const grant = needGrant(tabId);
+  await enforceProtectedAction(tabId, grant, method, params);
 
   switch (method) {
     case "page.frames": {
@@ -3545,6 +3738,25 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
       }
       return { ...result, ok: true };
     }
+    case "page.paste_secret": {
+      const runtime = await requireAttached(tabId);
+      const target = targetFrom(params, true)!;
+      const { frame } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
+      const secret = await readClipboardSecret();
+      const result = await untilReady(
+        tabId,
+        runtime,
+        frame,
+        target,
+        () => pasteSecretExpression(target, secret, params.replace !== false),
+        waitBudget(params),
+        signal,
+      );
+      if (result.handled !== true && result.fallback !== true) {
+        throw new PageError("PASTE_UNHANDLED", "The field did not handle paste and the insertText fallback did not apply.");
+      }
+      return { ok: true, frame: frame.alias, handled: result.handled === true, fallback: result.fallback === true };
+    }
     case "page.press": {
       const runtime = await requireAttached(tabId);
       const key = typeof params.key === "string" ? params.key : "";
@@ -3626,6 +3838,63 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
       await sleep(80);
       const viewport = await evaluate(tabId, "({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio })").catch(() => undefined);
       return { emulated: runtime.emulated ?? null, viewport: isObject(viewport) ? viewport : null };
+    }
+    case "page.emulate": {
+      const runtime = await requireAttached(tabId);
+      if (params.reset === true) {
+        await cdp(tabId, "Emulation.setEmulatedMedia", { features: [] });
+        await cdp(tabId, "Network.emulateNetworkConditions", {
+          offline: false,
+          latency: 0,
+          downloadThroughput: -1,
+          uploadThroughput: -1,
+        });
+        await cdp(tabId, "Emulation.setCPUThrottlingRate", { rate: 1 });
+        runtime.mediaEmulation = undefined;
+        runtime.networkEmulation = undefined;
+        runtime.cpuRate = undefined;
+      } else {
+        const current = runtime.mediaEmulation ?? {};
+        const media = {
+          colorScheme: typeof params.color_scheme === "string" ? params.color_scheme : current.colorScheme,
+          reducedMotion: typeof params.reduced_motion === "string" ? params.reduced_motion : current.reducedMotion,
+          forcedColors: typeof params.forced_colors === "boolean" ? params.forced_colors : current.forcedColors,
+        };
+        if (params.color_scheme !== undefined || params.reduced_motion !== undefined || params.forced_colors !== undefined) {
+          const features = [
+            ...(media.colorScheme ? [{ name: "prefers-color-scheme", value: media.colorScheme }] : []),
+            ...(media.reducedMotion ? [{ name: "prefers-reduced-motion", value: media.reducedMotion }] : []),
+            ...(media.forcedColors !== undefined ? [{ name: "forced-colors", value: media.forcedColors ? "active" : "none" }] : []),
+          ];
+          await cdp(tabId, "Emulation.setEmulatedMedia", { features });
+          runtime.mediaEmulation = media;
+        }
+        if (typeof params.network === "string") {
+          const presets: Record<string, { offline: boolean; latency: number; downloadThroughput: number; uploadThroughput: number }> = {
+            online: { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 },
+            offline: { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 },
+            "slow-3g": { offline: false, latency: 400, downloadThroughput: 50_000, uploadThroughput: 50_000 },
+            "fast-3g": { offline: false, latency: 150, downloadThroughput: 200_000, uploadThroughput: 200_000 },
+          };
+          const preset = presets[params.network];
+          if (!preset) throw new PageError("BAD_REQUEST", "unknown network preset");
+          await cdp(tabId, "Network.emulateNetworkConditions", preset);
+          runtime.networkEmulation = params.network;
+        }
+        if (typeof params.cpu_rate === "number") {
+          const rate = Math.min(20, Math.max(1, params.cpu_rate));
+          await cdp(tabId, "Emulation.setCPUThrottlingRate", { rate });
+          runtime.cpuRate = rate;
+        }
+      }
+      await sleep(80);
+      return {
+        active: {
+          ...(runtime.mediaEmulation ? { media: runtime.mediaEmulation } : {}),
+          ...(runtime.networkEmulation ? { network: runtime.networkEmulation } : {}),
+          ...(runtime.cpuRate !== undefined ? { cpuRate: runtime.cpuRate } : {}),
+        },
+      };
     }
     case "page.route": {
       const runtime = await requireAttached(tabId);
@@ -3981,6 +4250,34 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
         ...(responseBodyTruncated ? { responseBodyTruncated: true } : {}),
         ...(responseBodyError ? { responseBodyError } : {}),
       };
+    }
+    case "page.downloads": {
+      const runtime = await requireAttached(tabId);
+      const id = typeof params.id === "string" ? params.id : "";
+      const waitMs = Math.min(30_000, Math.max(0, typeof params.wait_ms === "number" ? Math.floor(params.wait_ms) : 0));
+      const started = Date.now();
+      for (;;) {
+        assertStillGranted(grant);
+        const entries = runtime.downloads.filter((entry) => !id || entry.id === id);
+        const settled = id
+          ? entries.some((entry) => entry.state !== "in_progress")
+          : entries.length > 0 && entries.every((entry) => entry.state !== "in_progress");
+        if ((entries.length > 0 && (waitMs === 0 || settled)) || Date.now() - started >= waitMs) {
+          return {
+            entries: entries.slice(-20).map((entry) => ({
+              id: entry.id,
+              url: entry.url,
+              state: entry.state,
+              bytesReceived: entry.bytesReceived,
+              totalBytes: entry.totalBytes,
+              ...(entry.filename ? { filename: entry.filename } : {}),
+              ...(entry.exists !== undefined ? { exists: entry.exists } : {}),
+              ...(entry.error ? { error: entry.error } : {}),
+            })),
+          };
+        }
+        await sleepUnlessAborted(100, signal);
+      }
     }
     case "page.handoff": {
       const reason = typeof params.reason === "string" ? params.reason.slice(0, 500) : "The agent needs you to complete a step in this page.";

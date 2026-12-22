@@ -21,14 +21,24 @@ export function createAuthorizer(deps: {
     tool: string,
     input: Record<string, unknown>,
   ): Promise<"allow" | "deny">;
+  approvalFor?(sessionId: string, tool: ToolEntry, input: Record<string, unknown>): Promise<"ask" | undefined>;
+  approved?(sessionId: string, tool: ToolEntry, input: Record<string, unknown>): Promise<Record<string, unknown> | undefined>;
+  nested?(
+    sessionId: string,
+    tool: ToolEntry,
+    input: Record<string, unknown>,
+  ): Promise<{ entry: ToolEntry; input: Record<string, unknown> }[]>;
   audit?(sessionId: string, tool: ToolEntry, verdict: Decision): void;
 }) {
-  return async (
+  const authorize = async (
     sessionId: string,
     tool: ToolEntry,
     input: Record<string, unknown>,
   ): Promise<AuthorizationResult> => {
-    const verdict = judgeToolCall(deps.policyFor(sessionId), tool, input);
+    let verdict = judgeToolCall(deps.policyFor(sessionId), tool, input);
+    if (verdict.decision !== "deny" && (await deps.approvalFor?.(sessionId, tool, input)) === "ask") {
+      verdict = { ...verdict, decision: "ask", reason: "plugin requires fresh approval" };
+    }
     deps.audit?.(sessionId, tool, verdict);
 
     if (verdict.decision === "deny") {
@@ -38,7 +48,13 @@ export function createAuthorizer(deps: {
     if (verdict.decision === "ask") {
       const decision = await deps.askPermission(sessionId, tool.name, input);
       if (decision === "deny") return { allow: false, status: 403, error: "permission denied" };
+      Object.assign(input, await deps.approved?.(sessionId, tool, input));
+    }
+    for (const step of (await deps.nested?.(sessionId, tool, input)) ?? []) {
+      const allowed = await authorize(sessionId, step.entry, step.input);
+      if (!allowed.allow) return allowed;
     }
     return { allow: true };
   };
+  return authorize;
 }

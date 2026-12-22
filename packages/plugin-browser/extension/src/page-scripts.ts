@@ -807,6 +807,62 @@ export function insertHtmlExpression(
 })()`;
 }
 
+export function pasteSecretExpression(target: Target, secret: string, replace: boolean): string {
+  return `(async () => {
+  ${resolver(target)}
+  const SECRET = ${JSON.stringify(secret)};
+  const REPLACE = ${JSON.stringify(replace)};
+  const found = resolve();
+  if (!found.el) return { ok: false, why: found.why, retry: !!found.retry };
+  const el = found.el;
+  const input = el instanceof HTMLInputElement;
+  const textarea = el instanceof HTMLTextAreaElement;
+  const contenteditable = el.isContentEditable === true;
+  if (!input && !textarea && !contenteditable) return { ok: false, why: "the target is not editable", retry: false };
+  if (input && !["text", "password", "search", "url", "tel"].includes((el.type || "text").toLowerCase())) {
+    return { ok: false, why: "this input type cannot receive a text secret", retry: false };
+  }
+  if (el.disabled === true || el.readOnly === true || el.getAttribute("aria-disabled") === "true" || el.getAttribute("aria-readonly") === "true") {
+    return { ok: false, why: "the element is disabled or read-only", retry: true };
+  }
+  const rect = el.getBoundingClientRect();
+  const style = getComputedStyle(el);
+  if (!rect.width || !rect.height || style.visibility === "hidden" || style.display === "none") {
+    return { ok: false, why: "the element is not visible", retry: true };
+  }
+  el.focus();
+  if (REPLACE && (input || textarea)) el.setSelectionRange(0, el.value.length);
+  if (REPLACE && contenteditable) {
+    const tree = el.getRootNode();
+    const selection = tree.getSelection ? tree.getSelection() : window.getSelection();
+    if (selection) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+  }
+  const data = new DataTransfer();
+  data.setData("text/plain", SECRET);
+  let event;
+  try {
+    event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true, composed: true });
+  } catch {
+    event = new Event("paste", { bubbles: true, cancelable: true, composed: true });
+  }
+  if (!event.clipboardData) {
+    try { Object.defineProperty(event, "clipboardData", { value: data }); } catch {}
+  }
+  el.dispatchEvent(event);
+  const handled = event.defaultPrevented === true;
+  let fallback = false;
+  if (!handled) {
+    try { fallback = document.execCommand("insertText", false, SECRET) === true; } catch {}
+  }
+  return { ok: true, doc: found.doc, handled, fallback };
+})()`;
+}
+
 /** Set a checkbox or radio button to a desired checked state with input/change events. */
 export function setCheckedExpression(target: Target, checked: boolean): string {
   return `(() => {

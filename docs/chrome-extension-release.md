@@ -88,6 +88,10 @@ Requires the Agent Strata desktop app (free) for pairing. Without it the extensi
   `Learns which page opened a new tab (onCreatedNavigationTarget only), so that when the agent's own action on a handed-over tab opens another tab, the agent can be told and can ask to take it over. Only tabs opened from a handed-over tab during the agent's action or within 5 seconds after it are reported; all other events are ignored, and no browsing history is recorded.`
 - **offscreen**
   `Creates a short-lived offscreen document (reason DOM_PARSER) to clean HTML the agent pastes into a rich-text editor: scripts, frames, event handlers and script URLs are removed before the HTML reaches the page. A service worker has no DOM parser, and the page's own parser can be blocked by its Trusted Types policy. The document loads no remote content and closes when the paste is prepared.`
+- **downloads**
+  `Confirms only downloads newly triggered by an agent action on an authorized tab. CDP events are associated with the tab and action time window; Chrome download events update only those records. The extension returns the file name/path, state and byte counts to the local service. It does not list unrelated download history or read downloaded file contents.`
+- **clipboardRead**
+  `After a fresh user approval for each paste, a short-lived focused extension window reads the current text clipboard once so a password or token can be pasted without exposing it to the agent. The value is used directly for that paste and is absent from tool input/output, action history and audit logs. The clipboard is not changed and no clipboardWrite permission is requested.`
 - **Host permissions**: none requested. **Remote code**: no — everything is bundled; no script is loaded from a server. **Web-accessible resources**: none.
 
 ### 3.3 Privacy practices 标签

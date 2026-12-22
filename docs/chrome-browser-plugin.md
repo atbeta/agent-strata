@@ -140,6 +140,8 @@ Bridge 复用现有 service 端口的插件 WS 升级路径，不另开端口。
 >
 > 1.7（2026-12-23）补人工接管与只读诊断：新增 `browser_handoff`，在页面顶部显示纯文本原因后复用扩展本地停止、detach 和撤权路径；shared 模式下该页持续排除，只有读者显式重新授权才能恢复，标签页保持打开。新增 `browser_doctor`，可诊断 paused/blocked 页，汇总扩展、grant、attach、文档、最近失败请求、控制台错误和会话 history，返回 network/console 的 seq 指针，不自动修复。插件通过现有 `systemPrompt` hook 注入简短工作流（快照 → 动作 expect → assert；失败查 history/doctor；人工步骤 handoff；结果未知不重试），远程/无人值守等被禁止会话不注入。工具数 33 → 35，扩展/插件版本 1.7.0。
 >
+> 1.8（2026-12-23）补受限场景能力：新增 `browser_emulate`（媒体、offline/弱网、CPU，按 tab 隔离，reset/release/stop/detach 恢复，不复位 viewport）、`browser_downloads`（CDP 按 frame + 动作时间窗关联，只查询匹配下载 id，不列既有历史、不读文件内容）、`browser_paste_secret` 和白名单 `browser_batch`。插件新增 `protectedOrigins` 精确 origin 设置；统一 authorizer 支持插件动态审批、批准后的一次性内部凭据及嵌套调用展开，HTTP/MCP 共用。受保护写入/脚本必须新鲜审批，Bridge 签发 30 秒、绑定 tab/tool 的票据，扩展动作前消费；framed 动作保守审批。秘密粘贴每次强制审批，短暂打开聚焦的扩展小窗满足 Chrome 剪贴板读取限制，内容不进参数、结果、history 或审计。batch 最多 12 步、总预算 90 秒，宿主先逐步执行策略/审批，再顺序执行，失败、取消或导航即停。扩展新增 `downloads` 与 `clipboardRead` 权限，不申请 clipboardWrite。工具数 35 → 39，扩展/插件版本 1.8.0。
+>
 > **运行边界与硬约束**：
 > - **后台标签节流**：Chrome 会节流未激活/隐藏标签页的 `requestAnimationFrame` 与定时器。附着时默认开启 `Emulation.setFocusEmulationEnabled` 以维持基本交互，但做视觉/过渡/动画时序校验前应调用 `browser_activate` 将标签页切到前台。
 > - **被动观测不回溯**：`browser_text_events`、`browser_network`、`browser_console_messages` 仅记录附着（attach）之后发生的事件，无法回溯首次附着前的页面历史（用 `browser_open` 新开页签会先附着再导航，因此包含首屏）。

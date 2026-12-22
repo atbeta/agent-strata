@@ -608,6 +608,43 @@ export class PluginHost {
     return record.manifest.selfAuthenticatedUpgrade?.includes(match[2]!) === true;
   }
 
+  /** Dynamic policy supplied by the plugin that owns the tool. */
+  async toolApproval(
+    sessionId: string,
+    entry: ToolEntry,
+    input: Record<string, unknown>,
+  ): Promise<"ask" | undefined> {
+    const found = this.resolveTool(entry.plugin_id, entry.tool);
+    if (!found) return undefined;
+    return found.record.plugin.toolApproval?.({ tool: entry.tool, input, sessionId });
+  }
+
+  /** Let the owning plugin attach a private, one-dispatch credential after approval. */
+  async toolApproved(
+    sessionId: string,
+    entry: ToolEntry,
+    input: Record<string, unknown>,
+  ): Promise<Record<string, unknown> | undefined> {
+    const found = this.resolveTool(entry.plugin_id, entry.tool);
+    if (!found) return undefined;
+    return found.record.plugin.toolApproved?.({ tool: entry.tool, input, sessionId });
+  }
+
+  /** Resolve composite steps through the same tool registry and retain their mutable inputs for approval tickets. */
+  nestedToolCalls(
+    sessionId: string,
+    entry: ToolEntry,
+    input: Record<string, unknown>,
+  ): { entry: ToolEntry; input: Record<string, unknown> }[] {
+    const found = this.resolveTool(entry.plugin_id, entry.tool);
+    const nested = found?.record.plugin.nestedToolCalls?.({ tool: entry.tool, input, sessionId }) ?? [];
+    return nested.map((step) => {
+      const resolved = this.resolveTool(entry.plugin_id, step.tool);
+      if (!resolved) throw new Error(`no nested tool ${entry.plugin_id}_${step.tool}`);
+      return { entry: resolved.entry, input: step.input };
+    });
+  }
+
   // -------------------------------------------------------------------------
   // Hooks
   // -------------------------------------------------------------------------

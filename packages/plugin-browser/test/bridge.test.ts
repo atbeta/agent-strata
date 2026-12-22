@@ -30,13 +30,14 @@ function fakeSocket() {
   };
 }
 
-function makeBridge() {
+function makeBridge(protectedOrigins?: string) {
   let now = 1_000_000_000;
   if (!dir) dir = mkdtempSync(join(tmpdir(), "strata-browser-bridge-"));
   const bridge = new BrowserBridge({
     dataDir: dir,
     now: () => now,
     pairingTtlMs: 100,
+    protectedOrigins,
   });
   return { bridge, advance: (ms: number) => (now += ms), dir: dir! };
 }
@@ -1650,4 +1651,156 @@ test("handoff stops a shared tab until the reader explicitly grants it again", a
   );
   const restored = lastState(socket).grants.find((grant) => grant.tabId === 42);
   expect(restored?.createdBy).toBe("user");
+});
+
+
+test("protected writes need a one-use approval credential bound to the tool", async () => {
+  const { bridge } = makeBridge("https://protected.example");
+  const { socket, handlers } = await pairClient(bridge, "client_protected", "bs_protected", "1.8.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 51, title: "Protected", url: "https://protected.example/form" }] } }),
+  );
+  expect(framesOf(socket).some((frame) => frame.t === "state" && JSON.stringify(frame).includes("protected.example"))).toBe(true);
+  const page = lastState(socket).grants[0]!.id;
+  const refused = await bridge.callTool("click_element", { page, ref: "e1" }, "ses_protected");
+  expect(refused.output).toContain('"code":"confirmation_required"');
+  expect(framesOf(socket).some((frame) => frame.method === "page.click")).toBe(false);
+
+  const approving = bridge.approved("click_element", { page, ref: "e1" }, "ses_protected");
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.approve"), { ok: true });
+  const extra = await approving;
+  expect(typeof extra?.__browserApproval).toBe("string");
+  const pending = bridge.callTool("click_element", { page, ref: "e1", ...extra }, "ses_protected");
+  await Bun.sleep(5);
+  const click = latestRequest(socket, "page.click");
+  expect(click.params.approval).toBe(extra!.__browserApproval);
+  expect(click.params.approvalTool).toBe("click_element");
+  answerRequest(handlers, socket, click, { ok: true });
+  expect((await pending).isError).toBeUndefined();
+
+  const replay = bridge.callTool("click_element", { page, ref: "e1", ...extra }, "ses_protected");
+  await Bun.sleep(5);
+  const replayed = latestRequest(socket, "page.click");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "res", id: replayed.id, ok: false, error: { code: "PROTECTED_CONFIRM", message: "approval already consumed" } }),
+  );
+  const replayedResult = await replay;
+  expect(replayedResult.isError).toBe(true);
+  expect(replayedResult.output).toContain('"outcome":"not_sent"');
+});
+
+test("paste_secret always needs approval and never carries or reports the secret", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_secret", "bs_secret", "1.8.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 52, title: "Secret", url: "https://secret.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+  const refused = await bridge.callTool("paste_secret", { page, selector: "#password" }, "ses_secret");
+  expect(refused.output).toContain('"code":"confirmation_required"');
+
+  const approving = bridge.approved("paste_secret", { page, selector: "#password" }, "ses_secret");
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.approve"), { ok: true });
+  const extra = await approving;
+  const pending = bridge.callTool("paste_secret", { page, selector: "#password", ...extra }, "ses_secret");
+  await Bun.sleep(5);
+  const request = latestRequest(socket, "page.paste_secret");
+  expect(request.params.selector).toBe("#password");
+  expect(request.params.text).toBeUndefined();
+  expect(request.params.value).toBeUndefined();
+  answerRequest(handlers, socket, request, { ok: true, handled: false, fallback: true });
+  const result = await pending;
+  expect(result.output).toContain("insertText fallback");
+  expect(result.output).toContain("value and its length were not returned");
+  expect(result.output).not.toContain("#password");
+  const history = await bridge.callTool("history", {}, "ses_secret");
+  expect(history.output).not.toContain("#password");
+});
+
+test("emulate and downloads forward narrow parameters and redact download URLs", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_scenarios", "bs_scenarios", "1.8.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 53, title: "Scenarios", url: "https://scenario.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+  const emulating = bridge.callTool(
+    "emulate",
+    { page, color_scheme: "dark", reduced_motion: "reduce", network: "offline", cpu_rate: 4 },
+    "ses_scenarios",
+  );
+  await Bun.sleep(5);
+  const emulation = latestRequest(socket, "page.emulate");
+  expect(emulation.params).toMatchObject({ color_scheme: "dark", reduced_motion: "reduce", network: "offline", cpu_rate: 4 });
+  answerRequest(handlers, socket, emulation, { active: { network: "offline", cpuRate: 4 } });
+  expect((await emulating).output).toContain("emulation updated");
+
+  const downloading = bridge.callTool("downloads", { page, wait_ms: 1000 }, "ses_scenarios");
+  await Bun.sleep(5);
+  const downloads = latestRequest(socket, "page.downloads");
+  answerRequest(handlers, socket, downloads, {
+    entries: [{
+      id: "d_abc-123",
+      url: "https://scenario.example/report.csv?token=secret",
+      state: "complete",
+      bytesReceived: 12,
+      totalBytes: 12,
+      filename: "/tmp/report.csv",
+      exists: true,
+    }],
+  });
+  const result = await downloading;
+  expect(result.output).toContain("d_abc-123 · complete · 12/12 bytes");
+  expect(result.output).toContain("https://scenario.example/report.csv");
+  expect(result.output).toContain("/tmp/report.csv");
+  expect(result.output).not.toContain("token=secret");
+});
+
+test("batch reuses the authorized plan and stops on navigation", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_batch", "bs_batch", "1.8.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 54, title: "Batch", url: "https://batch.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+  const input = {
+    page,
+    steps: [
+      { tool: "snapshot_page", input: { max_elements: 1 } },
+      { tool: "click_element", input: { ref: "e1" } },
+      { tool: "press_key", input: { key: "Enter" } },
+    ],
+  };
+  const expanded = bridge.nestedToolCalls("batch", input, "ses_batch");
+  expect(expanded?.map((step) => step.tool)).toEqual(["snapshot_page", "click_element", "press_key"]);
+  expect(expanded?.every((step) => step.input.page === page)).toBe(true);
+
+  const pending = bridge.callTool("batch", input, "ses_batch");
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.doctor"), { navEpoch: 0 });
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.snapshot"), { elements: [] });
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.doctor"), { navEpoch: 0 });
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.doctor"), { navEpoch: 0 });
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.click"), { ok: true });
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.doctor"), { navEpoch: 1 });
+  const result = await pending;
+  expect(result.isError).toBe(true);
+  expect(result.output).toContain("Stopped after step 2: the page navigated");
+  expect(framesOf(socket).some((frame) => frame.method === "page.press")).toBe(false);
+  const history = await bridge.callTool("history", {}, "ses_batch");
+  expect(history.output).toContain("snapshot_page");
+  expect(history.output).toContain("click_element");
+  expect(history.output).toContain("batch");
 });

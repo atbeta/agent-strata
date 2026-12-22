@@ -101,6 +101,66 @@ describe("tool authorization", () => {
     expect(audits[0]?.decision).toBe("deny");
   });
 
+  test("dynamic approval overrides an allow and attaches a private dispatch credential", async () => {
+    const input: Record<string, unknown> = {};
+    const audits: Decision[] = [];
+    let asks = 0;
+    const authorize = createAuthorizer({
+      policyFor: () => policy("allow"),
+      approvalFor: async () => "ask",
+      approved: async () => ({ __approval: "one-use" }),
+      askPermission: async () => {
+        asks++;
+        return "allow";
+      },
+      audit: (_session, _tool, verdict) => audits.push(verdict),
+    });
+    expect(await authorize("opencode:s1", tool(), input)).toEqual({ allow: true });
+    expect(asks).toBe(1);
+    expect(input.__approval).toBe("one-use");
+    expect(audits[0]?.decision).toBe("ask");
+  });
+
+  test("composite calls authorize every expanded step with its own policy and approval", async () => {
+    const child = tool({ plugin_id: "browser", tool: "click_element", name: "browser_click_element", policy: { default: "allow" } });
+    const childInput: Record<string, unknown> = { ref: "e1" };
+    const asked: string[] = [];
+    const authorize = createAuthorizer({
+      policyFor: () => policy("allow"),
+      approvalFor: async (_session, entry) => entry.name === child.name ? "ask" : undefined,
+      approved: async (_session, entry) => entry.name === child.name ? { __approval: "child-ticket" } : undefined,
+      nested: async (_session, entry) => entry.tool === "batch" ? [{ entry: child, input: childInput }] : [],
+      askPermission: async (_session, name) => {
+        asked.push(name);
+        return "allow";
+      },
+    });
+    const outer = tool({ plugin_id: "browser", tool: "batch", name: "browser_batch", policy: { default: "allow" } });
+    expect(await authorize("opencode:s1", outer, {})).toEqual({ allow: true });
+    expect(asked).toEqual(["browser_click_element"]);
+    expect(childInput.__approval).toBe("child-ticket");
+  });
+
+  test("a nested deny stops the composite without asking for the denied step", async () => {
+    const child = tool({ plugin_id: "browser", tool: "click_element", name: "browser_click_element" });
+    let asks = 0;
+    const authorize = createAuthorizer({
+      policyFor: () => policy("allow", [{ id: "no-click", effect: "deny", tool: "browser_click_element" }]),
+      nested: async (_session, entry) => entry.tool === "batch" ? [{ entry: child, input: {} }] : [],
+      askPermission: async () => {
+        asks++;
+        return "allow";
+      },
+    });
+    const outer = tool({ plugin_id: "browser", tool: "batch", name: "browser_batch", policy: { default: "allow" } });
+    expect(await authorize("opencode:s1", outer, {})).toEqual({
+      allow: false,
+      status: 403,
+      error: "denied: matched rule no-click",
+    });
+    expect(asks).toBe(0);
+  });
+
   test("an ask resolves to the reader's decision", async () => {
     for (const [answer, allowed] of [["allow", true], ["deny", false]] as const) {
       const authorize = createAuthorizer({

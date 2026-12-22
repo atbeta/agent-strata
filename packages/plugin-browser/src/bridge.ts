@@ -7,6 +7,7 @@
 // grants so it can refuse on its own when the desktop cannot answer, but the
 // bridge never trusts it to decide.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -95,6 +96,7 @@ export interface BrowserBridgeOptions {
   requestTimeoutMs?: number;
   idleMs?: number;
   pairingTtlMs?: number;
+  protectedOrigins?: string;
 }
 
 interface Connection {
@@ -227,6 +229,14 @@ interface Expectation {
   timeoutMs: number;
 }
 
+interface BatchStep {
+  tool: string;
+  input: Record<string, unknown>;
+}
+
+const BATCH_PLAN = Symbol("browser.batch.plan");
+type BatchInput = Record<string, unknown> & { [BATCH_PLAN]?: BatchStep[] };
+
 /** How long a session may still take over a tab its action opened. */
 const OPENED_TAB_TTL_MS = 10 * 60_000;
 
@@ -260,6 +270,23 @@ const WRITE_TOOLS = new Set([
 ]);
 const EXPECT_TOOLS = new Set(["click_element", "fill_element", "press_key", "navigate_page"]);
 const HISTORY_LIMIT = 50;
+const BATCH_TOOLS = new Set([
+  "assert",
+  "click_element",
+  "console_messages",
+  "fill_element",
+  "list_frames",
+  "network",
+  "press_key",
+  "read_text",
+  "snapshot_page",
+  "text_events",
+  "wait_for",
+  "wait_response",
+]);
+const PROTECTED_TOOLS = new Set(
+  [...WRITE_TOOLS].filter((tool) => !["batch", "handoff", "open", "paste_secret", "release"].includes(tool)),
+);
 const ACTION_NOT_SENT_CODES = new Set([
   "ACCEPT_MISMATCH",
   "AMBIGUOUS_FRAME",
@@ -272,6 +299,11 @@ const ACTION_NOT_SENT_CODES = new Set([
   "BAD_ROOT",
   "BAD_TARGET",
   "BAD_URL",
+  "CLIPBOARD_EMPTY",
+  "CLIPBOARD_READ",
+  "CLIPBOARD_TOO_LARGE",
+  "CONFIRMATION_REQUIRED",
+  "PROTECTED_CONFIRM",
   "FRAME_CONTEXT_MISSING",
   "FRAME_OFFSET_FAILED",
   "INCOGNITO",
@@ -292,6 +324,22 @@ const ACTION_NOT_SENT_CODES = new Set([
   "TRACING",
   "UNKNOWN_METHOD",
 ]);
+
+function parseProtectedOrigins(raw: string | undefined): Set<string> {
+  const out = new Set<string>();
+  for (const item of (raw ?? "").split(/[\n,]/).map((value) => value.trim()).filter(Boolean).slice(0, 100)) {
+    try {
+      const url = new URL(item);
+      if (!isHttpUrl(item) || url.origin !== item.replace(/\/$/, "") || url.pathname !== "/" && url.pathname !== "") {
+        throw new Error("origin");
+      }
+      out.add(url.origin);
+    } catch {
+      throw new Error(`protectedOrigins entries must be exact http(s) origins such as https://example.com: ${item}`);
+    }
+  }
+  return out;
+}
 
 function normalizeTabs(raw: unknown): TabInfo[] {
   if (!Array.isArray(raw)) return [];
@@ -334,6 +382,8 @@ export class BrowserBridge {
   /** Tabs a session's action opened, by the id that session can take them over with. */
   private readonly openedTabs = new Map<string, OpenedTab>();
   private readonly histories = new Map<string, HistoryEntry[]>();
+  private readonly protectedOrigins: Set<string>;
+  private readonly approvalContext = new AsyncLocalStorage<{ token: string; tool: string }>();
   private pairing: { code: string; expiresAt: number } | undefined;
   private sequence = 0;
   private historySequence = 0;
@@ -344,6 +394,7 @@ export class BrowserBridge {
     this.timeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.idleMs = options.idleMs ?? DEFAULT_GRANT_IDLE_MS;
     this.pairingTtlMs = options.pairingTtlMs ?? PAIRING_CODE_TTL_MS;
+    this.protectedOrigins = parseProtectedOrigins(options.protectedOrigins);
     this.store = new PairingStore(options.dataDir);
     // A corrupt file is a visible failure on enable, not a silent reset.
     this.store.load();
@@ -684,6 +735,7 @@ export class BrowserBridge {
       const frame: StateFrame = {
         t: "state",
         mode: this.store.accessMode(),
+        protectedOrigins: [...this.protectedOrigins],
         grants: [...this.grants.values()]
           .filter((grant) => grant.clientId === conn.clientId)
           .map((grant) => this.wireGrant(grant)),
@@ -1329,7 +1381,17 @@ export class BrowserBridge {
     signal?: AbortSignal,
     timeoutMs?: number,
   ): Promise<T> {
-    return this.ask<T>(this.connFor(grant), method, { tabId: grant.tabId, ...params }, { signal, timeoutMs });
+    const approval = this.approvalContext.getStore();
+    return this.ask<T>(
+      this.connFor(grant),
+      method,
+      {
+        tabId: grant.tabId,
+        ...params,
+        ...(approval?.token && approval.tool !== "batch" ? { approval: approval.token, approvalTool: approval.tool } : {}),
+      },
+      { signal, timeoutMs },
+    );
   }
 
   private touch(grant: BrowserGrant): void {
@@ -1459,6 +1521,68 @@ export class BrowserBridge {
     };
   }
 
+  /** Fresh approval for a protected write/exec, or every clipboard-secret paste. */
+  approvalFor(tool: string, input: Record<string, unknown>, sessionId: string): "ask" | undefined {
+    if (tool === "paste_secret") return "ask";
+    if (!PROTECTED_TOOLS.has(tool) || this.protectedOrigins.size === 0) return undefined;
+    try {
+      const grant = this.resolveTargets(sessionId, input.page)[0]!;
+      const framed = typeof input.frame === "string" || (typeof input.ref === "string" && input.ref.includes(":"));
+      return this.protectedOrigins.has(grant.origin) || (framed && this.protectedOrigins.size > 0) ? "ask" : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Issue a one-use extension credential after the reader accepted the host's prompt. */
+  async approved(
+    tool: string,
+    input: Record<string, unknown>,
+    sessionId: string,
+  ): Promise<Record<string, unknown> | undefined> {
+    if (this.approvalFor(tool, input, sessionId) !== "ask") return undefined;
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 8], "protected actions and clipboard-secret paste");
+    const token = `ba_${randomBytes(24).toString("base64url")}`;
+    await this.sendToGrant(grant, "page.approve", { approval: token, approvalTool: tool }, undefined, 5000);
+    return { __browserApproval: token };
+  }
+
+  nestedToolCalls(tool: string, input: Record<string, unknown>, sessionId: string): BatchStep[] | undefined {
+    if (tool !== "batch") return undefined;
+    return this.batchSteps(input, sessionId);
+  }
+
+  private batchSteps(raw: Record<string, unknown>, sessionId: string): BatchStep[] {
+    const input = raw as BatchInput;
+    if (input[BATCH_PLAN]) return input[BATCH_PLAN];
+    if (!Array.isArray(input.steps) || input.steps.length < 1 || input.steps.length > 12) {
+      throw new BrowserError("steps must contain 1–12 browser actions.", "bad_batch", 400);
+    }
+    const plan: BatchStep[] = input.steps.map((rawStep, index) => {
+      if (!isObject(rawStep) || typeof rawStep.tool !== "string" || !BATCH_TOOLS.has(rawStep.tool)) {
+        throw new BrowserError(`Step ${index + 1} has a tool outside the batch whitelist.`, "bad_batch", 400);
+      }
+      if (rawStep.input !== undefined && !isObject(rawStep.input)) {
+        throw new BrowserError(`Step ${index + 1} input must be an object.`, "bad_batch", 400);
+      }
+      const stepInput: Record<string, unknown> = { ...(isObject(rawStep.input) ? rawStep.input : {}) };
+      if (input.page !== undefined) {
+        if (stepInput.page !== undefined && stepInput.page !== input.page) {
+          throw new BrowserError("Every batch step must use the batch's page.", "bad_batch", 400);
+        }
+        stepInput.page = input.page;
+      } else if (stepInput.page === undefined) {
+        const current = this.activePage.get(sessionId);
+        if (current) stepInput.page = current;
+      }
+      return { tool: rawStep.tool, input: stepInput };
+    });
+    Object.defineProperty(input, BATCH_PLAN, { value: plan, enumerable: false });
+    return plan;
+  }
+
   // -----------------------------------------------------------------------
   // Tools
   // -----------------------------------------------------------------------
@@ -1469,11 +1593,16 @@ export class BrowserBridge {
     sessionId: string,
     signal?: AbortSignal,
   ): Promise<ToolCallResult> {
-    const started = this.now();
-    let result: ToolCallResult;
-    let failure: BrowserError | undefined;
-    try {
-      result = await this.runTool(tool, input, sessionId, signal);
+    const token = typeof input.__browserApproval === "string" ? input.__browserApproval : "";
+    return this.approvalContext.run({ token, tool }, async () => {
+      const started = this.now();
+      let result: ToolCallResult;
+      let failure: BrowserError | undefined;
+      try {
+        if (this.approvalFor(tool, input, sessionId) === "ask" && !token) {
+          throw new BrowserError("This action needs fresh reader approval.", "confirmation_required", 403);
+        }
+        result = await this.runTool(tool, input, sessionId, signal);
     } catch (error) {
       failure =
         error instanceof BrowserError
@@ -1481,9 +1610,10 @@ export class BrowserBridge {
           : new BrowserError(`browser tool failed: ${errorMessage(error)}`, "browser_error", 500, WRITE_TOOLS.has(tool));
       result = this.failureResult(tool, failure);
     }
-    if (tool !== "history") this.recordHistory(tool, input, sessionId, started, result, failure);
-    const note = await this.openedTabsNote(sessionId).catch(() => "");
-    return note ? { ...result, output: result.output + note } : result;
+      if (tool !== "history") this.recordHistory(tool, input, sessionId, started, result, failure);
+      const note = await this.openedTabsNote(sessionId).catch(() => "");
+      return note ? { ...result, output: result.output + note } : result;
+    });
   }
 
   private async runTool(
@@ -1555,6 +1685,8 @@ export class BrowserBridge {
         return await this.evaluateTool(input, sessionId, signal);
       case "resize":
         return await this.resizeTool(input, sessionId, signal);
+      case "emulate":
+        return await this.emulateTool(input, sessionId, signal);
       case "route":
         return await this.routeTool(input, sessionId, signal);
       case "unroute":
@@ -1569,6 +1701,8 @@ export class BrowserBridge {
         return await this.waitResponseTool(input, sessionId, signal);
       case "assert":
         return await this.assertTool(input, sessionId, signal);
+      case "batch":
+        return await this.batchTool(input, sessionId, signal);
       case "click_element":
         return await this.clickTool(input, sessionId, signal);
       case "hover_element":
@@ -1593,6 +1727,10 @@ export class BrowserBridge {
         return await this.consoleTool(input, sessionId, signal);
       case "network":
         return await this.networkTool(input, sessionId, signal);
+      case "downloads":
+        return await this.downloadsTool(input, sessionId, signal);
+      case "paste_secret":
+        return await this.pasteSecretTool(input, sessionId, signal);
       case "release":
         return this.releaseTool(input, sessionId);
       case "handoff":
@@ -1627,6 +1765,7 @@ export class BrowserBridge {
     const code = error.code.toLowerCase();
     if (code === "stale_ref") return "Take a fresh browser_snapshot_page and use its new ref.";
     if (code === "extension_outdated") return "Reload the extension in chrome://extensions, then retry.";
+    if (["confirmation_required", "protected_confirmation"].includes(code)) return "Ask for fresh reader approval; do not retry until it is granted.";
     if (["stopped", "paused", "blocked", "no_grant"].includes(code)) return "Ask the reader to grant or resume the page; do not repeat the action.";
     if (WRITE_TOOLS.has(tool) && error.actionSent) return "Do not retry automatically. Inspect browser_history, page state and network first; the action may already have run.";
     if (retryable) return "Restore the connection or page attachment, then retry once.";
@@ -2539,6 +2678,43 @@ export class BrowserBridge {
     };
   }
 
+  private async navigationEpoch(grant: BrowserGrant, signal?: AbortSignal): Promise<number> {
+    const result = await this.sendToGrant<{ navEpoch?: number }>(grant, "page.doctor", {}, signal);
+    return typeof result.navEpoch === "number" ? result.navEpoch : -1;
+  }
+
+  private async batchTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const steps = this.batchSteps(input, sessionId);
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 8], "browser_batch");
+    const deadline = Date.now() + 90_000;
+    const lines = [`Batch on page ${grant.id}: ${steps.length} authorized step${steps.length === 1 ? "" : "s"}.`];
+    for (let index = 0; index < steps.length; index++) {
+      if (signal?.aborted) throw new BrowserError("The batch was interrupted; earlier steps may have completed.", "aborted", 499, true);
+      if (Date.now() >= deadline) {
+        lines.push(`Stopped before step ${index + 1}: the 90-second batch budget was exhausted.`);
+        return { output: lines.join("\n"), isError: true };
+      }
+      const step = steps[index]!;
+      const before = await this.navigationEpoch(grant, signal);
+      const result = await this.callTool(step.tool, step.input, sessionId, signal);
+      const output = result.output.length > 4000 ? `${result.output.slice(0, 4000)}\n… step output truncated` : result.output;
+      lines.push(`Step ${index + 1} · ${step.tool}:\n${output}`);
+      if (result.isError) {
+        lines.push(`Stopped after step ${index + 1}; later steps were not executed.`);
+        return { output: lines.join("\n"), isError: true };
+      }
+      const after = await this.navigationEpoch(grant, signal);
+      if (before !== after) {
+        lines.push(`Stopped after step ${index + 1}: the page navigated; later steps were not executed.`);
+        return { output: lines.join("\n"), isError: true };
+      }
+    }
+    lines.push(`Batch completed: ${steps.length}/${steps.length} steps succeeded.`);
+    return { output: lines.join("\n") };
+  }
+
   private async waitTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
@@ -3303,6 +3479,44 @@ export class BrowserBridge {
     };
   }
 
+  private async emulateTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 8], "browser_emulate");
+    const reset = input.reset === true;
+    const params: Record<string, unknown> = reset ? { reset: true } : {};
+    if (!reset) {
+      if (input.color_scheme !== undefined) {
+        if (!["light", "dark", "no-preference"].includes(String(input.color_scheme))) throw new BrowserError("invalid color_scheme", "bad_emulation", 400);
+        params.color_scheme = input.color_scheme;
+      }
+      if (input.reduced_motion !== undefined) {
+        if (!["reduce", "no-preference"].includes(String(input.reduced_motion))) throw new BrowserError("invalid reduced_motion", "bad_emulation", 400);
+        params.reduced_motion = input.reduced_motion;
+      }
+      if (input.forced_colors !== undefined) {
+        if (typeof input.forced_colors !== "boolean") throw new BrowserError("forced_colors must be boolean", "bad_emulation", 400);
+        params.forced_colors = input.forced_colors;
+      }
+      if (input.network !== undefined) {
+        if (!["online", "offline", "slow-3g", "fast-3g"].includes(String(input.network))) throw new BrowserError("invalid network preset", "bad_emulation", 400);
+        params.network = input.network;
+      }
+      if (input.cpu_rate !== undefined) {
+        if (typeof input.cpu_rate !== "number" || input.cpu_rate < 1 || input.cpu_rate > 20) {
+          throw new BrowserError("cpu_rate must be from 1 to 20.", "bad_emulation", 400);
+        }
+        params.cpu_rate = input.cpu_rate;
+      }
+      if (Object.keys(params).length === 0) throw new BrowserError("Give at least one emulation field or reset:true.", "bad_emulation", 400);
+    }
+    const result = await this.sendToGrant<{ active?: Record<string, unknown> }>(grant, "page.emulate", params, signal);
+    this.touch(grant);
+    return {
+      output: `Page ${grant.id}: ${reset ? "media, network and CPU emulation cleared" : "emulation updated"}. Active: ${JSON.stringify(result?.active ?? {})}. Overrides clear on release, stop or detach; viewport is managed separately by browser_resize.`,
+    };
+  }
+
   private async routeTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
@@ -3621,6 +3835,58 @@ export class BrowserBridge {
       );
     }
     return { output: sections.join("\n\n") };
+  }
+
+  private async downloadsTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 8], "browser_downloads");
+    if (input.id !== undefined && (typeof input.id !== "string" || !/^d_[A-Za-z0-9-]+$/.test(input.id))) {
+      throw new BrowserError("id must be a d_… id from browser_downloads.", "bad_download", 400);
+    }
+    const result = await this.sendToGrant<{ entries?: unknown }>(
+      grant,
+      "page.downloads",
+      { ...(typeof input.id === "string" ? { id: input.id } : {}), wait_ms: intIn(input.wait_ms, 0, 0, 30_000) },
+      signal,
+      45_000,
+    );
+    this.touch(grant);
+    const entries = Array.isArray(result?.entries) ? result.entries.filter(isObject) : [];
+    if (entries.length === 0) return { output: `Page ${grant.id}: no downloads were triggered by its agent actions.` };
+    const lines = entries.map((entry) => {
+      const id = textIn(entry.id, "d_?", 100);
+      const url = redactUrl(textIn(entry.url, "", 2000));
+      const state = textIn(entry.state, "in_progress", 30);
+      const bytes = typeof entry.bytesReceived === "number" ? entry.bytesReceived : 0;
+      const total = typeof entry.totalBytes === "number" && entry.totalBytes >= 0 ? `/${entry.totalBytes}` : "";
+      const file = typeof entry.filename === "string" && entry.filename ? `\n  File: ${entry.filename}` : "";
+      const exists = entry.exists === undefined ? "" : ` · file ${entry.exists ? "exists" : "missing"}`;
+      const error = typeof entry.error === "string" ? ` · ${textIn(entry.error, "", 200)}` : "";
+      return `${id} · ${state} · ${bytes}${total} bytes${exists}${error}\n  ${url}${file}`;
+    });
+    return { output: `Downloads triggered by actions on page ${grant.id} (${entries.length}):\n${lines.join("\n")}\nFile contents are not read.` };
+  }
+
+  private async pasteSecretTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 8], "browser_paste_secret");
+    const frame = this.frameIn(input, grant);
+    const target = this.targetIn(input, true, grant);
+    if (input.replace !== undefined && typeof input.replace !== "boolean") {
+      throw new BrowserError("replace must be boolean.", "bad_replace", 400);
+    }
+    const result = await this.sendToGrant<{ handled?: boolean; fallback?: boolean }>(
+      grant,
+      "page.paste_secret",
+      { ...frame, ...target.params, replace: input.replace !== false },
+      signal,
+    );
+    this.touch(grant);
+    return {
+      output: `Page ${grant.id}: clipboard secret pasted into the requested field (${result?.handled ? "paste event" : "insertText fallback"}). The value and its length were not returned or recorded; the clipboard was left unchanged.`,
+    };
   }
 
   private headerLines(title: string, headers: unknown): string[] {

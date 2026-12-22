@@ -699,6 +699,15 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     askPermission(sessionId, tool, input) {
       return permissionRequests.askPermission(sessionId, tool, input);
     },
+    approvalFor(sessionId, tool, input) {
+      return plugins.toolApproval(sessionId, tool, input);
+    },
+    approved(sessionId, tool, input) {
+      return plugins.toolApproved(sessionId, tool, input);
+    },
+    async nested(sessionId, tool, input) {
+      return plugins.nestedToolCalls(sessionId, tool, input);
+    },
     audit(sessionId, tool, verdict) {
       console.log(
         `[plugin-audit] ${tool.name} session=${sessionId} decision=${verdict.decision}` +
