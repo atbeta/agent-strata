@@ -73,7 +73,7 @@ describe("opening a file in an editor", () => {
     const dir = mkdtempSync(join(tmpdir(), "strata-editor-"));
     const file = join(dir, "a.txt");
     writeFileSync(file, "a");
-    const app = "/Applications/Visual Studio Code.app";
+    const app = join("/Applications", "Visual Studio Code.app");
     const result = editorCommand("vscode", file, lookup({
       platform: "darwin",
       which: (name) => (name === "open" ? "/usr/bin/open" : undefined),

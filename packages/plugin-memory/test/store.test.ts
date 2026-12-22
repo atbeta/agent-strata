@@ -95,9 +95,12 @@ describe("memory store", () => {
       });
       const memoryDir = join(dir, "memory");
 
-      // The disk refuses the write: the directory is not writable, so the
-      // temporary file cannot be created and the rename never happens.
-      chmodSync(memoryDir, 0o500);
+      // The disk refuses the write. Elsewhere the directory is not writable, so
+      // the temporary file cannot be created; Windows ignores that mode, but
+      // there a read-only file cannot be renamed over.
+      const [locked, refuse, restore] =
+        process.platform === "win32" ? [join(memoryDir, "global.json"), 0o444, 0o666] : [memoryDir, 0o500, 0o700];
+      chmodSync(locked, refuse);
       try {
         expect(() =>
           store.mutate("global", undefined, (file) => {
@@ -112,7 +115,7 @@ describe("memory store", () => {
           }),
         ).toThrow();
       } finally {
-        chmodSync(memoryDir, 0o700);
+        chmodSync(locked, restore);
       }
 
       // A save that did not happen is not a memory. The next read must not

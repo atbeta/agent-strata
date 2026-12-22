@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import type { ContentBlock } from "@agent-strata/schema";
 import type { PluginContext, PluginEvent, StrataPlugin, ToolCallRequest } from "@agent-strata/plugin-sdk";
 import type { SessionView, Turn } from "@agent-strata/projector";
@@ -208,20 +208,21 @@ describe("sessions_create", () => {
 
   test("the global scope creates in a named workspace, normalizes it, and keeps sending there", async () => {
     const w = world();
+    const other = normalize("/other-repo");
     const p = await pluginOf(w, { scope: "global" });
     const body = parse(
       (await p.callTool(req("create", { title: "elsewhere", prompt: "look", workspace: "/other-repo/" }, { callId: "call_g" })))
         .output,
     );
-    expect(body).toMatchObject({ workspace: "/other-repo", created: true, delivery: "submitted" });
-    expect(w.creates).toMatchObject([{ connectionId: "conn1", title: "elsewhere", directory: "/other-repo" }]);
-    expect(w.prompts[0]!.opts).toMatchObject({ connectionId: "conn1", directory: "/other-repo" });
+    expect(body).toMatchObject({ workspace: other, created: true, delivery: "submitted" });
+    expect(w.creates).toMatchObject([{ connectionId: "conn1", title: "elsewhere", directory: other }]);
+    expect(w.prompts[0]!.opts).toMatchObject({ connectionId: "conn1", directory: other });
     const id = body.session_id as string;
     const status = parse((await p.callTool(req("status", { session_ids: [id] }))).output);
     expect((status.sessions as Record<string, unknown>[])[0]).toMatchObject({ session_id: id, created_by_you: true });
     const sent = parse((await p.callTool(req("send", { session_id: id, message: "again" }))).output);
     expect(sent).toMatchObject({ session_id: id, delivery: "submitted" });
-    expect(w.prompts.at(-1)!.opts).toMatchObject({ connectionId: "conn1", directory: "/other-repo" });
+    expect(w.prompts.at(-1)!.opts).toMatchObject({ connectionId: "conn1", directory: other });
     // Without workspace, create still uses the caller's own workspace.
     const own = parse((await p.callTool(req("create", { title: "here" }))).output);
     expect(own).toMatchObject({ workspace: WS });

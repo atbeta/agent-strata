@@ -164,7 +164,7 @@ describe("diagnostics HTTP routes & bundle", () => {
     const dir = mkdtempSync(join(tmpdir(), "strata-diag-http-"));
     const db = join(dir, "events.db");
     const secret = "tok_very_secret_value_99999";
-    const home = process.env.HOME ?? "/Users/test";
+    const home = process.env.HOME ?? process.env.USERPROFILE ?? "/Users/test";
     writeFileSync(
       join(dir, "service.log"),
       `2026-12-20 12:00:00 | token=${secret} path=${home}/secret-project\n`,

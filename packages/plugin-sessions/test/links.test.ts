@@ -31,7 +31,8 @@ describe("LinksFile", () => {
     const path = join(d, "links.json");
     new LinksFile(path).mutate((links) => void links.push(link()));
     expect(new LinksFile(path).all()).toEqual([link()]);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    // Windows has no permission bits: every file reads back as 0o666 there.
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
     expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(1);
   });
 

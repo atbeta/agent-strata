@@ -417,7 +417,7 @@ describe("store", () => {
       db.exec("COMMIT");
       db.close();
     `;
-    const proc = Bun.spawn(["bun", "-e", source, path], { stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn([process.execPath, "-e", source, path], { stdout: "pipe", stderr: "pipe" });
     try {
       const reader = proc.stdout.getReader();
       const first = await reader.read();
@@ -1503,7 +1503,7 @@ describe("store locking", () => {
       db.exec("COMMIT");
       db.close();
     `;
-    const proc = Bun.spawn(["bun", "-e", source, path], { stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn([process.execPath, "-e", source, path], { stdout: "pipe", stderr: "pipe" });
     try {
       const reader = proc.stdout.getReader();
       const first = await reader.read();

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startService } from "../src/index";
 import { fakeOpencode } from "./fake-opencode";
@@ -140,13 +140,13 @@ describe("sessions plugin over the service", () => {
       expect(reply.is_error).toBe(false);
       expect(JSON.parse(reply.output)).toMatchObject({
         session_id: "opencode:ses_b",
-        workspace: "/other",
+        workspace: normalize("/other"),
         delivery: "submitted",
       });
       const createCall = creates().at(-1)!;
-      expect(createCall.query.get("directory") ?? JSON.parse(createCall.body || "{}").directory).toBe("/other");
+      expect(createCall.query.get("directory") ?? JSON.parse(createCall.body || "{}").directory).toBe(normalize("/other"));
       const sent = upstream.seen.find((s) => s.path === "/session/ses_b/prompt_async");
-      expect(sent?.query.get("directory")).toBe("/other");
+      expect(sent?.query.get("directory")).toBe(normalize("/other"));
     } finally {
       svc.stop();
       upstream.stop();

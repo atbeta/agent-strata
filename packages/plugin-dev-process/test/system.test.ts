@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { createManager } from "../src/manager";
 import { parseProcessStart, type Clock, type DevChild, type PortProbe, type System } from "../src/system";
 import { insideWorkspace } from "../src/workspace";
@@ -74,9 +74,10 @@ describe("system boundaries", () => {
 
 describe("workspace lexical checks", () => {
   test("accepts descendants but not a sibling with the same prefix", () => {
-    expect(insideWorkspace("/tmp/work", "/tmp/work")).toBe(true);
-    expect(insideWorkspace("/tmp/work", "/tmp/work/web")).toBe(true);
-    expect(insideWorkspace("/tmp/work", "/tmp/work-other")).toBe(false);
-    expect(insideWorkspace("/tmp/work", "/tmp/work/../outside")).toBe(false);
+    const work = resolve("/tmp/work");
+    expect(insideWorkspace(work, work)).toBe(true);
+    expect(insideWorkspace(work, join(work, "web"))).toBe(true);
+    expect(insideWorkspace(work, resolve("/tmp/work-other"))).toBe(false);
+    expect(insideWorkspace(work, `${work}${sep}..${sep}outside`)).toBe(false);
   });
 });

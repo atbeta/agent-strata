@@ -17,7 +17,7 @@ describe("agent and user shell profiles", () => {
 
   test("panel-created shells keep the user's normal profile", () => {
     expect(shellArgv(shell("zsh"), undefined, "darwin", { profile: true })).toEqual(["/bin/zsh"]);
-    expect(shellArgv(shell("zsh"))).toEqual(["/bin/zsh"]);
+    expect(shellArgv(shell("zsh"), undefined, "linux")).toEqual(["/bin/zsh"]);
   });
 
   test("command execution keeps shell -c semantics", () => {

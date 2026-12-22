@@ -545,7 +545,7 @@ describe("stale process cleanup", () => {
     const pidFile = join(dir, "dev-processes.json");
 
     // A process a previous run started, then "crashed" without stopping.
-    const survivor = Bun.spawn(["sleep", "60"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    const survivor = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 60_000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     // A pid that is certainly not running.
     const dead = 999_999;
 
@@ -602,7 +602,7 @@ describe("stale process cleanup", () => {
     // A pid that is alive, but was created long after the record says the
     // command started: the number was handed out again, and the process
     // wearing it has nothing to do with this table.
-    const stranger = Bun.spawn(["sleep", "60"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    const stranger = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 60_000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     writeFileSync(
       pidFile,
       JSON.stringify({
