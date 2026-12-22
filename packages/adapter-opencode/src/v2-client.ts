@@ -1106,13 +1106,34 @@ export function createVersionedOpencodeClient(
       },
       share: async () => ({ error: "share is not supported by OpenCode v2", response: new Response(null, { status: 404 }) }),
       unshare: async () => ({ error: "share is not supported by OpenCode v2", response: new Response(null, { status: 404 }) }),
+      // v2 reads `{ title, metadata, permissions, archived }` here: `archived`
+      // is a boolean, and the v1 `time.archived` this client is asked for is
+      // not in the payload at all — the server answers 204 and changes
+      // nothing, so an archive sent the v1 way reads as a write that worked.
+      // The write answers 204 with no body, so the session is read back to
+      // keep the v1-shaped reply callers ingest.
       update: async (options: { sessionID: string; title?: string; time?: { archived?: number } }) => {
         const result = await request(`/api/session/${encodeURIComponent(options.sessionID)}`, {
           method: "PATCH",
-          body: { title: options.title, time: options.time },
+          body: {
+            ...(options.title !== undefined ? { title: options.title } : {}),
+            ...(options.time?.archived !== undefined ? { archived: options.time.archived > 0 } : {}),
+          },
         });
-        const updated = result.data ? unwrap<unknown>(result as { data?: { data?: unknown } }) : undefined;
-        return { ...result, data: updated ? legacySession(updated) : undefined };
+        if (!result.response.ok) {
+          // A refused write with an empty body must not read as a success.
+          return { ...result, error: result.error ?? { message: `session update failed (${result.response.status})` } };
+        }
+        const written = result.data ? unwrap<unknown>(result as { data?: { data?: unknown } }) : undefined;
+        if (written) return { ...result, data: legacySession(written) };
+        // The write landed and said nothing. A read-back that fails must not
+        // turn it into a failure, so the reply then carries no session.
+        const reread = await client.v2.session.get({ sessionID: options.sessionID }).catch((error: unknown) => {
+          console.error("opencode v2: a session could not be read back after an update:", error);
+          return undefined;
+        });
+        const info = reread ? unwrap<unknown>(reread) : undefined;
+        return { ...result, data: info ? legacySession(info) : undefined };
       },
       delete: async (options: { sessionID: string }, requestOptions?: { signal?: AbortSignal }) =>
         request(`/api/session/${encodeURIComponent(options.sessionID)}`, {

@@ -789,6 +789,16 @@ export async function connectOpencode(opts: {
     );
   };
 
+  /**
+   * Writes this connection has ingested.
+   *
+   * The mapper drops a frame it has already seen under the same `type:id`, so
+   * a write's ingest id has to be new for every write. A fixed one made the
+   * second update of a session vanish: an archive landed, and the restore that
+   * followed was taken for a frame already handled.
+   */
+  let writeSeq = 0;
+
   const api = {
     stop() {
       abort.abort();
@@ -1330,14 +1340,30 @@ export async function connectOpencode(opts: {
         title: patch.title,
         // 0 is how OpenCode records "not archived"; leaving the field out would
         // mean "do not change" and the restore would look like it did nothing.
+        // (The v2 client turns this into the boolean its server reads.)
         time: patch.archived === undefined ? undefined : { archived: patch.archived ? Date.now() : 0 },
       });
+      // A refused write used to pass for a done one: nothing was thrown and
+      // nothing was ingested, so the session simply stayed as it was.
+      if (r.error) throw new Error(errorMessage(r.error));
       if (r.data) {
         ingestor.handle({
-          id: `write:${sessionID}:updated`,
+          id: `write:${sessionID}:updated:${++writeSeq}`,
           type: "session.updated",
           properties: { sessionID, info: r.data },
         } as Event);
+        return;
+      }
+      // The write landed but answered without a session (v2's empty 204 and a
+      // read-back that failed). Re-read it so the store converges instead of
+      // keeping the old title/archive state until a later sync notices. A
+      // failed recovery must not turn the landed write into a failure.
+      try {
+        await sessionImport.importSession(sessionID, directory ?? opts.directory, { force: true });
+      } catch (err) {
+        if (!abort.signal.aborted) {
+          console.error(`opencode update of ${sessionID} landed but could not be reconciled:`, err);
+        }
       }
     },
     async deleteSession(sessionID: string, directory?: string) {

@@ -1315,3 +1315,207 @@ describe("v2 session compaction", () => {
     }
   });
 });
+
+describe("v2 session update", () => {
+  const ARCHIVED_AT = 1_700_000_000_000;
+
+  /** A v2 server as it answers: the write is a 204 with no body at all. */
+  function updateFetch(record: { bodies: Record<string, unknown>[]; paths: string[] }, server: { title: string; archived?: number }) {
+    return (async (input: Request | URL | string) => {
+      const req = requestOf(input);
+      const path = new URL(req.url).pathname;
+      record.paths.push(`${req.method} ${path}`);
+      if (path === `/api/session/${info.id}` && req.method === "PATCH") {
+        const body = (await req.json()) as Record<string, unknown>;
+        record.bodies.push(body);
+        if (typeof body.title === "string") server.title = body.title;
+        // `time` is not in the payload: the server reads `archived` alone, so
+        // a v1-shaped archive must leave the session exactly as it was.
+        if (typeof body.archived === "boolean") server.archived = body.archived ? ARCHIVED_AT : undefined;
+        return new Response(null, { status: 204 });
+      }
+      if (path === `/api/session/${info.id}`) {
+        return Response.json({
+          data: {
+            ...info,
+            title: server.title,
+            time: { ...info.time, ...(server.archived !== undefined ? { archived: server.archived } : {}) },
+          },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+  }
+
+  test("an archive is the boolean v2 reads, and the empty 204 is read back into a session", async () => {
+    const record = { bodies: [] as Record<string, unknown>[], paths: [] as string[] };
+    const server: { title: string; archived?: number } = { title: info.title };
+    const client = createVersionedOpencodeClient({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: updateFetch(record, server),
+    });
+
+    const archived = await client.session.update({ sessionID: info.id, time: { archived: ARCHIVED_AT } });
+    expect(record.bodies[0]).toEqual({ archived: true });
+    expect(record.bodies[0]).not.toHaveProperty("time");
+    expect(archived.error).toBeUndefined();
+    expect(archived.data?.time?.archived).toBe(ARCHIVED_AT);
+
+    const restored = await client.session.update({ sessionID: info.id, time: { archived: 0 } });
+    expect(record.bodies[1]).toEqual({ archived: false });
+    expect(restored.data).toBeDefined();
+    expect(restored.data?.time?.archived).toBeUndefined();
+
+    const renamed = await client.session.update({ sessionID: info.id, title: "renamed" });
+    expect(record.bodies[2]).toEqual({ title: "renamed" });
+    expect(renamed.data?.title).toBe("renamed");
+  });
+
+  test("a refused write is an error even when the answer carries no body", async () => {
+    const paths: string[] = [];
+    const client = createVersionedOpencodeClient({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: (async (input: Request | URL | string) => {
+        const req = requestOf(input);
+        paths.push(`${req.method} ${new URL(req.url).pathname}`);
+        return new Response(null, { status: 404 });
+      }) as typeof fetch,
+    });
+    const result = await client.session.update({ sessionID: info.id, time: { archived: ARCHIVED_AT } });
+    expect(result.data).toBeUndefined();
+    expect(result.error).toBeDefined();
+    // A refusal is not followed by a read-back.
+    expect(paths).toEqual([`PATCH /api/session/${info.id}`]);
+  });
+
+  test("an archive through the connection reaches the store, and a refusal throws", async () => {
+    const enc = new TextEncoder();
+    const server: { title: string; archived?: number } = { title: info.title };
+    const record = { bodies: [] as Record<string, unknown>[], paths: [] as string[] };
+    let refuse = false;
+    const fakeFetch = async (input: Request | URL | string) => {
+      const req = requestOf(input);
+      const path = new URL(req.url).pathname;
+      if (path === "/api/event") {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ id: "connected", type: "server.connected", data: {} })}\n\n`));
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      if (path === `/api/session/${info.id}`) {
+        if (req.method === "PATCH" && refuse) return new Response(null, { status: 404 });
+        return updateFetch(record, server)(input);
+      }
+      if (path === `/api/session/${info.id}/message`) {
+        return Response.json({ data: [user], cursor: { previous: null, next: null } });
+      }
+      if (path === "/api/session") return Response.json({ data: [info], cursor: { next: null } });
+      return Response.json({ data: [] });
+    };
+    const store = openStore(":memory:");
+    const conn = await connectOpencode({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      directory: "/repo",
+      sink: store,
+      fetch: fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+    });
+    const latest = () =>
+      store
+        .read({ session_id: `opencode:${info.id}` })
+        .filter((event) => event.type === "session.updated")
+        .at(-1)?.data;
+    try {
+      await conn.updateSession(info.id, { archived: true });
+      expect(latest()).toMatchObject({ archived: true });
+      await conn.updateSession(info.id, { archived: false });
+      expect(latest()).toMatchObject({ archived: false });
+      refuse = true;
+      await expect(conn.updateSession(info.id, { archived: true })).rejects.toThrow();
+      // A refused write says nothing, so the last thing the store knows is
+      // still the restore.
+      expect(latest()).toMatchObject({ archived: false });
+    } finally {
+      conn.stop();
+      store.close();
+    }
+  });
+
+  test("a landed write whose read-back fails is reconciled from the server", async () => {
+    const enc = new TextEncoder();
+    const server: { title: string; archived?: number } = { title: info.title };
+    let failReadback = false;
+    let readbacks = 0;
+    const fakeFetch = async (input: Request | URL | string) => {
+      const req = requestOf(input);
+      const path = new URL(req.url).pathname;
+      if (path === "/api/event") {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ id: "connected", type: "server.connected", data: {} })}\n\n`));
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      if (path === `/api/session/${info.id}`) {
+        if (req.method === "PATCH") {
+          const body = (await req.json()) as Record<string, unknown>;
+          if (typeof body.title === "string") server.title = body.title;
+          if (typeof body.archived === "boolean") server.archived = body.archived ? ARCHIVED_AT : undefined;
+          failReadback = true;
+          return new Response(null, { status: 204 });
+        }
+        if (req.method === "GET") {
+          if (failReadback) {
+            failReadback = false;
+            readbacks += 1;
+            return new Response(null, { status: 503 });
+          }
+          return Response.json({
+            data: {
+              ...info,
+              title: server.title,
+              time: { ...info.time, ...(server.archived !== undefined ? { archived: server.archived } : {}) },
+            },
+          });
+        }
+      }
+      if (path === `/api/session/${info.id}/message`) {
+        return Response.json({ data: [user], cursor: { previous: null, next: null } });
+      }
+      if (path === "/api/session") return Response.json({ data: [info], cursor: { next: null } });
+      return Response.json({ data: [] });
+    };
+    const store = openStore(":memory:");
+    const conn = await connectOpencode({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      directory: "/repo",
+      sink: store,
+      fetch: fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+    });
+    const latest = () =>
+      store
+        .read({ session_id: `opencode:${info.id}` })
+        .filter((event) => event.type === "session.updated")
+        .at(-1)?.data;
+    try {
+      await conn.updateSession(info.id, { archived: true });
+      expect(readbacks).toBe(1);
+      expect(latest()).toMatchObject({ archived: true });
+    } finally {
+      conn.stop();
+      store.close();
+    }
+  });
+});
