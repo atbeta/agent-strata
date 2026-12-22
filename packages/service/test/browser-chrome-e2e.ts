@@ -350,6 +350,32 @@ async function main(): Promise<void> {
         document.getElementById("max-out").textContent = "tail-clicked";
       });
     </script></body></html>`;
+  const pageUnsaved = `<!doctype html><html><head><title>Unsaved</title></head><body>
+    <h1>Unsaved work</h1><input id="draft" value="draft">
+    <script>addEventListener("beforeunload", (e) => { e.preventDefault(); e.returnValue = "x"; });</script></body></html>`;
+  const pageLateField = `<!doctype html><html><head><title>Late field</title></head><body>
+    <div id="unrelated">none</div><div id="apply">none</div><div id="slot"></div>
+    <script>
+      setTimeout(() => { document.getElementById("unrelated").textContent = confirm("Unrelated question?") ? "accepted" : "dismissed"; }, 400);
+      setTimeout(() => {
+        const input = document.createElement("input"); input.id = "late";
+        input.oninput = () => { document.getElementById("apply").textContent = confirm("Apply it?") ? "accepted" : "dismissed"; };
+        document.getElementById("slot").append(input);
+      }, 1200);
+    </script></body></html>`;
+  const pageTrusted = `<!doctype html><html><head><title>Trusted</title></head><body>
+    <div id="editor" contenteditable="true" style="min-height:40px"></div>
+    <script>
+      const policy = trustedTypes.createPolicy("editor", { createHTML: (value) => value });
+      document.getElementById("editor").addEventListener("paste", (event) => {
+        event.preventDefault();
+        event.currentTarget.innerHTML = policy.createHTML(event.clipboardData.getData("text/html"));
+      });
+    </script></body></html>`;
+  const pageKeysForm = `<!doctype html><html><head><title>Keys form</title></head><body>
+    <form onsubmit="event.preventDefault(); document.getElementById('sent').textContent = 'submitted'">
+      <input id="one-line" value="before"><textarea id="many-lines"></textarea><button>Send</button>
+    </form><div id="sent">not sent</div></body></html>`;
   let origin = "";
   let otherOrigin = "";
   const site = Bun.serve({
@@ -370,6 +396,21 @@ async function main(): Promise<void> {
       if (path === "/paged") return html(pagePaged);
       if (path === "/typing") return html(pageTyping);
       if (path === "/exactfull") return html(pageExactFull);
+      if (path === "/unsaved") return html(pageUnsaved);
+      if (path === "/latefield") return html(pageLateField);
+      if (path === "/keysform") return html(pageKeysForm);
+      if (path === "/trusted") {
+        return new Response(pageTrusted, {
+          headers: { "content-type": "text/html", "content-security-policy": "require-trusted-types-for 'script'" },
+        });
+      }
+      if (path === "/download") {
+        return new Response("a,b", { headers: { "content-type": "text/csv", "content-disposition": "attachment; filename=a.csv" } });
+      }
+      if (path === "/leaves-soon") {
+        const to = new URL(req.url).searchParams.get("to") ?? "/second";
+        return html(`<!doctype html><title>Leaves soon</title><p>leaving</p><script>setTimeout(() => { location.href = ${JSON.stringify(to)}; }, 700)</script>`);
+      }
       if (path === "/flash") {
         return html(`<!doctype html><html><head><title>Flash</title></head><body>
           <h1>Order Created</h1>
@@ -1748,6 +1789,130 @@ async function main(): Promise<void> {
       noToast.is_error !== true && noToast.output.includes("no matching text events within 300 ms"),
       "text_events wait_ms times out as a normal negative result",
       noToast.output,
+    );
+
+    // Waits outlive the navigations they are waiting for.
+    await callTool("navigate_page", { page, url: `${origin}/leaves-soon?to=/second` });
+    const waitedAcross = await callTool("wait_for", { page, text: "Second content", timeout_ms: 8000 });
+    check(!waitedAcross.is_error && waitedAcross.output.includes("Condition met"), "wait_for keeps waiting across a navigation", waitedAcross.output);
+    await callTool("navigate_page", { page, url: `${origin}/leaves-soon?to=/flash` });
+    const eventAcross = await callTool("text_events", { page, text: "flash-parse-live", wait_ms: 8000 });
+    check(!eventAcross.is_error && eventAcross.output.includes("flash-parse-live"), "text_events keeps waiting across a navigation", eventAcross.output);
+
+    // An evaluated expression runs exactly once, whatever its shape.
+    await callTool("navigate_page", { page, url: `${origin}/second` });
+    for (const [expression, expected] of [
+      ["(() => { window.__runs = (window.__runs || 0) + 1; return 'runs:' + window.__runs; })()", "runs:1"],
+      ["(async () => { window.__runs += 1; return 'runs:' + window.__runs; })();", "runs:2"],
+      ["() => { window.__runs += 1; return 'runs:' + window.__runs; };", "runs:3"],
+      ["async () => 'runs:' + (window.__runs += 1)", "runs:4"],
+      ["(x => x)(window.__runs += 1); 'runs:' + window.__runs", "runs:5"],
+    ] as const) {
+      const ran = await callTool("evaluate_script", { page, expression });
+      check(!ran.is_error && ran.output.includes(expected), `evaluate_script runs once: ${expression.slice(0, 40)}`, ran.output);
+    }
+    const calledIife = await callTool("evaluate_script", { page, selector: "h1", expression: "((el) => 1)(null)" });
+    check(calledIife.is_error === true && calledIife.output.includes("must be a function"), "evaluate_script with a target explains a non-function", calledIife.output);
+
+    // A dialog answer belongs to the fill, not to whatever pops up while it waits.
+    await callTool("navigate_page", { page, url: `${origin}/latefield` });
+    const lateFill = await callTool("fill_element", { page, selector: "#late", text: "x", dialog: { action: "accept" } });
+    const lateState = await callTool("read_text", { page });
+    check(
+      !lateFill.is_error && lateFill.output.includes('"Apply it?": accepted') && lateState.output.includes("dismissed") && lateState.output.includes("accepted"),
+      "fill_element answers its own dialog and cancels an unrelated one",
+      `${lateFill.output} / ${lateState.output}`,
+    );
+    const lateUnrelated = await callTool("read_text", { page, selector: "#unrelated" });
+    check(lateUnrelated.output.trim().endsWith("dismissed"), "the unrelated dialog was cancelled", lateUnrelated.output);
+
+    // Pages with unsaved changes. Chrome only asks after a real interaction.
+    await callTool("navigate_page", { page, url: `${origin}/unsaved` });
+    await callTool("click_element", { page, selector: "#draft" });
+    for (const input of [{ url: `${origin}/second` }, { action: "reload" }, { action: "back" }]) {
+      const askedAt = Date.now();
+      const kept = await callTool("navigate_page", { page, ...input });
+      check(
+        kept.is_error === true && kept.output.includes("unsaved changes") && kept.output.includes("/unsaved") && Date.now() - askedAt < 4000,
+        `navigate_page ${JSON.stringify(input.action ?? "goto")} reports unsaved changes at once`,
+        `${Date.now() - askedAt} ms: ${kept.output}`,
+      );
+    }
+    const left = await callTool("navigate_page", { page, url: `${origin}/second`, discard_unsaved: true });
+    check(!left.is_error && left.output.includes("navigated to") && left.output.includes("/second"), "discard_unsaved leaves the page", left.output);
+    const unsavedTab = await callTool("open", { url: `${origin}/unsaved` });
+    const unsavedPage = /page (p_[0-9a-f]+)/.exec(unsavedTab.output)?.[1];
+    await callTool("click_element", { page: unsavedPage, selector: "#draft" });
+    const unsavedOpen = async () => (await list()).some((target) => target.url === `${origin}/unsaved`);
+    const closeAt = Date.now();
+    const refusedClose = await callTool("close", { page: unsavedPage });
+    check(
+      refusedClose.is_error === true && refusedClose.output.includes("unsaved changes") && Date.now() - closeAt < 6000 && (await unsavedOpen()),
+      "browser_close keeps a page with unsaved changes and says so",
+      `${Date.now() - closeAt} ms: ${JSON.stringify(refusedClose)}`,
+    );
+    const forcedClose = await callTool("close", { page: unsavedPage, discard_unsaved: true });
+    await sleep(300);
+    check(!forcedClose.is_error && !(await unsavedOpen()), "discard_unsaved closes the page", JSON.stringify(forcedClose));
+    const downloadAt = Date.now();
+    const download = await callTool("navigate_page", { page, url: `${origin}/download` });
+    check(
+      download.is_error === true && download.output.includes("still on") && download.output.includes("/second") && Date.now() - downloadAt < 6000,
+      "navigate_page says a download did not change the page",
+      `${Date.now() - downloadAt} ms: ${download.output}`,
+    );
+
+    // Pasting under Trusted Types, and URLs that hide their scheme.
+    await callTool("navigate_page", { page, url: `${origin}/trusted` });
+    const trustedPaste = await callTool("insert_html", {
+      page,
+      selector: "#editor",
+      html: '<p>可信段落</p><a href="&#1;javascript:alert(1)">ctl</a><a href="java&#10;script:alert(1)">nl</a><a href="/ok">ok</a><template><img src=x onerror=alert(1)></template><!-- note -->',
+    });
+    check(
+      !trustedPaste.is_error &&
+        trustedPaste.output.includes("<p>可信段落</p>") &&
+        trustedPaste.output.includes('<a href="/ok">ok</a>') &&
+        !/script:|onerror|template|note/.test(trustedPaste.output),
+      "insert_html works under Trusted Types and drops disguised script URLs",
+      trustedPaste.output,
+    );
+
+    // Line breaks in keys mode never submit a form by accident.
+    await callTool("navigate_page", { page, url: `${origin}/keysform` });
+    const keysBreak = await callTool("fill_element", {
+      page,
+      fields: [
+        { selector: "#one-line", value: "a\nb", mode: "keys" },
+        { selector: "#many-lines", value: "a\nb", mode: "keys" },
+      ],
+    });
+    const keysAfter = await callTool("evaluate_script", {
+      page,
+      expression: "() => [document.getElementById('one-line').value, document.getElementById('many-lines').value, document.getElementById('sent').textContent].join('|')",
+    });
+    check(
+      keysBreak.output.includes("filled 1/2") && keysBreak.output.includes("single-line input") && keysAfter.output.includes("before|a\nb|not sent"),
+      "keys mode refuses a line break in a single-line input and types it in a textarea",
+      `${keysBreak.output} / ${keysAfter.output}`,
+    );
+
+    // Missing fields use up the wait, never the whole answer.
+    const batchAt = Date.now();
+    const slowBatch = await callTool("fill_element", {
+      page,
+      fields: [
+        ...Array.from({ length: 10 }, (_, i) => ({ selector: `#nope-${i}`, value: "x" })),
+        { selector: "#one-line", value: "filled last" },
+      ],
+    });
+    check(
+      slowBatch.is_error === true &&
+        slowBatch.output.includes("filled 1/11") &&
+        slowBatch.output.includes('"selector":"#one-line","ok":true') &&
+        Date.now() - batchAt < 45_000,
+      "a batch with many missing fields still answers with every result",
+      `${Date.now() - batchAt} ms: ${slowBatch.output}`,
     );
 
     // Verify end-to-end OpenCode v2 tool exposure (catches silent reserved-name

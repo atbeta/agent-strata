@@ -1058,6 +1058,13 @@ test("fill_element fields batch requires 1.5, normalizes text/paste/keys modes, 
   );
   expect(badDelay.isError).toBe(true);
   expect(badDelay.output).toContain('delay_ms is only valid with mode "keys"');
+  const tabKey = await bridge.callTool(
+    "fill_element",
+    { page: pageId, fields: [{ selector: "#keys", value: "a\tb", mode: "keys" }] },
+    "ses_batch_new",
+  );
+  expect(tabKey.isError).toBe(true);
+  expect(tabKey.output).toContain("would press Tab");
   const bothPaths = await bridge.callTool(
     "fill_element",
     { page: pageId, fields: [{ selector: "#file", value: "x", paths: [upload] }] },
@@ -1123,4 +1130,63 @@ test("fill_element fields batch requires 1.5, normalizes text/paste/keys modes, 
   expect(batch.output).toContain('{"selector":"#keys","ok":true,"mode":"keys"}');
   expect(batch.output).toContain('{"selector":"#cb","ok":false,"mode":"text","error":"the target is not a checkbox"}');
   expect(batch.output).toContain('{"selector":"#file","ok":true,"mode":"files"}');
+});
+
+test("unsaved changes: navigate and close stay put and say so, and discard_unsaved needs 1.6", async () => {
+  const { bridge } = makeBridge();
+  const old = await pairClient(bridge, "client_v15_unsaved", "bs_unsaved_15", "1.5.0");
+  old.handlers.message(
+    old.socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 1, title: "Old", url: "https://form.example/" }] } }),
+  );
+  const oldPage = lastState(old.socket).grants[0]!.id;
+  const gated = await bridge.callTool("navigate_page", { page: oldPage, url: "https://form.example/next", discard_unsaved: true }, "ses_1");
+  expect(gated.isError).toBe(true);
+  expect(gated.output).toContain("v1.6");
+  old.handlers.close(old.socket as unknown as PluginSocket);
+
+  const { socket, handlers } = await pairClient(bridge, "client_v16_unsaved", "bs_unsaved_16", "1.6.0");
+  const answer = async (method: string, value: unknown): Promise<Record<string, unknown>> => {
+    await Bun.sleep(5);
+    const req = [...framesOf(socket)].reverse().find((frame) => frame.t === "req" && frame.method === method) as
+      | { id: string; params: Record<string, unknown> }
+      | undefined;
+    handlers.message(socket as unknown as PluginSocket, JSON.stringify({ t: "res", id: req!.id, ok: true, value }));
+    return req!.params;
+  };
+  const opening = bridge.callTool("open", { url: "https://form.example/edit" }, "ses_1");
+  await answer("page.open", { tabId: 9, url: "https://form.example/edit", title: "Edit", status: 200 });
+  const page = /page (p_[0-9a-f]+)/.exec((await opening).output)![1]!;
+
+  const staying = bridge.callTool("navigate_page", { page, url: "https://form.example/next" }, "ses_1");
+  expect(await answer("page.navigate", { url: "https://form.example/edit", arrived: false, unloadBlocked: true })).not.toHaveProperty("discard_unsaved");
+  const stayed = await staying;
+  expect(stayed.isError).toBe(true);
+  expect(stayed.output).toContain("stayed on https://form.example/edit");
+  expect(stayed.output).toContain("discard_unsaved: true");
+
+  const downloading = bridge.callTool("navigate_page", { page, url: "https://form.example/file.zip" }, "ses_1");
+  await answer("page.navigate", { url: "https://form.example/edit", arrived: false, errorText: "net::ERR_ABORTED" });
+  const downloaded = await downloading;
+  expect(downloaded.isError).toBe(true);
+  expect(downloaded.output).toContain("still on https://form.example/edit");
+
+  const leaving = bridge.callTool("navigate_page", { page, url: "https://form.example/next", discard_unsaved: true }, "ses_1");
+  expect(await answer("page.navigate", { url: "https://form.example/next", arrived: true, status: 200 })).toMatchObject({ discard_unsaved: true });
+  expect((await leaving).isError).toBeUndefined();
+
+  const refusing = bridge.callTool("close", { page }, "ses_1");
+  await answer("page.close", { ok: false, unloadBlocked: true });
+  const refused = await refusing;
+  expect(refused.isError).toBe(true);
+  expect(refused.output).toContain(`Still open: ${page}`);
+  expect(refused.output).not.toContain("Closed page");
+  expect(lastState(socket).grants.map((grant) => grant.id)).toContain(page);
+
+  const closing = bridge.callTool("close", { page, discard_unsaved: true }, "ses_1");
+  expect(await answer("page.close", { ok: true })).toMatchObject({ discard_unsaved: true });
+  const closed = await closing;
+  expect(closed.isError).toBeUndefined();
+  expect(closed.output).toContain(`Closed page ${page}`);
+  expect(lastState(socket).grants.map((grant) => grant.id)).not.toContain(page);
 });
