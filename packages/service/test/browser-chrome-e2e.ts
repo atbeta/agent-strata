@@ -279,6 +279,8 @@ async function main(): Promise<void> {
     <div id="keys-log">down:0|up:0|last:|value:</div>
     <div id="rich-editor" contenteditable="true" role="textbox" aria-label="Rich body" style="min-height:40px;border:1px solid #888"></div>
     <div id="plain-editor" contenteditable="true" style="min-height:20px;border:1px solid #888"></div>
+    <div id="mutating-editor" contenteditable="true" style="min-height:20px;border:1px solid #888"></div>
+    <input id="num-input" type="number" value="123">
     <button id="wait-toast-btn">Schedule Toast</button>
     <div id="wait-toast-host"></div>
     <script>
@@ -321,6 +323,9 @@ async function main(): Promise<void> {
         template.innerHTML = html;
         range.insertNode(template.content);
       });
+      const mutating = document.getElementById("mutating-editor");
+      let mutTick = 0;
+      setInterval(() => { mutating.textContent = "tick " + (++mutTick); }, 100);
       document.getElementById("wait-toast-btn").addEventListener("click", () => {
         setTimeout(() => {
           const el = document.createElement("div");
@@ -330,6 +335,18 @@ async function main(): Promise<void> {
           document.getElementById("wait-toast-host").append(el);
           setTimeout(() => el.remove(), 900);
         }, 1200);
+      });
+    </script></body></html>`;
+  const pageExactFull = `<!doctype html><html><head><meta charset="utf-8"><title>Exact Full</title></head><body>
+    <h1>Exact Full</h1>
+    <div id="primary">
+      <button>Alpha</button><button>Beta</button><button>Gamma</button><button>Delta</button><button>Epsilon</button>
+    </div>
+    <div id="tail-custom" style="cursor:pointer">尾部自定义操作</div>
+    <div id="max-out">none</div>
+    <script>
+      document.getElementById("tail-custom").addEventListener("click", () => {
+        document.getElementById("max-out").textContent = "tail-clicked";
       });
     </script></body></html>`;
   let origin = "";
@@ -351,6 +368,7 @@ async function main(): Promise<void> {
       if (path === "/interactions") return html(pageInteractions);
       if (path === "/paged") return html(pagePaged);
       if (path === "/typing") return html(pageTyping);
+      if (path === "/exactfull") return html(pageExactFull);
       if (path === "/flash") {
         return html(`<!doctype html><html><head><title>Flash</title></head><body>
           <h1>Order Created</h1>
@@ -1366,7 +1384,7 @@ async function main(): Promise<void> {
     const pagedFirst = await callTool("snapshot_page", { page });
     check(
       !pagedFirst.is_error &&
-        pagedFirst.output.includes("Interactive elements (200 shown, 403 more):") &&
+        pagedFirst.output.includes("Interactive elements (200 shown of 603):") &&
         pagedFirst.output.includes("offset=200") &&
         !pagedFirst.output.includes("下一页"),
       "snapshot_page caps at max_elements and points to offset=200 for more",
@@ -1376,7 +1394,7 @@ async function main(): Promise<void> {
     const pagedSecond = await callTool("snapshot_page", { page, offset: 200 });
     check(
       !pagedSecond.is_error &&
-        pagedSecond.output.includes("Interactive elements (201–400, 203 more):") &&
+        pagedSecond.output.includes("Interactive elements (201–400 of 603):") &&
         pagedSecond.output.includes('[e201] button "操作 201"') &&
         pagedSecond.output.includes("offset=400"),
       "snapshot_page(offset) pages through the middle of a long list",
@@ -1428,6 +1446,32 @@ async function main(): Promise<void> {
 
     const badRoot = await callTool("snapshot_page", { page, root: ".missing" });
     check(badRoot.is_error === true && badRoot.output.includes("matches no elements"), "snapshot_page reports a missing root selector", badRoot.output);
+
+    await callTool("navigate_page", { page, url: `${origin}/exactfull` });
+    const exactFirst = await callTool("snapshot_page", { page, max_elements: 5 });
+    check(
+      !exactFirst.is_error &&
+        exactFirst.output.includes("5 shown, more available") &&
+        exactFirst.output.includes("offset=5") &&
+        !exactFirst.output.includes("尾部自定义操作"),
+      "snapshot_page offers the next offset when primary controls exactly fill the page but custom controls follow",
+      exactFirst.output,
+    );
+    const exactNext = await callTool("snapshot_page", { page, offset: 5, max_elements: 5 });
+    check(
+      !exactNext.is_error &&
+        exactNext.output.includes('generic "尾部自定义操作"') &&
+        exactNext.output.includes("[e6]"),
+      "the next snapshot page reaches a trailing custom control",
+      exactNext.output,
+    );
+    const exactClick = await callTool("click_element", { page, ref: "e6" });
+    const exactClicked = await callTool("wait_for", { page, text: "tail-clicked", timeout_ms: 1500 });
+    check(
+      exactClick.is_error !== true && exactClicked.output.includes("Condition met"),
+      "the trailing custom control is clickable through its paged ref",
+      exactClick.output,
+    );
 
     // Phase 5: real text typing for keystroke-driven widgets and blocking toast waits.
     await callTool("navigate_page", { page, url: `${origin}/typing` });
@@ -1513,6 +1557,25 @@ async function main(): Promise<void> {
       "console_messages(level=['log','info']) excludes warnings and errors",
       noiseOnly.output,
     );
+    await callTool("evaluate_script", {
+      page,
+      expression:
+        "() => { console.dir('console-dir-marker'); console.count('console-count-marker'); console.group('console-group-marker'); console.groupEnd(); console.table('console-table-marker'); }",
+    });
+    await sleep(100);
+    const allConsoleLevels = await callTool("console_messages", {
+      page,
+      level: ["error", "warning", "info", "log", "debug"],
+      limit: 200,
+    });
+    check(
+      !allConsoleLevels.is_error &&
+        ["console-dir-marker", "console-count-marker", "console-group-marker", "console-table-marker"].every((marker) =>
+          allConsoleLevels.output.includes(marker),
+        ),
+      "console_messages level filters keep non-standard CDP console types (dir/count/group/table) under log",
+      allConsoleLevels.output,
+    );
 
     const ceFill = await callTool("fill_element", { page, selector: "#plain-editor", text: "第一行\n第二行" });
     check(
@@ -1536,7 +1599,7 @@ async function main(): Promise<void> {
     const pasted = await callTool("insert_html", {
       page,
       selector: "#rich-editor",
-      html: '<p>第一段</p><p>第二段</p><ul><li>项一</li><li>项二</li></ul><script>window.__xss = 1</script><img src=x onerror="window.__xss = 2">',
+      html: '<p>第一段</p><p>第二段</p><ul><li>项一</li><li>项二</li></ul><script>window.__xss = 1</script><img src=x onerror="window.__xss = 2"><a href="data:text/html,<script>alert(1)</script>">data-link</a><svg><a xlink:href="data:text/html,x">svg-data-link</a></svg>',
     });
     check(
       !pasted.is_error &&
@@ -1544,7 +1607,8 @@ async function main(): Promise<void> {
         pasted.output.includes("<p>第一段</p>") &&
         pasted.output.includes("<li>项一</li>") &&
         !pasted.output.includes("<script") &&
-        !pasted.output.includes("onerror"),
+        !pasted.output.includes("onerror") &&
+        !pasted.output.includes("data:text/html"),
       "insert_html pastes sanitized rich HTML with paragraphs and a list",
       pasted.output,
     );
@@ -1570,6 +1634,17 @@ async function main(): Promise<void> {
       unhandled.is_error === true && unhandled.output.includes("did not handle the paste event"),
       "insert_html reports an editor that ignores paste instead of assigning innerHTML",
       unhandled.output,
+    );
+    const mutatingPaste = await callTool("insert_html", {
+      page,
+      selector: "#mutating-editor",
+      html: "<p>never applied</p>",
+      wait_ms: 300,
+    });
+    check(
+      mutatingPaste.is_error === true && mutatingPaste.output.includes("did not handle the paste event"),
+      "insert_html does not treat unrelated editor mutations as a handled paste",
+      mutatingPaste.output,
     );
 
     const batchModes = await callTool("fill_element", {
@@ -1598,6 +1673,25 @@ async function main(): Promise<void> {
       batchKeysLog.output.includes("last:b|value:ab"),
       "fill_element keys mode selects prior content and types the replacement",
       batchKeysLog.output,
+    );
+    const numKeys = await callTool("fill_element", {
+      page,
+      fields: [{ selector: "#num-input", value: "45", mode: "keys" }],
+    });
+    check(
+      !numKeys.is_error && numKeys.output.includes('"selector":"#num-input","ok":true,"mode":"keys"'),
+      "fill_element keys mode fills a number input via the non-select fallback",
+      numKeys.output,
+    );
+    const numValue = await callTool("evaluate_script", {
+      page,
+      selector: "#num-input",
+      expression: "(el) => el.value",
+    });
+    check(
+      numValue.output.trim().endsWith("\n45"),
+      "keys mode replaces the number input value instead of appending",
+      numValue.output,
     );
 
     const toastClick = await callTool("click_element", { page, selector: "#wait-toast-btn" });

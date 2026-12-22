@@ -204,37 +204,35 @@ export function snapshotExpression(
     }
     return false;
   };
-  if (kept < MAX) {
-    let stopped = false;
-    const candidates = rootEl ? rootEl.querySelectorAll("*") : document.querySelectorAll("body *");
-    for (const el of candidates) {
-      if (el.closest("[" + REF + "]")) continue;
-      if (primaryEls.has(el) || primaryAncestors.has(el) || customEls.has(el)) continue;
-      const labelled = el.getAttribute("aria-label") !== null || el.getAttribute("aria-labelledby") !== null;
-      if (!labelled) {
-        const text = (el.textContent || "").trim();
-        if (!text || text.length > 400) continue;
-      }
-      if (typeof el.onclick !== "function" && getComputedStyle(el).cursor !== "pointer") continue;
-      if (!visible(el)) continue;
-      if (insideCandidate(el)) continue;
-      const ownText = (el.innerText || el.textContent || "").trim();
-      if (ownText.length > 240) continue;
-      if (!named(el)[0]) continue;
-      customEls.add(el);
-      total += 1;
-      const index = total;
-      if (index <= OFFSET) continue;
-      if (kept >= MAX) {
-        more = true;
-        stopped = true;
-        break;
-      }
-      push(el, false, index);
-      kept += 1;
+  let stopped = false;
+  const candidates = rootEl ? rootEl.querySelectorAll("*") : document.querySelectorAll("body *");
+  for (const el of candidates) {
+    if (el.closest("[" + REF + "]")) continue;
+    if (primaryEls.has(el) || primaryAncestors.has(el) || customEls.has(el)) continue;
+    const labelled = el.getAttribute("aria-label") !== null || el.getAttribute("aria-labelledby") !== null;
+    if (!labelled) {
+      const text = (el.textContent || "").trim();
+      if (!text || text.length > 400) continue;
     }
-    if (!stopped) complete = true;
+    if (typeof el.onclick !== "function" && getComputedStyle(el).cursor !== "pointer") continue;
+    if (!visible(el)) continue;
+    if (insideCandidate(el)) continue;
+    const ownText = (el.innerText || el.textContent || "").trim();
+    if (ownText.length > 240) continue;
+    if (!named(el)[0]) continue;
+    customEls.add(el);
+    total += 1;
+    const index = total;
+    if (index <= OFFSET) continue;
+    if (kept >= MAX) {
+      more = true;
+      stopped = true;
+      break;
+    }
+    push(el, false, index);
+    kept += 1;
   }
+  if (!stopped) complete = true;
   // Disambiguate duplicate (role, name) controls automatically by attaching the
   // nearest row/card/section text snippet; in "with-text" mode attach context
   // to every control.
@@ -647,7 +645,7 @@ export function insertHtmlExpression(target: Target, html: string, replace: bool
       }
       if (["href", "src", "action", "cite", "poster", "background", "xlink:href"].includes(name)) {
         const value = a.value.replace(/\\s+/g, "").toLowerCase();
-        if (value.startsWith("javascript:") || value.startsWith("vbscript:") || (name === "src" && value.startsWith("data:text/html"))) {
+        if (value.startsWith("javascript:") || value.startsWith("vbscript:") || value.startsWith("data:")) {
           node.removeAttribute(a.name);
         }
       }
@@ -692,11 +690,14 @@ export function insertHtmlExpression(target: Target, html: string, replace: bool
     try { Object.defineProperty(pasteEvent, "clipboardData", { value: data }); } catch (error) {}
   }
   el.dispatchEvent(pasteEvent);
+  const handled = pasteEvent.defaultPrevented === true;
   const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
-  await sleep(25);
-  const deadline = Date.now() + WAIT_MS;
-  while (Date.now() < deadline && el.innerHTML === before) await sleep(50);
-  if (el.innerHTML !== before) await sleep(80);
+  if (handled) {
+    await sleep(25);
+    const deadline = Date.now() + WAIT_MS;
+    while (Date.now() < deadline && el.innerHTML === before) await sleep(50);
+    if (el.innerHTML !== before) await sleep(80);
+  }
   const htmlOut = el.innerHTML;
   const BLOCKS = "p,blockquote,pre,h1,h2,h3,h4,h5,h6,div,td,th,dt,dd";
   const ALL_BLOCKS = BLOCKS + ",li,ul,ol";
@@ -714,7 +715,7 @@ export function insertHtmlExpression(target: Target, html: string, replace: bool
   return {
     ok: true,
     doc: found.doc,
-    handled: pasteEvent.defaultPrevented === true,
+    handled,
     changed: htmlOut !== before,
     paragraphs,
     listItems,
@@ -789,7 +790,27 @@ export function focusSelectExpression(target: Target): string {
   if (!visible(el)) return { ok: false, why: "the element is not visible", retry: true };
   el.focus();
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-    try { el.select(); } catch (error) {}
+    if (el instanceof HTMLInputElement) {
+      const type = (el.getAttribute("type") || "text").toLowerCase();
+      if (["checkbox", "radio", "file", "button", "submit", "reset", "range", "color", "hidden", "image"].includes(type)) {
+        return { ok: false, why: "the element is not a text field", retry: false };
+      }
+    }
+    let selected = false;
+    try {
+      el.select();
+      selected = el.selectionStart === 0 && el.selectionEnd === el.value.length;
+    } catch (error) {
+      selected = false;
+    }
+    if (!selected) {
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value");
+      if (setter && setter.set) setter.set.call(el, "");
+      else el.value = "";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }
   } else if (el.isContentEditable) {
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -798,6 +819,8 @@ export function focusSelectExpression(target: Target): string {
       selection.removeAllRanges();
       selection.addRange(range);
     }
+  } else {
+    return { ok: false, why: "the element is not a text field or contenteditable", retry: false };
   }
   return { ok: true, doc: found.doc };
 })()`;
