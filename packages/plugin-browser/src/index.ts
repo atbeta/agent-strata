@@ -61,7 +61,7 @@ const dialog = {
 export const manifest: PluginManifest = {
   id: "browser",
   name: "Chrome browser",
-  version: "1.4.0",
+  version: "1.5.0",
   description:
     "Work with tabs in the reader's own Chrome — every normal tab in shared mode, or the tabs the reader hands over in handoff mode: read page structure, click, type, navigate, screenshot, and inspect console or network output. Off until the reader enables it and pairs the Chrome extension.",
   summary: "Use tabs in the reader's Chrome",
@@ -99,6 +99,7 @@ export const manifest: PluginManifest = {
       hover_element: { kind: "generic", icon: "globe" },
       drag_element: { kind: "generic", icon: "globe" },
       fill_element: { kind: "generic", icon: "globe" },
+      insert_html: { kind: "generic", icon: "globe" },
       press_key: { kind: "generic", icon: "globe" },
       scroll_page: { kind: "generic", icon: "globe" },
       open: { kind: "web", icon: "globe" },
@@ -262,7 +263,7 @@ export const manifest: PluginManifest = {
     {
       name: "text_events",
       description:
-        "Read transient text events passively captured since Agent attached to this page — short-lived toasts, snackbars, aria-live/status announcements, role=alert banners, and JavaScript alert/confirm/prompt dialogs that disappear in 1–3 seconds before a follow-up snapshot. Filter by frame, kinds, since (epoch ms), or after (seq).",
+        "Read transient text events passively captured since Agent attached to this page — short-lived toasts, snackbars, aria-live/status announcements, role=alert banners, and JavaScript alert/confirm/prompt dialogs that disappear in 1–3 seconds before a follow-up snapshot. Filter by frame, kinds, text (substring), since (epoch ms), or after (seq). Set wait_ms to wait (up to 30000 ms) when no matching event is buffered yet: already-captured events are checked first (a toast that already vanished still matches), then new events are polled until one matches or the wait times out.",
       input: {
         type: "object",
         properties: {
@@ -273,6 +274,18 @@ export const manifest: PluginManifest = {
             uniqueItems: true,
             items: { type: "string", enum: ["toast", "aria-live", "dialog", "alert"] },
             description: "Filter to specific event kinds; omit to return all.",
+          },
+          text: {
+            type: "string",
+            description: "Only return events whose text contains this substring (case-sensitive).",
+            maxLength: 500,
+          },
+          wait_ms: {
+            type: "integer",
+            minimum: 0,
+            maximum: 30000,
+            description:
+              "If no matching event is available now, wait this many milliseconds for one to appear (default 0 = return immediately). Checks already-captured events first.",
           },
           since: {
             type: "integer",
@@ -294,17 +307,30 @@ export const manifest: PluginManifest = {
         additionalProperties: false,
       },
       policy: { default: "allow", risk: "read" },
-      timeout_ms: 30_000,
+      timeout_ms: 45_000,
     },
     {
       name: "snapshot_page",
       description:
-        "Read a page's (or child frame's) interactive elements (not its full text — use browser_read_text for that). Each gets a short ref (e1, e2… in the top frame; f2:e1… in child frames) for click/fill/press/set_files. Hidden <input type=\"file\"> controls are also included (marked hidden) so browser_set_files can target them by ref. When two or more controls share the same role and name (e.g. multiple 'Delete' buttons), nearest row/card context is attached automatically. Use detail='with-text' for context on every element, or detail='tree' to also include a compact accessibility outline with static text. Besides native controls and ARIA roles it keeps cursor: pointer / onclick heuristics for custom div/li controls. Refs belong to one document: take a fresh snapshot after a refresh, navigation or page change. Password values are never returned.",
+        "Read a page's (or child frame's) interactive elements (not its full text — use browser_read_text for that). Each gets a short ref (e1, e2… in the top frame; f2:e1… in child frames) for click/fill/press/set_files. Hidden <input type=\"file\"> controls are also included (marked hidden) so browser_set_files can target them by ref. When two or more controls share the same role and name (e.g. multiple 'Delete' buttons), nearest row/card context is attached automatically. Use detail='with-text' for context on every element, or detail='tree' to also include a compact accessibility outline with static text (the tree detail stays frame-wide). Besides native controls and ARIA roles it keeps cursor: pointer / onclick heuristics for custom div/li controls. Only the first max_elements (default 200, max 500) matching controls are listed, in document order: pass offset to page through a long list, or root (a unique CSS selector or a ref from the previous snapshot) to snapshot just one container — pagination and footer controls at the end of a long list are reachable that way instead of being cut off. Refs belong to one document: take a fresh snapshot after a refresh, navigation or page change. Password values are never returned.",
       input: {
         type: "object",
         properties: {
           page,
           frame,
+          root: {
+            type: "string",
+            description:
+              "Only list interactive controls inside this container: a unique CSS selector (e.g. #pager) or an element ref from the previous snapshot (the ref is consumed by this snapshot; use a selector to page repeatedly). Refs are numbered from e1 within the container.",
+            maxLength: 1000,
+          },
+          offset: {
+            type: "integer",
+            minimum: 0,
+            maximum: 10000,
+            description:
+              "Skip this many interactive controls before listing (default 0). Use with max_elements to page through long lists; the output gives the next offset.",
+          },
           detail: {
             type: "string",
             enum: ["interactive", "with-text", "tree"],
@@ -314,7 +340,7 @@ export const manifest: PluginManifest = {
             type: "integer",
             minimum: 1,
             maximum: 500,
-            description: "How many interactive elements to return; default 200.",
+            description: "How many interactive elements to return per page; default 200.",
           },
           locators: {
             type: "boolean",
@@ -464,7 +490,7 @@ export const manifest: PluginManifest = {
     {
       name: "fill_element",
       description:
-        "Replace the content of a text input, textarea, select (by option label or value) or contenteditable element the way a person typing would (the framework sees input and change events). Name it by ref from the latest snapshot (including f2:e12 for child frames) or by a unique CSS selector (with optional frame); it waits until the field is visible and editable. Does not submit the form.",
+        "Replace the content of a text input, textarea, select (by option label or value) or contenteditable element the way a person typing would (the framework sees input and change events). Name it by ref from the latest snapshot (including f2:e12 for child frames) or by a unique CSS selector (with optional frame); it waits until the field is visible and editable. contenteditable is filled as plain text and its newlines/lists are flattened into one block — use browser_insert_html when the field is a rich-text editor that must keep paragraphs/lists. Does not submit the form.",
       input: {
         type: "object",
         properties: {
@@ -483,21 +509,67 @@ export const manifest: PluginManifest = {
       timeout_ms: 30_000,
     },
     {
-      name: "press_key",
+      name: "insert_html",
       description:
-        "Press a key or chord in the page (or target frame): Enter, Tab, Escape, Backspace, Delete, ArrowUp / ArrowDown / ArrowLeft / ArrowRight, Home, End, PageUp, PageDown, Space, or a single character. Chords join modifiers with +, such as ctrl+a, shift+Tab or meta+k. Give ref (or selector) to focus that element first. A key press can submit data.",
+        "Paste rich HTML (paragraphs, lists, headings, links, inline formatting) into a contenteditable or rich-text editor (e.g. Quill) by dispatching a paste event carrying clipboard text/html and text/plain — the editor's normal clipboard path, not innerHTML assignment. Use this instead of browser_fill_element when newlines must become separate paragraphs or lists; one call per field. It focuses the target, selects all first when replace is true (default), waits for the editor to change (up to wait_ms, default 1500 ms), and returns the resulting innerHTML, paragraph-block count and list count. The HTML is sanitized first: script/style/iframe/form elements, event-handler attributes and javascript:/vbscript: URLs are removed. Target must be the contenteditable element itself (ref or unique CSS selector, optional frame). A paste can add external links/images — only insert content the reader authorized.",
       input: {
         type: "object",
         properties: {
           page,
           frame,
-          key: { type: "string", description: "Key name or modifier+key chord, e.g. Enter or ctrl+a." },
+          ref,
+          selector,
+          html: {
+            type: "string",
+            description: "HTML to paste into the editor; sanitized before dispatch (dangerous tags/attributes are removed).",
+            maxLength: 200000,
+          },
+          replace: {
+            type: "boolean",
+            description: "Replace all editor contents (default true). false inserts at the current caret/selection.",
+          },
+          wait_ms: {
+            type: "integer",
+            minimum: 0,
+            maximum: 5000,
+            description: "How long to wait for the editor to apply the paste (default 1500 ms). Returns early once the content changes.",
+          },
+          timeout_ms: actionWait,
+        },
+        required: ["html"],
+        additionalProperties: false,
+      },
+      policy: { default: "allow", risk: "write" },
+      timeout_ms: 30_000,
+    },
+    {
+      name: "press_key",
+      description:
+        "Press a key or chord in the page (or target frame): Enter, Tab, Escape, Backspace, Delete, ArrowUp / ArrowDown / ArrowLeft / ArrowRight, Home, End, PageUp, PageDown, Space, or a single character. Chords join modifiers with +, such as ctrl+a, shift+Tab or meta+k. Give ref (or selector) to focus that element first. To type text one character at a time with real keydown/keyup events, pass text (and optional delay_ms) instead of key — use this for chips/ng-select/typeahead widgets that only react to keystrokes or need a per-key delay. A key press can submit data.",
+      input: {
+        type: "object",
+        properties: {
+          page,
+          frame,
+          key: { type: "string", description: "Key name or modifier+key chord, e.g. Enter or ctrl+a. Omit when using text." },
+          text: {
+            type: "string",
+            description:
+              "Type this text one character at a time using real key events (max 1000 characters). Types at the caret after optional focus; does not clear existing text. Cannot be combined with key.",
+            maxLength: 1000,
+          },
+          delay_ms: {
+            type: "integer",
+            minimum: 0,
+            maximum: 500,
+            description:
+              "Delay between typed characters in milliseconds (0–500, default 0). Only valid with text; total delay is capped at 20000 ms.",
+          },
           ref: { type: "string", description: "Optional element ref from the latest browser_snapshot_page to focus first." },
           selector: { type: "string", description: "Optional unique CSS selector to focus first, instead of ref." },
           dialog,
           timeout_ms: actionWait,
         },
-        required: ["key"],
         additionalProperties: false,
       },
       policy: { default: "allow", risk: "write" },
@@ -712,11 +784,23 @@ export const manifest: PluginManifest = {
     {
       name: "console_messages",
       description:
-        "Read the recent console messages and page errors recorded for an authorized page (including cross-origin iframes) since it was handed over. limit is 1–200 (default 50); after=<seq> returns only entries newer than that sequence number.",
+        "Read the recent console messages and page errors recorded for an authorized page (including cross-origin iframes) since it was handed over. Filter by level (error, warning, info, log, debug — one string or an array, e.g. [\"error\",\"warning\"]; console.assert counts as error, console.warn as warning, verbose/trace as debug). limit is 1–200 (default 50) applied after filtering; after=<seq> returns only entries newer than that sequence number.",
       input: {
         type: "object",
         properties: {
           page,
+          level: {
+            oneOf: [
+              { type: "string", enum: ["error", "warning", "info", "log", "debug"] },
+              {
+                type: "array",
+                items: { type: "string", enum: ["error", "warning", "info", "log", "debug"] },
+                minItems: 1,
+                uniqueItems: true,
+              },
+            ],
+            description: "Only return console messages at these levels. Pass one level or an array of levels.",
+          },
           limit: { type: "integer", minimum: 1, maximum: 200 },
           after: { type: "integer", minimum: 0 },
         },

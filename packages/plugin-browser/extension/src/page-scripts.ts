@@ -21,12 +21,18 @@ const SELECTOR = [
   "[tabindex]:not([tabindex='-1'])",
 ].join(",");
 
-/** Assign refs and return the interactive elements of the target document. */
+/**
+ * Assign refs and return the interactive elements of the target document or
+ * one root container (CSS selector or a ref from the previous snapshot).
+ * `offset` skips matching controls so long lists can be paged with maxElements.
+ */
 export function snapshotExpression(
   maxElements: number,
   locators = false,
   refPrefix = "",
   detail: "interactive" | "with-text" | "tree" = "interactive",
+  root: { ref?: string; selector?: string } = {},
+  offset = 0,
 ): string {
   return `(() => {
   const REF = "data-strata-ref";
@@ -35,7 +41,23 @@ export function snapshotExpression(
   const SELECTOR = ${JSON.stringify(SELECTOR)};
   const MAX = ${JSON.stringify(maxElements)};
   const LOCATORS = ${JSON.stringify(locators)};
+  const ROOT_REF = ${JSON.stringify(root.ref ?? "")};
+  const ROOT_SELECTOR = ${JSON.stringify(root.selector ?? "")};
+  const OFFSET = ${JSON.stringify(Math.max(0, Math.floor(offset)))};
   const doc = (window.__strataDocId ||= (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()));
+  let rootEl = null;
+  if (ROOT_REF) {
+    rootEl = document.querySelector('[data-strata-ref="' + ROOT_REF + '"]');
+    if (!rootEl) return { rootError: "root ref " + ROOT_REF + " is not on the page; take a fresh snapshot or pass a CSS selector" };
+  } else if (ROOT_SELECTOR) {
+    let foundRoots;
+    try { foundRoots = document.querySelectorAll(ROOT_SELECTOR); } catch (error) {
+      return { rootError: "invalid root selector: " + (error && error.message ? error.message : String(error)) };
+    }
+    if (foundRoots.length === 0) return { rootError: "root selector " + JSON.stringify(ROOT_SELECTOR) + " matches no elements" };
+    if (foundRoots.length > 1) return { rootError: "root selector " + JSON.stringify(ROOT_SELECTOR) + " matches " + foundRoots.length + " elements; make it unique" };
+    rootEl = foundRoots[0];
+  }
   document.querySelectorAll("[" + REF + "]").forEach((el) => el.removeAttribute(REF));
   const TAG_ROLE = { a: "link", button: "button", select: "combobox", textarea: "textbox", summary: "button" };
   const INPUT_ROLE = { button: "button", checkbox: "checkbox", radio: "radio", range: "slider", submit: "button", reset: "button", search: "searchbox", file: "file" };
@@ -119,8 +141,8 @@ export function snapshotExpression(
   };
   const elements = [];
   const elementNodes = [];
-  const push = (el, isHiddenFile = false) => {
-    const ref = (PREFIX ? PREFIX + ":" : "") + "e" + (elements.length + 1);
+  const push = (el, isHiddenFile = false, index = elements.length + 1) => {
+    const ref = (PREFIX ? PREFIX + ":" : "") + "e" + index;
     el.setAttribute(REF, ref);
     const tag = el.tagName.toLowerCase();
     const [name, source] = named(el);
@@ -146,16 +168,27 @@ export function snapshotExpression(
     elements.push(row);
     elementNodes.push(el);
   };
-  let found = 0;
-  for (const el of document.querySelectorAll(SELECTOR)) {
+  const scope = rootEl || document;
+  let primaryTotal = 0;
+  let kept = 0;
+  const primaryEls = new Set();
+  const primaryAncestors = new Set();
+  for (const el of scope.querySelectorAll(SELECTOR)) {
     const isFileInput = el.tagName.toLowerCase() === "input" && (el.getAttribute("type") || "").toLowerCase() === "file";
     const isShown = visible(el);
     if (!isShown && !isFileInput) continue;
-    found += 1;
-    if (elements.length >= MAX) continue;
-    push(el, isFileInput && !isShown);
+    primaryEls.add(el);
+    for (let n = el.parentElement; n && n !== document.documentElement; n = n.parentElement) primaryAncestors.add(n);
+    primaryTotal += 1;
+    const index = primaryTotal;
+    if (index <= OFFSET) continue;
+    if (kept >= MAX) continue;
+    push(el, isFileInput && !isShown, index);
+    kept += 1;
   }
-  const primaryShown = elements.length;
+  let total = primaryTotal;
+  let complete = false;
+  let more = kept >= MAX && primaryTotal > OFFSET + kept;
   // Custom controls often have no role, no <button>, no href — just a div
   // or li with a click handler and cursor: pointer. Without a ref the model
   // can only reach them through evaluate_script or a hand-written selector,
@@ -164,10 +197,19 @@ export function snapshotExpression(
   // Skip anything inside an existing ref and wrappers that contain one, and
   // reject huge text blocks (a page-wide pointer cursor must not swallow its
   // navigation into one giant "control").
-  let extraTruncated = 0;
-  if (elements.length < MAX) {
-    for (const el of document.querySelectorAll("body *")) {
+  const customEls = new Set();
+  const insideCandidate = (el) => {
+    for (let n = el; n && n !== document.documentElement; n = n.parentElement) {
+      if (primaryEls.has(n) || customEls.has(n)) return true;
+    }
+    return false;
+  };
+  if (kept < MAX) {
+    let stopped = false;
+    const candidates = rootEl ? rootEl.querySelectorAll("*") : document.querySelectorAll("body *");
+    for (const el of candidates) {
       if (el.closest("[" + REF + "]")) continue;
+      if (primaryEls.has(el) || primaryAncestors.has(el) || customEls.has(el)) continue;
       const labelled = el.getAttribute("aria-label") !== null || el.getAttribute("aria-labelledby") !== null;
       if (!labelled) {
         const text = (el.textContent || "").trim();
@@ -175,16 +217,23 @@ export function snapshotExpression(
       }
       if (typeof el.onclick !== "function" && getComputedStyle(el).cursor !== "pointer") continue;
       if (!visible(el)) continue;
-      if (el.querySelector("[" + REF + "]")) continue;
+      if (insideCandidate(el)) continue;
       const ownText = (el.innerText || el.textContent || "").trim();
       if (ownText.length > 240) continue;
       if (!named(el)[0]) continue;
-      if (elements.length >= MAX) {
-        extraTruncated = 1;
+      customEls.add(el);
+      total += 1;
+      const index = total;
+      if (index <= OFFSET) continue;
+      if (kept >= MAX) {
+        more = true;
+        stopped = true;
         break;
       }
-      push(el);
+      push(el, false, index);
+      kept += 1;
     }
+    if (!stopped) complete = true;
   }
   // Disambiguate duplicate (role, name) controls automatically by attaching the
   // nearest row/card/section text snippet; in "with-text" mode attach context
@@ -195,6 +244,7 @@ export function snapshotExpression(
     const candidates = rowLike ? [rowLike, el.parentElement] : [el.parentElement, el.parentElement && el.parentElement.parentElement];
     for (const node of candidates) {
       if (!node || node === document.body || node === document.documentElement) continue;
+      if (rootEl && (node === rootEl || !rootEl.contains(node))) continue;
       let raw = (node.innerText || node.textContent || "").replace(/\\s+/g, " ").trim();
       if (!raw) continue;
       if (own && raw === own) continue;
@@ -232,13 +282,22 @@ export function snapshotExpression(
       if (rows.length > 1) rows.forEach((row, i) => { row.locator = locator + ".nth(" + i + ")"; });
     }
   }
+  const remainingKnown = complete
+    ? Math.max(0, total - OFFSET - kept)
+    : primaryTotal > OFFSET + kept
+      ? primaryTotal - OFFSET - kept
+      : undefined;
   return {
     url: location.href,
     title: document.title,
     doc,
     visibilityState: document.visibilityState,
     elements,
-    truncated: Math.max(0, found - primaryShown) + extraTruncated,
+    offset: OFFSET,
+    more: complete ? false : more || (typeof remainingKnown === "number" && remainingKnown > 0),
+    ...(typeof remainingKnown === "number" ? { remaining: remainingKnown } : {}),
+    ...(complete ? { total } : {}),
+    truncated: typeof remainingKnown === "number" ? remainingKnown : (more ? 1 : 0),
   };
 })()`;
 }
@@ -532,7 +591,7 @@ export function fillExpression(target: Target, text: string): string {
   if (el.isContentEditable) {
     el.textContent = text;
     el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertReplacementText", data: text }));
-    return { ok: true, doc: found.doc };
+    return { ok: true, doc: found.doc, contenteditable: true, paragraphs: text.trim() ? 1 : 0 };
   }
   if (!(el instanceof HTMLInputElement) && !(el instanceof HTMLTextAreaElement)) {
     return { ok: false, why: "the element is not a text field, select or contenteditable" };
@@ -547,6 +606,122 @@ export function fillExpression(target: Target, text: string): string {
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
   return { ok: true, doc: found.doc };
+})()`;
+}
+
+/**
+ * Paste sanitized rich HTML into a contenteditable editor through a synthetic
+ * paste event carrying text/html (the path Quill's Clipboard module uses).
+ * Focuses the target, selects all when replace is true, waits briefly for the
+ * editor to apply the paste, and reports paragraph/list counts and innerHTML.
+ */
+export function insertHtmlExpression(target: Target, html: string, replace: boolean, waitMs: number): string {
+  return `(async () => {
+  ${resolver(target)}
+  const HTML = ${JSON.stringify(html)};
+  const REPLACE = ${JSON.stringify(replace)};
+  const WAIT_MS = ${JSON.stringify(Math.max(0, Math.floor(waitMs)))};
+  const found = resolve();
+  if (!found.el) return { ok: false, why: found.why, retry: !!found.retry };
+  const el = found.el;
+  const attr = el.getAttribute("contenteditable");
+  if (!(el.isContentEditable === true || (attr !== null && attr.toLowerCase() !== "false"))) {
+    return { ok: false, why: "the target is not a contenteditable element", retry: false };
+  }
+  if (el.getAttribute("aria-disabled") === "true" || el.getAttribute("aria-readonly") === "true") {
+    return { ok: false, why: "the element is disabled or read-only", retry: true };
+  }
+  const rect = el.getBoundingClientRect();
+  const style = getComputedStyle(el);
+  if (!rect.width || !rect.height || style.visibility === "hidden" || style.display === "none" || style.opacity === "0") {
+    return { ok: false, why: "the element is not visible", retry: true };
+  }
+  const parsed = new DOMParser().parseFromString(HTML, "text/html");
+  parsed.querySelectorAll("script,style,iframe,frame,object,embed,link,meta,base,form,input,button,textarea,select,option,video,audio,source").forEach((node) => node.remove());
+  for (const node of Array.from(parsed.body.querySelectorAll("*"))) {
+    for (const a of Array.from(node.attributes)) {
+      const name = a.name.toLowerCase();
+      if (name.startsWith("on") || name === "srcdoc" || name === "formaction") {
+        node.removeAttribute(a.name);
+        continue;
+      }
+      if (["href", "src", "action", "cite", "poster", "background", "xlink:href"].includes(name)) {
+        const value = a.value.replace(/\\s+/g, "").toLowerCase();
+        if (value.startsWith("javascript:") || value.startsWith("vbscript:") || (name === "src" && value.startsWith("data:text/html"))) {
+          node.removeAttribute(a.name);
+        }
+      }
+      if (name === "style" && /expression\\s*\\(|javascript:/i.test(a.value)) node.removeAttribute(a.name);
+    }
+  }
+  const safe = parsed.body.innerHTML;
+  const holder = document.createElement("template");
+  holder.innerHTML = safe;
+  const plain = (holder.content.textContent || "").replace(/\\s+/g, " ").trim();
+  el.focus();
+  const selection = window.getSelection();
+  if (selection) {
+    const range = document.createRange();
+    let hasRangeInside = false;
+    if (selection.rangeCount > 0) {
+      const current = selection.getRangeAt(0);
+      hasRangeInside = el.contains(current.commonAncestorContainer) || current.commonAncestorContainer === el;
+    }
+    if (REPLACE) {
+      range.selectNodeContents(el);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    } else if (!hasRangeInside) {
+      range.selectNodeContents(el);
+      range.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+  }
+  const before = el.innerHTML;
+  const data = new DataTransfer();
+  data.setData("text/html", safe);
+  data.setData("text/plain", plain);
+  let pasteEvent;
+  try {
+    pasteEvent = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true, composed: true });
+  } catch (error) {
+    pasteEvent = new Event("paste", { bubbles: true, cancelable: true, composed: true });
+  }
+  if (!pasteEvent.clipboardData) {
+    try { Object.defineProperty(pasteEvent, "clipboardData", { value: data }); } catch (error) {}
+  }
+  el.dispatchEvent(pasteEvent);
+  const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
+  await sleep(25);
+  const deadline = Date.now() + WAIT_MS;
+  while (Date.now() < deadline && el.innerHTML === before) await sleep(50);
+  if (el.innerHTML !== before) await sleep(80);
+  const htmlOut = el.innerHTML;
+  const BLOCKS = "p,blockquote,pre,h1,h2,h3,h4,h5,h6,div,td,th,dt,dd";
+  const ALL_BLOCKS = BLOCKS + ",li,ul,ol";
+  let paragraphs = 0;
+  for (const block of Array.from(el.querySelectorAll(BLOCKS))) {
+    if (block.querySelector(ALL_BLOCKS)) continue;
+    if ((block.innerText || block.textContent || "").trim()) paragraphs += 1;
+  }
+  let listItems = 0;
+  for (const item of Array.from(el.querySelectorAll("li"))) {
+    if (item.querySelector("ul,ol,li")) continue;
+    if ((item.innerText || item.textContent || "").trim()) listItems += 1;
+  }
+  if (paragraphs === 0 && listItems === 0 && (el.innerText || el.textContent || "").trim()) paragraphs = 1;
+  return {
+    ok: true,
+    doc: found.doc,
+    handled: pasteEvent.defaultPrevented === true,
+    changed: htmlOut !== before,
+    paragraphs,
+    listItems,
+    lists: el.querySelectorAll("ul,ol").length,
+    html: htmlOut.slice(0, 20000),
+    htmlChars: htmlOut.length,
+  };
 })()`;
 }
 

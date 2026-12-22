@@ -35,6 +35,7 @@ describe("browser plugin protocol", () => {
         "hover_element",
         "drag_element",
         "fill_element",
+        "insert_html",
         "press_key",
         "scroll_page",
         "open",

@@ -247,6 +247,91 @@ async function main(): Promise<void> {
         document.getElementById("nav-out").textContent = "nav-two-clicked";
       };
     </script></body></html>`;
+  const pagePaged = `<!doctype html><html><head><meta charset="utf-8"><title>Paged</title></head><body>
+    <h1>Paged List</h1>
+    <div id="rows"></div>
+    <div id="pager" role="group" aria-label="Pagination">
+      <span id="page-state">page 1</span>
+      <button id="prev">上一页</button>
+      <button id="next">下一页</button>
+    </div>
+    <script>
+      const rows = document.getElementById("rows");
+      for (let i = 1; i <= 600; i++) {
+        const b = document.createElement("button");
+        b.textContent = "操作 " + i;
+        rows.append(b);
+      }
+      document.getElementById("next").addEventListener("click", () => {
+        window.__page = (window.__page || 1) + 1;
+        document.getElementById("page-state").textContent = "page " + window.__page;
+      });
+      document.getElementById("prev").addEventListener("click", () => {
+        window.__page = Math.max(1, (window.__page || 1) - 1);
+        document.getElementById("page-state").textContent = "page " + window.__page;
+      });
+    </script></body></html>`;
+  const pageTyping = `<!doctype html><html><head><meta charset="utf-8"><title>Typing</title></head><body>
+    <h1>Typing &amp; Toast</h1>
+    <input id="combo-input" role="combobox" placeholder="下一步处理人" aria-label="Next assignee">
+    <div id="combo-options"></div>
+    <input id="keys-input" placeholder="keystroke watcher">
+    <div id="keys-log">down:0|up:0|last:|value:</div>
+    <div id="rich-editor" contenteditable="true" role="textbox" aria-label="Rich body" style="min-height:40px;border:1px solid #888"></div>
+    <div id="plain-editor" contenteditable="true" style="min-height:20px;border:1px solid #888"></div>
+    <button id="wait-toast-btn">Schedule Toast</button>
+    <div id="wait-toast-host"></div>
+    <script>
+      const people = ["张三", "李四", "王五", "张伟"];
+      const combo = document.getElementById("combo-input");
+      combo.addEventListener("input", () => {
+        const q = combo.value.trim();
+        const host = document.getElementById("combo-options");
+        host.innerHTML = "";
+        for (const name of people.filter((value) => value.includes(q))) {
+          const row = document.createElement("div");
+          row.className = "combo-option";
+          row.setAttribute("role", "option");
+          row.textContent = name;
+          host.append(row);
+        }
+      });
+      const keys = document.getElementById("keys-input");
+      let downs = 0;
+      let ups = 0;
+      let lastDown = "";
+      const renderKeys = () => {
+        document.getElementById("keys-log").textContent =
+          "down:" + downs + "|up:" + ups + "|last:" + lastDown + "|value:" + keys.value;
+      };
+      keys.addEventListener("keydown", (event) => { downs += 1; lastDown = event.key; renderKeys(); });
+      keys.addEventListener("keyup", () => { ups += 1; renderKeys(); });
+      keys.addEventListener("input", renderKeys);
+      const rich = document.getElementById("rich-editor");
+      rich.addEventListener("paste", (event) => {
+        event.preventDefault();
+        const data = event.clipboardData;
+        const html = data ? (data.getData("text/html") || data.getData("text/plain")) : "";
+        const selection = window.getSelection();
+        if (!selection || selection.rangeCount === 0) return;
+        const range = selection.getRangeAt(0);
+        if (!rich.contains(range.commonAncestorContainer) && range.commonAncestorContainer !== rich) return;
+        range.deleteContents();
+        const template = document.createElement("template");
+        template.innerHTML = html;
+        range.insertNode(template.content);
+      });
+      document.getElementById("wait-toast-btn").addEventListener("click", () => {
+        setTimeout(() => {
+          const el = document.createElement("div");
+          el.setAttribute("role", "status");
+          el.setAttribute("aria-live", "polite");
+          el.textContent = "下一步处理人保存失败";
+          document.getElementById("wait-toast-host").append(el);
+          setTimeout(() => el.remove(), 900);
+        }, 1200);
+      });
+    </script></body></html>`;
   let origin = "";
   let otherOrigin = "";
   const site = Bun.serve({
@@ -264,6 +349,8 @@ async function main(): Promise<void> {
       if (path === "/delayed") return html(pageDelayed);
       if (path === "/covered") return html(pageCovered);
       if (path === "/interactions") return html(pageInteractions);
+      if (path === "/paged") return html(pagePaged);
+      if (path === "/typing") return html(pageTyping);
       if (path === "/flash") {
         return html(`<!doctype html><html><head><title>Flash</title></head><body>
           <h1>Order Created</h1>
@@ -1261,6 +1348,254 @@ async function main(): Promise<void> {
     check(!batched.is_error && batched.output.includes("filled 5"), "browser_fill_form_fields fills mixed text/select/controlled-checkbox/radio/file fields in one call", batched.output);
     const formOk = await callTool("wait_for", { page, text: "Grace Hopper|pm|true|b|hello.txt", timeout_ms: 2000 });
     check(formOk.output.includes("Condition met"), "all 5 batched form fields fired real click/change events (React-controlled compatible)", formOk.output);
+
+    // Phase 4: snapshot paging and root scoping reach footer controls in long lists.
+    await callTool("navigate_page", { page, url: `${origin}/paged` });
+    const pagedReady = await callTool("wait_for", { page, text: "操作 600", timeout_ms: 2000 });
+    check(pagedReady.output.includes("Condition met"), "long paged list rendered", pagedReady.output);
+
+    const pagedFirst = await callTool("snapshot_page", { page });
+    check(
+      !pagedFirst.is_error &&
+        pagedFirst.output.includes("Interactive elements (200 shown, 403 more):") &&
+        pagedFirst.output.includes("offset=200") &&
+        !pagedFirst.output.includes("下一页"),
+      "snapshot_page caps at max_elements and points to offset=200 for more",
+      pagedFirst.output.slice(0, 700),
+    );
+
+    const pagedSecond = await callTool("snapshot_page", { page, offset: 200 });
+    check(
+      !pagedSecond.is_error &&
+        pagedSecond.output.includes("Interactive elements (201–400, 203 more):") &&
+        pagedSecond.output.includes('[e201] button "操作 201"') &&
+        pagedSecond.output.includes("offset=400"),
+      "snapshot_page(offset) pages through the middle of a long list",
+      pagedSecond.output.slice(0, 700),
+    );
+
+    const pagedTail = await callTool("snapshot_page", { page, offset: 600 });
+    check(
+      !pagedTail.is_error &&
+        pagedTail.output.includes("601–603 of 603") &&
+        pagedTail.output.includes('[e602] button "上一页"') &&
+        pagedTail.output.includes('[e603] button "下一页"'),
+      "snapshot_page(offset) reaches pagination controls at the tail",
+      pagedTail.output,
+    );
+    const nextByRef = await callTool("click_element", { page, ref: "e603" });
+    const nextByRefOk = await callTool("wait_for", { page, text: "page 2", timeout_ms: 1500 });
+    check(
+      nextByRef.is_error !== true && nextByRefOk.output.includes("Condition met"),
+      "tail pagination ref from an offset snapshot clicks",
+      nextByRef.output,
+    );
+
+    const rootByRef = await callTool("snapshot_page", { page, root: "e601" });
+    check(
+      !rootByRef.is_error &&
+        rootByRef.output.includes('Interactive elements in "e601" (2 shown):') &&
+        rootByRef.output.includes('[e1] button "上一页"') &&
+        rootByRef.output.includes('[e2] button "下一页"') &&
+        !rootByRef.output.includes("操作 1"),
+      "snapshot_page(root=ref) scopes to one container and renumbers refs from e1",
+      rootByRef.output,
+    );
+    const rootClick = await callTool("click_element", { page, ref: "e2" });
+    const rootClickOk = await callTool("wait_for", { page, text: "page 3", timeout_ms: 1500 });
+    check(rootClick.is_error !== true && rootClickOk.output.includes("Condition met"), "root-scoped refs remain clickable", rootClick.output);
+
+    const rootByCss = await callTool("snapshot_page", { page, root: "#pager" });
+    check(
+      !rootByCss.is_error &&
+        rootByCss.output.includes('Interactive elements in "#pager" (2 shown):') &&
+        rootByCss.output.includes('[e2] button "下一页"'),
+      "snapshot_page(root=css) scopes to one container",
+      rootByCss.output,
+    );
+    const pagerNext = await callTool("click_element", { page, ref: "e2" });
+    const pagerNextOk = await callTool("wait_for", { page, text: "page 4", timeout_ms: 1500 });
+    check(pagerNext.is_error !== true && pagerNextOk.output.includes("Condition met"), "root-scoped pager button clicks", pagerNext.output);
+
+    const badRoot = await callTool("snapshot_page", { page, root: ".missing" });
+    check(badRoot.is_error === true && badRoot.output.includes("matches no elements"), "snapshot_page reports a missing root selector", badRoot.output);
+
+    // Phase 5: real text typing for keystroke-driven widgets and blocking toast waits.
+    await callTool("navigate_page", { page, url: `${origin}/typing` });
+    const fillCombo = await callTool("fill_element", { page, selector: "#combo-input", text: "张" });
+    const comboOptions = await callTool("read_text", { page, selector: "#combo-options" });
+    check(
+      !fillCombo.is_error &&
+        comboOptions.output.includes("张三") &&
+        comboOptions.output.includes("张伟") &&
+        !comboOptions.output.includes("李四"),
+      "fill_element's input event opens ng-select-style candidates",
+      comboOptions.output,
+    );
+
+    const fillKeys = await callTool("fill_element", { page, selector: "#keys-input", text: "abc" });
+    const keysAfterFill = await callTool("read_text", { page, selector: "#keys-log" });
+    check(
+      !fillKeys.is_error && keysAfterFill.output.includes("down:0|up:0|last:|value:abc"),
+      "fill_element sets value/input without keydown/keyup",
+      keysAfterFill.output,
+    );
+
+    await callTool("fill_element", { page, selector: "#keys-input", text: "" });
+    const typed = await callTool("press_key", { page, selector: "#keys-input", text: "张a", delay_ms: 25 });
+    check(
+      !typed.is_error &&
+        typed.output.includes('typed 2 characters "张a"') &&
+        typed.output.includes("(25 ms between keys)"),
+      "press_key(text, delay_ms) types character by character",
+      typed.output,
+    );
+    const keysAfterType = await callTool("read_text", { page, selector: "#keys-log" });
+    check(
+      keysAfterType.output.includes("down:2|up:2|last:a|value:张a"),
+      "press_key text emits real keydown/keyup, including a CJK character",
+      keysAfterType.output,
+    );
+
+    await callTool("fill_element", { page, selector: "#combo-input", text: "" });
+    const comboType = await callTool("press_key", { page, selector: "#combo-input", text: "李" });
+    const comboOptions2 = await callTool("read_text", { page, selector: "#combo-options" });
+    check(
+      !comboType.is_error && comboOptions2.output.includes("李四") && !comboOptions2.output.includes("张三"),
+      "press_key text also drives input-based autocomplete",
+      comboOptions2.output,
+    );
+
+    const emitted = await callTool("evaluate_script", {
+      page,
+      expression:
+        "() => { console.log('level-noise-log'); console.info('level-noise-info'); console.warn('level-warn-message'); console.error('level-error-message'); console.assert(false, 'level-assert-message'); }",
+    });
+    check(!emitted.is_error, "evaluated script emits console messages at several levels", emitted.output);
+    await sleep(100);
+    const errorsOnly = await callTool("console_messages", { page, level: "error", limit: 200 });
+    check(
+      !errorsOnly.is_error &&
+        errorsOnly.output.includes("level-error-message") &&
+        errorsOnly.output.includes("level-assert-message") &&
+        !errorsOnly.output.includes("level-warn-message") &&
+        !errorsOnly.output.includes("level-noise-log") &&
+        !errorsOnly.output.includes("level-noise-info"),
+      "console_messages(level='error') keeps errors (and console.assert) without noise",
+      errorsOnly.output,
+    );
+    const warningAndError = await callTool("console_messages", { page, level: ["warning", "error"], limit: 200 });
+    check(
+      !warningAndError.is_error &&
+        warningAndError.output.includes("level-warn-message") &&
+        warningAndError.output.includes("level-error-message") &&
+        !warningAndError.output.includes("level-noise-log") &&
+        !warningAndError.output.includes("level-noise-info"),
+      "console_messages(level=['warning','error']) returns both levels",
+      warningAndError.output,
+    );
+    const noiseOnly = await callTool("console_messages", { page, level: ["log", "info"], limit: 200 });
+    check(
+      !noiseOnly.is_error &&
+        noiseOnly.output.includes("level-noise-log") &&
+        noiseOnly.output.includes("level-noise-info") &&
+        !noiseOnly.output.includes("level-warn-message") &&
+        !noiseOnly.output.includes("level-error-message"),
+      "console_messages(level=['log','info']) excludes warnings and errors",
+      noiseOnly.output,
+    );
+
+    const ceFill = await callTool("fill_element", { page, selector: "#plain-editor", text: "第一行\n第二行" });
+    check(
+      !ceFill.is_error &&
+        ceFill.output.includes("contenteditable was filled as plain text (1 paragraph block)") &&
+        ceFill.output.includes("browser_insert_html"),
+      "fill_element flags that contenteditable text was flattened",
+      ceFill.output,
+    );
+    const ceHtml = await callTool("evaluate_script", {
+      page,
+      selector: "#plain-editor",
+      expression: "(el) => el.innerHTML",
+    });
+    check(
+      !ceHtml.is_error && ceHtml.output.includes("第一行") && !ceHtml.output.includes("<p>"),
+      "fill_element on contenteditable leaves a single plain-text block",
+      ceHtml.output,
+    );
+
+    const pasted = await callTool("insert_html", {
+      page,
+      selector: "#rich-editor",
+      html: '<p>第一段</p><p>第二段</p><ul><li>项一</li><li>项二</li></ul><script>window.__xss = 1</script><img src=x onerror="window.__xss = 2">',
+    });
+    check(
+      !pasted.is_error &&
+        pasted.output.includes("2 paragraph blocks, 1 list (2 items)") &&
+        pasted.output.includes("<p>第一段</p>") &&
+        pasted.output.includes("<li>项一</li>") &&
+        !pasted.output.includes("<script") &&
+        !pasted.output.includes("onerror"),
+      "insert_html pastes sanitized rich HTML with paragraphs and a list",
+      pasted.output,
+    );
+    const xss = await callTool("evaluate_script", { page, expression: "() => String(window.__xss)" });
+    check(!xss.is_error && xss.output.trim().endsWith("\nundefined"), "insert_html strips scripts and event-handler attributes", xss.output);
+
+    const replaced = await callTool("insert_html", { page, selector: "#rich-editor", html: "<p>仅此一段</p>" });
+    check(
+      !replaced.is_error &&
+        replaced.output.includes("1 paragraph block") &&
+        replaced.output.includes("<p>仅此一段</p>") &&
+        !replaced.output.includes("第一段"),
+      "insert_html replaces existing content by default",
+      replaced.output,
+    );
+    const unhandled = await callTool("insert_html", {
+      page,
+      selector: "#plain-editor",
+      html: "<p>没有 paste 监听</p>",
+      wait_ms: 100,
+    });
+    check(
+      unhandled.is_error === true && unhandled.output.includes("did not handle the paste event"),
+      "insert_html reports an editor that ignores paste instead of assigning innerHTML",
+      unhandled.output,
+    );
+
+    const toastClick = await callTool("click_element", { page, selector: "#wait-toast-btn" });
+    const waitStarted = Date.now();
+    const waitedToast = await callTool("text_events", { page, text: "保存失败", wait_ms: 3000 });
+    const waitElapsed = Date.now() - waitStarted;
+    check(
+      !toastClick.is_error &&
+        !waitedToast.is_error &&
+        waitedToast.output.includes("下一步处理人保存失败") &&
+        waitedToast.output.includes("waited "),
+      "browser_text_events waits for a delayed transient toast in one call",
+      waitedToast.output,
+    );
+    check(
+      waitElapsed >= 800 && waitElapsed < 3000,
+      "text_events wait_ms blocks until the delayed aria-live toast arrives",
+      `elapsed ${waitElapsed} ms`,
+    );
+
+    await sleep(1100);
+    const toastGoneAgain = await callTool("read_text", { page });
+    check(!toastGoneAgain.output.includes("下一步处理人保存失败"), "delayed toast has left the DOM", toastGoneAgain.output);
+    const bufferedToast = await callTool("text_events", { page, text: "保存失败", wait_ms: 200 });
+    check(
+      !bufferedToast.is_error && bufferedToast.output.includes("下一步处理人保存失败"),
+      "text_events finds a vanished toast in its buffer even with wait_ms",
+      bufferedToast.output,
+    );
+    const noToast = await callTool("text_events", { page, text: "不存在的提示", wait_ms: 300 });
+    check(
+      noToast.is_error !== true && noToast.output.includes("no matching text events within 300 ms"),
+      "text_events wait_ms times out as a normal negative result",
+      noToast.output,
+    );
 
     // Verify end-to-end OpenCode v2 tool exposure (catches silent reserved-name
     // drops like browser_frames / browser_fill_form that direct API calls miss).

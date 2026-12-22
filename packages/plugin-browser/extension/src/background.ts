@@ -34,6 +34,7 @@ import {
   fileInputProbeExpression,
   fillExpression,
   focusExpression,
+  insertHtmlExpression,
   rafSampleExpression,
   readTextExpression,
   resolveElementExpression,
@@ -2093,6 +2094,49 @@ async function pressKey(tabId: number, chord: string): Promise<void> {
   await cdp(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...common });
 }
 
+/**
+ * Type text one code point at a time with real key events, so typeahead and
+ * chips widgets that listen to keydown/keyup (or debounce per key) behave as
+ * if the reader typed. Newlines and tabs become Enter and Tab.
+ */
+async function typeText(tabId: number, text: string, delayMs: number, signal: AbortSignal): Promise<number> {
+  const chars = Array.from(text);
+  for (let i = 0; i < chars.length; i++) {
+    if (signal.aborted) throw new PageError("ABORTED", t("输入被中断。", "Typing was interrupted."));
+    const ch = chars[i]!;
+    if (ch === "\r") {
+      if (chars[i + 1] === "\n") continue;
+      await pressKey(tabId, "Enter");
+    } else if (ch === "\n") {
+      await pressKey(tabId, "Enter");
+    } else if (ch === "\t") {
+      await pressKey(tabId, "Tab");
+    } else {
+      const cp = ch.codePointAt(0) ?? 0;
+      const ascii = cp >= 0x20 && cp <= 0x7e;
+      const common: Record<string, unknown> = { key: ch };
+      if (ch === " ") common.code = "Space";
+      else if (ascii && /^[a-z]$/i.test(ch)) common.code = `Key${ch.toUpperCase()}`;
+      else if (ascii && /^[0-9]$/.test(ch)) common.code = `Digit${ch}`;
+      else common.code = "";
+      if (ascii) {
+        const vk = cp === 0x20 ? 32 : ch.toUpperCase().charCodeAt(0);
+        common.windowsVirtualKeyCode = vk;
+        common.nativeVirtualKeyCode = vk;
+      }
+      await cdp(tabId, "Input.dispatchKeyEvent", {
+        type: "keyDown",
+        ...common,
+        text: ch,
+        unmodifiedText: ch,
+      });
+      await cdp(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...common });
+    }
+    if (delayMs > 0 && i < chars.length - 1) await sleepUnlessAborted(delayMs, signal);
+  }
+  return chars.length;
+}
+
 function waitForNav(tabId: number, timeoutMs: number, signal: AbortSignal): Promise<boolean> {
   return new Promise((resolve) => {
     let settled = false;
@@ -2641,6 +2685,8 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const limit = Math.min(200, Math.max(1, typeof params.limit === "number" ? Math.floor(params.limit) : 50));
       const since = typeof params.since === "number" && Number.isFinite(params.since) ? params.since : 0;
       const after = typeof params.after === "number" && Number.isFinite(params.after) ? params.after : 0;
+      const textFilter = typeof params.text === "string" ? params.text.slice(0, 500) : "";
+      const waitMs = Math.min(30_000, Math.max(0, typeof params.wait_ms === "number" ? Math.floor(params.wait_ms) : 0));
       const kinds = Array.isArray(params.kinds)
         ? new Set(params.kinds.filter((k): k is string => typeof k === "string"))
         : undefined;
@@ -2649,31 +2695,62 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
         const resolved = await resolveTargetFrame(tabId, runtime, params.frame);
         frameAlias = resolved.frame.alias;
       }
-      const entries = runtime.textEvents
-        .filter((e) => {
-          if (e.seq <= after) return false;
-          if (e.ts < since) return false;
-          if (kinds && kinds.size > 0 && !kinds.has(e.kind)) return false;
-          if (frameAlias && e.frame !== frameAlias) return false;
-          return true;
-        })
-        .slice(-limit);
-      return { entries };
+      const collect = () =>
+        runtime.textEvents
+          .filter((e) => {
+            if (e.seq <= after) return false;
+            if (e.ts < since) return false;
+            if (kinds && kinds.size > 0 && !kinds.has(e.kind)) return false;
+            if (frameAlias && e.frame !== frameAlias) return false;
+            if (textFilter && !e.text.includes(textFilter)) return false;
+            return true;
+          })
+          .slice(-limit);
+      let entries = collect();
+      const started = Date.now();
+      while (entries.length === 0 && waitMs > 0 && Date.now() - started < waitMs) {
+        if (signal.aborted) throw new PageError("ABORTED", t("等待文本事件被中断。", "Waiting for a text event was interrupted."));
+        if (grants.get(tabId) !== grant || isLocallyStopped(grant)) {
+          throw new PageError("STOPPED", t("用户已停止这个页面的自动化。", "The reader stopped automation for this page."));
+        }
+        await sleep(50);
+        entries = collect();
+      }
+      return { entries, waitedMs: Date.now() - started };
     }
     case "page.snapshot": {
       const runtime = await requireAttached(tabId);
-      const { frame } = await resolveTargetFrame(tabId, runtime, params.frame);
+      const rootRaw = typeof params.root === "string" ? params.root.trim() : "";
+      if (rootRaw.length > 1000) throw new PageError("BAD_REQUEST", t("root 太长（最多 1000 字符）。", "root is too long (max 1000 characters)."));
+      const offset = Math.min(
+        10_000,
+        Math.max(0, typeof params.offset === "number" && Number.isFinite(params.offset) ? Math.floor(params.offset) : 0),
+      );
+      // A root ref may carry a frame prefix (f2:e12); let it choose the frame
+      // when frame is omitted and reject a conflicting frame argument.
+      const { frame } = await resolveTargetFrame(tabId, runtime, params.frame, rootRaw || undefined);
       const max = Math.min(500, Math.max(1, typeof params.max_elements === "number" ? Math.floor(params.max_elements) : 200));
       const detail =
         params.detail === "with-text" || params.detail === "tree" ? params.detail : "interactive";
       const prefix = frame.alias === "f0" ? "" : frame.alias;
+      let rootSpec: { ref?: string; selector?: string } = {};
+      if (rootRaw) {
+        const parsedRoot = parseElementRef(rootRaw);
+        if (parsedRoot) {
+          const bare = parsedRoot.frameAlias ? parsedRoot.ref.slice(parsedRoot.frameAlias.length + 1) : parsedRoot.ref;
+          rootSpec = { ref: frame.alias === "f0" ? bare : `${frame.alias}:${bare}` };
+        } else {
+          rootSpec = { selector: rootRaw };
+        }
+      }
       const value = await evaluateInFrame(
         tabId,
         runtime,
         frame,
-        snapshotExpression(max, params.locators === true, prefix, detail),
+        snapshotExpression(max, params.locators === true, prefix, detail, rootSpec, offset),
       );
       if (!isObject(value)) throw new PageError("PAGE_ERROR", "the page returned no snapshot");
+      if (typeof value.rootError === "string") throw new PageError("BAD_ROOT", value.rootError);
       if (typeof value.doc === "string") {
         runtime.refDocs.set(frame.frameId, value.doc);
         if (frame.alias === "f0") runtime.refDoc = value.doc;
@@ -3035,28 +3112,73 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const text = typeof params.text === "string" ? params.text : "";
       armDialog(runtime, params.dialog);
       let dialogResult: { dialog?: DialogRecord } = {};
+      let filled: Found | undefined;
       try {
-        await untilReady(tabId, runtime, frame, target, () => fillExpression(target, text), waitBudget(params), signal);
+        filled = await untilReady(tabId, runtime, frame, target, () => fillExpression(target, text), waitBudget(params), signal);
       } finally {
         dialogResult = finishDialog(runtime);
       }
-      return { ok: true, ...dialogResult };
+      return {
+        ok: true,
+        ...(filled?.contenteditable === true
+          ? { contenteditable: true, paragraphs: typeof filled.paragraphs === "number" ? filled.paragraphs : 1 }
+          : {}),
+        ...dialogResult,
+      };
+    }
+    case "page.insert_html": {
+      const runtime = await requireAttached(tabId);
+      const target = targetFrom(params, true)!;
+      const { frame } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
+      const html = params.html;
+      if (typeof html !== "string") throw new PageError("BAD_REQUEST", t("html 必须是字符串。", "html must be a string."));
+      if (html.length > 200_000) throw new PageError("BAD_REQUEST", t("html 太长（最多 200000 字符）。", "html is too long (max 200000 characters)."));
+      const replace = params.replace !== false;
+      const waitMs = Math.min(5000, Math.max(0, typeof params.wait_ms === "number" ? Math.floor(params.wait_ms) : 1500));
+      const result = await untilReady(
+        tabId,
+        runtime,
+        frame,
+        target,
+        () => insertHtmlExpression(target, html, replace, waitMs),
+        waitBudget(params),
+        signal,
+      );
+      if (result.handled !== true && result.changed !== true) {
+        throw new PageError(
+          "PASTE_UNHANDLED",
+          t(
+            "页面没有处理 paste 事件，目标可能不是可接收粘贴的富文本编辑器。",
+            "The page did not handle the paste event; the target may not be an editor that accepts pasted HTML.",
+          ),
+        );
+      }
+      return { ...result, ok: true };
     }
     case "page.press": {
       const runtime = await requireAttached(tabId);
       const key = typeof params.key === "string" ? params.key : "";
+      const text = typeof params.text === "string" ? params.text : "";
+      if (text && key) throw new PageError("BAD_REQUEST", t("key 和 text 只能给一个。", "Give key or text, not both."));
+      if (!text && !key) throw new PageError("BAD_REQUEST", t("没有指定按键或文本。", "No key or text was given."));
       const target = targetFrom(params, false);
       const { frame } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
       if (target) await untilReady(tabId, runtime, frame, target, () => focusExpression(target), waitBudget(params), signal);
       armDialog(runtime, params.dialog);
       let dialogResult: { dialog?: DialogRecord } = {};
+      let typed = 0;
       try {
-        await pressKey(tabId, key);
+        if (text) {
+          const delay = Math.min(500, Math.max(0, typeof params.delay_ms === "number" ? Math.floor(params.delay_ms) : 0));
+          typed = await typeText(tabId, text, delay, signal);
+        } else {
+          await pressKey(tabId, key);
+        }
         await sleep(20);
       } finally {
         dialogResult = finishDialog(runtime);
       }
-      return { ok: true, ...dialogResult };
+      return { ok: true, ...(typed > 0 ? { typed } : {}), ...dialogResult };
     }
     case "page.scroll": {
       const runtime = await requireAttached(tabId);
@@ -3316,7 +3438,26 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const runtime = await requireAttached(tabId);
       const limit = Math.min(200, Math.max(1, typeof params.limit === "number" ? Math.floor(params.limit) : 50));
       const after = typeof params.after === "number" ? params.after : 0;
-      const entries = runtime.consoleEntries.filter((entry) => entry.seq > after).slice(-limit);
+      const rawLevels = Array.isArray(params.level)
+        ? params.level
+        : typeof params.level === "string"
+          ? [params.level]
+          : [];
+      const wanted = new Set(
+        rawLevels.filter((value): value is string => typeof value === "string").map((value) => value.toLowerCase()),
+      );
+      const entries = runtime.consoleEntries
+        .filter((entry) => {
+          if (entry.seq <= after) return false;
+          if (wanted.size === 0) return true;
+          const level = entry.level.toLowerCase();
+          if (wanted.has(level)) return true;
+          if (level === "assert" && wanted.has("error")) return true;
+          if (level === "warn" && wanted.has("warning")) return true;
+          if ((level === "verbose" || level === "trace") && wanted.has("debug")) return true;
+          return false;
+        })
+        .slice(-limit);
       return { entries };
     }
     case "page.network": {

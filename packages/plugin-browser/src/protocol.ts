@@ -185,6 +185,7 @@ export type PageMethod =
   | "page.hover"
   | "page.drag"
   | "page.fill"
+  | "page.insert_html"
   | "page.press"
   | "page.scroll"
   | "page.open"

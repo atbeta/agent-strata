@@ -208,6 +208,7 @@ describe("the shim with a service", () => {
         "browser_hover_element",
         "browser_drag_element",
         "browser_fill_element",
+        "browser_insert_html",
         "browser_press_key",
         "browser_scroll_page",
         "browser_open",
