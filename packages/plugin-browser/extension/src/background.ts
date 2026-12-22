@@ -39,6 +39,7 @@ import {
   rafSampleExpression,
   readTextExpression,
   resolveElementExpression,
+  sanitizeHtmlExpression,
   scrollInfoExpression,
   setCheckedExpression,
   snapshotExpression,
@@ -1941,6 +1942,17 @@ async function evaluateInFrame(
   return evaluate(tabId, expression, frame.sessionId, contextId);
 }
 
+/** Clean HTML for a paste, out of reach of the page's Trusted Types policy and scripts. */
+async function sanitizeHtml(tabId: number, frame: ResolvedFrame, html: string): Promise<{ safe: string; plain: string }> {
+  const world = await cdp(tabId, "Page.createIsolatedWorld", { frameId: frame.frameId, worldName: "strata-clean" }, frame.sessionId);
+  if (typeof world.executionContextId !== "number") throw new PageError("PAGE_ERROR", "Chrome could not prepare the HTML for pasting");
+  const value = await evaluate(tabId, sanitizeHtmlExpression(html), frame.sessionId, world.executionContextId);
+  if (!isObject(value) || typeof value.safe !== "string" || typeof value.plain !== "string") {
+    throw new PageError("PAGE_ERROR", "the HTML could not be cleaned for pasting");
+  }
+  return { safe: value.safe, plain: value.plain };
+}
+
 /**
  * Compute a frame's content-box rectangle in top-level viewport CSS pixels by
  * walking its ancestor iframe elements (`DOM.getFrameOwner` -> `getBoundingClientRect`).
@@ -2731,12 +2743,13 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
           } else if (field.kind === "paste") {
             const html = typeof field.text === "string" ? field.text : "";
             const waitMs = Math.min(5000, Math.max(0, typeof field.wait_ms === "number" ? Math.floor(field.wait_ms) : 1500));
+            const content = await sanitizeHtml(tabId, frame, html);
             const pasted = await untilReady(
               tabId,
               runtime,
               frame,
               target,
-              () => insertHtmlExpression(target, html, true, waitMs),
+              () => insertHtmlExpression(target, content, true, waitMs),
               budget,
               signal,
             );
@@ -3273,12 +3286,13 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       if (html.length > 200_000) throw new PageError("BAD_REQUEST", t("html 太长（最多 200000 字符）。", "html is too long (max 200000 characters)."));
       const replace = params.replace !== false;
       const waitMs = Math.min(5000, Math.max(0, typeof params.wait_ms === "number" ? Math.floor(params.wait_ms) : 1500));
+      const content = await sanitizeHtml(tabId, frame, html);
       const result = await untilReady(
         tabId,
         runtime,
         frame,
         target,
-        () => insertHtmlExpression(target, html, replace, waitMs),
+        () => insertHtmlExpression(target, content, replace, waitMs),
         waitBudget(params),
         signal,
       );

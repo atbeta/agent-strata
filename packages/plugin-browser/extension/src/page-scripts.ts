@@ -614,15 +614,79 @@ export function fillExpression(target: Target, text: string, probe = false): str
 }
 
 /**
+ * Clean HTML before it is pasted: `{ safe, plain }`, both strings.
+ *
+ * Run this in an isolated world. A page that enforces Trusted Types refuses
+ * DOMParser and innerHTML on plain strings in its own world; the strings that
+ * come out of here can be handed to the page's world as clipboard data.
+ *
+ * URL schemes are judged by the URL parser, which drops the control characters
+ * and line breaks a string comparison would trip over. Serializing can build
+ * nodes the first parse did not have, so clean until the result is stable.
+ */
+export function sanitizeHtmlExpression(html: string): string {
+  return `(() => {
+  const DROP = "script,style,iframe,frame,object,embed,link,meta,base,form,input,button,textarea,select,option,video,audio,source," +
+    "template,noscript,noembed,noframes,xmp,plaintext,animate,animateMotion,animateTransform,set";
+  const URLS = ["href", "src", "action", "cite", "poster", "background", "xlink:href"];
+  const unsafeUrl = (value) => {
+    try {
+      return ["javascript:", "vbscript:", "data:"].includes(new URL(value, document.baseURI).protocol);
+    } catch (error) {
+      return /^(javascript|vbscript|data):/i.test(value.replace(/[\\u0000-\\u0020]+/g, ""));
+    }
+  };
+  const clean = (html) => {
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    parsed.querySelectorAll(DROP).forEach((node) => node.remove());
+    const comments = parsed.createTreeWalker(parsed.body, NodeFilter.SHOW_COMMENT);
+    const dropped = [];
+    while (comments.nextNode()) dropped.push(comments.currentNode);
+    dropped.forEach((node) => node.remove());
+    for (const node of Array.from(parsed.body.querySelectorAll("*"))) {
+      for (const a of Array.from(node.attributes)) {
+        const name = a.name.toLowerCase();
+        if (
+          name.startsWith("on") || name === "srcdoc" || name === "formaction" ||
+          (URLS.includes(name) && unsafeUrl(a.value)) ||
+          (name === "style" && /expression\\s*\\(|javascript:/i.test(a.value))
+        ) {
+          node.removeAttribute(a.name);
+        }
+      }
+    }
+    return parsed.body;
+  };
+  let body = clean(${JSON.stringify(html)});
+  let safe = body.innerHTML;
+  for (let pass = 0; ; pass++) {
+    body = clean(safe);
+    const next = body.innerHTML;
+    if (next === safe) break;
+    if (pass >= 8) throw new Error("the HTML could not be cleaned safely; simplify its markup");
+    safe = next;
+  }
+  return { safe, plain: (body.textContent || "").replace(/\\s+/g, " ").trim() };
+})()`;
+}
+
+/**
  * Paste sanitized rich HTML into a contenteditable editor through a synthetic
  * paste event carrying text/html (the path Quill's Clipboard module uses).
  * Focuses the target, selects all when replace is true, waits briefly for the
  * editor to apply the paste, and reports paragraph/list counts and innerHTML.
+ * `content` comes from sanitizeHtmlExpression.
  */
-export function insertHtmlExpression(target: Target, html: string, replace: boolean, waitMs: number): string {
+export function insertHtmlExpression(
+  target: Target,
+  content: { safe: string; plain: string },
+  replace: boolean,
+  waitMs: number,
+): string {
   return `(async () => {
   ${resolver(target)}
-  const HTML = ${JSON.stringify(html)};
+  const safe = ${JSON.stringify(content.safe)};
+  const plain = ${JSON.stringify(content.plain)};
   const REPLACE = ${JSON.stringify(replace)};
   const WAIT_MS = ${JSON.stringify(Math.max(0, Math.floor(waitMs)))};
   const found = resolve();
@@ -640,28 +704,6 @@ export function insertHtmlExpression(target: Target, html: string, replace: bool
   if (!rect.width || !rect.height || style.visibility === "hidden" || style.display === "none" || style.opacity === "0") {
     return { ok: false, why: "the element is not visible", retry: true };
   }
-  const parsed = new DOMParser().parseFromString(HTML, "text/html");
-  parsed.querySelectorAll("script,style,iframe,frame,object,embed,link,meta,base,form,input,button,textarea,select,option,video,audio,source").forEach((node) => node.remove());
-  for (const node of Array.from(parsed.body.querySelectorAll("*"))) {
-    for (const a of Array.from(node.attributes)) {
-      const name = a.name.toLowerCase();
-      if (name.startsWith("on") || name === "srcdoc" || name === "formaction") {
-        node.removeAttribute(a.name);
-        continue;
-      }
-      if (["href", "src", "action", "cite", "poster", "background", "xlink:href"].includes(name)) {
-        const value = a.value.replace(/\\s+/g, "").toLowerCase();
-        if (value.startsWith("javascript:") || value.startsWith("vbscript:") || value.startsWith("data:")) {
-          node.removeAttribute(a.name);
-        }
-      }
-      if (name === "style" && /expression\\s*\\(|javascript:/i.test(a.value)) node.removeAttribute(a.name);
-    }
-  }
-  const safe = parsed.body.innerHTML;
-  const holder = document.createElement("template");
-  holder.innerHTML = safe;
-  const plain = (holder.content.textContent || "").replace(/\\s+/g, " ").trim();
   el.focus();
   const selection = window.getSelection();
   if (selection) {
