@@ -9,23 +9,25 @@ import {
   type SessionRow,
 } from "./api";
 import { sessionStatus } from "./session-status";
-import { SessionStatusMark } from "@/components/ui/session-status";
+import { iconOnlyMarkVisible, SessionStatusMark } from "@/components/ui/session-status";
 import { ShellMark } from "./shell-mark";
 import {
   cacheEfficiency,
   fleetModels,
+  fleetPeriodTrend,
   fleetProjects,
   fleetRecent,
   fleetStatus,
   fleetTotals,
-  fleetTrend,
   fmtShare,
+  isHomeWorkspace,
+  overviewProjectName,
+  overviewTimeText,
   PERIODS,
-  periodStart,
-  projectName,
   relTime,
   sessionPeriodTotals,
   shareOf,
+  shortWorkspacePath,
   tokenTotal,
   type FleetTotals,
   type Period,
@@ -47,6 +49,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { MiniTabs } from "@/components/ui/mini-tabs";
 import { Card } from "@/components/ui/card";
 import { PageSectionHeader } from "@/components/ui/section-header";
+import { handleRovingKey } from "./roving-key";
 import { cn } from "@/lib/utils";
 
 /**
@@ -80,12 +83,11 @@ const TOKEN_ORDER: TokenKey[] = ["input", "cacheRead", "cacheWrite", "output", "
 
 const TREND_DAYS = 14;
 const STATUS_SHOWN = 5;
-/* A recent row is two lines and a rank row is those two plus the share bar,
-   which measures 60px against 90px. 12 and 8 are the pair that lands both
-   cards on the same bottom edge; 10 and 8 left the rank card one bar-row
-   past the recent card. */
-const RECENT_SHOWN = 12;
-const RANK_SHOWN = 8;
+/* Both lists draw two-line rows now, so equal counts land both cards on the
+   same bottom edge. */
+const RECENT_SHOWN = 10;
+const RANK_SHOWN = 10;
+const PERIOD_OPTIONS = PERIODS.map((id) => ({ id }));
 
 /**
  * The landing pane.
@@ -149,18 +151,16 @@ export function FleetView(props: {
   const totalsFor = (key: Period) =>
     buckets() ? fleetTotals(props.sessions, buckets()!, key, props.now) : undefined;
 
-  /** All four windows at once: the tabs show each one's own figures. */
-  const windows = () => PERIODS.map((key) => ({ key, totals: totalsFor(key) }));
   const totals = () => totalsFor(period());
   const status = () => fleetStatus(props.sessions);
   const recent = () => fleetRecent(props.sessions, buckets() ?? [], period(), props.now);
   const perSession = () => sessionPeriodTotals(props.sessions, buckets() ?? [], period(), props.now);
   const projects = () => fleetProjects(props.sessions, buckets() ?? [], period(), props.now);
   const models = () => fleetModels(props.sessions, buckets() ?? [], period(), props.now);
-  const trend = () => {
-    const rows = buckets();
-    return rows ? fleetTrend(props.sessions, rows, props.now, TREND_DAYS) : [];
-  };
+  const trend = () =>
+    buckets()
+      ? fleetPeriodTrend(props.sessions, buckets()!, period(), props.now)
+      : { points: [], weekly: false };
 
   const attentionSchedules = createMemo(() => attentionScheduleRows(props.schedules, props.runs ?? []));
   const upcomingSchedules = createMemo(() => {
@@ -263,9 +263,11 @@ export function FleetView(props: {
           />
 
           <section>
-            <PageSectionHeader label={t("fleet.usage")} />
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <PageSectionHeader label={t("fleet.usage")} />
+              <PeriodSwitch value={period()} onChange={setPeriod} />
+            </div>
             <div class="mt-2.5 flex flex-col gap-3">
-              <PeriodTabs windows={windows()} value={period()} onChange={setPeriod} />
               <Show when={daily.error && buckets()}>
                 <Card class="flex items-center justify-between gap-3 px-3 py-2 text-xs text-muted-foreground" role="status">
                   <span>{t("fleet.usage.stale")}</span>
@@ -294,9 +296,9 @@ export function FleetView(props: {
               >
                 <UsageCard
                   totals={totals()}
-                  points={trend()}
-                  since={periodStart(period(), props.now)}
-                  all={period() === "total"}
+                  points={trend().points}
+                  weekly={trend().weekly}
+                  period={period()}
                 />
               </Show>
             </div>
@@ -305,7 +307,22 @@ export function FleetView(props: {
           <Show when={props.sessions.length > 0}>
             <div class="grid grid-cols-1 items-start gap-4 pb-2 @min-[768px]/main:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)]">
               <section class="min-w-0">
-                <PageSectionHeader label={t("fleet.overview.recent")} count={recent().length} />
+                <div class="flex items-center justify-between gap-3">
+                  <PageSectionHeader label={t("fleet.overview.recent")} count={recent().length} />
+                  <Show when={recent().length > RECENT_SHOWN}>
+                    <Button
+                      variant="quiet"
+                      size="xs"
+                      class="h-6 px-1.5 text-2xs font-normal"
+                      aria-expanded={allRecent()}
+                      onClick={() => setAllRecent((value) => !value)}
+                    >
+                      {allRecent()
+                        ? t("fleet.recent.less")
+                        : t("fleet.recent.all", { n: num(recent().length) })}
+                    </Button>
+                  </Show>
+                </div>
                 <Card class="mt-2.5 overflow-hidden">
                   <Show
                     when={recent().length > 0}
@@ -316,18 +333,22 @@ export function FleetView(props: {
                         {(s) => {
                           const used = () => perSession().get(s.summary.session_id);
                           const modelId = () => modelIdPart(used()?.model ?? null);
+                          const mark = () => {
+                            const status = sessionStatus(s);
+                            return iconOnlyMarkVisible(status) ? status : undefined;
+                          };
                           return (
                             <li>
                               <RowButton
-                                class="items-start gap-3 rounded-none px-4 py-2.5"
+                                class="rounded-none px-4 py-2.5"
                                 onClick={() => props.onOpen(s.summary.session_id)}
                               >
-                                <SessionStatusMark status={sessionStatus(s)} iconOnly class="mt-1 w-3.5 justify-center" />
                                 <span class="min-w-0 flex-1">
                                   <span class="flex min-w-0 items-center gap-1.5">
                                     <span class="min-w-0 truncate text-sm text-foreground">
                                       {displayTitle(s.title ?? s.summary.title) ?? t("common.untitled")}
                                     </span>
+                                    <Show when={mark()}>{(st) => <SessionStatusMark status={st()} iconOnly />}</Show>
                                     <Show when={s.shell}>
                                       {(shell) => <ShellMark command={shell().command} detail={shell().detail} />}
                                     </Show>
@@ -340,20 +361,22 @@ export function FleetView(props: {
                                     </Show>
                                   </span>
                                 </span>
-                                <span class="shrink-0 text-right">
+                                <span class="flex shrink-0 flex-col items-end text-right">
                                   <Show when={(used()?.tokens ?? 0) > 0}>
                                     <Tip label={num(used()!.tokens)}>
                                       <span
-                                        class="block text-2xs tabular-nums text-muted-foreground"
+                                        class="block text-2xs font-medium tabular-nums text-foreground/80"
                                         title={`${t("fleet.overview.estCost")} ${fmtUsd(used()!.cost)}`}
                                       >
                                         {compactNum(used()!.tokens)}
                                       </span>
                                     </Tip>
                                   </Show>
-                                  <span class="mt-0.5 block text-2xs text-muted-foreground">
-                                    {relTime(s.summary.last_ts, props.now)}
-                                  </span>
+                                  <Tip label={dateTimeText(Date.parse(s.summary.last_ts))}>
+                                    <span class="mt-0.5 block text-2xs tabular-nums text-faint-foreground">
+                                      {overviewTimeText(s.summary.last_ts, props.now)}
+                                    </span>
+                                  </Tip>
                                 </span>
                               </RowButton>
                             </li>
@@ -363,23 +386,26 @@ export function FleetView(props: {
                     </ul>
                   </Show>
                 </Card>
-                <Show when={recent().length > RECENT_SHOWN}>
-                  <Button
-                    variant="quiet"
-                    class="mt-1 w-full"
-                    aria-expanded={allRecent()}
-                    onClick={() => setAllRecent((value) => !value)}
-                  >
-                    {allRecent()
-                      ? t("fleet.recent.less")
-                      : t("fleet.recent.all", { n: num(recent().length) })}
-                  </Button>
-                </Show>
               </section>
 
               <section class="min-w-0">
-                <div class="flex items-baseline justify-between gap-3">
-                  <PageSectionHeader label={t("fleet.rank")} />
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex min-w-0 items-baseline gap-3">
+                    <PageSectionHeader label={t("fleet.rank")} />
+                    <Show when={rankCount() > RANK_SHOWN}>
+                      <Button
+                        variant="quiet"
+                        size="xs"
+                        class="h-6 px-1 text-2xs font-normal"
+                        aria-expanded={allRank()}
+                        onClick={() => setAllRank((value) => !value)}
+                      >
+                        {allRank()
+                          ? t("fleet.rank.less")
+                          : t("fleet.rank.all", { n: num(rankCount()) })}
+                      </Button>
+                    </Show>
+                  </div>
                   <MiniTabs
                     kind="radio"
                     label={t("fleet.rank")}
@@ -402,8 +428,11 @@ export function FleetView(props: {
                         <ul class="divide-y divide-border">
                           <For each={shownModels()}>
                             {(m) => (
-                              <li class="px-4 py-3">
-                                <ModelBody model={m} whole={modelWhole()} />
+                              <li class="relative overflow-hidden">
+                                <ShareFill part={m.tokens} whole={modelWhole()} />
+                                <div class="relative px-4 py-2.5">
+                                  <ModelBody model={m} whole={modelWhole()} />
+                                </div>
                               </li>
                             )}
                           </For>
@@ -432,18 +461,6 @@ export function FleetView(props: {
                     </Show>
                   </Show>
                 </Card>
-                <Show when={rankCount() > RANK_SHOWN}>
-                  <Button
-                    variant="quiet"
-                    class="mt-1 w-full"
-                    aria-expanded={allRank()}
-                    onClick={() => setAllRank((value) => !value)}
-                  >
-                    {allRank()
-                      ? t("fleet.rank.less")
-                      : t("fleet.rank.all", { n: num(rankCount()) })}
-                  </Button>
-                </Show>
               </section>
             </div>
           </Show>
@@ -455,7 +472,7 @@ export function FleetView(props: {
 
 function projectLabel(s: SessionRow): string {
   const ws = realWorkspace(s.workspace ?? s.summary.workspace);
-  return ws ? projectName(ws) : t("sidebar.project.none");
+  return ws ? overviewProjectName(ws) : t("sidebar.project.none");
 }
 
 /** `providerID/modelID` → the modelID half; anything without a slash is all ID. */
@@ -669,150 +686,124 @@ function StatusGroup(props: {
   );
 }
 
-/**
- * The four windows as cells of one strip, each showing its own figures.
- *
- * Not a segmented control and not tiles: the point of the row is comparison,
- * and a control that hides the other three numbers cannot be compared against
- * anything. Selection is an underline, not a fill — the cells are peers of one
- * surface, so marking the pick by lifting it argued they were not.
- */
-function PeriodTabs(props: {
-  windows: { key: Period; totals: FleetTotals | undefined }[];
-  value: Period;
-  onChange: (p: Period) => void;
-}) {
-  const keys = () => props.windows.map((w) => w.key);
-  let group: HTMLDivElement | undefined;
-  const move = (e: KeyboardEvent) => {
-    const dir =
-      e.key === "ArrowRight" || e.key === "ArrowDown"
-        ? 1
-        : e.key === "ArrowLeft" || e.key === "ArrowUp"
-          ? -1
-          : 0;
-    if (!dir) return;
-    e.preventDefault();
-    const next = keys()[(keys().indexOf(props.value) + dir + keys().length) % keys().length]!;
-    props.onChange(next);
-    const cells = group?.querySelectorAll("[role=radio]");
-    (cells?.[keys().indexOf(next)] as HTMLElement | undefined)?.focus();
-  };
+function PeriodSwitch(props: { value: Period; onChange: (p: Period) => void }) {
+  const buttons = new Map<Period, HTMLButtonElement>();
   return (
-    <Card
-      ref={group}
-      class="grid grid-cols-2 overflow-hidden @min-[640px]/main:grid-cols-4"
+    <div
+      class="period-switch flex items-center gap-0.5 rounded-lg border border-border/70 bg-secondary/40 p-0.5"
       role="radiogroup"
       aria-label={t("fleet.usage")}
-      onKeyDown={move}
     >
-      <For each={props.windows}>
-        {(w, i) => (
-          <RowButton
+      <For each={PERIODS}>
+        {(key) => (
+          <Button
+            ref={(el) => buttons.set(key, el)}
+            type="button"
+            variant="quiet"
+            size="xs"
             role="radio"
-            aria-checked={props.value === w.key}
-            tabIndex={props.value === w.key ? 0 : -1}
+            aria-checked={props.value === key}
+            tabIndex={props.value === key ? 0 : -1}
             class={cn(
-              "group/tab relative min-w-0 flex-col items-start gap-1.5 rounded-none border-border px-4 py-3.5 hover:bg-secondary/40 focus-visible:ring-inset",
-              props.value === w.key && "bg-primary/5 hover:bg-primary/5",
-              i() % 2 === 1 && "border-l",
-              i() >= 2 && "border-t @min-[640px]/main:border-t-0",
-              i() > 0 && "@min-[640px]/main:border-l",
+              "period-option h-auto rounded-md px-2.5 py-1 text-2xs font-medium",
+              props.value === key ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
             )}
-            onClick={() => props.onChange(w.key)}
+            onClick={() => props.onChange(key)}
+            onKeyDown={(event) =>
+              handleRovingKey(
+                event,
+                PERIODS.indexOf(key),
+                PERIOD_OPTIONS,
+                (id) => props.onChange(id as Period),
+                PERIODS.map((p) => buttons.get(p)),
+              )
+            }
           >
-            <span class={cn("text-2xs", props.value === w.key ? "font-medium text-foreground" : "text-muted-foreground")}>
-              {t(`fleet.period.${w.key}` as "fleet.period.total")}
-            </span>
-            <Tip label={w.totals ? num(tokenTotal(w.totals)) : ""}>
-              <span
-                class={cn(
-                  "text-xl font-medium tabular-nums",
-                  props.value === w.key
-                    ? "text-foreground"
-                    : "text-muted-foreground group-hover/tab:text-foreground",
-                )}
-              >
-                {w.totals ? (
-                  <>
-                    {compactNum(tokenTotal(w.totals))}
-                    <span class="ml-1 text-2xs font-normal text-muted-foreground">{t("fleet.unit.tokens")}</span>
-                  </>
-                ) : (
-                  "—"
-                )}
-              </span>
-            </Tip>
-            <span class="max-w-full truncate text-2xs text-muted-foreground">
-              {w.totals ? (
-                <>
-                  {`${tn("fleet.overview.tileSessions", w.totals.sessions)} · `}
-                  <span class="font-mono tabular-nums">{fmtUsd(w.totals.cost)}</span>
-                </>
-              ) : (
-                "—"
-              )}
-            </span>
-            <Show when={props.value === w.key}>
-              <span class="absolute inset-x-4 bottom-0 h-0.5 rounded-full bg-primary" />
-            </Show>
-          </RowButton>
+            {t(`fleet.period.${key}` as "fleet.period.total")}
+          </Button>
         )}
       </For>
-    </Card>
+    </div>
   );
 }
 
 /**
- * The window's usage: fourteen days on the left, the window's own figures on
- * the right. The left takes three quarters, the same width as the first three
- * period cells above, so the two rules land on one line.
- *
- * The dollar figure is an estimate and nothing more — on a subscription it is
- * a list price nobody pays — so it sits as one row among the measured ones,
- * not as the headline.
+ * One hero figure for the selected window, three secondary metrics beside it,
+ * and the trend plus composition below. The dollar figure is a list-price
+ * estimate: a window whose buckets report zero cost shows "—" rather than
+ * claiming the work was free.
  */
 function UsageCard(props: {
   totals: FleetTotals | undefined;
   points: TrendPoint[];
-  since: number;
-  all: boolean;
+  weekly: boolean;
+  period: Period;
 }) {
   const parts = () =>
     TOKEN_ORDER.map((key) => ({ key, tokens: props.totals?.[key] ?? 0 })).filter((p) => p.tokens > 0);
-  const row = (label: string, value: () => JSX.Element) => (
-    <div class="flex items-baseline justify-between gap-4 py-1">
-      <span class="text-xs text-muted-foreground">{label}</span>
-      <span class="min-w-0 truncate text-right text-xs tabular-nums text-foreground">
+  const whole = () => tokenTotal(props.totals!);
+  const metric = (label: string, value: () => JSX.Element) => (
+    <div class="min-w-0">
+      <div class="text-2xs text-muted-foreground">{label}</div>
+      <div class="mt-1 truncate text-lg font-medium tabular-nums text-foreground">
         {props.totals ? value() : "—"}
-      </span>
+      </div>
     </div>
   );
   return (
-    <Card as="section" class="grid overflow-hidden @min-[768px]/main:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]">
-      <TrendChart points={props.points} since={props.since} all={props.all} />
-      <div class="border-border px-4 py-3.5 @max-[768px]/main:border-t @min-[768px]/main:border-l">
-        {row(t("fleet.overview.estCost"), () => (
-          <span class="font-mono">{fmtUsd(props.totals!.cost)}</span>
-        ))}
-        {row(t("fleet.overview.cacheHit"), () => fmtShare(cacheEfficiency(props.totals!) * 100))}
-        {row(t("fleet.overview.tools"), () => (
-          <Show
-            when={props.totals!.toolErrors > 0}
-            fallback={num(props.totals!.tools)}
-          >
-            <Tip label={t("info.tool_calls.failed", { n: num(props.totals!.toolErrors) })}>
-              <span>{num(props.totals!.tools)}</span>
+    <Card as="section" class="usage-hero-card overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-x-8 gap-y-4 px-5 pt-4 pb-4">
+        <div class="min-w-[12rem] shrink-0">
+          <div class="text-xs font-medium text-muted-foreground">
+            {t(`fleet.period.${props.period}` as "fleet.period.total")}
+          </div>
+          <div class="mt-1 flex items-baseline gap-1.5 tabular-nums">
+            <span class="text-3xl font-semibold tracking-tight text-foreground">
+              {props.totals ? compactNum(whole()) : "—"}
+            </span>
+            <span class="text-xs text-muted-foreground">{t("fleet.unit.tokens")}</span>
+          </div>
+          <div class="mt-1.5 flex flex-wrap items-center gap-x-2 text-2xs text-muted-foreground">
+            <span>{props.totals ? tn("fleet.overview.tileSessions", props.totals.sessions) : "—"}</span>
+            <span class="text-faint-foreground">·</span>
+            <Tip
+              label={
+                props.totals && props.totals.cost > 0
+                  ? `${t("fleet.overview.estCost")} ${fmtUsd(props.totals.cost)}`
+                  : t("fleet.overview.costUnpriced")
+              }
+            >
+              <span
+                class={cn(
+                  "tabular-nums",
+                  props.totals && props.totals.cost > 0 ? "font-mono text-foreground/85" : "text-muted-foreground",
+                )}
+              >
+                {props.totals && props.totals.cost > 0 ? fmtUsd(props.totals.cost) : "—"}
+              </span>
             </Tip>
+          </div>
+        </div>
+        <div class="grid min-w-0 flex-1 basis-[24rem] grid-cols-3 gap-4">
+          {metric(t("fleet.overview.cacheHit"), () => fmtShare(cacheEfficiency(props.totals!) * 100))}
+          {metric(t("fleet.overview.tools"), () => (
+            <Show when={props.totals!.toolErrors > 0} fallback={num(props.totals!.tools)}>
+              <Tip label={t("info.tool_calls.failed", { n: num(props.totals!.toolErrors) })}>
+                <span>{num(props.totals!.tools)}</span>
+              </Tip>
+            </Show>
+          ))}
+          <Show when={!props.totals || props.totals.usageSessions > 0}>
+            {metric(t("fleet.overview.toolsPerSession"), () =>
+              (props.totals!.tools / props.totals!.usageSessions).toFixed(1),
+            )}
           </Show>
-        ))}
-        <Show when={!props.totals || props.totals.usageSessions > 0}>
-          {row(t("fleet.overview.toolsPerSession"), () =>
-            (props.totals!.tools / props.totals!.usageSessions).toFixed(1),
-          )}
-        </Show>
-        <div class="mt-1 flex items-center justify-between gap-4 border-t border-border py-1.5">
-          <span class="text-xs text-muted-foreground">{t("fleet.overview.mix")}</span>
+        </div>
+      </div>
+      <div class="grid border-t border-border/80 @min-[768px]/main:grid-cols-[minmax(0,1fr)_248px]">
+        <TrendChart points={props.points} weekly={props.weekly} period={props.period} />
+        <div class="border-border px-4 py-3.5 @max-[768px]/main:border-t @min-[768px]/main:border-l">
+          <span class="text-xs font-medium text-muted-foreground">{t("fleet.overview.mix")}</span>
           <Tip
             label={
               props.totals
@@ -826,9 +817,9 @@ function UsageCard(props: {
                 ? () => <MixTip parts={parts()} whole={tokenTotal(props.totals!)} />
                 : undefined
             }
-            class="block w-24"
+            class="mt-2.5 block w-full"
           >
-            <span class="flex h-1.5 w-full overflow-hidden rounded-full bg-foreground/10">
+            <span class="flex h-2 w-full overflow-hidden rounded-full bg-foreground/10">
               <For each={parts()}>
                 {(p) => (
                   <span
@@ -839,19 +830,24 @@ function UsageCard(props: {
               </For>
             </span>
           </Tip>
+          <Show when={parts().length > 0}>
+            <div class="mt-3 flex flex-col gap-1.5">
+              <For each={parts()}>
+                {(p) => (
+                  <Tip label={`${t(TOKEN_LABEL[p.key])} · ${num(p.tokens)}`} class="block">
+                    <div class="flex items-center gap-2 text-2xs">
+                      <span class={cn("size-1.5 shrink-0 rounded-full", TOKEN_TONE[p.key])} />
+                      <span class="min-w-0 flex-1 truncate text-muted-foreground">{t(TOKEN_LABEL[p.key])}</span>
+                      <span class="shrink-0 tabular-nums text-foreground/85">
+                        {fmtShare(shareOf(p.tokens, whole()))}
+                      </span>
+                    </div>
+                  </Tip>
+                )}
+              </For>
+            </div>
+          </Show>
         </div>
-        <Show when={parts().length > 0}>
-          <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 pb-0.5">
-            <For each={parts()}>
-              {(p) => (
-                <span class="inline-flex items-center gap-1 text-2xs text-muted-foreground">
-                  <span class={cn("size-1.5 shrink-0 rounded-full", TOKEN_TONE[p.key])} />
-                  {t(TOKEN_LABEL[p.key])}
-                </span>
-              )}
-            </For>
-          </div>
-        </Show>
       </div>
     </Card>
   );
@@ -881,74 +877,61 @@ function MixTip(props: { parts: { key: TokenKey; tokens: number }[]; whole: numb
   );
 }
 
-/**
- * Fourteen days of tokens as a column each.
- *
- * Days outside the selected window stay drawn but drop back, so the tabs
- * above are legible down here: picking "this week" dims the seven columns
- * before it instead of re-drawing the chart at a different width, which is
- * what makes the two read as one scope rather than two independent filters.
- */
-function TrendChart(props: { points: TrendPoint[]; since: number; all: boolean }) {
+function TrendChart(props: { points: TrendPoint[]; weekly: boolean; period: Period }) {
   const max = () => Math.max(...props.points.map((p) => p.tokens), 0);
   const height = (p: TrendPoint) => {
     const top = max();
-    if (!(p.tokens > 0) || !(top > 0)) return "2px";
-    return `${Math.max(6, (p.tokens / top) * 100)}%`;
+    if (!(p.tokens > 0) || !(top > 0)) return "0%";
+    return `${Math.max(2.5, (p.tokens / top) * 100)}%`;
   };
-  const inScope = (p: TrendPoint) => props.all || p.day >= props.since;
-  const total = () => props.points.reduce((sum, p) => sum + p.tokens, 0);
+  const rangeLabel = () => {
+    if (props.period === "today") return t("fleet.overview.lastDays", { n: String(TREND_DAYS) });
+    if (props.period === "week") return t("fleet.overview.lastDays", { n: "7" });
+    if (props.period === "month") return t("fleet.period.month");
+    return props.weekly
+      ? `${t("fleet.period.total")} · ${t("fleet.overview.byWeek")}`
+      : t("fleet.period.total");
+  };
   const today = () => props.points.at(-1);
   return (
-    <div class="flex h-full min-w-0 flex-col px-4 py-3">
+    <div class="flex h-full min-w-0 flex-col px-5 py-3.5">
       <div class="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-2xs tabular-nums text-muted-foreground">
         <span>{t("fleet.overview.trend")}</span>
-        <span class="text-xs font-medium text-foreground">{props.points.length ? compactNum(total()) : "—"}</span>
+        <span class="text-faint-foreground">·</span>
+        <span>{rangeLabel()}</span>
         <Show when={max() > 0}>
           <span class="ml-auto">{t("fleet.overview.peak", { n: compactNum(max()) })}</span>
         </Show>
       </div>
-      {/* Let the plot absorb the height of the adjacent metrics. Keep the
-          scale outside the bars, including when the first day is the peak. */}
-      <div class="relative mt-3 min-h-20 flex-1">
+      <div class="trend-baseline relative mt-3 min-h-24 flex-1 border-b border-border/80">
         <Show when={props.points.length && max() === 0}>
           <span class="absolute inset-0 grid place-items-center text-2xs text-muted-foreground">
             {t("fleet.overview.noTokens")}
           </span>
         </Show>
-        <Show when={max() > 0}>
-          <span aria-hidden="true" class="absolute inset-x-0 top-0 h-1/2 border-y border-border/70" />
-        </Show>
-        <div class="absolute inset-0 flex items-end gap-1">
+        <div class="absolute inset-0 flex items-stretch gap-1">
           <For each={props.points}>
             {(p) => {
-              const label = `${p.label} · ${num(p.tokens)} · ${tn("fleet.overview.sessionCount", p.sessions)}`;
+              const dayText = p.endLabel ? `${p.label} – ${p.endLabel}` : p.label;
+              const label = `${dayText} · ${num(p.tokens)} · ${tn("fleet.overview.sessionCount", p.sessions)}`;
               return (
                 <Tip
                   label={label}
                   content={() => <TrendTip point={p} />}
-                  class="group/bar flex h-full min-w-0 flex-1 flex-col justify-end"
+                  class="trend-column flex h-full min-w-0 flex-1 flex-col justify-end"
                 >
                   <span
                     tabIndex={0}
                     role="img"
                     aria-label={label}
-                    class="flex min-h-0 w-full flex-1 flex-col justify-end rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    class="trend-bar-hit flex h-full w-full flex-col items-center justify-end rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   >
-                    {/* A day with no tokens gets the quiet track, not a 2px bar in the
-                        token colour. Painted at full opacity it reads as a little
-                        activity every single day, which is the one thing a strip
-                        this shape must not imply. */}
-                    <span
-                      class={cn(
-                        "block w-full rounded-t-sm transition-colors",
-                        p.tokens > 0
-                          ? "bg-chart-1/70 group-hover/bar:bg-chart-1 group-focus-within/bar:bg-chart-1"
-                          : "bg-foreground/10 group-hover/bar:bg-foreground/20 group-focus-within/bar:bg-foreground/20",
-                        !inScope(p) && "opacity-25",
-                      )}
-                      style={{ height: height(p) }}
-                    />
+                    <Show when={p.tokens > 0}>
+                      <span
+                        class="trend-bar-fill relative block w-full max-w-8 rounded-t-[3px] transition-[filter,background-color,background-image] duration-150"
+                        style={{ height: height(p) }}
+                      />
+                    </Show>
                   </span>
                 </Tip>
               );
@@ -962,10 +945,10 @@ function TrendChart(props: { points: TrendPoint[]; since: number; all: boolean }
             <span
               class={cn(
                 "flex min-w-0 flex-1 justify-center whitespace-nowrap text-2xs leading-none tabular-nums first:justify-start last:justify-end",
-                p === today() ? "text-foreground" : "text-muted-foreground",
+                p === today() ? "font-medium text-foreground" : "text-muted-foreground",
               )}
             >
-              {labelled(i(), props.points.length) ? p.label : ""}
+              {labelled(i(), props.points.length) ? (props.weekly && p.endLabel && i() === props.points.length - 1 ? p.endLabel : p.label) : ""}
             </span>
           )}
         </For>
@@ -974,9 +957,11 @@ function TrendChart(props: { points: TrendPoint[]; since: number; all: boolean }
   );
 }
 
-/** Always label today and leave at least one column clear on its left. */
+/** Always label the last column and leave breathing room before it. */
 function labelled(index: number, total: number): boolean {
-  return index === total - 1 || (index % 3 === 0 && index < total - 2);
+  if (total <= 8 || index === total - 1) return true;
+  const step = total > 20 ? 4 : 3;
+  return index % step === 0 && index < total - 2;
 }
 
 /** The numbers a bar stands for, spelled out instead of squinted at. */
@@ -986,7 +971,9 @@ function TrendTip(props: { point: TrendPoint }) {
   return (
     <div class="w-44">
       <div class="flex items-baseline justify-between gap-3">
-        <span class="text-xs font-medium text-foreground">{props.point.label}</span>
+        <span class="text-xs font-medium text-foreground">
+          {props.point.endLabel ? `${props.point.label} – ${props.point.endLabel}` : props.point.label}
+        </span>
         <span class="text-2xs tabular-nums text-muted-foreground">{num(props.point.tokens)}</span>
       </div>
       <div class="mt-1.5 flex flex-col gap-1">
@@ -1014,6 +1001,16 @@ function TrendTip(props: { point: TrendPoint }) {
   );
 }
 
+function ShareFill(props: { part: number; whole: number }) {
+  return (
+    <span
+      aria-hidden="true"
+      class="rank-share-fill pointer-events-none absolute inset-y-0 left-0"
+      style={{ width: `${shareOf(props.part, props.whole)}%` }}
+    />
+  );
+}
+
 function ProjectRow(props: {
   project: { workspace?: string; sessions: number; cost: number; tokens: number };
   part: number;
@@ -1024,12 +1021,16 @@ function ProjectRow(props: {
     <Show
       when={props.onOpen}
       fallback={
-        <div class="px-4 py-3">
-          <ProjectBody project={props.project} part={props.part} whole={props.whole} />
+        <div class="relative overflow-hidden px-4 py-2.5">
+          <ShareFill part={props.part} whole={props.whole} />
+          <div class="relative flex">
+            <ProjectBody project={props.project} part={props.part} whole={props.whole} />
+          </div>
         </div>
       }
     >
-      <RowButton class="rounded-none px-4 py-3" onClick={() => props.onOpen?.()}>
+      <RowButton class="relative overflow-hidden rounded-none px-4 py-2.5" onClick={() => props.onOpen?.()}>
+        <ShareFill part={props.part} whole={props.whole} />
         <ProjectBody project={props.project} part={props.part} whole={props.whole} />
       </RowButton>
     </Show>
@@ -1041,33 +1042,36 @@ function ProjectBody(props: {
   part: number;
   whole: number;
 }) {
-  // One column, explicitly. These used to be sibling spans straight into the
-  // row's flex container, which laid them out left to right — the name ran into
-  // the path ran into the bar, and a long path like D:\Games\World of Warcraft
-  // pushed past the card edge with nothing to truncate against.
   return (
-    <span class="flex min-w-0 flex-1 flex-col">
+    <span class="relative flex min-w-0 flex-1 flex-col">
       <span class="flex items-baseline gap-2">
         <span class="min-w-0 flex-1 truncate text-sm text-foreground">
-          {props.project.workspace ? projectName(props.project.workspace) : t("sidebar.project.none")}
+          {props.project.workspace ? overviewProjectName(props.project.workspace) : t("sidebar.project.none")}
+        </span>
+        <span class="w-12 shrink-0 text-right text-2xs font-medium tabular-nums text-foreground/80">
+          {fmtShare(shareOf(props.part, props.whole))}
         </span>
         <span
-          class="shrink-0 text-2xs tabular-nums text-muted-foreground"
+          class="w-16 shrink-0 text-right text-2xs tabular-nums text-muted-foreground"
           title={`${t("fleet.overview.estCost")} ${fmtUsd(props.project.cost)}`}
         >
           {compactNum(props.project.tokens)}
         </span>
       </span>
       <span class="mt-0.5 flex items-baseline gap-2">
-        <span class="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground">
-          {props.project.workspace ?? ""}
+        <span
+          class="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground"
+          title={props.project.workspace ?? ""}
+        >
+          {props.project.workspace
+            ? isHomeWorkspace(props.project.workspace)
+              ? props.project.workspace
+              : shortWorkspacePath(props.project.workspace)
+            : ""}
         </span>
-        <span class="shrink-0 text-2xs text-faint-foreground">
+        <span class="w-[4.5rem] shrink-0 text-right text-2xs text-faint-foreground">
           {tn("sidebar.sessionCount", props.project.sessions)}
         </span>
-      </span>
-      <span class="mt-2 block">
-        <Bar part={props.part} whole={props.whole} showShare />
       </span>
     </span>
   );
@@ -1080,15 +1084,18 @@ function ModelBody(props: {
   whole: number;
 }) {
   return (
-    <span class="flex min-w-0 flex-col">
+    <span class="relative flex min-w-0 flex-col">
       <span class="flex items-baseline gap-2">
         <span class="min-w-0 flex-1 truncate text-sm text-foreground">
           {modelIdPart(props.model.model)
             ? modelIdLabel(modelIdPart(props.model.model)!)
             : t("fleet.model.unknown")}
         </span>
+        <span class="w-12 shrink-0 text-right text-2xs font-medium tabular-nums text-foreground/80">
+          {fmtShare(shareOf(props.model.tokens, props.whole))}
+        </span>
         <span
-          class="shrink-0 text-2xs tabular-nums text-muted-foreground"
+          class="w-16 shrink-0 text-right text-2xs tabular-nums text-muted-foreground"
           title={`${t("fleet.overview.estCost")} ${fmtUsd(props.model.cost)}`}
         >
           {compactNum(props.model.tokens)}
@@ -1098,37 +1105,10 @@ function ModelBody(props: {
         <span class="min-w-0 flex-1 truncate text-2xs text-muted-foreground">
           {providerIdPart(props.model.model) ?? ""}
         </span>
-        <span class="shrink-0 text-2xs text-faint-foreground">
+        <span class="w-[4.5rem] shrink-0 text-right text-2xs text-faint-foreground">
           {tn("sidebar.sessionCount", props.model.sessions)}
         </span>
       </span>
-      <span class="mt-2 block">
-        <Bar part={props.model.tokens} whole={props.whole} showShare />
-      </span>
-    </span>
-  );
-}
-
-/**
- * A share of a whole. `showShare` puts the number on the end, because a bar
- * with no figure beside it asks the reader to do the division themselves —
- * the activity column already does exactly that with its two side figures.
- */
-function Bar(props: { part: number; whole: number; showShare?: boolean }) {
-  const share = () => shareOf(props.part, props.whole);
-  const width = () => {
-    const n = share();
-    if (n <= 0) return "0%";
-    return `${Math.max(n, 2)}%`;
-  };
-  return (
-    <span class="flex items-center gap-2">
-      <span class="block h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-foreground/10">
-        <span class="block h-full rounded-full bg-foreground/55" style={{ width: width() }} />
-      </span>
-      <Show when={props.showShare && share() > 0}>
-        <span class="shrink-0 text-2xs tabular-nums text-muted-foreground">{fmtShare(share())}</span>
-      </Show>
     </span>
   );
 }

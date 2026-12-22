@@ -73,6 +73,17 @@ export function BusyGrid(props: { class?: string }) {
  * decision about *which* state a row is in stays in one tested function and
  * this stays a drawing.
  */
+/** Whether iconOnly draws a visible glyph rather than only the sr-only word. */
+export function iconOnlyMarkVisible(status: SessionStatus): boolean {
+  return (
+    status.kind === "running" ||
+    status.kind === "compacting" ||
+    status.kind === "needs-input" ||
+    status.kind === "failed" ||
+    status.kind === "retrying"
+  );
+}
+
 export function SessionStatusMark(props: { status: SessionStatus; class?: string; iconOnly?: boolean }) {
   const [local, rest] = splitProps(props, ["status", "class", "iconOnly"]);
   const s = () => local.status;

@@ -55,13 +55,14 @@ function mount(
   onOpenAutomation: (id?: string) => void = () => {},
   runs: ScheduleRun[] = [],
   live?: boolean,
+  sessions: SessionRow[] = [session],
 ) {
   host = document.createElement("div");
   document.body.append(host);
   dispose = render(
     () => (
       <FleetView
-        sessions={[session]}
+        sessions={sessions}
         schedules={schedules}
         runs={runs}
         now={Date.now()}
@@ -84,10 +85,106 @@ test("a pending trend does not claim zero usage before daily data arrives", asyn
     finish = () => resolve([]);
   }));
   const view = mount();
-  expect(view.textContent).not.toContain("近 14 天暂无 Token 用量记录");
+  expect(view.textContent).not.toContain("该时段暂无 Token 用量记录");
   finish();
-  await vi.waitFor(() => expect(view.textContent).toContain("近 14 天暂无 Token 用量记录"));
+  await vi.waitFor(() => expect(view.textContent).toContain("该时段暂无 Token 用量记录"));
   expect(view.querySelectorAll('[role="img"][tabindex="0"]')).toHaveLength(14);
+});
+
+test("the period switch drives the KPI and trend scope together and never prints $0.00 for unpriced tokens", async () => {
+  setLocale("zh");
+  const now = new Date();
+  const dayKey = (back: number) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  };
+  vi.mocked(fetchDailyUsage).mockResolvedValueOnce([
+    {
+      session_id: session.summary.session_id,
+      day: dayKey(0),
+      model: "opencode-go/deepseek-v4.1-flash",
+      input: 1000,
+      output: 200,
+      reasoning: 0,
+      cache_read: 8000,
+      cache_write: 0,
+      cost_usd: 0,
+      messages: 3,
+      tool_calls: 4,
+      tool_errors: 0,
+    },
+    {
+      session_id: session.summary.session_id,
+      day: dayKey(1),
+      model: "opencode-go/deepseek-v4.1-flash",
+      input: 500,
+      output: 100,
+      reasoning: 0,
+      cache_read: 1000,
+      cache_write: 0,
+      cost_usd: 0,
+      messages: 2,
+      tool_calls: 2,
+      tool_errors: 0,
+    },
+  ]);
+  const homeSession: SessionRow = {
+    ...session,
+    workspace: "/Users/beta",
+    summary: { ...session.summary, workspace: "/Users/beta" },
+  };
+  const view = mount([], () => {}, [], undefined, [homeSession]);
+  await vi.waitFor(() => expect(view.querySelectorAll('[role="img"][tabindex="0"]')).toHaveLength(14));
+  expect(view.textContent).not.toContain("$0.00");
+  expect(view.textContent).toContain("主目录 (~)");
+  expect(view.querySelector('[title="/Users/beta"]')?.textContent).toBe("/Users/beta");
+
+  const radios = () => [...view.querySelectorAll<HTMLButtonElement>('.period-switch [role="radio"]')];
+  const week = radios().find((button) => button.textContent === "近 7 天")!;
+  expect(week).toBeTruthy();
+  week.click();
+  await vi.waitFor(() => {
+    expect(view.querySelectorAll('[role="img"][tabindex="0"]')).toHaveLength(7);
+    expect(week.getAttribute("aria-checked")).toBe("true");
+  });
+  const usageCard = view.querySelector(".usage-hero-card")!;
+  expect(usageCard.textContent).toContain("近 7 天");
+  expect(usageCard.textContent).toContain("10,800");
+});
+
+test("recent session rows reserve no left gutter when idle and put live marks after the title", () => {
+  setLocale("zh");
+  const running: SessionRow = {
+    ...session,
+    summary: {
+      ...session.summary,
+      session_id: "opencode:running",
+      title: "正在跑的任务",
+      last_ts: new Date(Date.now()).toISOString(),
+    },
+    status: "busy",
+    busy: true,
+  };
+  const view = mount([], () => {}, [], undefined, [session, running]);
+  const recentSection = [...view.querySelectorAll("section")].find((s) =>
+    s.querySelector("h2")?.textContent?.includes("最近会话"),
+  )!;
+  const items = [...recentSection.querySelectorAll("ul li")];
+  const runningItem = items.find((li) => li.textContent?.includes("正在跑的任务"))!;
+  const idleItem = items.find((li) => li.textContent?.includes("发布流水线"))!;
+  expect(runningItem).toBeTruthy();
+  expect(idleItem).toBeTruthy();
+
+  const runningTitle = [...runningItem.querySelectorAll("span")].find((s) => s.textContent === "正在跑的任务")!;
+  const runningLine = runningTitle.parentElement!;
+  expect(runningLine.firstElementChild).toBe(runningTitle);
+  expect(runningLine.querySelector("svg")).not.toBeNull();
+
+  const idleTitle = [...idleItem.querySelectorAll("span")].find((s) => s.textContent === "发布流水线")!;
+  const idleLine = idleTitle.parentElement!;
+  expect(idleLine.firstElementChild).toBe(idleTitle);
+  expect(idleLine.querySelector("svg")).toBeNull();
 });
 
 test("a schedule summary opens its automation detail instead of a session", async () => {

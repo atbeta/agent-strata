@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DailyUsageRow, SessionRow } from "./api";
+import { locale, setLocale } from "./i18n";
 import {
   cacheEfficiency,
   dayKey,
@@ -8,13 +9,17 @@ import {
   fleetProjects,
   fleetRecent,
   fleetStatus,
+  fleetPeriodTrend,
   fleetTotals,
   fleetTrend,
   fmtShare,
   inPeriod,
+  overviewProjectName,
+  overviewTimeText,
   periodKeys,
   periodStart,
   sessionPeriodTotals,
+  shortWorkspacePath,
   shareOf,
   tokenParts,
   tokenTotal,
@@ -486,6 +491,51 @@ describe("fleet trend", () => {
     expect(points.map((p) => p.day)).toEqual([...points.map((p) => p.day)].sort((a, b) => a - b));
     expect(points[13]!.day).toBe(new Date(2026, 9, 14).getTime());
     expect(points[13]!.label).toBeTruthy();
+  });
+
+  test("week and month draw their exact windows, and total spans back to the first bucket by week when long", () => {
+    expect(fleetPeriodTrend([], [], "today", trendNow)).toMatchObject({ weekly: false });
+    expect(fleetPeriodTrend([], [], "today", trendNow).points).toHaveLength(14);
+    const week = fleetPeriodTrend([], [], "week", trendNow);
+    expect(week.points).toHaveLength(7);
+    expect(week.points[0]!.day).toBe(new Date(2026, 9, 8).getTime());
+    const month = fleetPeriodTrend([], [], "month", trendNow);
+    expect(month.points).toHaveLength(14);
+    expect(month.points[0]!.day).toBe(new Date(2026, 9, 1).getTime());
+
+    const longBuckets = [
+      bucket({ session_id: "a", day: key(1, 8), input: 100, cost_usd: 1 }),
+      bucket({ session_id: "a", day: key(2, 8), input: 50, cost_usd: 0.5 }),
+      bucket({ session_id: "a", day: key(4, 8), input: 10 }),
+      bucket({ session_id: "a", day: key(5, 8), input: 10 }),
+      bucket({ session_id: "a", day: key(14, 9), input: 20, cost_usd: 0.2 }),
+    ];
+    const total = fleetPeriodTrend([], longBuckets, "total", trendNow);
+    expect(total.weekly).toBe(true);
+    expect(total.points[0]!.day).toBe(new Date(2026, 8, 1).getTime());
+    expect(total.points.reduce((sum, p) => sum + p.tokens, 0)).toBe(190);
+    expect(total.points.reduce((sum, p) => sum + p.cost, 0)).toBeCloseTo(1.7);
+    // Sep 4 and Sep 5 fall in the Sep 3–9 week chunk anchored to Oct 14: one session, not two.
+    const sepWeek = total.points.find((p) => p.day === new Date(2026, 8, 3).getTime());
+    expect(sepWeek).toMatchObject({ sessions: 1, tokens: 20 });
+    expect(sepWeek?.endLabel).toBeTruthy();
+  });
+
+  test("overview labels keep home directories readable and avoid m/h abbreviations", () => {
+    const previous = locale();
+    setLocale("zh");
+    try {
+      expect(overviewProjectName("/Users/beta")).toBe("主目录 (~)");
+      expect(overviewProjectName("/Users/beta/Projects/agent-strata")).toBe("agent-strata");
+      expect(shortWorkspacePath("/Users/beta/Projects/agent-strata")).toBe("~/Projects/agent-strata");
+      const long = shortWorkspacePath("/Users/beta/Library/Application Support/some-long-app-name/inner");
+      expect(long.startsWith("~/")).toBe(true);
+      expect(long.length).toBeLessThanOrEqual(40);
+      expect(overviewTimeText(new Date(NOW - 19 * 60_000).toISOString(), NOW)).toBe("19 分钟前");
+      expect(overviewTimeText(new Date(NOW - 5 * 3_600_000).toISOString(), NOW)).toBe("5 小时前");
+    } finally {
+      setLocale(previous);
+    }
   });
 });
 

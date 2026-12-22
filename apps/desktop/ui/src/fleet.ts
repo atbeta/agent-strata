@@ -1,11 +1,12 @@
 import { realWorkspace, type DailyUsageRow, type SessionRow } from "./api";
 import { date, t } from "./i18n";
+import { relativeTimeText } from "./schedule-format";
 
 /**
  * Short relative label for a session's last event.
  *
- * Shared by the sidebar rows and the overview, so "10/11" in one place and
- * "3h" in the other cannot drift apart.
+ * Shared by the sidebar rows and compact status cards, so "10/11" in one place
+ * and "3h" in the other cannot drift apart.
  */
 export function relTime(iso: string, now = Date.now()): string {
   const ts = new Date(iso).getTime();
@@ -23,6 +24,39 @@ export function projectName(path: string): string {
   if (path === "/" || path === "\\") return t("project.root");
   const parts = path.split(/[/\\]/).filter(Boolean);
   return parts.at(-1) ?? path;
+}
+
+export function isHomeWorkspace(path: string): boolean {
+  const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  return /^\/(?:Users|home)\/[^/]+$/.test(normalized) || /^[A-Za-z]:\/Users\/[^/]+$/.test(normalized);
+}
+
+export function overviewProjectName(path: string): string {
+  return isHomeWorkspace(path) ? t("fleet.overview.homeProject") : projectName(path);
+}
+
+export function shortWorkspacePath(path: string, maxLength = 40): string {
+  const compact = path
+    .replace(/\\/g, "/")
+    .replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~")
+    .replace(/^[A-Za-z]:\/Users\/[^/]+(?=\/|$)/, "~");
+  if (compact.length <= maxLength) return compact;
+  const parts = compact.split("/").filter(Boolean);
+  if (parts.length < 3) return `${compact.slice(0, Math.max(1, maxLength - 1))}…`;
+  const head = compact.startsWith("~") ? "~" : parts[0]!;
+  const twoTail = `${head}/…/${parts.slice(-2).join("/")}`;
+  if (twoTail.length <= maxLength) return twoTail;
+  const oneTail = `${head}/…/${parts.at(-1)!}`;
+  return oneTail.length <= maxLength ? oneTail : `${oneTail.slice(0, Math.max(1, maxLength - 1))}…`;
+}
+
+export function overviewTimeText(iso: string, now = Date.now()): string {
+  const ts = new Date(iso).getTime();
+  if (!Number.isFinite(ts)) return "";
+  const mins = Math.round((now - ts) / 60_000);
+  if (mins < 1) return t("time.now");
+  if (mins < 24 * 60) return relativeTimeText(ts, now);
+  return date(ts);
 }
 
 /**
@@ -392,9 +426,11 @@ export function fleetModels(
 }
 
 export type TrendPoint = {
-  /** Midnight of the day, as a comparable key. */
+  /** Midnight of the first day, as a comparable key. */
   day: number;
   label: string;
+  /** Last day of the bucket when the point spans several days. */
+  endLabel?: string;
   sessions: number;
   tokens: number;
   cost: number;
@@ -450,6 +486,88 @@ export function fleetTrend(
   }
   for (const p of out) p.sessions = sessionsByDay.get(dayKey(p.day))?.size ?? 0;
   return out;
+}
+
+function dayKeyTime(key: string): number {
+  const [y, m, d] = key.split("-").map(Number);
+  if (!y || !m || !d) return NaN;
+  return new Date(y, m - 1, d).getTime();
+}
+
+function calendarSpanDays(firstDayMs: number, lastDayMs: number): number {
+  let count = 0;
+  const cursor = new Date(firstDayMs);
+  while (cursor.getTime() <= lastDayMs) {
+    count += 1;
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return count;
+}
+
+/**
+ * The bars that belong to a period selection. A single day has no sub-day grain
+ * in daily buckets, so "today" shows the 14-day runway with today on the right;
+ * week and month draw their exact calendar days; "total" draws every active day
+ * back to the first bucket, grouped into weeks once the span outgrows a daily axis.
+ */
+export function fleetPeriodTrend(
+  rows: SessionRow[],
+  buckets: DailyUsageRow[],
+  period: Period,
+  now: number,
+): { points: TrendPoint[]; weekly: boolean } {
+  if (period === "today") return { points: fleetTrend(rows, buckets, now, 14), weekly: false };
+  if (period === "week") return { points: fleetTrend(rows, buckets, now, 7), weekly: false };
+  const todayStart = new Date(now);
+  todayStart.setHours(0, 0, 0, 0);
+  if (period === "month") {
+    const monthStart = new Date(todayStart.getFullYear(), todayStart.getMonth(), 1).getTime();
+    return { points: fleetTrend(rows, buckets, now, calendarSpanDays(monthStart, todayStart.getTime())), weekly: false };
+  }
+  let firstKey: string | undefined;
+  for (const b of buckets) if (!firstKey || b.day < firstKey) firstKey = b.day;
+  const firstMs = firstKey ? dayKeyTime(firstKey) : NaN;
+  if (!Number.isFinite(firstMs)) return { points: fleetTrend(rows, buckets, now, 14), weekly: false };
+  const span = calendarSpanDays(firstMs, todayStart.getTime());
+  if (span <= 42) {
+    return { points: fleetTrend(rows, buckets, now, Math.max(14, span)), weekly: false };
+  }
+  const points: TrendPoint[] = [];
+  const cursorEnd = new Date(todayStart);
+  while (cursorEnd.getTime() >= firstMs) {
+    const cursorStart = new Date(cursorEnd);
+    cursorStart.setDate(cursorStart.getDate() - 6);
+    if (cursorStart.getTime() < firstMs) cursorStart.setTime(firstMs);
+    const startKey = dayKey(cursorStart.getTime());
+    const endKey = dayKey(cursorEnd.getTime());
+    const ids = new Set<string>();
+    const point: TrendPoint = {
+      day: cursorStart.getTime(),
+      label: date(cursorStart.getTime()),
+      endLabel: date(cursorEnd.getTime()),
+      sessions: 0,
+      tokens: 0,
+      cost: 0,
+      parts: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+    };
+    for (const b of buckets) {
+      if (b.day < startKey || b.day > endKey) continue;
+      point.tokens += b.input + b.output + b.reasoning + b.cache_read + b.cache_write;
+      point.cost += b.cost_usd;
+      point.parts.input += b.input;
+      point.parts.output += b.output;
+      point.parts.reasoning += b.reasoning;
+      point.parts.cacheRead += b.cache_read;
+      point.parts.cacheWrite += b.cache_write;
+      ids.add(b.session_id);
+    }
+    point.sessions = ids.size;
+    points.push(point);
+    cursorEnd.setTime(cursorStart.getTime());
+    cursorEnd.setDate(cursorEnd.getDate() - 1);
+  }
+  points.reverse();
+  return { points, weekly: true };
 }
 
 /** 0–100. A zero whole is an empty bar, not a NaN width. */

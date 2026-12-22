@@ -13,17 +13,20 @@ describe("visual details", () => {
     expect(chart).toContain("tabIndex={0}");
     expect(chart).toContain('role="img"');
     expect(chart).toContain("aria-label={label}");
+    expect(chart).toContain("flex-col items-center justify-end");
     expect(chart).not.toContain("text-muted-foreground/60");
   });
 
   test("fleet responds to the main column and names its rank radio group", () => {
     const source = read("fleet-view.tsx");
     expect(source).toContain("@min-[768px]/main:grid-cols-[minmax(0,1fr)_minmax(16rem,20rem)]");
-    // The trend takes three of the four period cells above it, so the rules line up.
-    expect(source).toContain("@min-[768px]/main:grid-cols-[minmax(0,3fr)_minmax(0,1fr)]");
+    // A fluid trend beside a fixed-width composition rail.
+    expect(source).toContain("@min-[768px]/main:grid-cols-[minmax(0,1fr)_248px]");
     expect(source).toContain('Tip label={t("info.tool_calls.failed"');
     expect(source).not.toContain("text-status-error");
-    expect(source).toContain("@min-[640px]/main:grid-cols-4");
+    // The period picker is a segmented radio control, not four KPI tiles.
+    expect(source).toContain('role="radiogroup"');
+    expect(source).toContain("period-option");
     expect(source).toContain("@max-[768px]/main:border-t");
     expect(source).toContain('kind="radio"');
     expect(source).toContain('label={t("fleet.rank")}');
