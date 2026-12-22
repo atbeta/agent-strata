@@ -2902,15 +2902,34 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       const timeout = Math.min(60_000, Math.max(100, typeof params.eval_timeout_ms === "number" ? Math.floor(params.eval_timeout_ms) : 10_000));
       const target = targetFrom(params, false);
       const { frame } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
-      const fnLike = /^\s*(async\s+)?(function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)/.test(expression);
+      const code = expression.replace(/[;\s]+$/, "");
+      let fnLike = /^\s*(async\s+)?(function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)/.test(code);
       let source = expression;
+      if (fnLike && !target) {
+        // It may only look like a function: `() => a(); b()` is a script.
+        const compileContext = await resolveContextId(tabId, runtime, frame);
+        const compiled = await cdp(
+          tabId,
+          "Runtime.compileScript",
+          {
+            expression: `(\n${code}\n)`,
+            sourceURL: "",
+            persistScript: false,
+            ...(compileContext !== undefined ? { executionContextId: compileContext } : {}),
+          },
+          frame.sessionId,
+        );
+        if (compiled.exceptionDetails) fnLike = false;
+      }
       if (target) {
         if (!fnLike) throw new PageError("BAD_REQUEST", "with ref or selector, expression must be a function such as (el) => el.textContent");
         await untilReady(tabId, runtime, frame, target, () => focusFreeProbe(target), waitBudget(params), signal);
         const element = resolveElementExpression(target);
-        source = `(\n${expression}\n)(${element})`;
+        source = `((f, el) => { if (typeof f !== "function") throw new TypeError("with ref or selector, expression must be a function such as (el) => el.textContent; this one returned " + typeof f); return f(el); })(\n(${code}\n), ${element})`;
       } else if (fnLike) {
-        source = `(\n${expression}\n)()`;
+        // An IIFE such as `(() => { … })()` has already run by the time its
+        // value is here: call the value only when it is still a function.
+        source = `((value) => (typeof value === "function" ? value() : value))(\n(${code}\n))`;
       }
       const contextId = await resolveContextId(tabId, runtime, frame);
       // REPL mode awaits top-level `await`, but a completion value that is
