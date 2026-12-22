@@ -83,14 +83,42 @@ export function createViewCache(capacity = CAPACITY, maxTurns = MAX_TURNS) {
     while (slots.length > capacity && dropOldestUnpinned());
   };
 
-  return { peek, remember, pin };
+  /** Read without changing recency: a background check is not a visit. */
+  const lookup = (id: string): CachedView | undefined => {
+    const slot = slots.find((s) => s.id === id);
+    return slot ? { view: slot.view, filesKey: slot.filesKey } : undefined;
+  };
+
+  /** Replace one entry in place, only if nobody has replaced its view since. */
+  const update = (id: string, expected: SessionView, view: SessionView, filesKey?: string): boolean => {
+    const slot = slots.find((s) => s.id === id);
+    if (!slot || slot.view !== expected) return false;
+    slot.view = view;
+    if (filesKey !== undefined) slot.filesKey = filesKey;
+    return true;
+  };
+
+  /** Drop one entry, unless a pane is showing it or it has already moved on. */
+  const forget = (id: string, expected?: SessionView): boolean => {
+    if (pinned.has(id)) return false;
+    const i = slots.findIndex((s) => s.id === id);
+    if (i < 0 || (expected && slots[i]!.view !== expected)) return false;
+    slots.splice(i, 1);
+    return true;
+  };
+
+  return { peek, remember, pin, lookup, update, forget };
 }
 
 const sessionViews = createViewCache();
 
 export const peekView = (id: string) => sessionViews.peek(id);
+export const lookupView = (id: string) => sessionViews.lookup(id);
 export const rememberView = (id: string, view: SessionView, filesKey?: string) =>
   sessionViews.remember(id, view, filesKey);
+export const updateView = (id: string, expected: SessionView, view: SessionView, filesKey?: string) =>
+  sessionViews.update(id, expected, view, filesKey);
+export const forgetView = (id: string, expected?: SessionView) => sessionViews.forget(id, expected);
 export const pinView = (id: string, on: boolean) => sessionViews.pin(id, on);
 
 /**
