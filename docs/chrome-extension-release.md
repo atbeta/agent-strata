@@ -84,6 +84,8 @@ Requires the Agent Strata desktop app (free) for pairing. Without it the extensi
   `Wakes the MV3 service worker every 30 seconds to reconnect the local WebSocket after Chrome suspends it.`
 - **contextMenus**
   `Adds the right-click entries “Hand to Agent Strata…”, “stop & release this page” and “stop all automation”.`
+- **offscreen**
+  `Creates a short-lived offscreen document (reason DOM_PARSER) to clean HTML the agent pastes into a rich-text editor: scripts, frames, event handlers and script URLs are removed before the HTML reaches the page. A service worker has no DOM parser, and the page's own parser can be blocked by its Trusted Types policy. The document loads no remote content and closes when the paste is prepared.`
 - **Host permissions**: none requested. **Remote code**: no — everything is bundled; no script is loaded from a server. **Web-accessible resources**: none.
 
 ### 3.3 Privacy practices 标签

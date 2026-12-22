@@ -16,7 +16,7 @@ rmSync(dist, { recursive: true, force: true });
 mkdirSync(join(dist, "icons"), { recursive: true });
 
 const result = await Bun.build({
-  entrypoints: [join(root, "src/background.ts"), join(root, "src/popup.ts")],
+  entrypoints: [join(root, "src/background.ts"), join(root, "src/popup.ts"), join(root, "src/offscreen.ts")],
   outdir: dist,
   target: "browser",
   format: "esm",
@@ -29,7 +29,7 @@ if (!result.success) {
   process.exit(1);
 }
 
-for (const file of ["manifest.json", "popup.html", "ui.css", "INSTALL.txt"]) {
+for (const file of ["manifest.json", "popup.html", "offscreen.html", "ui.css", "INSTALL.txt"]) {
   copyFileSync(join(root, file), join(dist, file));
 }
 const icons = join(root, "icons");

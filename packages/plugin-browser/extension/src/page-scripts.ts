@@ -614,68 +614,11 @@ export function fillExpression(target: Target, text: string, probe = false): str
 }
 
 /**
- * Clean HTML before it is pasted: `{ safe, plain }`, both strings.
- *
- * Run this in an isolated world. A page that enforces Trusted Types refuses
- * DOMParser and innerHTML on plain strings in its own world; the strings that
- * come out of here can be handed to the page's world as clipboard data.
- *
- * URL schemes are judged by the URL parser, which drops the control characters
- * and line breaks a string comparison would trip over. Serializing can build
- * nodes the first parse did not have, so clean until the result is stable.
- */
-export function sanitizeHtmlExpression(html: string): string {
-  return `(() => {
-  const DROP = "script,style,iframe,frame,object,embed,link,meta,base,form,input,button,textarea,select,option,video,audio,source," +
-    "template,noscript,noembed,noframes,xmp,plaintext,animate,animateMotion,animateTransform,set";
-  const URLS = ["href", "src", "action", "cite", "poster", "background", "xlink:href"];
-  const unsafeUrl = (value) => {
-    try {
-      return ["javascript:", "vbscript:", "data:"].includes(new URL(value, document.baseURI).protocol);
-    } catch (error) {
-      return /^(javascript|vbscript|data):/i.test(value.replace(/[\\u0000-\\u0020]+/g, ""));
-    }
-  };
-  const clean = (html) => {
-    const parsed = new DOMParser().parseFromString(html, "text/html");
-    parsed.querySelectorAll(DROP).forEach((node) => node.remove());
-    const comments = parsed.createTreeWalker(parsed.body, NodeFilter.SHOW_COMMENT);
-    const dropped = [];
-    while (comments.nextNode()) dropped.push(comments.currentNode);
-    dropped.forEach((node) => node.remove());
-    for (const node of Array.from(parsed.body.querySelectorAll("*"))) {
-      for (const a of Array.from(node.attributes)) {
-        const name = a.name.toLowerCase();
-        if (
-          name.startsWith("on") || name === "srcdoc" || name === "formaction" ||
-          (URLS.includes(name) && unsafeUrl(a.value)) ||
-          (name === "style" && /expression\\s*\\(|javascript:/i.test(a.value))
-        ) {
-          node.removeAttribute(a.name);
-        }
-      }
-    }
-    return parsed.body;
-  };
-  let body = clean(${JSON.stringify(html)});
-  let safe = body.innerHTML;
-  for (let pass = 0; ; pass++) {
-    body = clean(safe);
-    const next = body.innerHTML;
-    if (next === safe) break;
-    if (pass >= 8) throw new Error("the HTML could not be cleaned safely; simplify its markup");
-    safe = next;
-  }
-  return { safe, plain: (body.textContent || "").replace(/\\s+/g, " ").trim() };
-})()`;
-}
-
-/**
  * Paste sanitized rich HTML into a contenteditable editor through a synthetic
  * paste event carrying text/html (the path Quill's Clipboard module uses).
  * Focuses the target, selects all when replace is true, waits briefly for the
  * editor to apply the paste, and reports paragraph/list counts and innerHTML.
- * `content` comes from sanitizeHtmlExpression.
+ * `content` comes from cleanHtml.
  */
 export function insertHtmlExpression(
   target: Target,

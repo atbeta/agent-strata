@@ -39,7 +39,6 @@ import {
   rafSampleExpression,
   readTextExpression,
   resolveElementExpression,
-  sanitizeHtmlExpression,
   scrollInfoExpression,
   setCheckedExpression,
   snapshotExpression,
@@ -48,6 +47,7 @@ import {
   type Target,
   type WaitConditions,
 } from "./page-scripts";
+import type { CleanHtml } from "./clean-html";
 
 const PAIRING_KEY = "strata.pairing.v1";
 const CLIENT_KEY = "strata.clientId.v1";
@@ -1942,15 +1942,34 @@ async function evaluateInFrame(
   return evaluate(tabId, expression, frame.sessionId, contextId);
 }
 
-/** Clean HTML for a paste, out of reach of the page's Trusted Types policy and scripts. */
-async function sanitizeHtml(tabId: number, frame: ResolvedFrame, html: string): Promise<{ safe: string; plain: string }> {
-  const world = await cdp(tabId, "Page.createIsolatedWorld", { frameId: frame.frameId, worldName: "strata-clean" }, frame.sessionId);
-  if (typeof world.executionContextId !== "number") throw new PageError("PAGE_ERROR", "Chrome could not prepare the HTML for pasting");
-  const value = await evaluate(tabId, sanitizeHtmlExpression(html), frame.sessionId, world.executionContextId);
-  if (!isObject(value) || typeof value.safe !== "string" || typeof value.plain !== "string") {
-    throw new PageError("PAGE_ERROR", "the HTML could not be cleaned for pasting");
-  }
-  return { safe: value.safe, plain: value.plain };
+let cleaning: Promise<unknown> = Promise.resolve();
+
+/** Clean HTML for a paste in the offscreen document, which is open only for the call. */
+function cleanForPaste(html: string, baseUrl: string): Promise<CleanHtml> {
+  const run = async (): Promise<CleanHtml> => {
+    await chrome.offscreen
+      .createDocument({
+        url: "offscreen.html",
+        reasons: ["DOM_PARSER" as chrome.offscreen.Reason],
+        justification: "Remove scripts and unsafe links from HTML before it is pasted into an editor.",
+      })
+      .catch((error) => {
+        // Left over from a service worker that Chrome suspended mid-call.
+        if (!/single offscreen/i.test(chromeError(error))) throw error;
+      });
+    try {
+      const reply: unknown = await chrome.runtime.sendMessage({ type: "clean-html", html, baseUrl });
+      if (!isObject(reply) || reply.ok !== true || typeof reply.safe !== "string" || typeof reply.plain !== "string") {
+        throw new PageError("BAD_HTML", isObject(reply) && typeof reply.error === "string" ? reply.error : "the HTML could not be cleaned");
+      }
+      return { safe: reply.safe, plain: reply.plain };
+    } finally {
+      await chrome.offscreen.closeDocument().catch(() => {});
+    }
+  };
+  const next = cleaning.then(run);
+  cleaning = next.catch(() => {});
+  return next;
 }
 
 /**
@@ -2743,7 +2762,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
           } else if (field.kind === "paste") {
             const html = typeof field.text === "string" ? field.text : "";
             const waitMs = Math.min(5000, Math.max(0, typeof field.wait_ms === "number" ? Math.floor(field.wait_ms) : 1500));
-            const content = await sanitizeHtml(tabId, frame, html);
+            const content = await cleanForPaste(html, frame.url);
             const pasted = await untilReady(
               tabId,
               runtime,
@@ -3286,7 +3305,7 @@ async function runPageMethod(method: string, params: Record<string, unknown>, si
       if (html.length > 200_000) throw new PageError("BAD_REQUEST", t("html 太长（最多 200000 字符）。", "html is too long (max 200000 characters)."));
       const replace = params.replace !== false;
       const waitMs = Math.min(5000, Math.max(0, typeof params.wait_ms === "number" ? Math.floor(params.wait_ms) : 1500));
-      const content = await sanitizeHtml(tabId, frame, html);
+      const content = await cleanForPaste(html, frame.url);
       const result = await untilReady(
         tabId,
         runtime,
@@ -3817,6 +3836,9 @@ function focusFreeProbe(target: Target): string {
 
 const ABORTED_LOAD = "net::ERR_ABORTED";
 
+/** How long a tab may take to close before the call says it did not. */
+const CLOSE_WAIT_MS = 10_000;
+
 /**
  * Go somewhere: a URL, back, forward, or a reload.
  *
@@ -3836,9 +3858,6 @@ async function pageNavigate(tabId: number, params: Record<string, unknown>, sign
     else if (action === "forward") await chrome.tabs.goForward(tabId);
     else await chrome.tabs.reload(tabId, { bypassCache: params.ignore_cache === true });
     await sleep(150);
-/** How long a tab may take to close before the call says it did not. */
-const CLOSE_WAIT_MS = 10_000;
-
     await waitForTabComplete(tabId, 15_000, signal);
     await attachDebugger(tabId, () => grants.has(tabId));
     runtime = runtimes.get(tabId);
@@ -3989,6 +4008,16 @@ async function pageClose(params: Record<string, unknown>): Promise<{ ok: boolean
   const grant = grants.get(tabId);
   if (!grant) throw new PageError("NO_GRANT", "Agent has no grant for this page.");
   if (isLocallyStopped(grant)) throw new PageError("STOPPED", "The reader stopped automation for this page.");
+  // The debugger is what answers a page's "leave site?" question; without it
+  // Chrome asks the reader and tabs.remove stays pending until they answer.
+  if (!runtimes.get(tabId)?.attached) await attachDebugger(tabId, () => grants.has(tabId)).catch(() => {});
+  const runtime = runtimes.get(tabId);
+  let onBlocked = () => {};
+  const blocked = new Promise<"blocked">((resolve) => {
+    onBlocked = () => resolve("blocked");
+  });
+  const leaving = { discardUnsaved: params.discard_unsaved === true, onBlocked };
+  if (runtime) runtime.leaving = leaving;
   try {
     const outcome = await Promise.race([
       chrome.tabs.remove(tabId).then(() => "closed" as const),
@@ -4000,7 +4029,10 @@ async function pageClose(params: Record<string, unknown>): Promise<{ ok: boolean
       throw new PageError("CLOSE_FAILED", "the tab did not close; Chrome may be asking the reader whether to leave the page");
     }
   } catch (error) {
+    if (error instanceof PageError) throw error;
     throw new PageError("CLOSE_FAILED", chromeError(error));
+  } finally {
+    if (runtime?.leaving === leaving) runtime.leaving = undefined;
   }
   return { ok: true };
 }
@@ -4016,16 +4048,6 @@ function statusSnapshot() {
     paired: !!token,
     server: server ?? "",
     lastError,
-  // The debugger is what answers a page's "leave site?" question; without it
-  // Chrome asks the reader and tabs.remove stays pending until they answer.
-  if (!runtimes.get(tabId)?.attached) await attachDebugger(tabId, () => grants.has(tabId)).catch(() => {});
-  const runtime = runtimes.get(tabId);
-  let onBlocked = () => {};
-  const blocked = new Promise<"blocked">((resolve) => {
-    onBlocked = () => resolve("blocked");
-  });
-  const leaving = { discardUnsaved: params.discard_unsaved === true, onBlocked };
-  if (runtime) runtime.leaving = leaving;
     clientId,
     extensionVersion: chrome.runtime.getManifest().version,
     accessMode,

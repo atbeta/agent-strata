@@ -48,6 +48,7 @@ fn build_chrome_extension() {
     for file in [
         "manifest.json",
         "popup.html",
+        "offscreen.html",
         "ui.css",
         "INSTALL.txt",
         "build.ts",
