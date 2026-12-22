@@ -2120,7 +2120,7 @@ async function typeText(tabId: number, text: string, delayMs: number, signal: Ab
       else if (ascii && /^[a-z]$/i.test(ch)) common.code = `Key${ch.toUpperCase()}`;
       else if (ascii && /^[0-9]$/.test(ch)) common.code = `Digit${ch}`;
       else common.code = "";
-      if (ascii) {
+      if (ascii && (cp === 0x20 || /^[a-z0-9]$/i.test(ch))) {
         const vk = cp === 0x20 ? 32 : ch.toUpperCase().charCodeAt(0);
         common.windowsVirtualKeyCode = vk;
         common.nativeVirtualKeyCode = vk;

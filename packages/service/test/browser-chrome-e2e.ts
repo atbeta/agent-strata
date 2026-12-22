@@ -281,6 +281,7 @@ async function main(): Promise<void> {
     <div id="plain-editor" contenteditable="true" style="min-height:20px;border:1px solid #888"></div>
     <div id="mutating-editor" contenteditable="true" style="min-height:20px;border:1px solid #888"></div>
     <input id="num-input" type="number" value="123">
+    <input id="email-input" type="email" value="old@example.com">
     <button id="wait-toast-btn">Schedule Toast</button>
     <div id="wait-toast-host"></div>
     <script>
@@ -1681,7 +1682,7 @@ async function main(): Promise<void> {
     check(
       numKeys.is_error === true &&
         numKeys.output.includes('"selector":"#num-input","ok":false,"mode":"keys"') &&
-        numKeys.output.includes("does not support text selection"),
+        numKeys.output.includes("input type number is not supported"),
       "fill_element keys mode rejects non-selectable number inputs instead of silently appending",
       numKeys.output,
     );
@@ -1694,6 +1695,25 @@ async function main(): Promise<void> {
       numValue.output.trim().endsWith("\n123"),
       "rejected keys mode leaves the number input untouched",
       numValue.output,
+    );
+    const emailKeys = await callTool("fill_element", {
+      page,
+      fields: [{ selector: "#email-input", value: "new@example.com", mode: "keys" }],
+    });
+    check(
+      !emailKeys.is_error && emailKeys.output.includes('"selector":"#email-input","ok":true,"mode":"keys"'),
+      "fill_element keys mode accepts email inputs despite null selectionStart",
+      emailKeys.output,
+    );
+    const emailValue = await callTool("evaluate_script", {
+      page,
+      selector: "#email-input",
+      expression: "(el) => el.value",
+    });
+    check(
+      emailValue.output.trim().endsWith("\nnew@example.com"),
+      "keys mode replaces the email input value",
+      emailValue.output,
     );
 
     const toastClick = await callTool("click_element", { page, selector: "#wait-toast-btn" });
