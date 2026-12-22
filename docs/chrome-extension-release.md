@@ -84,6 +84,8 @@ Requires the Agent Strata desktop app (free) for pairing. Without it the extensi
   `Wakes the MV3 service worker every 30 seconds to reconnect the local WebSocket after Chrome suspends it.`
 - **contextMenus**
   `Adds the right-click entries “Hand to Agent Strata…”, “stop & release this page” and “stop all automation”.`
+- **webNavigation**
+  `Learns which page opened a new tab (onCreatedNavigationTarget only), so that when the agent's own action on a handed-over tab opens another tab, the agent can be told and can ask to take it over. Only tabs opened from a handed-over tab during the agent's action or within 5 seconds after it are reported; all other events are ignored, and no browsing history is recorded.`
 - **offscreen**
   `Creates a short-lived offscreen document (reason DOM_PARSER) to clean HTML the agent pastes into a rich-text editor: scripts, frames, event handlers and script URLs are removed before the HTML reaches the page. A service worker has no DOM parser, and the page's own parser can be blocked by its Trusted Types policy. The document loads no remote content and closes when the paste is prepared.`
 - **Host permissions**: none requested. **Remote code**: no — everything is bundled; no script is loaded from a server. **Web-accessible resources**: none.

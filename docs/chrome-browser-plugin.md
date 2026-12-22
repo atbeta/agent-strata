@@ -103,7 +103,7 @@ Bridge 复用现有 service 端口的插件 WS 升级路径，不另开端口。
 | 独占 | 一个会话可持有多个页面，同一页面同时只属于一个会话。不同页面可以并行 | 主动释放、用户移交、连接中断或占用超时 |
 | 动作 | 每个动作绑定会话、连接、页面和当前文档版本。执行前再次核验 | 页面刷新使旧元素引用失效，停止使排队中的动作失效 |
 
-服务从可信调用上下文取得会话身份，禁止模型自报 `owner`。标签页编号、粘贴的引用或对话历史都不能单独授予权限。跨来源导航保持授权（页签即授权；确认来源已取消），新窗口与弹出的登录页不继承原页权限。
+服务从可信调用上下文取得会话身份，禁止模型自报 `owner`。标签页编号、粘贴的引用或对话历史都不能单独授予权限。跨来源导航保持授权（页签即授权；确认来源已取消），新窗口与弹出的登录页不继承原页权限：会话的动作进行中或结束后 5 秒内由该页打开的新标签页，结果里只报告它的站点和一个一次性编号，该会话用 `browser_open` 的 `tab` 参数明确接管后才获得授权；其他标签页不报告，也不能这样接管。
 
 切换会话只改变当前查看的任务，后台会话可以继续操作自己的页面。当前 [`sessionEnded` 调用点](../packages/service/src/session-routes.ts)覆盖会话删除，不能据此推断关掉分屏就会释放页面。需另外处理主动停止、超时、扩展断开和进程退出（进程退出有 host `stopAll` → 插件 `shutdown` 的现成钩子）。重连后仅恢复通信，重新确认页面归属，禁止重放未确认的写操作。
 
@@ -131,6 +131,8 @@ Bridge 复用现有 service 端口的插件 WS 升级路径，不另开端口。
 > 1.6（2026-12-21）修正可靠性：等待跨越页面跳转、批量填表总预算、页面脚本只执行一次、对话框应答只对应目标动作；`browser_navigate_page` 与 `browser_close` 遇到未保存的修改会留在原页并说明，`discard_unsaved: true` 才放弃修改；富文本清洗移到扩展的 offscreen 文档（新增 `offscreen` 权限），启用 Trusted Types 的页面也能粘贴。细节见 [plugin-platform-status.md](plugin-platform-status.md) 的「1.6」一节。
 >
 > 1.7（2026-12-21）支持开放的 Shadow DOM：快照、定位、填写、等待、读取和提示捕获都能进入 Web Components；选择器在文档自身没有匹配时才查找组件内部，`宿主 >>> 内部` 可指定组件。封闭的 shadow root 仍不可见。细节见 [plugin-platform-status.md](plugin-platform-status.md) 的「1.7」一节。
+>
+> 1.8（2026-12-21）动作打开新标签页时会在结果里说明，并可用 `browser_open {tab}` 接管；`browser_route` 覆盖跨域 iframe，包括它们最早发出的请求。新增 `webNavigation` 权限。细节见 [plugin-platform-status.md](plugin-platform-status.md) 的「1.8」一节。
 >
 > **运行边界与硬约束**：
 > - **后台标签节流**：Chrome 会节流未激活/隐藏标签页的 `requestAnimationFrame` 与定时器。附着时默认开启 `Emulation.setFocusEmulationEnabled` 以维持基本交互，但做视觉/过渡/动画时序校验前应调用 `browser_activate` 将标签页切到前台。
