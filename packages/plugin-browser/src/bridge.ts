@@ -3059,18 +3059,38 @@ export class BrowserBridge {
     }
     const closable = targets.filter((grant) => grant.createdBy === "agent");
     const skipped = targets.filter((grant) => grant.createdBy !== "agent");
+    if (input.discard_unsaved !== undefined && typeof input.discard_unsaved !== "boolean") {
+      throw new BrowserError("discard_unsaved must be a boolean.", "bad_discard", 400);
+    }
+    const discard = input.discard_unsaved === true;
+    if (discard) for (const grant of closable) this.requireExtensionFor(grant, [1, 6], "discard_unsaved");
     const closed: string[] = [];
+    const unsaved: string[] = [];
     for (const grant of closable) {
-      await this.sendToGrant(grant, "page.close", {}, signal);
+      const result = await this.sendToGrant<{ unloadBlocked?: boolean }>(
+        grant,
+        "page.close",
+        discard ? { discard_unsaved: true } : {},
+        signal,
+      );
+      if (result?.unloadBlocked === true) {
+        unsaved.push(grant.id);
+        continue;
+      }
       this.dropGrant(grant);
       closed.push(grant.id);
     }
     this.pushState();
     const lines: string[] = [];
     if (closed.length > 0) lines.push(`Closed page${closed.length === 1 ? "" : "s"} ${closed.join(", ")}.`);
+    if (unsaved.length > 0) {
+      lines.push(
+        `Still open: ${unsaved.join(", ")}. The page has unsaved changes and asked before closing; nothing was discarded. Save them first, or repeat the call with discard_unsaved: true to close and lose them.`,
+      );
+    }
     if (skipped.length > 0) lines.push(`Left open (not opened by this session): ${skipped.map((grant) => grant.id).join(", ")}.`);
     if (lines.length === 0) lines.push("No pages were closed.");
-    return { output: lines.join("\n") };
+    return { output: lines.join("\n"), ...(unsaved.length > 0 ? { isError: true } : {}) };
   }
 }
 

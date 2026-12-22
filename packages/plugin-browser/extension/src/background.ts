@@ -3836,6 +3836,9 @@ async function pageNavigate(tabId: number, params: Record<string, unknown>, sign
     else if (action === "forward") await chrome.tabs.goForward(tabId);
     else await chrome.tabs.reload(tabId, { bypassCache: params.ignore_cache === true });
     await sleep(150);
+/** How long a tab may take to close before the call says it did not. */
+const CLOSE_WAIT_MS = 10_000;
+
     await waitForTabComplete(tabId, 15_000, signal);
     await attachDebugger(tabId, () => grants.has(tabId));
     runtime = runtimes.get(tabId);
@@ -3980,14 +3983,22 @@ async function pageOpen(
   };
 }
 
-async function pageClose(params: Record<string, unknown>): Promise<{ ok: boolean }> {
+async function pageClose(params: Record<string, unknown>): Promise<{ ok: boolean; unloadBlocked?: boolean }> {
   const tabId = typeof params.tabId === "number" ? params.tabId : -1;
   if (tabId <= 0) throw new PageError("BAD_REQUEST", "tabId is required");
   const grant = grants.get(tabId);
   if (!grant) throw new PageError("NO_GRANT", "Agent has no grant for this page.");
   if (isLocallyStopped(grant)) throw new PageError("STOPPED", "The reader stopped automation for this page.");
   try {
-    await chrome.tabs.remove(tabId);
+    const outcome = await Promise.race([
+      chrome.tabs.remove(tabId).then(() => "closed" as const),
+      blocked,
+      sleep(CLOSE_WAIT_MS).then(() => "pending" as const),
+    ]);
+    if (outcome === "blocked") return { ok: false, unloadBlocked: true };
+    if (outcome === "pending") {
+      throw new PageError("CLOSE_FAILED", "the tab did not close; Chrome may be asking the reader whether to leave the page");
+    }
   } catch (error) {
     throw new PageError("CLOSE_FAILED", chromeError(error));
   }
@@ -4005,6 +4016,16 @@ function statusSnapshot() {
     paired: !!token,
     server: server ?? "",
     lastError,
+  // The debugger is what answers a page's "leave site?" question; without it
+  // Chrome asks the reader and tabs.remove stays pending until they answer.
+  if (!runtimes.get(tabId)?.attached) await attachDebugger(tabId, () => grants.has(tabId)).catch(() => {});
+  const runtime = runtimes.get(tabId);
+  let onBlocked = () => {};
+  const blocked = new Promise<"blocked">((resolve) => {
+    onBlocked = () => resolve("blocked");
+  });
+  const leaving = { discardUnsaved: params.discard_unsaved === true, onBlocked };
+  if (runtime) runtime.leaving = leaving;
     clientId,
     extensionVersion: chrome.runtime.getManifest().version,
     accessMode,

@@ -861,10 +861,13 @@ export const manifest: PluginManifest = {
     {
       name: "close",
       description:
-        "Close a page a session opened with browser_open; its tab is removed. Pages the reader granted are never closed — use browser_release for those. page may be a page id or \"all\"; omitted means this session's current page.",
+        "Close a page a session opened with browser_open; its tab is removed. Pages the reader granted are never closed — use browser_release for those. page may be a page id or \"all\"; omitted means this session's current page. A page with unsaved changes stays open and says so; discard_unsaved closes it anyway.",
       input: {
         type: "object",
-        properties: { page: { type: "string", description: "Page id, \"all\", or omitted for the only page." } },
+        properties: {
+          page: { type: "string", description: "Page id, \"all\", or omitted for the only page." },
+          discard_unsaved: { type: "boolean", description: "Close even when the page warns about unsaved changes, losing them." },
+        },
         additionalProperties: false,
       },
       policy: { default: "allow", risk: "write" },
