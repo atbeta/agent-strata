@@ -206,6 +206,30 @@ export function setPaneSession(
   };
 }
 
+function clearNodeSessions(node: PaneNode, removed: ReadonlySet<string>): PaneNode {
+  if (node.kind === "leaf") {
+    return node.sessionId && removed.has(node.sessionId)
+      ? { ...node, sessionId: null }
+      : node;
+  }
+  const a = clearNodeSessions(node.a, removed);
+  const b = clearNodeSessions(node.b, removed);
+  return a === node.a && b === node.b ? node : { ...node, a, b };
+}
+
+/**
+ * Drop deleted sessions from every leaf in the workspace so a tombstone never
+ * stays mounted in a split pane or gets carried forward into a future preset.
+ */
+export function clearPaneSessions(
+  state: PaneWorkspaceState,
+  removed: ReadonlySet<string>,
+): PaneWorkspaceState {
+  if (removed.size === 0) return state;
+  const nextRoot = clearNodeSessions(state.root, removed);
+  return nextRoot === state.root ? state : { ...state, root: nextRoot };
+}
+
 /**
  * Split a pane horizontally (`row`, left/right) or vertically (`col`, top/bottom).
  * Automatically enters `multiplex` mode and focuses the newly created pane.

@@ -3,6 +3,7 @@ import {
   activeSessionOf,
   applyLayoutPreset,
   assignSessionToWorkspace,
+  clearPaneSessions,
   closePane,
   createInitialWorkspace,
   detectPreset,
@@ -169,5 +170,23 @@ describe("pane workspace model", () => {
     // Corrupted JSON falls back cleanly
     store.setItem(PANES_STORAGE_KEY, "{not-json");
     expect(readPaneWorkspace(store).mode).toBe("single");
+  });
+
+  test("clearing deleted sessions empties stale panes so presets refill with live candidates", () => {
+    let ws = applyLayoutPreset(createInitialWorkspace("live-1"), "grid-4", "live-1", [
+      "live-1",
+      "gone-1",
+      "gone-2",
+      "gone-3",
+    ]);
+    // Untouched when no leaf matches
+    expect(clearPaneSessions(ws, new Set(["other"]))).toBe(ws);
+
+    ws = clearPaneSessions(ws, new Set(["gone-1", "gone-2", "gone-3"]));
+    expect(listLeaves(ws.root).map((l) => l.sessionId)).toEqual(["live-1", null, null, null]);
+
+    // Re-applying a preset refills the cleared slots with live sessions
+    ws = applyLayoutPreset(ws, "grid-4", "live-1", ["live-1", "live-2", "live-3", "live-4"]);
+    expect(listLeaves(ws.root).map((l) => l.sessionId)).toEqual(["live-1", "live-2", "live-3", "live-4"]);
   });
 });

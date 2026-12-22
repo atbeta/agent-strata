@@ -32,7 +32,7 @@ import { noteFrame, setStreamAlive } from "./activity-clock";
 import { parseHash, sameRoute, sessionBackHref, type Route } from "./routes";
 import { explain } from "./errors";
 import { createFreshSessions } from "./fresh-session";
-import { listLeaves, setPaneSession } from "./pane-tree";
+import { clearPaneSessions, listLeaves, setPaneSession } from "./pane-tree";
 import { paneWorkspace, updatePaneWorkspace } from "./session-chrome";
 import { useSessionList } from "./use-session-list";
 import { refreshPlugins } from "./plugin-registry";
@@ -388,6 +388,18 @@ export function App() {
     for (const id of fresh.ids()) void pruneFresh(id).catch(() => {});
   });
 
+  // Drop deleted tombstones out of saved pane leaves so a split never keeps
+  // mounting a gone session or recycles it into a future preset layout.
+  createEffect(() => {
+    const rows = settled(list.data)?.sessions;
+    if (!rows?.length) return;
+    const gone = new Set<string>();
+    for (const row of rows) {
+      if (row.deleted) gone.add(row.summary.session_id);
+    }
+    if (gone.size > 0) updatePaneWorkspace((ws) => clearPaneSessions(ws, gone));
+  });
+
   let chordHeld = false;
   const switcher = useSessionSwitcher({
     sessions: () => list.sessions(),
@@ -599,6 +611,7 @@ export function App() {
           // it no longer exists, whether this window deleted it or another did.
           if (evt.type === "session.deleted" && evt.session_id) {
             fresh.unmark(evt.session_id);
+            updatePaneWorkspace((ws) => clearPaneSessions(ws, new Set([evt.session_id!])));
             if (compareWith() === evt.session_id) setCompareWith(undefined);
             const r = route();
             if (
@@ -1193,7 +1206,7 @@ export function App() {
         <Show when={route().name === "session"}>
           <SessionDetail
             id={(route() as { id: string }).id}
-            sessions={settled(list.data)?.sessions ?? []}
+            sessions={(settled(list.data)?.sessions ?? []).filter((s) => !s.deleted)}
             connections={settled(conns.conns)?.connections ?? []}
             schedules={schedules}
             scheduleWorkspaces={ws.projectDirs}

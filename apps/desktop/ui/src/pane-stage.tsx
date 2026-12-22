@@ -18,6 +18,7 @@ import {
   pickPaneSessions,
   pickerLabel,
   pickerTruncated,
+  selectablePaneSessions,
 } from "./pane-session-picker";
 import {
   DropdownMenu,
@@ -45,6 +46,8 @@ export type SessionRowSummary = {
   title?: string | null;
   workspace?: string | null;
   parent?: string | null;
+  archived?: boolean;
+  deleted?: boolean;
   status: string;
   busy?: boolean;
   needs_input?: boolean;
@@ -372,22 +375,23 @@ function EmptyPanePicker(props: {
   onSelect: (sessionId: string) => void;
 }) {
   const candidates = () =>
-    [...props.sessions].sort((a, b) => {
+    selectablePaneSessions(props.sessions).sort((a, b) => {
       const aOpen = props.openSessionIds.has(a.summary.session_id) ? 1 : 0;
       const bOpen = props.openSessionIds.has(b.summary.session_id) ? 1 : 0;
       return aOpen - bOpen;
     });
 
   return (
-    <div class="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-6">
-      <div class="w-full max-w-sm space-y-3">
+    <div class="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3">
+      <div class="my-auto mx-auto flex max-h-full w-full max-w-sm flex-col gap-2.5">
         <EmptyState
           icon="split-row"
           title={t("pane.empty.title")}
           description={t("pane.empty.hint")}
+          class="shrink-0 gap-1 px-2 py-0"
         />
         <Show when={candidates().length > 0}>
-          <div class="max-h-56 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border bg-card/50 p-1">
+          <div class="min-h-0 max-h-56 shrink divide-y divide-border/60 overflow-y-auto rounded-lg border border-border bg-card/50 p-1">
             <For each={candidates().slice(0, 12)}>
               {(s) => {
                 const sid = s.summary.session_id;

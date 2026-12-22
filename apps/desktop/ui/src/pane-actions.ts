@@ -14,6 +14,7 @@ import {
   type SplitDir,
 } from "./pane-tree";
 import { paneWorkspace, updatePaneWorkspace } from "./session-chrome";
+import { selectablePaneSessions } from "./pane-session-picker";
 import type { SessionRowSummary } from "./pane-stage";
 
 /** The pane workspace's actions for the session the route has open. */
@@ -36,7 +37,8 @@ export function usePaneActions(props: { id: string; sessions: SessionRowSummary[
     }),
   );
 
-  const candidateSessionIds = () => props.sessions.map((s) => s.summary.session_id);
+  const candidateSessionIds = () =>
+    selectablePaneSessions(props.sessions).map((s) => s.summary.session_id);
 
   const navigatePaneSession = (sessionId: string | null) => {
     if (sessionId && sessionId !== props.id) {

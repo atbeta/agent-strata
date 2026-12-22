@@ -29,6 +29,19 @@ export { isGeneratedTitle };
  * when it has no title of its own *and* its name is the backend's generated
  * one. A session a human is looking at and has not renamed yet keeps its place.
  */
+/**
+ * Sessions a pane can be pointed at or seeded with.
+ *
+ * The raw `/sessions` page carries deleted tombstones (`session.deleted`),
+ * archived sessions, and `SessionDetail` merges in subagent descendants — none
+ * of which belong in a split pane's session switcher or preset auto-fill.
+ */
+export function selectablePaneSessions(
+  sessions: readonly SessionRowSummary[],
+): SessionRowSummary[] {
+  return sessions.filter((s) => !s.parent && !s.archived && !s.deleted);
+}
+
 /** The name shown in the list, matching what `PaneHeader` puts on the trigger. */
 export function pickerLabel(s: SessionRowSummary, untitled: string): string {
   return s.title || s.summary.title || untitled;
@@ -49,6 +62,7 @@ export function pickPaneSessions(
   limit: number,
   untitled: string,
 ): SessionRowSummary[] {
+  const pool = selectablePaneSessions(sessions);
   const q = query.trim().toLowerCase();
   const label = (s: SessionRowSummary) =>
     pickerLabel(s, untitled).toLowerCase();
@@ -59,8 +73,8 @@ export function pickPaneSessions(
   // session you can only find by remembering which project it was in is not
   // findable here.
   const matched = q
-    ? sessions.filter((s) => label(s).includes(q) || workspace(s).includes(q))
-    : sessions.slice();
+    ? pool.filter((s) => label(s).includes(q) || workspace(s).includes(q))
+    : pool;
 
   // The test data that pinned the first version of this got it backwards, and
   // that was the point of writing it: the check was `!s.title &&
@@ -103,7 +117,7 @@ export function pickerTruncated(
     );
   };
   let seen = 0;
-  for (const s of sessions) {
+  for (const s of selectablePaneSessions(sessions)) {
     if (!matches(s)) continue;
     seen += 1;
     if (seen > limit) return true;

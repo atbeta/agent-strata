@@ -3,6 +3,7 @@ import {
   isGeneratedTitle,
   pickPaneSessions,
   pickerTruncated,
+  selectablePaneSessions,
 } from "./pane-session-picker";
 import type { SessionRowSummary } from "./pane-stage";
 
@@ -116,5 +117,21 @@ describe("a pane session picker that admits what it is showing", () => {
     const sessions = [s("blank", null), s("g", "New session - 2026-10-14T14:48:58.578Z")];
     expect(pickPaneSessions(sessions, "", 30, UNTITLED).map((r) => r.summary.session_id))
       .toEqual(["blank", "g"]);
+  });
+
+  test("deleted tombstones, archived sessions, and subagents never enter the pane picker", () => {
+    const sessions: SessionRowSummary[] = [
+      { ...s("gone-1", null), deleted: true },
+      { ...s("gone-2", null), deleted: true },
+      { ...s("arch-1", "Old work"), archived: true },
+      { ...s("child-1", "Subagent task"), parent: "live-1" },
+      s("live-1", "Browser tests"),
+      s("live-2", "Replay bar"),
+    ];
+    expect(selectablePaneSessions(sessions).map((r) => r.summary.session_id))
+      .toEqual(["live-1", "live-2"]);
+    expect(pickPaneSessions(sessions, "", 30, UNNAMED).map((r) => r.summary.session_id))
+      .toEqual(["live-1", "live-2"]);
+    expect(pickerTruncated(sessions, "", 2, UNNAMED)).toBe(false);
   });
 });
