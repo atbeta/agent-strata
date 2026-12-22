@@ -123,6 +123,27 @@ describe("background cached-view refresh", () => {
     expect(s.calls).toEqual([]);
   });
 
+  test("a files key changed in place while its tail is in flight is left alone", async () => {
+    const base = view("B", ["B-t0", "B-t1", "B-t2"], true);
+    const s = store({ B: { view: base, filesKey: "1:0" } });
+    const pending = deferred<ViewTail>();
+    const refresh = createCachedViewRefresh({
+      readTail: () => pending.promise,
+      lookup: s.lookup,
+      update: s.update,
+      forget: s.forget,
+    });
+    const running = refresh("B");
+    s.slots.set("B", { view: base, filesKey: "9:9" });
+    pending.resolve(tailOf(view("B", ["B-t0", "B-t1-new", "B-t2-new"], false)));
+
+    await running;
+
+    expect(s.slots.get("B")?.view).toBe(base);
+    expect(s.slots.get("B")?.filesKey).toBe("9:9");
+    expect(s.calls).toEqual([]);
+  });
+
   test("a cached view too far behind to merge is dropped rather than painted stale", async () => {
     const base = view("B", ["B-t0", "B-t1", "B-t2"], true);
     const s = store({ B: { view: base, filesKey: "1:0" } });
