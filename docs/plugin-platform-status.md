@@ -249,6 +249,16 @@ bun test packages && bun run test:ui
 - **快照消歧、响应体缓存与元素截图**：`snapshot_page` 自动为同名按钮附带行/卡片上下文 `ctx="..."`，新增 `detail: "interactive" | "with-text" | "tree"`；扩展主动按 LRU（单条 ≤512KB、总量 ≤20MB）缓存文本/JSON XHR/Fetch/Document 响应体，主页面 reload 后仍可读旧 seq 详情；`take_screenshot` 支持元素裁剪（含 OOPIF）与 `format: "png" | "jpeg" | "webp"` + `quality`。
 - **前台激活与运行边界**：新增 `browser_activate` 切换前台标签并采样 rAF 帧率；后台标签提示区分 `visibilityState=hidden` 与 focus-emulated 非激活页。独立 `run_code` 暂未引入（由 `browser_evaluate_script` 覆盖）。工具数 24 → 30，扩展/插件版本 1.4.0。
 
+**1.5：快照分页与容器聚焦（2026-12-22）**
+
+- **`snapshot_page` 新增 `root` 与 `offset`**：`root` 接受唯一 CSS 选择器或上一轮快照的元素 ref（ref 随本次快照消费；`root` 内的 ref 从 `e1` 重新编号），只列举该容器内的交互控件；`offset`（0–10000，默认 0）与 `max_elements`（1–500，默认 200）配合分页，`offset` 页保留全局序号（例如第 201 个控件是 `e201`）。`root` / `offset` 需扩展 1.5+；旧扩展仍按原样快照并给出升级提示。
+- **尾部控件不再系统性丢失**：候选仍按文档顺序（原生/ARIA 控件在前，`cursor:pointer` / `onclick` 自定义控件随后），但截断输出会给出下一页 `offset`，并提示未列出的控件仍可用 `selector` 或可见文本直接操作——长列表底部的分页器、页脚合计、向导末尾提交按钮可以用 `root` 聚焦或 `offset` 翻到，不再被前 200 项截断挡在门外。缺失/不唯一/非法的 `root` 返回 `BAD_ROOT`，不会清掉已有 ref。
+- **`press_key` 逐字键入**：新增 `text`（≤1000 字符，与 `key` 互斥）与 `delay_ms`（0–500 ms，总等待 ≤20 秒）选项，以真实 `Input.dispatchKeyEvent` keydown/keyup 逐字符输入；`\r`/`\n`/`\t` 映射 Enter/Tab，支持 CJK 字符。用于只监听 keydown/keyup 或要求每键延迟的 chips / ng-select / typeahead；`fill_element` 仍是 focus + 原生 setter + input/change（不产生键盘事件），对 ng-select 的 `(input)="filter(...)"` 路径可用。
+- **`text_events` 等待 toast**：新增 `text`（子串过滤，≤500 字符）与 `wait_ms`（0–30000 ms）；先查已捕获的环形缓冲（已从 DOM 消失的 toast 仍可命中），没有匹配时再阻塞等待新事件，超时返回普通无匹配结果。动作后单次调用即可等待延迟出现的 1–3 秒 aria-live/toast；服务侧 `timeout_ms` 相应升到 45 秒。
+- **控制台等级过滤**：`browser_console_messages` 新增 `level`（`error` / `warning` / `info` / `log` / `debug`，支持单值或数组；`warn`→`warning`、`verbose`/`trace`→`debug`、`console.assert` 计入 `error`），扩展侧先按 `after` 与等级过滤再取最后 `limit` 条，无匹配时输出说明等级。`level` 需扩展 1.5+。
+- **`insert_html` 富文本粘贴**：新增 `browser_insert_html`（工具数 30 → 31），面向 Quill 等 contenteditable 富文本：focus → `replace` 默认 true 时全选 → 派发合成 `ClipboardEvent("paste")` 同时携带 `text/html` 与 `text/plain`，走编辑器自身 clipboard 路径而不是 `innerHTML` 赋值；等待内容变化（默认 1500ms，可配 0–5000）后回读 `innerHTML`（最多展示 4000 字符）、段落块数、列表数与列表项数。粘贴前在页面内用 DOMParser 消毒：移除 script/style/iframe/form 等标签，去掉 `on*` / `srcdoc` / `formaction` 属性和 `javascript:` / `vbscript:` / `data:text/html` URL。目标必须是 contenteditable；未处理 paste 且内容未变时返回 `PASTE_UNHANDLED`。`fill_element` 对 contenteditable 仍是纯文本（`textContent`），返回 `contenteditable: true, paragraphs: 1` 并在输出提示 newlines/lists 被压平、应改用 `browser_insert_html`。反馈里的 `browser_type` 已由 `browser_press_key {text, delay_ms}` 覆盖，不另设重名工具。
+- **边界**：`detail: "tree"` 的无障碍大纲仍是整帧范围（`root` / `offset` 只作用于交互控件列表）；工具数 31，扩展/插件版本 1.5.0；真机 e2e 用 600 按钮 + 页脚分页器验证默认截断提示、`offset` 分页拿到尾部 `e601`–`e603` 并点击、`root=ref` / `root=#pager` 聚焦后 ref 从 `e1` 编号并可点击；另验证 `fill_element` 打开 ng-select 风格候选、`press_key(text)` 触发真实 keydown/keyup（含中文字符）、`text_events(wait_ms)` 等到 1.2 秒延迟 toast 且超时/缓冲区命中行为正确、`console_messages(level=...)` 对 error/warning/log/info 与 `console.assert` 的分级过滤，以及 `insert_html` 的段落/列表粘贴、消毒、默认替换、未处理 paste 报错与 `fill_element` 的 contenteditable 压平提示。
+
 **已记录的已知小问题（不阻塞使用）**
 
 - ~~首次 click 偶尔“报告 clicked 但没生效”~~（1.1 已修）：原因是 `scroll-behavior: smooth` 页面上 `scrollIntoView` 还没停，坐标是旧的。现在滚动用 `behavior: "instant"`，并且点击前要求两次相隔 60ms 读到的方框一致（见下方 auto-wait）。

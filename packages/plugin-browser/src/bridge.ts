@@ -1278,6 +1278,8 @@ export class BrowserBridge {
           return await this.dragTool(input, sessionId, signal);
         case "fill_element":
           return await this.fillTool(input, sessionId, signal);
+        case "insert_html":
+          return await this.insertHtmlTool(input, sessionId, signal);
         case "press_key":
           return await this.pressTool(input, sessionId, signal);
         case "scroll_page":
@@ -1649,6 +1651,20 @@ export class BrowserBridge {
     this.requireActive(grant);
     this.requireExtensionFor(grant, [1, 4], "browser_text_events");
     const frame = this.frameIn(input, grant);
+    let textFilter = "";
+    if (input.text !== undefined) {
+      if (typeof input.text !== "string") throw new BrowserError("text must be a string.", "bad_text", 400);
+      textFilter = input.text.trim();
+      if (textFilter.length > 500) throw new BrowserError("text filter is too long (max 500 characters).", "bad_text", 400);
+    }
+    if (
+      input.wait_ms !== undefined &&
+      (typeof input.wait_ms !== "number" || !Number.isInteger(input.wait_ms) || input.wait_ms < 0 || input.wait_ms > 30_000)
+    ) {
+      throw new BrowserError("wait_ms must be an integer from 0 to 30000.", "bad_wait", 400);
+    }
+    const waitMs = input.wait_ms === undefined ? 0 : input.wait_ms;
+    if (textFilter || waitMs > 0) this.requireExtensionFor(grant, [1, 5], "text event filtering/waiting");
     const params: Record<string, unknown> = {
       ...frame,
       limit: intIn(input.limit, 50, 1, 200),
@@ -1660,10 +1676,13 @@ export class BrowserBridge {
     }
     if (typeof input.since === "number" && Number.isFinite(input.since)) params.since = Math.max(0, Math.floor(input.since));
     if (typeof input.after === "number" && Number.isFinite(input.after)) params.after = Math.max(0, Math.floor(input.after));
-    const result = await this.sendToGrant<{ entries?: unknown }>(grant, "page.text_events", params, signal);
+    if (textFilter) params.text = textFilter;
+    if (waitMs > 0) params.wait_ms = waitMs;
+    const result = await this.sendToGrant<{ entries?: unknown; waitedMs?: number }>(grant, "page.text_events", params, signal);
     this.touch(grant);
     const entries = Array.isArray(result?.entries) ? result.entries.filter(isObject) : [];
     if (entries.length === 0) {
+      if (waitMs > 0) return { output: `Page ${grant.id}: no matching text events within ${waitMs} ms.` };
       return { output: `Page ${grant.id}: no transient text events captured.` };
     }
     const lines = entries.map((entry) => {
@@ -1674,26 +1693,60 @@ export class BrowserBridge {
       const text = textIn(entry.text, "", 800).replace(/\s+/g, " ");
       return `#${seq} [${kind}${frameAlias}${ts ? ` ${ts}` : ""}] ${text}`;
     });
-    return { output: `Text events for page ${grant.id} (${entries.length}, timestamps UTC):\n${lines.join("\n")}` };
+    const waited =
+      waitMs > 0 && typeof result?.waitedMs === "number" ? `, waited ${Math.max(0, Math.round(result.waitedMs))} ms` : "";
+    return { output: `Text events for page ${grant.id} (${entries.length}${waited}, timestamps UTC):\n${lines.join("\n")}` };
   }
 
-  private formatSnapshot(grant: BrowserGrant, value: unknown): string {
+  private formatSnapshot(grant: BrowserGrant, value: unknown, root?: string): string {
     if (!isObject(value)) throw new BrowserError("Chrome returned an empty snapshot", "bad_snapshot", 502);
     const doc = typeof value.doc === "string" ? value.doc : "?";
     const url = typeof value.url === "string" ? value.url : grant.url;
     const title = typeof value.title === "string" ? value.title : grant.title;
     const frameTag = typeof value.frame === "string" && value.frame && value.frame !== "f0" ? ` [frame ${value.frame}]` : "";
     const elements = Array.isArray(value.elements) ? (value.elements as SnapshotElement[]) : [];
-    const truncated = typeof value.truncated === "number" ? value.truncated : 0;
+    const shown = elements.length;
+    const legacyTruncated = typeof value.truncated === "number" ? Math.max(0, Math.floor(value.truncated)) : 0;
+    const pagingResponse = typeof value.offset === "number";
+    const offset = pagingResponse ? Math.max(0, Math.floor(value.offset as number)) : 0;
+    const total = typeof value.total === "number" ? Math.max(0, Math.floor(value.total)) : undefined;
+    const remaining = typeof value.remaining === "number" ? Math.max(0, Math.floor(value.remaining)) : undefined;
+    const moreFlag = value.more === true;
+    const more =
+      moreFlag ||
+      (total !== undefined ? offset + shown < total : remaining !== undefined ? remaining > 0 : legacyTruncated > 0);
+    const rootTag = root ? ` in ${JSON.stringify(root)}` : "";
     const lines = [`Page ${grant.id}${frameTag}: ${title || "(untitled)"}`, `URL: ${url}`, `Document: ${doc}`];
     if (grant.errorPage) lines.push("Chrome is showing its own error page for this URL; browser_navigate_page can go elsewhere, back or reload.");
     if (typeof value.dialog === "string" && value.dialog) {
       lines.push(`A page dialog was dismissed with Cancel: ${value.dialog.slice(0, 500)}`);
     }
-    if (elements.length === 0) {
-      lines.push("No interactive elements were found.");
+    if (shown === 0) {
+      if (offset > 0) {
+        lines.push(`No interactive elements at offset ${offset}${total !== undefined ? ` (${total} in total)` : ""}.`);
+      } else {
+        lines.push("No interactive elements were found.");
+      }
     } else {
-      lines.push(`Interactive elements (${elements.length} shown${truncated > 0 ? `, ${truncated} more` : ""}):`);
+      const span = offset > 0 ? `${offset + 1}–${offset + shown}` : `${shown}`;
+      let count: string;
+      if (total !== undefined) {
+        count =
+          total === shown && offset === 0
+            ? `${shown} shown`
+            : offset > 0
+              ? `${span} of ${total}`
+              : `${shown} shown of ${total}`;
+      } else if (remaining !== undefined && remaining > 0) {
+        count = offset > 0 ? `${span}, ${remaining} more` : `${shown} shown, ${remaining} more`;
+      } else if (!pagingResponse && legacyTruncated > 0) {
+        count = `${shown} shown, ${legacyTruncated} more`;
+      } else if (more) {
+        count = offset > 0 ? `${span}, more available` : `${shown} shown, more available`;
+      } else {
+        count = offset > 0 ? span : `${shown} shown`;
+      }
+      lines.push(`Interactive elements${rootTag} (${count}):`);
       for (const element of elements) {
         const ref = textIn(element.ref, "?", 20);
         const role = textIn(element.role, "element", 40);
@@ -1716,6 +1769,17 @@ export class BrowserBridge {
     if (typeof value.tree === "string" && value.tree.trim()) {
       lines.push("", "Accessibility tree:", value.tree);
     }
+    if (more) {
+      if (pagingResponse && shown > 0) {
+        const nextOffset = offset + shown;
+        const rootArg = root ? `, root=${JSON.stringify(root)}` : "";
+        lines.push(
+          `More elements: call browser_snapshot_page with offset=${nextOffset}${rootArg} (same page/frame) to list the next page; controls not listed can still be targeted with selector or visible text.`,
+        );
+      } else if (legacyTruncated > 0) {
+        lines.push("More elements exist; controls not listed can still be targeted with selector or visible text.");
+      }
+    }
     return lines.join("\n") + this.throttlingNote(value);
   }
 
@@ -1723,17 +1787,43 @@ export class BrowserBridge {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
     const frame = this.frameIn(input, grant);
+    const rootRaw = input.root;
+    let root: string | undefined;
+    if (rootRaw !== undefined) {
+      if (typeof rootRaw !== "string") throw new BrowserError("root must be a CSS selector or an element ref string.", "bad_root", 400);
+      const trimmed = rootRaw.trim();
+      if (trimmed.length > 1000) throw new BrowserError("root is too long (max 1000 characters).", "bad_root", 400);
+      if (trimmed) root = trimmed;
+    }
+    const rawOffset = input.offset;
+    if (
+      rawOffset !== undefined &&
+      (typeof rawOffset !== "number" || !Number.isInteger(rawOffset) || rawOffset < 0 || rawOffset > 10_000)
+    ) {
+      throw new BrowserError("offset must be an integer from 0 to 10000.", "bad_offset", 400);
+    }
+    const offset = rawOffset === undefined ? 0 : rawOffset;
+    if (root || offset > 0) {
+      this.requireExtensionFor(grant, [1, 5], root ? "snapshot root scoping" : "snapshot offset paging");
+    }
     const detail = input.detail === "with-text" || input.detail === "tree" ? input.detail : "interactive";
     if (detail !== "interactive") this.requireExtensionFor(grant, [1, 4], "snapshot detail modes");
     const maxElements = intIn(input.max_elements, 200, 1, 500);
     const result = await this.sendToGrant<unknown>(
       grant,
       "page.snapshot",
-      { ...frame, max_elements: maxElements, locators: input.locators === true, ...(detail !== "interactive" ? { detail } : {}) },
+      {
+        ...frame,
+        max_elements: maxElements,
+        locators: input.locators === true,
+        ...(detail !== "interactive" ? { detail } : {}),
+        ...(root ? { root } : {}),
+        ...(offset > 0 ? { offset } : {}),
+      },
       signal,
     );
     this.touch(grant);
-    return { output: this.formatSnapshot(grant, result) };
+    return { output: this.formatSnapshot(grant, result, root) };
   }
 
   private async waitTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
@@ -2015,19 +2105,111 @@ export class BrowserBridge {
       signal,
     );
     this.touch(grant);
+    const contenteditable = result?.contenteditable === true;
+    const paragraphs = typeof result?.paragraphs === "number" ? result.paragraphs : input.text.trim() ? 1 : 0;
     return {
       output:
         `Page ${grant.id}: filled ${target.label} (${input.text.length} characters).${this.dialogLine(result)}` +
+        (contenteditable
+          ? `\nNote: contenteditable was filled as plain text (${paragraphs} paragraph block${paragraphs === 1 ? "" : "s"}); newlines/lists are flattened. Use browser_insert_html to preserve paragraphs/lists.`
+          : "") +
         this.pauseNote(grant),
     };
+  }
+
+  private async insertHtmlTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
+    const grant = this.resolveTargets(sessionId, input.page)[0]!;
+    this.requireActive(grant);
+    this.requireExtensionFor(grant, [1, 5], "rich HTML insertion");
+    const frame = this.frameIn(input, grant);
+    const target = this.targetIn(input, true, grant);
+    if (typeof input.html !== "string") throw new BrowserError("html must be a string.", "bad_html", 400);
+    if (input.html.length > 200_000) throw new BrowserError("html is too long (max 200000 characters).", "bad_html", 400);
+    if (input.replace !== undefined && typeof input.replace !== "boolean") {
+      throw new BrowserError("replace must be a boolean.", "bad_replace", 400);
+    }
+    if (
+      input.wait_ms !== undefined &&
+      (typeof input.wait_ms !== "number" || !Number.isInteger(input.wait_ms) || input.wait_ms < 0 || input.wait_ms > 5000)
+    ) {
+      throw new BrowserError("wait_ms must be an integer from 0 to 5000.", "bad_wait", 400);
+    }
+    const replace = input.replace !== false;
+    const waitMs = input.wait_ms === undefined ? 1500 : input.wait_ms;
+    const result = await this.sendToGrant<{
+      paragraphs?: unknown;
+      listItems?: unknown;
+      lists?: unknown;
+      html?: unknown;
+      htmlChars?: unknown;
+      handled?: unknown;
+      changed?: unknown;
+    }>(grant, "page.insert_html", { ...frame, ...target.params, html: input.html, replace, wait_ms: waitMs }, signal);
+    this.touch(grant);
+    const paragraphs = typeof result?.paragraphs === "number" ? result.paragraphs : 0;
+    const listItems = typeof result?.listItems === "number" ? result.listItems : 0;
+    const lists = typeof result?.lists === "number" ? result.lists : 0;
+    const html = typeof result?.html === "string" ? result.html : "";
+    const chars = typeof result?.htmlChars === "number" ? result.htmlChars : html.length;
+    const listsNote =
+      lists > 0
+        ? `, ${lists} list${lists === 1 ? "" : "s"}${listItems > 0 ? ` (${listItems} item${listItems === 1 ? "" : "s"})` : ""}`
+        : "";
+    const head =
+      `Page ${grant.id}: pasted HTML into ${target.label} (${chars} chars, ${paragraphs} paragraph block${paragraphs === 1 ? "" : "s"}${listsNote}).`;
+    const max = 4000;
+    const clipped = html.length > max;
+    const body = html ? `\nHTML${clipped ? ` (first ${max} of ${html.length} chars)` : ""}: ${clipped ? html.slice(0, max) : html}` : "";
+    return { output: head + body + this.pauseNote(grant) };
   }
 
   private async pressTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
+    if (input.text !== undefined) {
+      if (typeof input.text !== "string" || input.text.length === 0) {
+        throw new BrowserError("text must be a non-empty string.", "bad_text", 400);
+      }
+      if (input.key !== undefined) throw new BrowserError("Give key or text, not both.", "bad_key", 400);
+      if (input.text.length > 1000) throw new BrowserError("text is too long (max 1000 characters).", "bad_text", 400);
+      if (
+        input.delay_ms !== undefined &&
+        (typeof input.delay_ms !== "number" || !Number.isInteger(input.delay_ms) || input.delay_ms < 0 || input.delay_ms > 500)
+      ) {
+        throw new BrowserError("delay_ms must be an integer from 0 to 500.", "bad_delay", 400);
+      }
+      const chars = Array.from(input.text).length;
+      const delayMs = input.delay_ms === undefined ? 0 : input.delay_ms;
+      if (chars * delayMs > 20_000) {
+        throw new BrowserError("text and delay_ms would take too long (max 20000 ms of waits); shorten the text or delay.", "too_long", 400);
+      }
+      if (input.dialog !== undefined) this.requireExtensionFor(grant, [1, 2], "dialog handling");
+      this.requireExtensionFor(grant, [1, 5], "text typing");
+      const frame = this.frameIn(input, grant);
+      const dialog = this.dialogIn(input);
+      const params: Record<string, unknown> = {
+        ...frame,
+        text: input.text,
+        delay_ms: delayMs,
+        ...this.targetIn(input, false, grant).params,
+        ...dialog,
+      };
+      const result = await this.sendToGrant<Record<string, unknown>>(grant, "page.press", params, signal);
+      this.touch(grant);
+      const typed = typeof result?.typed === "number" ? result.typed : chars;
+      const preview = input.text.length > 40 ? `${input.text.slice(0, 40)}…` : input.text;
+      return {
+        output:
+          `Page ${grant.id}: typed ${typed} character${typed === 1 ? "" : "s"} ${JSON.stringify(preview)}` +
+          (delayMs > 0 ? ` (${delayMs} ms between keys)` : "") +
+          `.${this.dialogLine(result)}` +
+          this.pauseNote(grant),
+      };
+    }
     if (typeof input.key !== "string" || input.key.length === 0 || input.key.length > 40) {
       throw new BrowserError("key is required (for example Enter, Tab, or ctrl+a)", "bad_key", 400);
     }
+    if (input.delay_ms !== undefined) throw new BrowserError("delay_ms is only valid with text.", "bad_delay", 400);
     if (input.dialog !== undefined) this.requireExtensionFor(grant, [1, 2], "dialog handling");
     const frame = this.frameIn(input, grant);
     const dialog = this.dialogIn(input);
@@ -2550,10 +2732,36 @@ export class BrowserBridge {
     this.requireActive(grant);
     const params: Record<string, unknown> = { limit: intIn(input.limit, 50, 1, 200) };
     if (typeof input.after === "number" && Number.isFinite(input.after)) params.after = Math.max(0, Math.floor(input.after));
+    let levels: string[] = [];
+    if (input.level !== undefined) {
+      const rawLevels = Array.isArray(input.level) ? input.level : [input.level];
+      if (rawLevels.length === 0) {
+        throw new BrowserError('level must be one of "error", "warning", "info", "log", "debug" (or an array of them).', "bad_level", 400);
+      }
+      for (const raw of rawLevels) {
+        if (typeof raw !== "string") {
+          throw new BrowserError('level must be one of "error", "warning", "info", "log", "debug" (or an array of them).', "bad_level", 400);
+        }
+        let level = raw.toLowerCase();
+        if (level === "warn") level = "warning";
+        else if (level === "verbose") level = "debug";
+        if (!["error", "warning", "info", "log", "debug"].includes(level)) {
+          throw new BrowserError(`unknown console level "${raw}"; use error, warning, info, log, or debug.`, "bad_level", 400);
+        }
+        if (!levels.includes(level)) levels.push(level);
+      }
+    }
+    if (levels.length > 0) {
+      this.requireExtensionFor(grant, [1, 5], "console level filtering");
+      params.level = levels;
+    }
     const result = await this.sendToGrant<{ entries?: unknown }>(grant, "page.console", params, signal);
     this.touch(grant);
     const entries = Array.isArray(result?.entries) ? result.entries : [];
-    if (entries.length === 0) return { output: `Page ${grant.id}: no console messages since it was granted.` };
+    if (entries.length === 0) {
+      const levelNote = levels.length > 0 ? ` at level ${levels.join("/")}` : "";
+      return { output: `Page ${grant.id}: no console messages${levelNote} since it was granted.` };
+    }
     const lines = entries.map((raw) => {
       const entry = isObject(raw) ? raw : {};
       const seq = typeof entry.seq === "number" ? entry.seq : 0;

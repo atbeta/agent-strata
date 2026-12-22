@@ -618,3 +618,382 @@ test("Phase 1 tools enforce extension 1.4+, validate upload paths, and surface t
   expect(legacySnap.output).toContain("browser_activate");
   expect(legacySnap.output).not.toContain("visibilityState=background");
 });
+
+test("snapshot root/offset require extension 1.5, forward scoping, and render paging hints", async () => {
+  const { bridge } = makeBridge();
+  const old = await pairClient(bridge, "client_v14_snap", "bs_snap_14", "1.4.0");
+  old.handlers.message(
+    old.socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 1, title: "Old Snapshot", url: "https://snap.example/" }] } }),
+  );
+  const oldPage = (lastState(old.socket).grants[0] as { id: string }).id;
+  for (const input of [{ root: "#pager" }, { offset: 200 }]) {
+    const refused = await bridge.callTool("snapshot_page", { page: oldPage, ...input }, "ses_snap_old");
+    expect(refused.isError).toBe(true);
+    expect(refused.output).toContain("v1.5");
+  }
+
+  const { socket, handlers } = await pairClient(bridge, "client_v15_snap", "bs_snap_15", "1.5.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 12, title: "Paged Snapshot", url: "https://snap.example/list" }] } }),
+  );
+  const pageId = (lastState(socket).grants[0] as { id: string }).id;
+
+  const badRoot = await bridge.callTool("snapshot_page", { page: pageId, root: 42 }, "ses_snap_new");
+  expect(badRoot.isError).toBe(true);
+  expect(badRoot.output).toContain("root must be a CSS selector or an element ref string");
+  const badOffset = await bridge.callTool("snapshot_page", { page: pageId, offset: -1 }, "ses_snap_new");
+  expect(badOffset.isError).toBe(true);
+  expect(badOffset.output).toContain("offset must be an integer from 0 to 10000");
+
+  const latestSnapshotRequest = () =>
+    [...framesOf(socket)]
+      .reverse()
+      .find((frame) => frame.t === "req" && frame.method === "page.snapshot") as
+      | { id: string; params: Record<string, unknown> }
+      | undefined;
+
+  const pagedPromise = bridge.callTool(
+    "snapshot_page",
+    { page: pageId, root: "#pager", offset: 200, max_elements: 50 },
+    "ses_snap_new",
+  );
+  await Bun.sleep(5);
+  const pagedReq = latestSnapshotRequest();
+  expect(pagedReq?.params.root).toBe("#pager");
+  expect(pagedReq?.params.offset).toBe(200);
+  expect(pagedReq?.params.max_elements).toBe(50);
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "res",
+      id: pagedReq!.id,
+      ok: true,
+      value: {
+        url: "https://snap.example/list",
+        title: "Paged Snapshot",
+        doc: "d-page",
+        offset: 200,
+        more: true,
+        remaining: 150,
+        truncated: 150,
+        elements: Array.from({ length: 50 }, (_, i) => ({
+          ref: `e${201 + i}`,
+          role: "button",
+          name: `Row ${201 + i}`,
+          tag: "button",
+        })),
+      },
+    }),
+  );
+  const paged = await pagedPromise;
+  expect(paged.isError).toBeUndefined();
+  expect(paged.output).toContain('Interactive elements in "#pager" (201–250, 150 more):');
+  expect(paged.output).toContain('[e201] button "Row 201"');
+  expect(paged.output).toContain('offset=250, root="#pager"');
+  expect(paged.output).toContain("controls not listed can still be targeted with selector or visible text");
+
+  const rootedPromise = bridge.callTool("snapshot_page", { page: pageId, root: "#pager" }, "ses_snap_new");
+  await Bun.sleep(5);
+  const rootedReq = latestSnapshotRequest();
+  expect(rootedReq?.params.root).toBe("#pager");
+  expect(rootedReq?.params.offset).toBeUndefined();
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "res",
+      id: rootedReq!.id,
+      ok: true,
+      value: {
+        url: "https://snap.example/list",
+        title: "Paged Snapshot",
+        doc: "d-page",
+        offset: 0,
+        total: 2,
+        more: false,
+        remaining: 0,
+        truncated: 0,
+        elements: [
+          { ref: "e1", role: "button", name: "Prev", tag: "button" },
+          { ref: "e2", role: "button", name: "Next", tag: "button" },
+        ],
+      },
+    }),
+  );
+  const rooted = await rootedPromise;
+  expect(rooted.isError).toBeUndefined();
+  expect(rooted.output).toContain('Interactive elements in "#pager" (2 shown):');
+  expect(rooted.output).toContain('[e2] button "Next"');
+  expect(rooted.output).not.toContain("More elements:");
+
+  // A 1.4 extension still renders the legacy truncation warning without promising offset paging.
+  const legacyPromise = bridge.callTool("snapshot_page", { page: oldPage, max_elements: 5 }, "ses_snap_old");
+  await Bun.sleep(5);
+  const legacyReq = [...framesOf(old.socket)]
+    .reverse()
+    .find((frame) => frame.t === "req" && frame.method === "page.snapshot") as { id: string } | undefined;
+  old.handlers.message(
+    old.socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "res",
+      id: legacyReq!.id,
+      ok: true,
+      value: { url: "https://snap.example/", title: "Old", doc: "d-old", truncated: 596, elements: [{ ref: "e1", role: "button", name: "One", tag: "button" }] },
+    }),
+  );
+  const legacy = await legacyPromise;
+  expect(legacy.isError).toBeUndefined();
+  expect(legacy.output).toContain("Interactive elements (1 shown, 596 more):");
+  expect(legacy.output).toContain("More elements exist; controls not listed can still be targeted with selector or visible text.");
+  expect(legacy.output).not.toContain("offset=");
+});
+
+test("press_key text typing and text_events wait/filter require 1.5 and forward parameters", async () => {
+  const { bridge } = makeBridge();
+  const old = await pairClient(bridge, "client_v14_gap", "bs_gap_14", "1.4.0");
+  old.handlers.message(
+    old.socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 1, title: "Old Gap", url: "https://gap.example/" }] } }),
+  );
+  const oldPage = (lastState(old.socket).grants[0] as { id: string }).id;
+  const oldType = await bridge.callTool("press_key", { page: oldPage, selector: "#q", text: "abc" }, "ses_gap_old");
+  expect(oldType.isError).toBe(true);
+  expect(oldType.output).toContain("v1.5");
+  const oldWait = await bridge.callTool("text_events", { page: oldPage, text: "失败", wait_ms: 1000 }, "ses_gap_old");
+  expect(oldWait.isError).toBe(true);
+  expect(oldWait.output).toContain("v1.5");
+
+  const { socket, handlers } = await pairClient(bridge, "client_v15_gap", "bs_gap_15", "1.5.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 12, title: "Gap", url: "https://gap.example/form" }] } }),
+  );
+  const pageId = (lastState(socket).grants[0] as { id: string }).id;
+  const latestRequest = (method: string) =>
+    [...framesOf(socket)]
+      .reverse()
+      .find((frame) => frame.t === "req" && frame.method === method) as
+      | { id: string; params: Record<string, unknown> }
+      | undefined;
+
+  const both = await bridge.callTool("press_key", { page: pageId, key: "Enter", text: "abc" }, "ses_gap_new");
+  expect(both.isError).toBe(true);
+  expect(both.output).toContain("Give key or text, not both.");
+  const badDelay = await bridge.callTool("press_key", { page: pageId, selector: "#q", text: "abc", delay_ms: 501 }, "ses_gap_new");
+  expect(badDelay.isError).toBe(true);
+  expect(badDelay.output).toContain("delay_ms must be an integer from 0 to 500");
+  const tooSlow = await bridge.callTool(
+    "press_key",
+    { page: pageId, selector: "#q", text: "a".repeat(1000), delay_ms: 500 },
+    "ses_gap_new",
+  );
+  expect(tooSlow.isError).toBe(true);
+  expect(tooSlow.output).toContain("would take too long");
+
+  const typingPromise = bridge.callTool("press_key", { page: pageId, selector: "#q", text: "张ab", delay_ms: 25 }, "ses_gap_new");
+  await Bun.sleep(5);
+  const typingReq = latestRequest("page.press");
+  expect(typingReq?.params.text).toBe("张ab");
+  expect(typingReq?.params.delay_ms).toBe(25);
+  expect(typingReq?.params.selector).toBe("#q");
+  expect(typingReq?.params.key).toBeUndefined();
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "res", id: typingReq!.id, ok: true, value: { ok: true, typed: 3 } }),
+  );
+  const typing = await typingPromise;
+  expect(typing.isError).toBeUndefined();
+  expect(typing.output).toContain('typed 3 characters "张ab"');
+  expect(typing.output).toContain("(25 ms between keys)");
+
+  const waitPromise = bridge.callTool("text_events", { page: pageId, text: "保存失败", wait_ms: 1200 }, "ses_gap_new");
+  await Bun.sleep(5);
+  const waitReq = latestRequest("page.text_events");
+  expect(waitReq?.params.text).toBe("保存失败");
+  expect(waitReq?.params.wait_ms).toBe(1200);
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "res",
+      id: waitReq!.id,
+      ok: true,
+      value: {
+        entries: [{ seq: 9, kind: "aria-live", text: "保存失败：无处理人", ts: Date.now() }],
+        waitedMs: 830,
+      },
+    }),
+  );
+  const waited = await waitPromise;
+  expect(waited.isError).toBeUndefined();
+  expect(waited.output).toContain("waited 830 ms");
+  expect(waited.output).toContain("保存失败：无处理人");
+
+  const timeoutPromise = bridge.callTool("text_events", { page: pageId, text: "不存在", wait_ms: 100 }, "ses_gap_new");
+  await Bun.sleep(5);
+  const timeoutReq = latestRequest("page.text_events");
+  expect(timeoutReq?.params.wait_ms).toBe(100);
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "res", id: timeoutReq!.id, ok: true, value: { entries: [], waitedMs: 100 } }),
+  );
+  const timedOut = await timeoutPromise;
+  expect(timedOut.isError).toBeUndefined();
+  expect(timedOut.output).toContain("no matching text events within 100 ms");
+});
+
+test("console_messages level filtering requires 1.5, normalizes levels, and rejects unknown ones", async () => {
+  const { bridge } = makeBridge();
+  const old = await pairClient(bridge, "client_v14_console", "bs_console_14", "1.4.0");
+  old.handlers.message(
+    old.socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 1, title: "Old Console", url: "https://console.example/" }] } }),
+  );
+  const oldPage = (lastState(old.socket).grants[0] as { id: string }).id;
+  const oldFiltered = await bridge.callTool("console_messages", { page: oldPage, level: "error" }, "ses_console_old");
+  expect(oldFiltered.isError).toBe(true);
+  expect(oldFiltered.output).toContain("v1.5");
+
+  const { socket, handlers } = await pairClient(bridge, "client_v15_console", "bs_console_15", "1.5.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 12, title: "Console", url: "https://console.example/" }] } }),
+  );
+  const pageId = (lastState(socket).grants[0] as { id: string }).id;
+  const latestConsoleRequest = () =>
+    [...framesOf(socket)]
+      .reverse()
+      .find((frame) => frame.t === "req" && frame.method === "page.console") as
+      | { id: string; params: Record<string, unknown> }
+      | undefined;
+
+  const bad = await bridge.callTool("console_messages", { page: pageId, level: "fatal" }, "ses_console_new");
+  expect(bad.isError).toBe(true);
+  expect(bad.output).toContain('unknown console level "fatal"');
+  const empty = await bridge.callTool("console_messages", { page: pageId, level: [] }, "ses_console_new");
+  expect(empty.isError).toBe(true);
+  expect(empty.output).toContain("level must be one of");
+
+  const filteredPromise = bridge.callTool(
+    "console_messages",
+    { page: pageId, level: ["warn", "error", "warning"], limit: 10 },
+    "ses_console_new",
+  );
+  await Bun.sleep(5);
+  const req = latestConsoleRequest();
+  expect(req?.params.level).toEqual(["warning", "error"]);
+  expect(req?.params.limit).toBe(10);
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "res",
+      id: req!.id,
+      ok: true,
+      value: {
+        entries: [
+          { seq: 3, level: "warning", text: "warn one" },
+          { seq: 4, level: "error", text: "error one" },
+        ],
+      },
+    }),
+  );
+  const filtered = await filteredPromise;
+  expect(filtered.isError).toBeUndefined();
+  expect(filtered.output).toContain("[warning] warn one");
+  expect(filtered.output).toContain("[error] error one");
+
+  const nonePromise = bridge.callTool("console_messages", { page: pageId, level: "error" }, "ses_console_new");
+  await Bun.sleep(5);
+  const noneReq = latestConsoleRequest();
+  expect(noneReq?.params.level).toEqual(["error"]);
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "res", id: noneReq!.id, ok: true, value: { entries: [] } }),
+  );
+  const none = await nonePromise;
+  expect(none.isError).toBeUndefined();
+  expect(none.output).toContain("no console messages at level error since it was granted");
+});
+
+test("insert_html requires 1.5, validates input, forwards paste params, and fill_element flags contenteditable flattening", async () => {
+  const { bridge } = makeBridge();
+  const old = await pairClient(bridge, "client_v14_rich", "bs_rich_14", "1.4.0");
+  old.handlers.message(
+    old.socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 1, title: "Old Rich", url: "https://rich.example/" }] } }),
+  );
+  const oldPage = (lastState(old.socket).grants[0] as { id: string }).id;
+  const oldInsert = await bridge.callTool("insert_html", { page: oldPage, selector: "#editor", html: "<p>x</p>" }, "ses_rich_old");
+  expect(oldInsert.isError).toBe(true);
+  expect(oldInsert.output).toContain("v1.5");
+
+  const { socket, handlers } = await pairClient(bridge, "client_v15_rich", "bs_rich_15", "1.5.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 12, title: "Rich", url: "https://rich.example/edit" }] } }),
+  );
+  const pageId = (lastState(socket).grants[0] as { id: string }).id;
+  const latestRequest = (method: string) =>
+    [...framesOf(socket)]
+      .reverse()
+      .find((frame) => frame.t === "req" && frame.method === method) as
+      | { id: string; params: Record<string, unknown> }
+      | undefined;
+
+  const missing = await bridge.callTool("insert_html", { page: pageId, selector: "#editor" }, "ses_rich_new");
+  expect(missing.isError).toBe(true);
+  expect(missing.output).toContain("html must be a string");
+  const badReplace = await bridge.callTool("insert_html", { page: pageId, selector: "#editor", html: "<p>x</p>", replace: "yes" }, "ses_rich_new");
+  expect(badReplace.isError).toBe(true);
+  expect(badReplace.output).toContain("replace must be a boolean");
+  const badWait = await bridge.callTool("insert_html", { page: pageId, selector: "#editor", html: "<p>x</p>", wait_ms: -1 }, "ses_rich_new");
+  expect(badWait.isError).toBe(true);
+  expect(badWait.output).toContain("wait_ms must be an integer from 0 to 5000");
+
+  const insertPromise = bridge.callTool(
+    "insert_html",
+    { page: pageId, selector: "#editor", html: "<p>one</p><p>two</p>", replace: false, wait_ms: 700 },
+    "ses_rich_new",
+  );
+  await Bun.sleep(5);
+  const insertReq = latestRequest("page.insert_html");
+  expect(insertReq?.params.selector).toBe("#editor");
+  expect(insertReq?.params.html).toBe("<p>one</p><p>two</p>");
+  expect(insertReq?.params.replace).toBe(false);
+  expect(insertReq?.params.wait_ms).toBe(700);
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({
+      t: "res",
+      id: insertReq!.id,
+      ok: true,
+      value: {
+        ok: true,
+        paragraphs: 2,
+        lists: 0,
+        html: "<p>one</p><p>two</p>",
+        htmlChars: 22,
+        handled: true,
+        changed: true,
+      },
+    }),
+  );
+  const inserted = await insertPromise;
+  expect(inserted.isError).toBeUndefined();
+  expect(inserted.output).toContain("pasted HTML into #editor (22 chars, 2 paragraph blocks)");
+  expect(inserted.output).toContain("HTML: <p>one</p><p>two</p>");
+
+  const fillPromise = bridge.callTool("fill_element", { page: pageId, selector: "#editor", text: "one\ntwo" }, "ses_rich_new");
+  await Bun.sleep(5);
+  const fillReq = latestRequest("page.fill");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "res", id: fillReq!.id, ok: true, value: { ok: true, contenteditable: true, paragraphs: 1 } }),
+  );
+  const filled = await fillPromise;
+  expect(filled.isError).toBeUndefined();
+  expect(filled.output).toContain("filled #editor (7 characters)");
+  expect(filled.output).toContain("contenteditable was filled as plain text (1 paragraph block)");
+  expect(filled.output).toContain("newlines/lists are flattened");
+  expect(filled.output).toContain("browser_insert_html");
+});
