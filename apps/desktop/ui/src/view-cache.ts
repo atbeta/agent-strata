@@ -98,16 +98,7 @@ export function createViewCache(capacity = CAPACITY, maxTurns = MAX_TURNS) {
     return true;
   };
 
-  /** Drop one entry, unless a pane is showing it or it has already moved on. */
-  const forget = (id: string, expected?: SessionView): boolean => {
-    if (pinned.has(id)) return false;
-    const i = slots.findIndex((s) => s.id === id);
-    if (i < 0 || (expected && slots[i]!.view !== expected)) return false;
-    slots.splice(i, 1);
-    return true;
-  };
-
-  return { peek, remember, pin, lookup, update, forget };
+  return { peek, remember, pin, lookup, update };
 }
 
 const sessionViews = createViewCache();
@@ -118,7 +109,6 @@ export const rememberView = (id: string, view: SessionView, filesKey?: string) =
   sessionViews.remember(id, view, filesKey);
 export const updateView = (id: string, expected: SessionView, view: SessionView, filesKey?: string) =>
   sessionViews.update(id, expected, view, filesKey);
-export const forgetView = (id: string, expected?: SessionView) => sessionViews.forget(id, expected);
 export const pinView = (id: string, on: boolean) => sessionViews.pin(id, on);
 
 /**
