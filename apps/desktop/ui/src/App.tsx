@@ -27,7 +27,7 @@ import { PageShell, TopLeftControls, WindowCaptionBar } from "./chrome";
 import { applyPlatform, canCollapseSidebar, inDesktopShell, usesCustomCaption } from "./shell";
 import { readSidebarOpen, writeSidebarOpen } from "./sidebar-visibility";
 import { t } from "./i18n";
-import { isStreamingSnapshot } from "./live";
+import { isServiceHeartbeat, isStreamingSnapshot, withEventHeartbeatUrl } from "./live";
 import { noteFrame, setStreamAlive } from "./activity-clock";
 import { parseHash, sameRoute, sessionBackHref, type Route } from "./routes";
 import { explain } from "./errors";
@@ -583,6 +583,10 @@ export function App() {
         // a heartbeat, or a frame split across chunks
       }
       noteFrame(evt);
+      // JSON wire heartbeat: noteFrame already advanced the wire clock above;
+      // it has no session_id so session clocks are untouched, and it never
+      // triggers list refetches, sounds or sync bookkeeping.
+      if (isServiceHeartbeat(evt?.type)) return;
       if (isStreamingSnapshot(evt)) return;
       const type = evt?.type;
       // The project list costs a round trip to every backend, and only a
@@ -682,7 +686,7 @@ export function App() {
     };
     void streamUrl("/stream").then((url) => {
       if (esClosed) return;
-      es = new EventSource(url);
+      es = new EventSource(withEventHeartbeatUrl(url));
       es.onmessage = onStreamMessage;
       let opened = false;
       // A socket that breaks in the middle of a sync never delivers

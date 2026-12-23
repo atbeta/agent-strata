@@ -200,3 +200,15 @@ export function mergeViewTail(view: SessionView, tail: ViewTail): SessionView | 
 export function isStreamingSnapshot(evt: { type?: string; data?: unknown } | undefined): boolean {
   return evt?.type === "turn.assistant" && (evt.data as { partial?: unknown } | undefined)?.partial === true;
 }
+
+/** Opt the global EventSource into JSON heartbeats so JS can observe wire liveness. */
+export function withEventHeartbeatUrl(raw: string): string {
+  const u = new URL(raw, "http://localhost");
+  u.searchParams.set("heartbeat", "event");
+  return raw.startsWith("http://") || raw.startsWith("https://") ? u.toString() : `${u.pathname}${u.search}`;
+}
+
+/** Wire heartbeat frame: proves the stream is delivering, never session progress. */
+export function isServiceHeartbeat(type: string | undefined): boolean {
+  return type === "service.heartbeat";
+}

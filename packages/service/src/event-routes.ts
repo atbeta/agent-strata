@@ -184,6 +184,7 @@ export async function eventRoute(
     };
     const stream = new ReadableStream<string>({
       start(ctrl) {
+        const asEvent = url.searchParams.get("heartbeat") === "event";
         const write = (chunk: string) => {
           try {
             ctrl.enqueue(chunk);
@@ -197,7 +198,7 @@ export async function eventRoute(
             `data: ${JSON.stringify({ type: "sync.started", connection_id: connectionId, done: sync.done, total: sync.total })}\n\n`,
           );
         }
-        heartbeat = setInterval(() => write(`: hb\n\n`), 15_000);
+        heartbeat = setInterval(() => write(asEvent ? `data: ${JSON.stringify({ type: "service.heartbeat" })}\n\n` : `: hb\n\n`), 15_000);
         enqueue = (payload) => write(`data: ${JSON.stringify(payload)}\n\n`);
         deps.subscribers.add(enqueue);
       },

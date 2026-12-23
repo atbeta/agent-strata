@@ -111,3 +111,11 @@ describe("bounding what is remembered", () => {
     expect(lastEventOf("s400")).toBeDefined();
   });
 });
+
+test("a JSON wire heartbeat advances the wire clock without touching any session clock", () => {
+  noteFrame({ session_id: "s", type: "tool.call" }, NOW + 1000);
+  const sessionBefore = lastEventOf("s");
+  noteFrame({ type: "service.heartbeat" }, NOW + 10_000);
+  expect(lastFrameAt()).toBe(NOW + 10_000);
+  expect(lastEventOf("s")).toEqual(sessionBefore);
+});

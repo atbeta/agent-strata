@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { isServiceHeartbeat, withEventHeartbeatUrl } from "./live";
 import {
   applyStreamingSnapshot,
   isStreamingSnapshot,
@@ -352,5 +353,21 @@ describe("what a live message is writing", () => {
 
   test("a turn with no assistant message says nothing", () => {
     expect(liveKind({ turn_id: "u1", assistant: [], tool_calls: [] })).toBeUndefined();
+  });
+});
+
+describe("event heartbeats for wire liveness", () => {
+  test("withEventHeartbeatUrl adds heartbeat=event while keeping existing query params", () => {
+    expect(withEventHeartbeatUrl("http://127.0.0.1:7700/stream?token=tok123")).toBe(
+      "http://127.0.0.1:7700/stream?token=tok123&heartbeat=event",
+    );
+    expect(withEventHeartbeatUrl("/api/stream?token=tok123")).toBe("/api/stream?token=tok123&heartbeat=event");
+  });
+
+  test("only service.heartbeat is treated as a wire heartbeat", () => {
+    expect(isServiceHeartbeat("service.heartbeat")).toBe(true);
+    expect(isServiceHeartbeat("service.connected")).toBe(false);
+    expect(isServiceHeartbeat("turn.assistant")).toBe(false);
+    expect(isServiceHeartbeat(undefined)).toBe(false);
   });
 });
