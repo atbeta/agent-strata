@@ -696,7 +696,7 @@ export function insertHtmlExpression(
   content: { safe: string; plain: string },
   replace: boolean,
   waitMs: number,
-  atEnd = false,
+  at: "caret" | "end" | "new-block" = "caret",
 ): string {
   return `(async () => {
   ${resolver(target)}
@@ -704,7 +704,7 @@ export function insertHtmlExpression(
   const plain = ${JSON.stringify(content.plain)};
   const REPLACE = ${JSON.stringify(replace)};
   const WAIT_MS = ${JSON.stringify(Math.max(0, Math.floor(waitMs)))};
-  const AT_END = ${JSON.stringify(atEnd)};
+  const AT = ${JSON.stringify(at)};
   const found = resolve();
   if (!found.el) return { ok: false, why: found.why, retry: !!found.retry };
   const el = found.el;
@@ -720,10 +720,36 @@ export function insertHtmlExpression(
   if (!rect.width || !rect.height || style.visibility === "hidden" || style.display === "none" || style.opacity === "0") {
     return { ok: false, why: "the element is not visible", retry: true };
   }
+  const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
   el.focus();
   // Seen from the document, a selection inside a component is only its host.
   const tree = el.getRootNode();
   const selection = tree.getSelection ? tree.getSelection() : window.getSelection();
+  const isEmptySpacer = (node) =>
+    Boolean(node) &&
+    node.nodeType === 1 &&
+    !(node.innerText || node.textContent || "").trim() &&
+    !node.querySelector("img,hr,table,pre,ul,ol,blockquote");
+  let addedSpacer = null;
+  let targetSpacer = null;
+  if (!REPLACE && AT === "new-block") {
+    const hasContent =
+      (el.innerText || el.textContent || "").trim().length > 0 ||
+      el.querySelector("img,hr,table,pre,ul,ol,blockquote") !== null;
+    if (hasContent) {
+      const last = el.lastElementChild;
+      if (last && last.tagName === "P" && isEmptySpacer(last)) {
+        targetSpacer = last;
+      } else {
+        const p = document.createElement("p");
+        p.appendChild(document.createElement("br"));
+        el.appendChild(p);
+        addedSpacer = p;
+        targetSpacer = p;
+        await sleep(20);
+      }
+    }
+  }
   if (selection) {
     const range = document.createRange();
     let hasRangeInside = false;
@@ -735,12 +761,12 @@ export function insertHtmlExpression(
       range.selectNodeContents(el);
       selection.removeAllRanges();
       selection.addRange(range);
-    } else if (AT_END) {
-      range.selectNodeContents(el);
-      range.collapse(false);
+    } else if (targetSpacer && targetSpacer.isConnected) {
+      range.selectNodeContents(targetSpacer);
+      range.collapse(true);
       selection.removeAllRanges();
       selection.addRange(range);
-    } else if (!hasRangeInside) {
+    } else if (AT === "end" || AT === "new-block" || !hasRangeInside) {
       range.selectNodeContents(el);
       range.collapse(false);
       selection.removeAllRanges();
@@ -771,12 +797,16 @@ export function insertHtmlExpression(
     }
   }
   const applied = handled || fallback;
-  const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
   if (applied) {
     await sleep(25);
     const deadline = Date.now() + WAIT_MS;
     while (Date.now() < deadline && el.innerHTML === before) await sleep(50);
     if (el.innerHTML !== before) await sleep(80);
+    if (addedSpacer && addedSpacer.isConnected && el.innerHTML !== before && isEmptySpacer(addedSpacer)) {
+      addedSpacer.remove();
+    }
+  } else if (addedSpacer && addedSpacer.isConnected) {
+    addedSpacer.remove();
   }
   const htmlOut = el.innerHTML;
   const BLOCKS = "p,blockquote,pre,h1,h2,h3,h4,h5,h6,div,td,th,dt,dd";

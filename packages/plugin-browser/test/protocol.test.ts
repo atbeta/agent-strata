@@ -69,6 +69,10 @@ describe("browser plugin protocol", () => {
     const plugin = createBrowserPlugin({ sessionBlocked: (sessionId) => sessionId.startsWith("remote:") ? "remote" : undefined });
     const guidance = await plugin.systemPrompt?.("local:one");
     expect(guidance).toContain("browser_handoff");
+    expect(guidance).toContain("browser_batch");
+    expect(guidance).toContain("browser_fill_element");
+    expect(guidance).toContain("browser_press_key");
+    expect(guidance).toContain("browser_insert_html");
     expect(guidance).toContain("never retry");
     expect(await plugin.systemPrompt?.("remote:one")).toBeUndefined();
   });

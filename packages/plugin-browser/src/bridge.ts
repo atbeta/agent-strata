@@ -19,6 +19,8 @@ import type {
   PluginUpgradeResult,
   ToolCallResult,
 } from "@agent-strata/plugin-sdk";
+import { BATCH_TOOL_NAMES } from "./manifest";
+import { validateBrowserToolInput } from "./input-check";
 import {
   BROWSER_PROTOCOL,
   BRIDGE_PATH,
@@ -288,20 +290,7 @@ const WRITE_TOOLS = new Set([
 ]);
 const EXPECT_TOOLS = new Set(["click_element", "fill_element", "press_key", "navigate_page"]);
 const HISTORY_LIMIT = 50;
-const BATCH_TOOLS = new Set([
-  "assert",
-  "click_element",
-  "console_messages",
-  "fill_element",
-  "list_frames",
-  "network",
-  "press_key",
-  "read_text",
-  "snapshot_page",
-  "text_events",
-  "wait_for",
-  "wait_response",
-]);
+const BATCH_TOOLS = new Set<string>(BATCH_TOOL_NAMES);
 const PROTECTED_TOOLS = new Set(
   [...WRITE_TOOLS].filter((tool) => !["batch", "handoff", "open", "paste_secret", "release"].includes(tool)),
 );
@@ -1586,17 +1575,29 @@ export class BrowserBridge {
   private batchSteps(raw: Record<string, unknown>, sessionId: string): BatchStep[] {
     const input = raw as BatchInput;
     if (input[BATCH_PLAN]) return input[BATCH_PLAN];
+    const outerErr = validateBrowserToolInput("batch", input);
+    if (outerErr) throw new BrowserError(outerErr, "bad_request", 400);
     if (!Array.isArray(input.steps) || input.steps.length < 1 || input.steps.length > 12) {
-      throw new BrowserError("steps must contain 1–12 browser actions.", "bad_batch", 400);
+      throw new BrowserError(
+        `steps must contain 1–12 items: [{ tool, input }]. Allowed tools: ${BATCH_TOOL_NAMES.join(", ")}.`,
+        "bad_batch",
+        400,
+      );
     }
     const plan: BatchStep[] = input.steps.map((rawStep, index) => {
       if (!isObject(rawStep) || typeof rawStep.tool !== "string" || !BATCH_TOOLS.has(rawStep.tool)) {
-        throw new BrowserError(`Step ${index + 1} has a tool outside the batch whitelist.`, "bad_batch", 400);
+        throw new BrowserError(
+          `Step ${index + 1} has a tool outside the batch whitelist. Allowed tools: ${BATCH_TOOL_NAMES.join(", ")}.`,
+          "bad_batch",
+          400,
+        );
       }
       if (rawStep.input !== undefined && !isObject(rawStep.input)) {
         throw new BrowserError(`Step ${index + 1} input must be an object.`, "bad_batch", 400);
       }
       const stepInput: Record<string, unknown> = { ...(isObject(rawStep.input) ? rawStep.input : {}) };
+      const stepErr = validateBrowserToolInput(rawStep.tool, stepInput);
+      if (stepErr) throw new BrowserError(`Step ${index + 1}: ${stepErr}`, "bad_request", 400);
       if (input.page !== undefined) {
         if (stepInput.page !== undefined && stepInput.page !== input.page) {
           throw new BrowserError("Every batch step must use the batch's page.", "bad_batch", 400);
@@ -1654,6 +1655,8 @@ export class BrowserBridge {
   ): Promise<ToolCallResult> {
     this.sweep();
     this.assertSession(sessionId);
+    const inputErr = validateBrowserToolInput(tool, input);
+    if (inputErr) throw new BrowserError(inputErr, "bad_request", 400);
     if (ACTING_TOOLS.has(tool)) {
       const target = this.resolveTargets(sessionId, input.page)[0];
       if (target) this.lastActor.set(target.id, sessionId);
@@ -3048,7 +3051,11 @@ export class BrowserBridge {
     this.requireActive(grant);
     if (input.fields !== undefined) {
       if (input.text !== undefined || input.ref !== undefined || input.selector !== undefined) {
-        throw new BrowserError("Give fields for a batch, or ref/selector + text for one field, not both.", "bad_form", 400);
+        throw new BrowserError(
+          "Give fields for a batch, or ref/selector + text for one field, not both. Batch shape: { fields: [{ ref|selector, value|paths, mode? }] }.",
+          "bad_form",
+          400,
+        );
       }
       if (input.dialog !== undefined) {
         throw new BrowserError("dialog is only supported for a single-field fill_element, not fields batches.", "bad_dialog", 400);
@@ -3059,11 +3066,19 @@ export class BrowserBridge {
       return await this.fillFieldsTool(input, sessionId, signal);
     }
     if (input.html !== undefined && typeof input.html !== "boolean") {
-      throw new BrowserError("html must be a boolean.", "bad_html", 400);
+      throw new BrowserError(
+        'html must be a boolean on browser_fill_element (pass HTML in "text" with html: true, or call browser_insert_html({ ref|selector, html })).',
+        "bad_html",
+        400,
+      );
     }
     if (input.html === true) {
       if (typeof input.text !== "string") {
-        throw new BrowserError("text must be a string when html is true.", "bad_text", 400);
+        throw new BrowserError(
+          'text must be a string when html is true (shape: { ref|selector, text: "<p>...</p>", html: true }, or call browser_insert_html({ ref|selector, html })).',
+          "bad_text",
+          400,
+        );
       }
       if (input.dialog !== undefined) {
         throw new BrowserError("dialog is only supported for plain-text fill_element, not html:true.", "bad_dialog", 400);
@@ -3076,7 +3091,13 @@ export class BrowserBridge {
     }
     const frame = this.frameIn(input, grant);
     const target = this.targetIn(input, true, grant);
-    if (typeof input.text !== "string") throw new BrowserError("text must be a string", "bad_text", 400);
+    if (typeof input.text !== "string") {
+      throw new BrowserError(
+        "text must be a string (single field: { ref|selector, text, html? }; batch: { fields: [{ ref|selector, value|paths, mode? }] }).",
+        "bad_text",
+        400,
+      );
+    }
     if (input.text.length > 100_000) throw new BrowserError("text is too long", "bad_text", 400);
     if (input.dialog !== undefined) this.requireExtensionFor(grant, [1, 2], "dialog handling");
     const dialog = this.dialogIn(input);
@@ -3105,13 +3126,19 @@ export class BrowserBridge {
     this.requireExtensionFor(grant, [1, 5], "rich HTML insertion");
     const frame = this.frameIn(input, grant);
     const target = this.targetIn(input, true, grant);
-    if (typeof input.html !== "string") throw new BrowserError("html must be a string.", "bad_html", 400);
+    if (typeof input.html !== "string") {
+      throw new BrowserError(
+        'html must be a string (shape: { ref|selector, html: "<p>...</p>", replace?: boolean, at?: "caret"|"end"|"new-block" }).',
+        "bad_html",
+        400,
+      );
+    }
     if (input.html.length > 200_000) throw new BrowserError("html is too long (max 200000 characters).", "bad_html", 400);
     if (input.replace !== undefined && typeof input.replace !== "boolean") {
       throw new BrowserError("replace must be a boolean.", "bad_replace", 400);
     }
-    if (input.at !== undefined && input.at !== "caret" && input.at !== "end") {
-      throw new BrowserError('at must be "caret" or "end".', "bad_at", 400);
+    if (input.at !== undefined && input.at !== "caret" && input.at !== "end" && input.at !== "new-block") {
+      throw new BrowserError('at must be "caret", "end", or "new-block".', "bad_at", 400);
     }
     if (
       input.wait_ms !== undefined &&
@@ -3120,11 +3147,12 @@ export class BrowserBridge {
       throw new BrowserError("wait_ms must be an integer from 0 to 5000.", "bad_wait", 400);
     }
     const replace = input.replace !== false;
-    const at = input.at === "end" ? "end" : "caret";
-    if (at === "end" && replace) {
-      throw new BrowserError('at:"end" is only valid with replace:false.', "bad_at", 400);
+    const at = input.at === "end" || input.at === "new-block" ? input.at : "caret";
+    if (at !== "caret" && replace) {
+      throw new BrowserError(`at:"${at}" is only valid with replace:false.`, "bad_at", 400);
     }
-    if (input.at !== undefined) this.requireExtensionFor(grant, [1, 5, 1], "insert_html at placement");
+    if (at === "new-block") this.requireExtensionFor(grant, [1, 6, 1], 'insert_html at:"new-block"');
+    else if (input.at !== undefined) this.requireExtensionFor(grant, [1, 5, 1], "insert_html at placement");
     const waitMs = input.wait_ms === undefined ? 1500 : input.wait_ms;
     const result = await this.sendToGrant<{
       paragraphs?: unknown;
@@ -3137,7 +3165,7 @@ export class BrowserBridge {
     }>(
       grant,
       "page.insert_html",
-      { ...frame, ...target.params, html: input.html, replace, wait_ms: waitMs, ...(at === "end" ? { at } : {}) },
+      { ...frame, ...target.params, html: input.html, replace, wait_ms: waitMs, ...(at !== "caret" ? { at } : {}) },
       signal,
     );
     this.touch(grant);
@@ -3604,8 +3632,13 @@ export class BrowserBridge {
         throw new BrowserError(`error must be one of ${reasons.join(", ")}`, "bad_route", 400);
       }
       if (input.error !== undefined) params.error = input.error;
-    } else if (isObject(input.request_headers)) {
-      params.request_headers = this.stringRecord(input.request_headers);
+    } else {
+      const reqHeaders = isObject(input.request_headers)
+        ? input.request_headers
+        : isObject(input.headers)
+          ? input.headers
+          : undefined;
+      if (reqHeaders) params.request_headers = this.stringRecord(reqHeaders);
     }
     if (typeof input.times === "number") params.times = intIn(input.times, 1, 1, 10_000);
     const result = await this.sendToGrant<{ id?: string; routes?: unknown }>(grant, "page.route", params, signal);
@@ -3733,10 +3766,11 @@ export class BrowserBridge {
   private async pdfTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
+    const includeBg = input.background !== undefined ? input.background !== false : input.print_background !== false;
     const result = await this.sendToGrant<{ handle?: string }>(
       grant,
       "page.pdf",
-      { landscape: input.landscape === true, background: input.background !== false },
+      { landscape: input.landscape === true, background: includeBg },
       signal,
     );
     if (typeof result?.handle !== "string") throw new BrowserError("Chrome returned no PDF", "bad_pdf", 502);

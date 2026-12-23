@@ -1353,7 +1353,7 @@ test("fill_element single html, insert_html at:end, and snapshot filter share 1.
 
   const badAt = await bridge.callTool("insert_html", { page: pageId, selector: "#e", html: "<p>x</p>", at: "somewhere" }, "ses_rich2_new");
   expect(badAt.isError).toBe(true);
-  expect(badAt.output).toContain('at must be "caret" or "end"');
+  expect(badAt.output).toContain('at must be "caret", "end", or "new-block"');
   const endNeedsReplaceFalse = await bridge.callTool("insert_html", { page: pageId, selector: "#e", html: "<p>x</p>", at: "end" }, "ses_rich2_new");
   expect(endNeedsReplaceFalse.isError).toBe(true);
   expect(endNeedsReplaceFalse.output).toContain('at:"end" is only valid with replace:false');
@@ -1961,4 +1961,135 @@ test("every new 1.6 capability refuses a 1.5.1 extension before dispatch", async
   }
   await expect(bridge.approved("paste_secret", { page, selector: "#pass" }, "ses_151")).rejects.toThrow("v1.6");
   expect(framesOf(socket).some((frame) => typeof frame.method === "string" && frame.method.startsWith("page."))).toBe(false);
+});
+
+test("unknown parameters are rejected with allowed keys and actionable hints instead of being silently ignored", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_strict", "bs_strict", "1.6.1");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 71, title: "Strict", url: "https://strict.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+
+  // Misplaced at/replace on fill_element used to be silently swallowed and wipe the editor.
+  const badFillAt = await bridge.callTool(
+    "fill_element",
+    { page, selector: "#ed", text: "<p>x</p>", html: true, replace: false, at: "end" },
+    "ses_strict",
+  );
+  expect(badFillAt.isError).toBe(true);
+  expect(badFillAt.output).toContain("Unexpected parameter(s) in browser_fill_element: replace, at");
+  expect(badFillAt.output).toContain("browser_insert_html");
+  expect(badFillAt.output).toContain('"actionSent":false');
+
+  // Batch fields[] item using "text" instead of "value" explains the right key.
+  const badBatchField = await bridge.callTool(
+    "fill_element",
+    { page, fields: [{ selector: "#name", text: "Alice" }] },
+    "ses_strict",
+  );
+  expect(badBatchField.isError).toBe(true);
+  expect(badBatchField.output).toContain("Unexpected parameter(s) in fields[0] of browser_fill_element: text");
+  expect(badBatchField.output).toContain('use "value"');
+
+  // Single-field fill_element given "value" instead of "text".
+  const badFillValue = await bridge.callTool(
+    "fill_element",
+    { page, selector: "#name", value: "Alice" },
+    "ses_strict",
+  );
+  expect(badFillValue.isError).toBe(true);
+  expect(badFillValue.output).toContain('Single-field fill_element uses "text"');
+
+  // Passing HTML string to fill_element.html teaches both valid shapes.
+  const badHtmlType = await bridge.callTool(
+    "fill_element",
+    { page, selector: "#ed", html: "<p>x</p>" },
+    "ses_strict",
+  );
+  expect(badHtmlType.isError).toBe(true);
+  expect(badHtmlType.output).toContain("browser_insert_html");
+
+  // Unknown parameter inside a batch step fails before execution.
+  const badBatchStep = await bridge.callTool(
+    "batch",
+    { page, steps: [{ tool: "snapshot_page", input: { bogus: 1 } }] },
+    "ses_strict",
+  );
+  expect(badBatchStep.isError).toBe(true);
+  expect(badBatchStep.output).toContain("Step 1: Unexpected parameter(s) in browser_snapshot_page: bogus");
+
+  // Nothing reached Chrome for any rejected call.
+  expect(framesOf(socket).some((frame) => typeof frame.method === "string" && frame.method.startsWith("page."))).toBe(false);
+});
+
+test("insert_html at:'new-block' requires 1.6.1 + replace:false and batch allows insert_html, hover_element, scroll_page", async () => {
+  const { bridge } = makeBridge();
+  const { socket: oldSock, handlers: oldH } = await pairClient(bridge, "client_nb_160", "bs_nb_160", "1.6.0");
+  oldH.message(
+    oldSock as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 80, title: "Old160", url: "https://nb.example/old" }] } }),
+  );
+  const oldPage = lastState(oldSock).grants[0]!.id;
+  const oldNewBlock = await bridge.callTool(
+    "insert_html",
+    { page: oldPage, selector: "#ed", html: "<p>after</p>", replace: false, at: "new-block" },
+    "ses_nb",
+  );
+  expect(oldNewBlock.isError).toBe(true);
+  expect(oldNewBlock.output).toContain("v1.6.1");
+
+  const { socket, handlers } = await pairClient(bridge, "client_nb_161", "bs_nb_161", "1.6.1");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 81, title: "New161", url: "https://nb.example/new" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+
+  const replaceConflict = await bridge.callTool(
+    "insert_html",
+    { page, selector: "#ed", html: "<p>after</p>", at: "new-block" },
+    "ses_nb",
+  );
+  expect(replaceConflict.isError).toBe(true);
+  expect(replaceConflict.output).toContain('at:"new-block" is only valid with replace:false');
+
+  const reqPromise = bridge.callTool(
+    "insert_html",
+    { page, selector: "#ed", html: "<p>after</p>", replace: false, at: "new-block" },
+    "ses_nb",
+  );
+  await Bun.sleep(5);
+  const sent = latestRequest(socket, "page.insert_html");
+  expect(sent?.params.at).toBe("new-block");
+  expect(sent?.params.replace).toBe(false);
+  answerRequest(handlers, socket, sent, {
+    ok: true,
+    paragraphs: 1,
+    lists: 1,
+    listItems: 2,
+    html: "<ul><li>1</li><li>2</li></ul><p>after</p>",
+    htmlChars: 42,
+    handled: false,
+    fallback: true,
+    changed: true,
+  });
+  const res = await reqPromise;
+  expect(res.isError).toBeUndefined();
+  expect(res.output).toContain("<p>after</p>");
+
+  const expanded = bridge.nestedToolCalls(
+    "batch",
+    {
+      page,
+      steps: [
+        { tool: "scroll_page", input: { direction: "down", amount: 300 } },
+        { tool: "hover_element", input: { selector: "#row" } },
+        { tool: "insert_html", input: { selector: "#ed", html: "<p>hi</p>", replace: false, at: "new-block" } },
+      ],
+    },
+    "ses_nb",
+  );
+  expect(expanded?.map((s) => s.tool)).toEqual(["scroll_page", "hover_element", "insert_html"]);
 });

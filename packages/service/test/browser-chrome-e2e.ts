@@ -1931,6 +1931,37 @@ async function main(): Promise<void> {
       "insert_html falls back to execCommand on a plain contenteditable without a paste listener",
       plainPaste.output,
     );
+    await callTool("insert_html", {
+      page,
+      selector: "#plain-editor",
+      html: "<ul><li>条目一</li><li>条目二</li></ul>",
+      wait_ms: 300,
+    });
+    const newBlockPaste = await callTool("insert_html", {
+      page,
+      selector: "#plain-editor",
+      html: "<p>独立新段落</p>",
+      replace: false,
+      at: "new-block",
+      wait_ms: 300,
+    });
+    const newBlockCheck = await callTool("evaluate_script", {
+      page,
+      selector: "#plain-editor",
+      expression: `(el) => JSON.stringify({
+        items: Array.from(el.querySelectorAll("ul > li")).map((li) => li.textContent?.trim()),
+        directChildren: Array.from(el.children).map((c) => ({ tag: c.tagName, text: c.textContent?.trim() })),
+        html: el.innerHTML,
+      })`,
+    });
+    check(
+      !newBlockPaste.is_error &&
+        newBlockCheck.output.includes('"items":["条目一","条目二"]') &&
+        !newBlockCheck.output.includes("条目二独立新段落") &&
+        newBlockCheck.output.includes('{"tag":"P","text":"独立新段落"}'),
+      "insert_html at:'new-block' appends an independent top-level sibling block after a trailing list",
+      { newBlockPaste: newBlockPaste.output, newBlockCheck: newBlockCheck.output },
+    );
     await callTool("evaluate_script", {
       page,
       expression: "() => { window.__realExecCommand = document.execCommand; document.execCommand = () => false; }",

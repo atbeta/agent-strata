@@ -3725,11 +3725,17 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
       if (html.length > 200_000) throw new PageError("BAD_REQUEST", t("html 太长（最多 200000 字符）。", "html is too long (max 200000 characters)."));
       const replace = params.replace !== false;
       const at = typeof params.at === "string" ? params.at : "caret";
-      if (at !== "caret" && at !== "end") {
-        throw new PageError("BAD_REQUEST", t('at 只能是 "caret" 或 "end"。', 'at must be "caret" or "end".'));
+      if (at !== "caret" && at !== "end" && at !== "new-block") {
+        throw new PageError(
+          "BAD_REQUEST",
+          t('at 只能是 "caret"、"end" 或 "new-block"。', 'at must be "caret", "end", or "new-block".'),
+        );
       }
-      if (at === "end" && replace) {
-        throw new PageError("BAD_REQUEST", t('at:"end" 只能和 replace:false 一起用。', 'at:"end" is only valid with replace:false.'));
+      if (at !== "caret" && replace) {
+        throw new PageError(
+          "BAD_REQUEST",
+          t(`at:"${at}" 只能和 replace:false 一起用。`, `at:"${at}" is only valid with replace:false.`),
+        );
       }
       const waitMs = Math.min(5000, Math.max(0, typeof params.wait_ms === "number" ? Math.floor(params.wait_ms) : 1500));
       const content = await cleanForPaste(html, frame.url);
@@ -3738,7 +3744,7 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
         runtime,
         frame,
         target,
-        () => insertHtmlExpression(target, content, replace, waitMs, at === "end"),
+        () => insertHtmlExpression(target, content, replace, waitMs, at),
         waitBudget(params),
         signal,
       );
