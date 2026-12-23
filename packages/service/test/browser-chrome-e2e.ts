@@ -59,6 +59,21 @@ function findChrome(): string | undefined {
 }
 
 const CHROME = findChrome();
+const CHROME_ARGS = [
+  "--headless=new",
+  "--no-first-run",
+  "--no-default-browser-check",
+  "--disable-background-networking",
+  "--disable-component-update",
+  "--disable-sync",
+  `--disable-extensions-except=${EXT}`,
+  `--load-extension=${EXT}`,
+  "--remote-debugging-port=0",
+  "--window-size=1100,900",
+  ...(process.env.CI || (typeof process.geteuid === "function" && process.geteuid() === 0)
+    ? ["--no-sandbox", "--disable-dev-shm-usage"]
+    : []),
+];
 if (!CHROME || !existsSync(join(EXT, "manifest.json"))) {
   console.log(`skip: Chrome or the built extension is missing (${String(CHROME)}, ${EXT})`);
   process.exit(0);
@@ -808,21 +823,7 @@ async function main(): Promise<void> {
     const pairing = (await (await api("/plugins/browser/pairing-code", { method: "POST" })).json()) as any;
 
     chrome = Bun.spawn(
-      [
-        CHROME!,
-        "--headless=new",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-background-networking",
-        "--disable-component-update",
-        "--disable-sync",
-        `--disable-extensions-except=${EXT}`,
-        `--load-extension=${EXT}`,
-        "--remote-debugging-port=0",
-        `--user-data-dir=${profile}`,
-        "--window-size=1100,900",
-        "about:blank",
-      ],
+      [CHROME!, ...CHROME_ARGS, `--user-data-dir=${profile}`, "about:blank"],
       { stdout: "ignore", stderr: "ignore" },
     );
 
@@ -2631,21 +2632,7 @@ async function main(): Promise<void> {
     await until("the bridge to notice Chrome went away", async () => (await state()).connected, (up: boolean) => !up, 8000);
     rmSync(portFile, { force: true });
     chrome = Bun.spawn(
-      [
-        CHROME!,
-        "--headless=new",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-background-networking",
-        "--disable-component-update",
-        "--disable-sync",
-        `--disable-extensions-except=${EXT}`,
-        `--load-extension=${EXT}`,
-        "--remote-debugging-port=0",
-        `--user-data-dir=${profile}`,
-        "--window-size=1100,900",
-        "about:blank",
-      ],
+      [CHROME!, ...CHROME_ARGS, `--user-data-dir=${profile}`, "about:blank"],
       { stdout: "ignore", stderr: "ignore" },
     );
     await until("the extension to reconnect after a Chrome restart", async () => (await state()).connected, Boolean, 25_000);

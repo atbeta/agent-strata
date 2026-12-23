@@ -61,11 +61,11 @@ jobs:
       - name: Test packages
         run: bun test packages
 
-      # The UI's tests are plain bun tests over the modules that decide what
-      # the screen shows, and they need nothing from the machine.
+      # Pure logic runs under bun test and Solid component mounts under Vitest
+      # (jsdom); neither needs a display or a browser on the machine.
       - name: Test desktop UI
         working-directory: apps/desktop/ui
-        run: bun test
+        run: bun run test
 
       - name: Dependency audit
         run: bun run audit
@@ -111,3 +111,38 @@ jobs:
       - name: Test Rust sidecar
         working-directory: apps/desktop/src-tauri
         run: cargo test --locked
+
+  # Real Chrome extension E2E on push and PR. Skipped on release workflow_call
+  # (only_check) for the same reason as `rust`: browser flake must not hold a tag.
+  # Chrome for Testing version is pinned to the build this script is verified on.
+  browser-e2e:
+    if: ${{ inputs.only_check != true }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build the Chrome extension
+        run: bun run extension
+
+      - name: Download Chrome for Testing
+        env:
+          CFT_VERSION: 161.0.8219.4
+        run: |
+          mkdir -p "$RUNNER_TEMP/cft"
+          curl -fSL "https://storage.googleapis.com/chrome-for-testing-public/${CFT_VERSION}/linux64/chrome-linux64.zip" -o "$RUNNER_TEMP/cft.zip"
+          unzip -q "$RUNNER_TEMP/cft.zip" -d "$RUNNER_TEMP/cft"
+          test -x "$RUNNER_TEMP/cft/chrome-linux64/chrome"
+
+      - name: Run real-Chrome browser E2E
+        env:
+          CI: "true"
+          CHROME_PATH: ${{ runner.temp }}/cft/chrome-linux64/chrome
+        run: bun run test:browser-e2e
