@@ -83,7 +83,7 @@ export interface HousekeepingController {
   summary(): DiagnosticsSummary;
   runTick(now?: number): Promise<void>;
   checkWal(): Promise<boolean>;
-  backupNow(why?: string, now?: number): Promise<string | undefined>;
+  backupNow(why?: string, now?: number, opts?: { throwOnError?: boolean }): Promise<string | undefined>;
   pageStats(): Promise<PageStats | undefined>;
   stop(): void;
 }
@@ -304,8 +304,18 @@ export function createHousekeeping(opts: HousekeepingOpts): HousekeepingControll
     }
   };
 
-  const backupNow = async (why = "scheduled", now = Date.now()): Promise<string | undefined> => {
-    if (!opts.dbPath || stopped) return undefined;
+  const backupNow = async (
+    why = "scheduled",
+    now = Date.now(),
+    opts2?: { throwOnError?: boolean },
+  ): Promise<string | undefined> => {
+    const fail = (code: string, message: string): never => {
+      throw Object.assign(new Error(message), { code });
+    };
+    if (!opts.dbPath || stopped) {
+      if (opts2?.throwOnError) fail("backup_unavailable", "file-backed database backup is unavailable");
+      return undefined;
+    }
     const free = freeDisk(opts.dir);
     if (free !== undefined && free < MIN_FREE_DISK_BYTES) {
       opts.onError?.({
@@ -315,6 +325,7 @@ export function createHousekeeping(opts: HousekeepingOpts): HousekeepingControll
           `insufficient disk space for local backup (${free} bytes free, need at least ${MIN_FREE_DISK_BYTES})`,
         ),
       });
+      if (opts2?.throwOnError) fail("backup_disk_low", "insufficient free disk space for a local backup");
       return undefined;
     }
     try {
@@ -329,11 +340,15 @@ export function createHousekeeping(opts: HousekeepingOpts): HousekeepingControll
     } catch (error) {
       state.backup_failures += 1;
       persist();
+      const detail = error instanceof Error ? error.message : String(error);
       opts.onError?.({
         code: "backup.failed",
         kind: "env",
-        error: new Error(`backup (${why}) failed: ${error instanceof Error ? error.message : String(error)}`),
+        error: new Error(`backup (${why}) failed: ${detail}`),
       });
+      if (opts2?.throwOnError) {
+        fail(/still busy/.test(detail) ? "backup_busy" : "backup_failed", detail);
+      }
       return undefined;
     }
   };

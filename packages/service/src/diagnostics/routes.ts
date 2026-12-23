@@ -47,6 +47,19 @@ export async function diagnosticsRoute(
     return Response.json(deps.housekeeping.summary());
   }
 
+  if (path === "/diagnostics/backup" && req.method === "POST") {
+    try {
+      const name = await deps.housekeeping.backupNow("manual", Date.now(), { throwOnError: true });
+      if (!name) return Response.json({ error: "backup did not run", code: "backup_unavailable" }, { status: 400 });
+      return Response.json({ ok: true, name });
+    } catch (error) {
+      const code = typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : "backup_failed";
+      const status = code === "backup_busy" ? 409 : code === "backup_failed" ? 500 : 400;
+      const message = deps.collector.redact(error instanceof Error ? error.message : String(error));
+      return Response.json({ error: message, code }, { status });
+    }
+  }
+
   if (path === "/diagnostics/errors" && req.method === "GET") {
     const sinceMs = parseSinceParam(url.searchParams.get("since"));
     const kind = parseKindParam(url.searchParams.get("kind"));

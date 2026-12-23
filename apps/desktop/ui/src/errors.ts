@@ -52,6 +52,10 @@ const CODE_TEXT: Record<string, MessageKey> = {
   "vscode-missing": "files.err.vscodeMissing",
   "cursor-missing": "files.err.cursorMissing",
   "inbox-gone": "message.queued.gone",
+  backup_busy: "error.backupBusy",
+  backup_unavailable: "error.backupUnavailable",
+  backup_disk_low: "error.backupDiskLow",
+  backup_failed: "error.backupFailed",
 };
 
 /** Keep raw service details available to the caller, never in a user-facing fallback. */

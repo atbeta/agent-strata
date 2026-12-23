@@ -56,14 +56,22 @@ export interface AggregatedDiagnosticError {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(path, init);
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw ServiceError.http(res.status, body?.error);
+    const body = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
+    throw ServiceError.http(res.status, body?.error, body?.code);
   }
   return (await res.json()) as T;
 }
 
 export function readDiagnosticsSummary(): Promise<DiagnosticsSummary> {
   return request<DiagnosticsSummary>("/diagnostics/summary");
+}
+
+export function runManualBackup(): Promise<{ ok: true; name: string }> {
+  return request<{ ok: true; name: string }>("/diagnostics/backup", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
 }
 
 export function readDiagnosticErrors(opts?: {

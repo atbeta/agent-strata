@@ -7,6 +7,7 @@ import {
   readDiagnosticErrors,
   readDiagnosticsSummary,
   restoreBackup,
+  runManualBackup,
 } from "./diagnostics-api";
 import { explain, fadeSignal } from "./errors";
 import { stamp, t } from "./i18n";
@@ -16,7 +17,7 @@ import { Card, Group, Row } from "./settings-blocks";
 import { inDesktopShell } from "./shell";
 
 export function DataSettings() {
-  const [summary] = createResource(readDiagnosticsSummary);
+  const [summary, { refetch: refetchSummary }] = createResource(readDiagnosticsSummary);
   const [diskErrors] = createResource(async () => {
     try {
       const res = await readDiagnosticErrors({ code: "disk.low", since: "24h" });
@@ -29,6 +30,7 @@ export function DataSettings() {
   const [restoreOpen, setRestoreOpen] = createSignal(false);
   const [selectedBackup, setSelectedBackup] = createSignal<string>("");
   const [restoring, setRestoring] = createSignal(false);
+  const [backingUp, setBackingUp] = createSignal(false);
   const [note, setNote] = fadeSignal("");
   const [err, setErr] = fadeSignal("");
 
@@ -60,6 +62,22 @@ export function DataSettings() {
     if (list.length === 0) return;
     setSelectedBackup(list[0]!.name);
     setRestoreOpen(true);
+  };
+
+  const runBackup = async () => {
+    if (backingUp()) return;
+    setBackingUp(true);
+    setErr("");
+    setNote("");
+    try {
+      const res = await runManualBackup();
+      await refetchSummary();
+      setNote(t("settings.data.backupDone", { name: res.name }));
+    } catch (e) {
+      setErr(explain(e, "error.maintenance"));
+    } finally {
+      setBackingUp(false);
+    }
   };
 
   const runRestore = async () => {
@@ -133,6 +151,23 @@ export function DataSettings() {
                   </Button>
                 </Show>
               </Row>
+
+              <Show when={snap().db.path}>
+                <Row
+                  label={t("settings.data.manualBackup")}
+                  hint={t("settings.data.manualBackupHint")}
+                >
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={backingUp() || restoring()}
+                    onClick={() => void runBackup()}
+                  >
+                    {backingUp() ? t("settings.data.backingUp") : t("settings.data.backupNow")}
+                  </Button>
+                </Row>
+              </Show>
 
               <Show when={inDesktopShell()}>
                 <Row

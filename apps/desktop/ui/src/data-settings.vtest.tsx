@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { render } from "solid-js/web";
 import { setLocale } from "./i18n";
+import { ServiceError } from "./errors";
 import type { DiagnosticsSummary } from "./diagnostics-api";
 
 const mocks = vi.hoisted(() => ({
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     large: false,
   } as DiagnosticsSummary,
   diskErrors: [] as { code?: string }[],
+  runManualBackup: undefined as undefined | (() => Promise<{ ok: true; name: string }>),
 }));
 
 vi.mock("./shell", async (importOriginal) => {
@@ -24,6 +26,10 @@ vi.mock("./diagnostics-api", () => ({
   readDiagnosticsSummary: async () => mocks.summary,
   readDiagnosticErrors: async () => ({ errors: mocks.diskErrors }),
   restoreBackup: async () => ({ ok: true as const, moved_aside: "events.db.broken-1" }),
+  runManualBackup: () =>
+    mocks.runManualBackup
+      ? mocks.runManualBackup()
+      : Promise.resolve({ ok: true as const, name: "events-20261224-101010.db" }),
 }));
 
 import { DataSettings } from "./data-settings";
@@ -38,6 +44,7 @@ afterEach(() => {
   document.body.innerHTML = "";
   mocks.desktop = true;
   mocks.diskErrors = [];
+  mocks.runManualBackup = undefined;
   mocks.summary = {
     db: { path: "/Users/test/.agent-strata/events.db", bytes: 188 * 1024 * 1024 },
     last_backup: { at: Date.UTC(2026, 11, 20, 9, 12), name: "events-20261220-091200.db" },
@@ -123,5 +130,47 @@ describe("DataSettings", () => {
       b.textContent?.includes("在文件夹中显示"),
     );
     expect(revealBtns).toHaveLength(2);
+  });
+
+  test("manual backup runs on demand and shows a confirmation note", async () => {
+    setLocale("zh");
+    let calls = 0;
+    mocks.runManualBackup = async () => {
+      calls += 1;
+      return { ok: true as const, name: "events-20261224-101010.db" };
+    };
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    dispose = render(() => <DataSettings />, host);
+    await flush();
+
+    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("立即备份"))!;
+    expect(btn).toBeTruthy();
+    btn.click();
+    expect(btn.disabled).toBe(true);
+    await flush();
+    await flush();
+
+    expect(calls).toBe(1);
+    expect(host.textContent).toContain("已创建备份 events-20261224-101010.db");
+  });
+
+  test("a busy manual backup shows the localized busy hint instead of raw backend text", async () => {
+    setLocale("zh");
+    mocks.runManualBackup = async () => {
+      throw ServiceError.http(409, "housekeeping worker still busy; skipped backup", "backup_busy");
+    };
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    dispose = render(() => <DataSettings />, host);
+    await flush();
+
+    const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("立即备份"))!;
+    btn.click();
+    await flush();
+    await flush();
+
+    expect(host.textContent).toContain("已有备份正在进行，请稍后重试。");
+    expect(host.textContent).not.toContain("housekeeping worker still busy");
   });
 });

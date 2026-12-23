@@ -1,8 +1,10 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startService, type RunningService } from "../src/index";
+import { diagnosticsRoute } from "../src/diagnostics/routes";
 import { ev } from "./service-harness";
 
 describe("store and diagnostics summary", () => {
@@ -103,6 +105,64 @@ describe("store and diagnostics summary", () => {
       const oldClean = await fetch(`${base}/maintenance/clean`, { method: "POST" });
       expect(oldClean.status).toBe(404);
     });
+  });
+
+  test("POST /diagnostics/backup creates a restorable snapshot and updates summary", async () => {
+    await withFileStore(async ({ dir, base, svc }) => {
+      svc.store.append([
+        ev("opencode:b", "session.started", { title: "Before backup", workspace: "/b" }, "2026-01-01T00:00:00Z"),
+      ]);
+      const res = await fetch(`${base}/diagnostics/backup`, { method: "POST" });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { ok: boolean; name: string };
+      expect(body.ok).toBe(true);
+      expect(body.name.endsWith(".db")).toBe(true);
+      const backupPath = join(dir, "backups", body.name);
+      expect(existsSync(backupPath)).toBe(true);
+
+      const checkDb = new Database(backupPath, { readonly: true });
+      try {
+        expect(checkDb.query("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
+      } finally {
+        checkDb.close();
+      }
+
+      const summary = (await fetch(`${base}/diagnostics/summary`).then((r) => r.json())) as {
+        backups: { name: string }[];
+      };
+      expect(summary.backups.some((b) => b.name === body.name)).toBe(true);
+    });
+  });
+
+  test("POST /diagnostics/backup returns 400 for an in-memory database", async () => {
+    const memDir = mkdtempSync(join(tmpdir(), "strata-mem-backup-"));
+    const svc = startService({ db: ":memory:", port: 0, desktopDir: memDir });
+    try {
+      const res = await fetch(`http://127.0.0.1:${svc.port}/diagnostics/backup`, { method: "POST" });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { code?: string }).code).toBe("backup_unavailable");
+    } finally {
+      svc.stop();
+      rmSync(memDir, { recursive: true, force: true });
+    }
+  });
+
+  test("diagnosticsRoute maps backup_busy to 409 and redacts error text", async () => {
+    const req = new Request("http://127.0.0.1/diagnostics/backup", { method: "POST" });
+    const url = new URL(req.url);
+    const res = await diagnosticsRoute(req, url, {
+      dir: "/tmp",
+      desktopDir: "/tmp",
+      collector: { redact: (s: string) => s.replaceAll("secret-token", "[REDACTED]") } as never,
+      housekeeping: {
+        backupNow: async () => {
+          throw Object.assign(new Error("worker busy secret-token"), { code: "backup_busy" });
+        },
+      } as never,
+      connections: () => [],
+    });
+    expect(res?.status).toBe(409);
+    expect(await res?.json()).toEqual({ error: "worker busy [REDACTED]", code: "backup_busy" });
   });
 
   test("session data names the two classes, and local delete needs no backend", async () => {
