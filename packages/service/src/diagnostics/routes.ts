@@ -4,7 +4,7 @@ import { safeName } from "../maintenance";
 import type { HousekeepingController } from "../housekeeping";
 import type { StoreSchemaInfo } from "@agent-strata/store";
 import type { ErrorCollector, ErrorKind } from "./collector";
-import { createDiagnosticBundle, type DiagnosticBundleDeps } from "./bundle";
+import { createDiagnosticBundle, previewDiagnosticBundle, type DiagnosticBundleDeps } from "./bundle";
 
 const ALLOWED_KINDS = new Set<ErrorKind>(["bug", "env", "expected"]);
 
@@ -41,6 +41,7 @@ export async function diagnosticsRoute(
     connections: DiagnosticBundleDeps["connections"];
     appVersion?: string;
     schemaInfo?: () => StoreSchemaInfo;
+    chromeExtension?: DiagnosticBundleDeps["chromeExtension"];
   },
 ): Promise<Response | undefined> {
   const path = url.pathname;
@@ -114,8 +115,8 @@ export async function diagnosticsRoute(
   }
 
   if (path === "/diagnostics/bundle" && req.method === "POST") {
-    const body = (await req.json().catch(() => ({}))) as { ui_errors?: unknown[] } | null;
-    const result = await createDiagnosticBundle({
+    const body = (await req.json().catch(() => ({}))) as { ui_errors?: unknown[]; preview?: boolean } | null;
+    const bundleDeps: DiagnosticBundleDeps = {
       dir: deps.dir,
       desktopDir: deps.desktopDir,
       collector: deps.collector,
@@ -123,9 +124,11 @@ export async function diagnosticsRoute(
       connections: deps.connections,
       appVersion: deps.appVersion,
       ...(deps.schemaInfo ? { schemaInfo: deps.schemaInfo } : {}),
+      ...(deps.chromeExtension ? { chromeExtension: deps.chromeExtension } : {}),
       uiErrors: Array.isArray(body?.ui_errors) ? body.ui_errors.slice(0, 50) : [],
-    });
-    return Response.json(result);
+    };
+    if (body?.preview === true) return Response.json(await previewDiagnosticBundle(bundleDeps));
+    return Response.json(await createDiagnosticBundle(bundleDeps));
   }
 
   const download = path.match(/^\/diagnostics\/bundle\/([^/]+)$/);

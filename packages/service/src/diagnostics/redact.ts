@@ -69,8 +69,13 @@ export function createRedactor(opts: RedactorOptions = {}): (input: string) => s
       },
     );
 
-    // 5. Common API key shapes (OpenAI / Anthropic / similar `sk-...` tokens).
+    // 5. Common API key shapes (OpenAI / Anthropic / similar `sk-...` tokens,
+    //    GitHub / Slack tokens and AWS key IDs that appear without a key label).
     out = out.replace(/\bsk-[A-Za-z0-9_-]{16,}\b/g, "[REDACTED_KEY]");
+    out = out.replace(/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/g, "[REDACTED_KEY]");
+    out = out.replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, "[REDACTED_KEY]");
+    out = out.replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, "[REDACTED_KEY]");
+    out = out.replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED_KEY]");
 
     // 6. User home directory -> `~`.
     if (homeRe) {

@@ -27,6 +27,39 @@ export interface DiagnosticBundleDeps {
   appVersion?: string;
   uiErrors?: unknown[];
   schemaInfo?: () => StoreSchemaInfo;
+  /** Pre-whitelisted Chrome extension summary (no pairing codes, tab URLs or titles). */
+  chromeExtension?: () => Promise<unknown> | unknown;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Pick only safe scalars from the browser bridge's `/state` payload. That raw
+ * payload contains `pairingCode`, tab titles/URLs and grant URLs — none of those
+ * belong in a diagnostic bundle.
+ */
+export function summarizeBrowserState(raw: unknown): Record<string, unknown> {
+  const state = isRecord(raw) ? raw : {};
+  const clients = Array.isArray(state.clients) ? state.clients.filter(isRecord) : [];
+  const versions = [
+    ...new Set(
+      clients
+        .map((c) => (typeof c.extensionVersion === "string" ? c.extensionVersion : ""))
+        .filter((v) => v.length > 0 && v.length <= 32),
+    ),
+  ].sort();
+  return {
+    pluginRunning: true,
+    paired: state.paired === true,
+    connected: state.connected === true,
+    accessMode: state.accessMode === "strict" || state.accessMode === "shared" ? state.accessMode : undefined,
+    pairedClients: clients.length,
+    connectedClients: clients.filter((c) => c.connected === true).length,
+    extensionVersions: versions,
+    activeGrants: Array.isArray(state.grants) ? state.grants.length : 0,
+  };
 }
 
 export interface BundleResult {
@@ -150,8 +183,10 @@ function buildConnectionsJson(deps: DiagnosticBundleDeps): unknown {
   return { live, persisted: persisted ?? null };
 }
 
-export async function createDiagnosticBundle(deps: DiagnosticBundleDeps): Promise<BundleResult> {
-  const now = new Date();
+async function buildBundleEntries(
+  deps: DiagnosticBundleDeps,
+  now: Date,
+): Promise<{ name: string; data: string }[]> {
   const redact = deps.collector.redact;
 
   const summaryText = redact(buildSummaryText(deps, now));
@@ -176,22 +211,49 @@ export async function createDiagnosticBundle(deps: DiagnosticBundleDeps): Promis
   };
   const plugins = redactValue(buildPluginsJson(deps), redact);
   const connections = redactValue(buildConnectionsJson(deps), redact);
+  let chromeExtension: unknown = null;
+  if (deps.chromeExtension) {
+    try {
+      chromeExtension = await deps.chromeExtension();
+    } catch {
+      chromeExtension = { error: "unavailable" };
+    }
+  }
 
   const jsonEntry = (value: unknown) => redact(JSON.stringify(value, null, 2));
 
-  const zip = makeZip(
-    [
-      { name: "summary.txt", data: summaryText },
-      { name: "errors.json", data: jsonEntry(errors) },
-      { name: "ui-errors.json", data: jsonEntry(uiErrors) },
-      { name: "service.log.tail", data: logTail },
-      { name: "housekeeping.json", data: jsonEntry(housekeepingState) },
-      { name: "db.json", data: jsonEntry(dbInfo) },
-      { name: "plugins.json", data: jsonEntry(plugins) },
-      { name: "connections.json", data: jsonEntry(connections) },
-    ],
-    now,
-  );
+  return [
+    { name: "summary.txt", data: summaryText },
+    { name: "errors.json", data: jsonEntry(errors) },
+    { name: "ui-errors.json", data: jsonEntry(uiErrors) },
+    { name: "service.log.tail", data: logTail },
+    { name: "housekeeping.json", data: jsonEntry(housekeepingState) },
+    { name: "db.json", data: jsonEntry(dbInfo) },
+    { name: "plugins.json", data: jsonEntry(plugins) },
+    { name: "connections.json", data: jsonEntry(connections) },
+    { name: "chrome-extension.json", data: jsonEntry(chromeExtension) },
+  ];
+}
+
+export interface BundlePreview {
+  files: { name: string; bytes: number }[];
+  summaryText: string;
+}
+
+/** Same entries and redaction as the real zip, without writing or pruning anything. */
+export async function previewDiagnosticBundle(deps: DiagnosticBundleDeps): Promise<BundlePreview> {
+  const entries = await buildBundleEntries(deps, new Date());
+  const encoder = new TextEncoder();
+  return {
+    files: entries.map((entry) => ({ name: entry.name, bytes: encoder.encode(entry.data).byteLength })),
+    summaryText: entries.find((entry) => entry.name === "summary.txt")?.data ?? "",
+  };
+}
+
+export async function createDiagnosticBundle(deps: DiagnosticBundleDeps): Promise<BundleResult> {
+  const now = new Date();
+  const entries = await buildBundleEntries(deps, now);
+  const zip = makeZip(entries, now);
 
   const reportsDir = join(deps.dir, "diagnostics", "reports");
   mkdirSync(reportsDir, { recursive: true });

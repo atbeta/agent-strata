@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRedactor, redactValue } from "../src/diagnostics/redact";
 import { fingerprint, firstAppFrame, normalizeMessage } from "../src/diagnostics/fingerprint";
 import { classifyError, createErrorCollector } from "../src/diagnostics/collector";
+import { SCHEMA_VERSION } from "@agent-strata/store";
 import { startService } from "../src/index";
+import { summarizeBrowserState } from "../src/diagnostics/bundle";
 
 /** Minimal ZIP reader for test assertions (parses local headers created by makeZip). */
 function readZipEntries(buf: Buffer): Map<string, string> {
@@ -279,6 +281,99 @@ describe("diagnostics HTTP routes & bundle", () => {
       expect(errList.errors.some((e) => e.source === "service" && e.sample.context?.route === "GET /sessions")).toBe(true);
     } finally {
       console.error = origError;
+      svc.stop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("diagnostic bundle Chrome summary, preview and extended redaction", () => {
+  test("summarizeBrowserState keeps only safe scalars and drops pairingCode, tab URLs and client credentials", () => {
+    const summary = summarizeBrowserState({
+      paired: true,
+      connected: true,
+      accessMode: "shared",
+      pairingCode: { code: "PAIR-CODE-SECRET", expiresAt: Date.now() + 10000 },
+      clients: [
+        { id: "cred-1", extensionVersion: "1.6.2", connected: true },
+        { id: "cred-2", extensionVersion: "1.6.2", connected: false },
+      ],
+      tabs: [{ title: "Secret internal dashboard", url: "https://internal.secret.example/board?token=abc" }],
+      grants: [{ origin: "https://internal.secret.example", url: "https://internal.secret.example/board" }],
+    });
+    const json = JSON.stringify(summary);
+    expect(json).not.toContain("PAIR-CODE-SECRET");
+    expect(json).not.toContain("internal.secret.example");
+    expect(json).not.toContain("cred-1");
+    expect(json).not.toContain("Secret internal dashboard");
+    expect(summary).toMatchObject({
+      pluginRunning: true,
+      paired: true,
+      connected: true,
+      accessMode: "shared",
+      pairedClients: 2,
+      connectedClients: 1,
+      extensionVersions: ["1.6.2"],
+      activeGrants: 1,
+    });
+  });
+
+  test("redactor catches standalone GitHub/Slack/AWS token shapes without touching git SHAs", () => {
+    const redact = createRedactor({ homeDir: "/Users/alice" });
+    const sha = "a".repeat(40);
+    const text = `ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ123456 github_pat_ABCDEFGHIJKLMNOPQRSTUV_123456 xoxb-1234567890-abcdefghijk AKIAIOSFODNN7EXAMPLE sha=${sha} short=ghp_123`;
+    const out = redact(text);
+    expect(out).not.toContain("ghp_ABC");
+    expect(out).not.toContain("github_pat_ABC");
+    expect(out).not.toContain("xoxb-");
+    expect(out).not.toContain("AKIAIOSFODNN7EXAMPLE");
+    expect(out).toContain(`sha=${sha}`);
+    expect(out).toContain("short=ghp_123");
+  });
+
+  test("preview returns file list and summary without writing a zip, and real export has the same entries", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "strata-preview-"));
+    const secret = "preview-secret-token-123456";
+    writeFileSync(join(dir, "service.log"), `token=${secret}\n`);
+    const svc = startService({ db: join(dir, "events.db"), port: 0, desktopDir: dir, apiToken: secret });
+    const base = `http://127.0.0.1:${svc.port}`;
+    const auth = { authorization: `Bearer ${secret}`, "content-type": "application/json" };
+    try {
+      const previewRes = await fetch(`${base}/diagnostics/bundle`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ preview: true, ui_errors: [] }),
+      });
+      expect(previewRes.status).toBe(200);
+      const preview = (await previewRes.json()) as {
+        files: { name: string; bytes: number }[];
+        summaryText: string;
+      };
+      expect(preview.files.length).toBeGreaterThanOrEqual(8);
+      expect(preview.summaryText).toContain("Agent Strata");
+      expect(preview.summaryText).not.toContain(secret);
+      const reportsDir = join(dir, "diagnostics", "reports");
+      const zipsBefore = existsSync(reportsDir)
+        ? readdirSync(reportsDir).filter((name) => name.endsWith(".zip"))
+        : [];
+      expect(zipsBefore).toEqual([]);
+
+      const realRes = await fetch(`${base}/diagnostics/bundle`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ ui_errors: [] }),
+      });
+      expect(realRes.status).toBe(200);
+      const bundle = (await realRes.json()) as { name: string };
+      const dl = await fetch(`${base}/diagnostics/bundle/${encodeURIComponent(bundle.name)}`, { headers: auth });
+      const zipEntries = readZipEntries(Buffer.from(await dl.arrayBuffer()));
+      expect([...zipEntries.keys()]).toEqual(preview.files.map((f) => f.name));
+
+      const chromeJson = JSON.parse(zipEntries.get("chrome-extension.json")!) as { pluginRunning?: boolean };
+      expect(typeof chromeJson.pluginRunning).toBe("boolean");
+      const dbJson = JSON.parse(zipEntries.get("db.json")!) as { schema: { version: number } };
+      expect(dbJson.schema.version).toBe(SCHEMA_VERSION);
+    } finally {
       svc.stop();
       rmSync(dir, { recursive: true, force: true });
     }

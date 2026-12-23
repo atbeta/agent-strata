@@ -47,6 +47,7 @@ import { createHousekeeping } from "./housekeeping";
 import { createErrorCollector } from "./diagnostics/collector";
 import { createRedactor } from "./diagnostics/redact";
 import { diagnosticsRoute } from "./diagnostics/routes";
+import { summarizeBrowserState } from "./diagnostics/bundle";
 import { refused, shellCors } from "./shell-origin";
 import {
   clientAddress,
@@ -1293,6 +1294,12 @@ export function startService(opts: ServiceOpts = {}): RunningService {
       collector,
       housekeeping,
       schemaInfo,
+      chromeExtension: async () => {
+        const res = await plugins.route("browser", new Request("http://127.0.0.1/internal/state"), "/state");
+        if (!res || !res.ok) return { pluginRunning: false };
+        const raw: unknown = await res.json().catch(() => null);
+        return summarizeBrowserState(raw);
+      },
       connections: () =>
         [...conns.values()].map((c) => ({
           id: c.id,

@@ -58,7 +58,7 @@ import { SkillSettings } from "./skill-settings";
 import { McpSettings } from "./mcp-settings";
 import { DataSettings } from "./data-settings";
 import { InterfaceBackgroundSettings } from "./interface-background-settings";
-import { exportDiagnosticBundle } from "./diagnostics-api";
+import { BundleExportRow } from "./bundle-export";
 import { SETTINGS_SECTIONS, settingsSection } from "./settings-sections";
 import { handleRovingKey } from "./roving-key";
 import { ShapePicker } from "./shape-picker";
@@ -300,7 +300,6 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
   const [density, setDensity] = createSignal<Density>(readDensity());
   const [diagNote, setDiagNote] = fadeSignal("");
   const [diagErr, setDiagErr] = fadeSignal("");
-  const [exporting, setExporting] = createSignal(false);
   const [fonts, setFonts] = createSignal<FontChoice>(readFonts());
   const [webRequired] = createResource(async () => (inDesktopShell() ? false : (await webSession()).required));
 
@@ -324,20 +323,6 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
     } catch (e) {
       const message = e instanceof Error ? e.message : "";
       setDiagErr(message.includes("log file") ? t("settings.about.noLog") : explain(e, "error.openLog"));
-    }
-  };
-
-  const exportBundle = async () => {
-    setExporting(true);
-    setDiagErr("");
-    setDiagNote("");
-    try {
-      const bundle = await exportDiagnosticBundle();
-      setDiagNote(t("settings.about.bundleExported", { name: bundle.name }));
-    } catch (e) {
-      setDiagErr(explain(e, "error.action"));
-    } finally {
-      setExporting(false);
     }
   };
 
@@ -682,45 +667,29 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
       <DataSettings />
       <Group label={t("settings.about.reportGroup")}>
         <Card>
-          <Row
-            label={t("settings.about.reportHint")}
-            note={
-              <Show when={diagNote() || diagErr()}>
-                <p
-                  role={diagErr() ? "alert" : "status"}
-                  class={`mt-1.5 flex items-center gap-1.5 text-2xs ${
-                    diagErr() ? "text-destructive" : "text-muted-foreground"
-                  }`}
-                >
-                  <Icon name={diagErr() ? "alert" : "check"} class="size-3 shrink-0" />
-                  {diagErr() || diagNote()}
-                </p>
-              </Show>
-            }
-          >
-            <div class="flex justify-end gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={exporting()}
-                aria-busy={exporting()}
-                onClick={() => void exportBundle()}
-              >
-                {exporting() ? t("settings.about.exporting") : t("settings.about.exportBundle")}
+          <BundleExportRow />
+          <Show when={inDesktopShell()}>
+            <Row
+              label={t("settings.about.logLabel")}
+              note={
+                <Show when={diagNote() || diagErr()}>
+                  <p
+                    role={diagErr() ? "alert" : "status"}
+                    class={`mt-1.5 flex items-center gap-1.5 text-2xs ${
+                      diagErr() ? "text-destructive" : "text-muted-foreground"
+                    }`}
+                  >
+                    <Icon name={diagErr() ? "alert" : "check"} class="size-3 shrink-0" />
+                    {diagErr() || diagNote()}
+                  </p>
+                </Show>
+              }
+            >
+              <Button type="button" size="sm" variant="outline" onClick={() => void openLog()}>
+                {t("settings.about.openLog")}
               </Button>
-              <Show when={inDesktopShell()}>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void openLog()}
-                >
-                  {t("settings.about.openLog")}
-                </Button>
-              </Show>
-            </div>
-          </Row>
+            </Row>
+          </Show>
         </Card>
       </Group>
       </Show>

@@ -127,11 +127,24 @@ export interface DiagnosticBundleInfo {
   path: string;
 }
 
-export async function createDiagnosticBundle(): Promise<DiagnosticBundleInfo> {
+export interface BundlePreview {
+  files: { name: string; bytes: number }[];
+  summaryText: string;
+}
+
+export async function previewDiagnosticBundle(uiErrors?: unknown[]): Promise<BundlePreview> {
+  return request<BundlePreview>("/diagnostics/bundle", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ preview: true, ui_errors: uiErrors ?? readLoggedErrors() }),
+  });
+}
+
+export async function createDiagnosticBundle(uiErrors?: unknown[]): Promise<DiagnosticBundleInfo> {
   return request<DiagnosticBundleInfo>("/diagnostics/bundle", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ui_errors: readLoggedErrors() }),
+    body: JSON.stringify({ ui_errors: uiErrors ?? readLoggedErrors() }),
   });
 }
 
@@ -140,8 +153,8 @@ export async function createDiagnosticBundle(): Promise<DiagnosticBundleInfo> {
  * - Desktop shell: reveal the zip file in Finder / Explorer.
  * - Web mode: download the zip through the authenticated bundle endpoint.
  */
-export async function exportDiagnosticBundle(): Promise<DiagnosticBundleInfo> {
-  const bundle = await createDiagnosticBundle();
+export async function exportDiagnosticBundle(uiErrors?: unknown[]): Promise<DiagnosticBundleInfo> {
+  const bundle = await createDiagnosticBundle(uiErrors);
   if (inDesktopShell()) {
     await revealPath(bundle.path);
     return bundle;
