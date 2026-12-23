@@ -1543,7 +1543,7 @@ export class BrowserBridge {
     if (this.approvalFor(tool, input, sessionId) !== "ask") return undefined;
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
-    this.requireExtensionFor(grant, [1, 8], "protected actions and clipboard-secret paste");
+    this.requireExtensionFor(grant, [1, 6], "protected actions and clipboard-secret paste");
     const token = `ba_${randomBytes(24).toString("base64url")}`;
     await this.sendToGrant(grant, "page.approve", { approval: token, approvalTool: tool }, undefined, 5000);
     return { __browserApproval: token };
@@ -1896,7 +1896,7 @@ export class BrowserBridge {
 
   private async doctorTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
-    this.requireExtensionFor(grant, [1, 7], "browser_doctor");
+    this.requireExtensionFor(grant, [1, 6], "browser_doctor");
     const conn = this.connFor(grant);
     const result = await this.sendToGrant<{
       attached?: boolean;
@@ -2687,7 +2687,7 @@ export class BrowserBridge {
     const steps = this.batchSteps(input, sessionId);
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
-    this.requireExtensionFor(grant, [1, 8], "browser_batch");
+    this.requireExtensionFor(grant, [1, 6], "browser_batch");
     const deadline = Date.now() + 90_000;
     const lines = [`Batch on page ${grant.id}: ${steps.length} authorized step${steps.length === 1 ? "" : "s"}.`];
     for (let index = 0; index < steps.length; index++) {
@@ -3482,7 +3482,7 @@ export class BrowserBridge {
   private async emulateTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
-    this.requireExtensionFor(grant, [1, 8], "browser_emulate");
+    this.requireExtensionFor(grant, [1, 6], "browser_emulate");
     const reset = input.reset === true;
     const params: Record<string, unknown> = reset ? { reset: true } : {};
     if (!reset) {
@@ -3840,7 +3840,7 @@ export class BrowserBridge {
   private async downloadsTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
-    this.requireExtensionFor(grant, [1, 8], "browser_downloads");
+    this.requireExtensionFor(grant, [1, 6], "browser_downloads");
     if (input.id !== undefined && (typeof input.id !== "string" || !/^d_[A-Za-z0-9-]+$/.test(input.id))) {
       throw new BrowserError("id must be a d_… id from browser_downloads.", "bad_download", 400);
     }
@@ -3871,7 +3871,7 @@ export class BrowserBridge {
   private async pasteSecretTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
-    this.requireExtensionFor(grant, [1, 8], "browser_paste_secret");
+    this.requireExtensionFor(grant, [1, 6], "browser_paste_secret");
     const frame = this.frameIn(input, grant);
     const target = this.targetIn(input, true, grant);
     if (input.replace !== undefined && typeof input.replace !== "boolean") {
@@ -3954,7 +3954,7 @@ export class BrowserBridge {
     if (input.page === "all") throw new BrowserError("handoff needs one page, not all.", "bad_page", 400);
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
-    this.requireExtensionFor(grant, [1, 7], "browser_handoff");
+    this.requireExtensionFor(grant, [1, 6], "browser_handoff");
     if (input.reason !== undefined && (typeof input.reason !== "string" || input.reason.length > 500)) {
       throw new BrowserError("reason must be a string of at most 500 characters.", "bad_reason", 400);
     }

@@ -1583,7 +1583,7 @@ test("assert reports a failed condition without turning it into an unknown actio
 
 test("doctor diagnoses a blocked page and redacts request URLs", async () => {
   const { bridge } = makeBridge();
-  const { socket, handlers } = await pairClient(bridge, "client_doctor", "bs_doctor", "1.7.0");
+  const { socket, handlers } = await pairClient(bridge, "client_doctor", "bs_doctor", "1.6.0");
   handlers.message(
     socket as unknown as PluginSocket,
     JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 41, title: "Doctor", url: "https://doctor.example/" }] } }),
@@ -1620,7 +1620,7 @@ test("doctor diagnoses a blocked page and redacts request URLs", async () => {
 
 test("handoff stops a shared tab until the reader explicitly grants it again", async () => {
   const { bridge } = makeBridge();
-  const { socket, handlers } = await pairClient(bridge, "client_handoff", "bs_handoff", "1.7.0");
+  const { socket, handlers } = await pairClient(bridge, "client_handoff", "bs_handoff", "1.6.0");
   const tabs = [{ tabId: 42, title: "Login", url: "https://login.example/" }];
   handlers.message(socket as unknown as PluginSocket, JSON.stringify({ t: "event", event: { type: "tabs", tabs } }));
   const page = lastState(socket).grants[0]!.id;
@@ -1656,7 +1656,7 @@ test("handoff stops a shared tab until the reader explicitly grants it again", a
 
 test("protected writes need a one-use approval credential bound to the tool", async () => {
   const { bridge } = makeBridge("https://protected.example");
-  const { socket, handlers } = await pairClient(bridge, "client_protected", "bs_protected", "1.8.0");
+  const { socket, handlers } = await pairClient(bridge, "client_protected", "bs_protected", "1.6.0");
   handlers.message(
     socket as unknown as PluginSocket,
     JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 51, title: "Protected", url: "https://protected.example/form" }] } }),
@@ -1694,7 +1694,7 @@ test("protected writes need a one-use approval credential bound to the tool", as
 
 test("paste_secret always needs approval and never carries or reports the secret", async () => {
   const { bridge } = makeBridge();
-  const { socket, handlers } = await pairClient(bridge, "client_secret", "bs_secret", "1.8.0");
+  const { socket, handlers } = await pairClient(bridge, "client_secret", "bs_secret", "1.6.0");
   handlers.message(
     socket as unknown as PluginSocket,
     JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 52, title: "Secret", url: "https://secret.example/" }] } }),
@@ -1724,7 +1724,7 @@ test("paste_secret always needs approval and never carries or reports the secret
 
 test("emulate and downloads forward narrow parameters and redact download URLs", async () => {
   const { bridge } = makeBridge();
-  const { socket, handlers } = await pairClient(bridge, "client_scenarios", "bs_scenarios", "1.8.0");
+  const { socket, handlers } = await pairClient(bridge, "client_scenarios", "bs_scenarios", "1.6.0");
   handlers.message(
     socket as unknown as PluginSocket,
     JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 53, title: "Scenarios", url: "https://scenario.example/" }] } }),
@@ -1764,7 +1764,7 @@ test("emulate and downloads forward narrow parameters and redact download URLs",
 
 test("batch reuses the authorized plan and stops on navigation", async () => {
   const { bridge } = makeBridge();
-  const { socket, handlers } = await pairClient(bridge, "client_batch", "bs_batch", "1.8.0");
+  const { socket, handlers } = await pairClient(bridge, "client_batch", "bs_batch", "1.6.0");
   handlers.message(
     socket as unknown as PluginSocket,
     JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 54, title: "Batch", url: "https://batch.example/" }] } }),
@@ -1803,4 +1803,33 @@ test("batch reuses the authorized plan and stops on navigation", async () => {
   expect(history.output).toContain("snapshot_page");
   expect(history.output).toContain("click_element");
   expect(history.output).toContain("batch");
+});
+
+
+test("every new 1.6 capability refuses a 1.5.1 extension before dispatch", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_151", "bs_151", "1.5.1");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 61, title: "Old", url: "https://old.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+  const calls: [string, Record<string, unknown>][] = [
+    ["wait_response", { page, url: "*/api" }],
+    ["assert", { page, text: "Ready" }],
+    ["click_element", { page, ref: "e1", expect: { text: "Done" } }],
+    ["doctor", { page }],
+    ["handoff", { page }],
+    ["emulate", { page, color_scheme: "dark" }],
+    ["downloads", { page }],
+    ["batch", { page, steps: [{ tool: "snapshot_page", input: {} }] }],
+  ];
+  for (const [tool, input] of calls) {
+    const result = await bridge.callTool(tool, input, "ses_151");
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain('"code":"extension_outdated"');
+    expect(result.output).toContain("v1.6");
+  }
+  await expect(bridge.approved("paste_secret", { page, selector: "#pass" }, "ses_151")).rejects.toThrow("v1.6");
+  expect(framesOf(socket).some((frame) => typeof frame.method === "string" && frame.method.startsWith("page."))).toBe(false);
 });
