@@ -451,6 +451,7 @@ async function main(): Promise<void> {
     fetch(req) {
       const path = new URL(req.url).pathname;
       if (path === "/api") return Response.json({ ok: true });
+      if (path === "/api/method-only") return Response.json({ method: req.method });
       if (path === "/api/items") return Response.json({ items: ["real"] });
       if (path === "/echo") return new Response(req.headers.get("x-strata-test") ?? "none");
       if (path === "/json") return Response.json({ name: "strata", nested: { ok: true } });
@@ -1223,6 +1224,65 @@ async function main(): Promise<void> {
     const secondEcho = await callTool("evaluate_script", { page, expression: "fetch('/echo').then((r) => r.text())" });
     check(!secondEcho.is_error && secondEcho.output.endsWith("\nnone"), "a times=1 route retires after its single hit", secondEcho);
 
+    // Regression: 1.6.2 route json strings, method filter, console all, editing chords and batch preflight.
+    await callTool("unroute", { page, id: "all" });
+    const jsonStrRoute = await callTool("route", { page, url: "*/api/mock-json-str*", action: "fulfill", json: JSON.stringify({ source: "str-json" }) });
+    check(!jsonStrRoute.is_error, "route accepts a pre-serialized JSON string in json", jsonStrRoute.output);
+    const jsonStrFetch = await callTool("evaluate_script", {
+      page,
+      expression: "fetch('/api/mock-json-str').then(async (r) => { const j = await r.json(); return (typeof j) + ':' + j.source; })",
+    });
+    check(jsonStrFetch.output.endsWith("\nobject:str-json"), "json as a JSON string is fulfilled as an object, not double-encoded", jsonStrFetch.output);
+    const bothMock = await callTool("route", { page, url: "*/api/both*", action: "fulfill", json: { a: 1 }, body: '{"a":1}' });
+    check(bothMock.is_error === true, "route rejects json and body together", bothMock);
+    const methodRoute = await callTool("route", { page, url: "*/api/method-only*", action: "fulfill", method: "post", json: { method: "MOCKED" } });
+    check(!methodRoute.is_error && methodRoute.output.includes("POST */api/method-only*"), "route with method filter is listed with its method", methodRoute);
+    const methodFetch = await callTool("evaluate_script", {
+      page,
+      expression: "Promise.all([fetch('/api/method-only').then((r) => r.json()), fetch('/api/method-only', { method: 'POST' }).then((r) => r.json())]).then(([g, p]) => g.method + '/' + p.method)",
+    });
+    check(methodFetch.output.endsWith("\nGET/MOCKED"), "route(method='POST') mocks only POST and lets GET reach the server", methodFetch.output);
+    await callTool("unroute", { page, id: "all" });
+    const allConsole = await callTool("console_messages", { page, level: "all", limit: 200 });
+    check(!allConsole.is_error && allConsole.output.includes("data page booted"), "console_messages(level='all') returns unfiltered entries", allConsole.output);
+    const debugConsole = await callTool("console_messages", { page, level: "debug", limit: 50 });
+    check(!debugConsole.is_error, "console_messages(level='debug') matches the manifest schema", debugConsole.output);
+
+    await callTool("evaluate_script", {
+      page,
+      expression: `(() => { const el = document.createElement('input'); el.id = 'sel-check'; el.value = 'Grace'; el.style.cssText = 'position:fixed;left:20px;top:60px;z-index:9999'; document.body.append(el); el.focus(); el.setSelectionRange(5,5); return 'ready'; })()`,
+    });
+    for (const chord of ["meta+a", "ctrl+a"]) {
+      const pressed = await callTool("press_key", { page, selector: "#sel-check", key: chord });
+      const sel = await callTool("evaluate_script", {
+        page,
+        expression: "(() => { const el = document.getElementById('sel-check'); return el.selectionStart + ',' + el.selectionEnd; })()",
+      });
+      check(!pressed.is_error && sel.output.endsWith("\n0,5"), `press_key ${chord} selects the whole input on macOS`, { pressed, sel });
+      await callTool("evaluate_script", { page, expression: "document.getElementById('sel-check').setSelectionRange(2,2)" });
+    }
+    const replaceTyped = await callTool("press_key", { page, selector: "#sel-check", key: "meta+a" });
+    const replaceText = await callTool("press_key", { page, selector: "#sel-check", text: "Ada" });
+    const afterReplace = await callTool("evaluate_script", { page, expression: "document.getElementById('sel-check').value" });
+    check(!replaceTyped.is_error && !replaceText.is_error && afterReplace.output.endsWith("\nAda"), "select-all followed by text typing replaces the field value", afterReplace);
+
+    await callTool("evaluate_script", {
+      page,
+      expression: `(() => { const b = document.createElement('button'); b.id = 'pf-btn'; b.textContent = 'PF'; b.style.cssText = 'position:fixed;left:20px;bottom:20px;z-index:9999'; window.__pfClicks = 0; b.onclick = () => { window.__pfClicks += 1; }; document.body.append(b); return 'ready'; })()`,
+    });
+    const flatBatch = await callTool("batch", { page, steps: [{ tool: "click_element", selector: "#pf-btn" }] });
+    const emptyInputBatch = await callTool("batch", {
+      page,
+      steps: [{ tool: "snapshot_page", input: {} }, { tool: "click_element", input: {} }],
+    });
+    const afterFailedBatches = await callTool("evaluate_script", { page, expression: "String(window.__pfClicks)" });
+    check(flatBatch.is_error === true, "flat selector on a batch step is rejected", flatBatch);
+    check(emptyInputBatch.is_error && emptyInputBatch.output.includes("step.input"), "batch with missing action input fails preflight with a nesting hint", emptyInputBatch.output);
+    check(afterFailedBatches.output.endsWith("\n0"), "rejected batches produce zero click side effects", afterFailedBatches);
+    const goodBatch = await callTool("batch", { page, steps: [{ tool: "click_element", input: { selector: "#pf-btn" } }] });
+    const afterGoodBatch = await callTool("evaluate_script", { page, expression: "String(window.__pfClicks)" });
+    check(!goodBatch.is_error && afterGoodBatch.output.endsWith("\n1"), "a correctly nested batch click executes once", { goodBatch, afterGoodBatch });
+
     // Auto-wait: a button that appears late under an overlay that lifts later.
     await callTool("navigate_page", { page, url: `${origin}/delayed` });
     const lateClick = await callTool("click_element", { page, selector: "#late", timeout_ms: 5000 });
@@ -1278,10 +1338,17 @@ async function main(): Promise<void> {
     check(modsShown.output.includes("Condition met"), "the modified click reports ctrlKey", modsShown.output);
     const mouseDrag = await callTool("drag_element", { page, selector: "#drag-source", to_selector: "#drop-target", steps: 16, hold_ms: 120 });
     check(!mouseDrag.is_error, "browser_drag_element runs with a trusted mouse drag", mouseDrag.output);
+    check(mouseDrag.output.includes("no DOM drop event fired"), "pointer-only mouse drag reports that no DOM drop event fired", mouseDrag.output);
     const dragged = await callTool("wait_for", { page, text: "drag-dropped", timeout_ms: 1500 });
     check(dragged.output.includes("Condition met"), "the mouse drag drops on the target", dragged.output);
-    const html5Drag = await callTool("drag_element", { page, selector: "#h5-source", to_selector: "#h5-target" });
-    check(!html5Drag.is_error, "browser_drag_element runs on a draggable element", html5Drag.output);
+    const html5Drag = await callTool("drag_element", {
+      page,
+      selector: "#h5-source",
+      to_selector: "#h5-target",
+      expect: { text: "h5-dropped", timeout_ms: 3000 },
+    });
+    check(!html5Drag.is_error, "browser_drag_element runs on a draggable element with expect", html5Drag.output);
+    check(html5Drag.output.includes("(drop event fired)"), "HTML5 drag reports the drop event", html5Drag.output);
     const h5Dropped = await callTool("wait_for", { page, text: "h5-dropped", timeout_ms: 1500 });
     check(h5Dropped.output.includes("Condition met"), "the drag fires HTML5 dragstart/drop", h5Dropped.output);
     const confirmDismissed = await callTool("click_element", { page, selector: "#confirm-btn" });
@@ -1973,7 +2040,8 @@ async function main(): Promise<void> {
       wait_ms: 300,
     });
     check(
-      mutatingPaste.is_error === true && mutatingPaste.output.includes("did not handle the paste event"),
+      mutatingPaste.is_error === true &&
+        (mutatingPaste.output.includes("did not handle the paste event") || mutatingPaste.output.includes("没有处理 paste 事件")),
       "insert_html does not treat unrelated editor mutations as a successful paste or fallback",
       mutatingPaste.output,
     );

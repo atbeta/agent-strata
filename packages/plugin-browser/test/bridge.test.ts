@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginSocket } from "@agent-strata/plugin-sdk";
 import { BrowserBridge, isLoopbackHostHeader, isLoopbackPeer } from "../src/bridge";
+import { validateBrowserToolInput } from "../src/input-check";
 
 const ORIGIN = `chrome-extension://${"a".repeat(32)}`;
 let dir: string | undefined;
@@ -379,7 +380,7 @@ test("new click options are refused for an extension older than 1.2", async () =
   expect(result.output).toContain("Reload it in chrome://extensions");
   const invalid = await bridge.callTool("click_element", { page: grant.id, ref: "e1", button: "primary" }, "ses_old");
   expect(invalid.isError).toBe(true);
-  expect(invalid.output).toContain('button must be "left", "right" or "middle"');
+  expect(invalid.output).toContain('Invalid value for button of browser_click_element: "primary"');
   const oldDetail = await bridge.callTool("network", { page: grant.id, seq: 1 }, "ses_old");
   expect(oldDetail.isError).toBe(true);
   expect(oldDetail.output).toContain("network request detail needs the current Agent Handoff extension");
@@ -658,7 +659,7 @@ test("snapshot root/offset require extension 1.5, forward scoping, and render pa
 
   const badRoot = await bridge.callTool("snapshot_page", { page: pageId, root: 42 }, "ses_snap_new");
   expect(badRoot.isError).toBe(true);
-  expect(badRoot.output).toContain("root must be a CSS selector or an element ref string");
+  expect(badRoot.output).toContain("Wrong type for root of browser_snapshot_page");
   const badOffset = await bridge.callTool("snapshot_page", { page: pageId, offset: -1 }, "ses_snap_new");
   expect(badOffset.isError).toBe(true);
   expect(badOffset.output).toContain("offset must be an integer from 0 to 10000");
@@ -885,10 +886,10 @@ test("console_messages level filtering requires 1.5, normalizes levels, and reje
 
   const bad = await bridge.callTool("console_messages", { page: pageId, level: "fatal" }, "ses_console_new");
   expect(bad.isError).toBe(true);
-  expect(bad.output).toContain('unknown console level "fatal"');
+  expect(bad.output).toContain("Invalid value for level of browser_console_messages");
   const empty = await bridge.callTool("console_messages", { page: pageId, level: [] }, "ses_console_new");
   expect(empty.isError).toBe(true);
-  expect(empty.output).toContain("level must be one of");
+  expect(empty.output).toContain("Invalid value for level");
 
   const filteredPromise = bridge.callTool(
     "console_messages",
@@ -958,10 +959,10 @@ test("insert_html requires 1.5, validates input, forwards paste params, and fill
 
   const missing = await bridge.callTool("insert_html", { page: pageId, selector: "#editor" }, "ses_rich_new");
   expect(missing.isError).toBe(true);
-  expect(missing.output).toContain("html must be a string");
+  expect(missing.output).toContain("Missing required parameter(s) in browser_insert_html: html");
   const badReplace = await bridge.callTool("insert_html", { page: pageId, selector: "#editor", html: "<p>x</p>", replace: "yes" }, "ses_rich_new");
   expect(badReplace.isError).toBe(true);
-  expect(badReplace.output).toContain("replace must be a boolean");
+  expect(badReplace.output).toContain("Wrong type for replace of browser_insert_html");
   const badWait = await bridge.callTool("insert_html", { page: pageId, selector: "#editor", html: "<p>x</p>", wait_ms: -1 }, "ses_rich_new");
   expect(badWait.isError).toBe(true);
   expect(badWait.output).toContain("wait_ms must be an integer from 0 to 5000");
@@ -1059,7 +1060,7 @@ test("fill_element fields batch requires 1.5, normalizes text/paste/keys modes, 
     "ses_batch_new",
   );
   expect(badMode.isError).toBe(true);
-  expect(badMode.output).toContain('mode must be "text", "paste" or "keys"');
+  expect(badMode.output).toContain('Invalid value for fields[0].mode of browser_fill_element: "magic"');
   const conflict = await bridge.callTool(
     "fill_element",
     { page: pageId, fields: [{ selector: "#rich", value: "<p>x</p>", mode: "text", html: true }] },
@@ -1317,7 +1318,7 @@ test("fill_element single html, insert_html at:end, and snapshot filter share 1.
     "ses_rich2_new",
   );
   expect(badHtml.isError).toBe(true);
-  expect(badHtml.output).toContain("html must be a boolean");
+  expect(badHtml.output).toContain("Wrong type for html of browser_fill_element");
   const htmlDialog = await bridge.callTool(
     "fill_element",
     { page: pageId, selector: "#e", text: "<p>x</p>", html: true, dialog: { action: "accept" } },
@@ -1353,7 +1354,7 @@ test("fill_element single html, insert_html at:end, and snapshot filter share 1.
 
   const badAt = await bridge.callTool("insert_html", { page: pageId, selector: "#e", html: "<p>x</p>", at: "somewhere" }, "ses_rich2_new");
   expect(badAt.isError).toBe(true);
-  expect(badAt.output).toContain('at must be "caret", "end", or "new-block"');
+  expect(badAt.output).toContain("Invalid value for at of browser_insert_html");
   const endNeedsReplaceFalse = await bridge.callTool("insert_html", { page: pageId, selector: "#e", html: "<p>x</p>", at: "end" }, "ses_rich2_new");
   expect(endNeedsReplaceFalse.isError).toBe(true);
   expect(endNeedsReplaceFalse.output).toContain('at:"end" is only valid with replace:false');
@@ -1432,7 +1433,7 @@ test("structured failures and per-session history omit sensitive action inputs",
     "ses_failure",
   );
   expect(result.isError).toBe(true);
-  expect(result.output).toContain('"code":"bad_button"');
+  expect(result.output).toContain('"code":"bad_request"');
   expect(result.output).toContain('"actionSent":false');
   expect(result.output).toContain('"outcome":"not_sent"');
   expect(result.output).toContain('"retryable":false');
@@ -1440,7 +1441,7 @@ test("structured failures and per-session history omit sensitive action inputs",
   const history = await bridge.callTool("history", { failed_only: true }, "ses_failure");
   expect(history.output).toContain("click_element");
   expect(history.output).toContain("not_sent");
-  expect(history.output).toContain("code=bad_button");
+  expect(history.output).toContain("code=bad_request");
   expect(history.output).not.toContain("do-not-record");
   expect(history.output).not.toContain("Sensitive label");
   const other = await bridge.callTool("history", {}, "ses_other");
@@ -1948,7 +1949,7 @@ test("every new 1.6 capability refuses a 1.5.1 extension before dispatch", async
     ["assert", { page, text: "Ready" }],
     ["click_element", { page, ref: "e1", expect: { text: "Done" } }],
     ["doctor", { page }],
-    ["handoff", { page }],
+    ["handoff", { page, reason: "manual step" }],
     ["emulate", { page, color_scheme: "dark" }],
     ["downloads", { page }],
     ["batch", { page, steps: [{ tool: "snapshot_page", input: {} }] }],
@@ -2010,6 +2011,7 @@ test("unknown parameters are rejected with allowed keys and actionable hints ins
   );
   expect(badHtmlType.isError).toBe(true);
   expect(badHtmlType.output).toContain("browser_insert_html");
+  expect(badHtmlType.output).toContain("Wrong type for html");
 
   // Unknown parameter inside a batch step fails before execution.
   const badBatchStep = await bridge.callTool(
@@ -2092,4 +2094,210 @@ test("insert_html at:'new-block' requires 1.6.1 + replace:false and batch allows
     "ses_nb",
   );
   expect(expanded?.map((s) => s.tool)).toEqual(["scroll_page", "hover_element", "insert_html"]);
+});
+
+
+async function pairedPage(
+  bridge: BrowserBridge,
+  tag: string,
+  version: string,
+): Promise<{ socket: { sent: string[] }; handlers: UpgradeHandlers; page: string }> {
+  const { socket, handlers } = await pairClient(bridge, `client_${tag}`, `bs_${tag}`, version);
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 400, title: tag, url: `https://${tag}.example/` }] } }),
+  );
+  return { socket, handlers, page: lastState(socket).grants[0]!.id };
+}
+
+test("console_messages accepts 'all' without a version gate and matches its manifest schema", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers, page } = await pairedPage(bridge, "console-all", "1.4.0");
+  const levels = ["all", "error", "warning", "info", "log", "debug", "warn", "verbose"];
+  for (const level of [...levels, ...levels.map((l) => [l])]) {
+    expect(validateBrowserToolInput("console_messages", { page, level })).toBeUndefined();
+  }
+  expect(validateBrowserToolInput("console_messages", { page, level: [] })).toBeDefined();
+  expect(validateBrowserToolInput("console_messages", { page, level: 123 })).toBeDefined();
+
+  for (const level of ["all", ["all", "log"]]) {
+    const pending = bridge.callTool("console_messages", { page, level }, "ses_console_all");
+    await Bun.sleep(5);
+    const req = latestRequest(socket, "page.console");
+    expect(req.params.level).toBeUndefined();
+    answerRequest(handlers, socket, req, { entries: [{ seq: 1, level: "info", text: "all works" }] });
+    const res = await pending;
+    expect(res.isError).toBeUndefined();
+    expect(res.output).toContain("all works");
+  }
+});
+
+test("route json never double-encodes pre-serialized strings and method filters with 1.6.2 gate", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers, page } = await pairedPage(bridge, "route-json", "1.6.2");
+
+  const sendRoute = async (input: Record<string, unknown>) => {
+    const before = framesOf(socket).filter((frame) => frame.method === "page.route").length;
+    const pending = bridge.callTool("route", { page, action: "fulfill", ...input }, "ses_route");
+    await Bun.sleep(5);
+    const reqs = framesOf(socket).filter((frame) => frame.method === "page.route");
+    const req = reqs[reqs.length - 1]! as unknown as { id: string; params: Record<string, unknown> };
+    const params = { ...req.params };
+    answerRequest(handlers, socket, req, {
+      id: "r1",
+      routes: [{ id: "r1", url: input.url, action: "fulfill", status: 200, hits: 0, ...(params.method ? { method: params.method } : {}) }],
+    });
+    const result = await pending;
+    expect(framesOf(socket).filter((frame) => frame.method === "page.route").length).toBe(before + 1);
+    return { params, result };
+  };
+
+  const fromObj = await sendRoute({ url: "*/api/r1*", json: { source: "mocked" } });
+  expect(fromObj.params.body).toBe('{"source":"mocked"}');
+  expect(fromObj.params.content_type).toBe("application/json");
+
+  const fromRawString = await sendRoute({ url: "*/api/r2*", json: '{"source": "mocked"}' });
+  expect(fromRawString.params.body).toBe('{"source": "mocked"}');
+
+  const fromPadded = await sendRoute({ url: "*/api/r3*", json: '  {"n": 1}\n' });
+  expect(fromPadded.params.body).toBe('{"n": 1}');
+
+  const fromPlain = await sendRoute({ url: "*/api/r4*", json: "plain string" });
+  expect(fromPlain.params.body).toBe('"plain string"');
+
+  const fromBody = await sendRoute({ url: "*/api/r5*", body: '{"raw":1}' });
+  expect(fromBody.params.body).toBe('{"raw":1}');
+  expect(fromBody.params.content_type).toBe("text/plain");
+
+  const withMethod = await sendRoute({ url: "*/api/r6*", method: "post", json: { ok: true } });
+  expect(withMethod.params.method).toBe("POST");
+  expect(withMethod.result.output).toContain("POST */api/r6*");
+
+  const beforeConflict = framesOf(socket).filter((frame) => frame.method === "page.route").length;
+  const conflict = await bridge.callTool(
+    "route",
+    { page, url: "*/api/conflict*", action: "fulfill", json: { a: 1 }, body: '{"a":1}' },
+    "ses_route",
+  );
+  expect(conflict.isError).toBe(true);
+  expect(conflict.output).toContain("not both");
+  expect(framesOf(socket).filter((frame) => frame.method === "page.route").length).toBe(beforeConflict);
+
+  const { bridge: oldBridge } = makeBridge();
+  const old = await pairedPage(oldBridge, "route-method-old", "1.6.1");
+  const refused = await oldBridge.callTool(
+    "route",
+    { page: old.page, url: "*/api*", action: "abort", method: "POST" },
+    "ses_route_old",
+  );
+  expect(refused.isError).toBe(true);
+  expect(refused.output).toContain("v1.6.2");
+  expect(framesOf(old.socket).some((frame) => frame.method === "page.route")).toBe(false);
+});
+
+test("press_key maps standard editing chords to CDP commands with a 1.6.2 gate", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers, page } = await pairedPage(bridge, "press-cmd", "1.6.2");
+
+  const cases: [string, string | undefined][] = [
+    ["ctrl+a", "selectAll"],
+    ["meta+a", "selectAll"],
+    ["cmd+z", "undo"],
+    ["meta+shift+z", "redo"],
+    ["ctrl+y", "redo"],
+    ["meta+c", "copy"],
+    ["ctrl+x", "cut"],
+    ["meta+v", "paste"],
+    ["ctrl+alt+a", undefined],
+    ["Enter", undefined],
+  ];
+  for (const [key, command] of cases) {
+    const pending = bridge.callTool("press_key", { page, key }, "ses_press_cmd");
+    await Bun.sleep(5);
+    const req = latestRequest(socket, "page.press");
+    expect(req.params.key).toBe(key);
+    expect(req.params.command).toBe(command);
+    answerRequest(handlers, socket, req, { ok: true });
+    const result = await pending;
+    expect(result.isError).toBeUndefined();
+  }
+
+  const { bridge: oldBridge } = makeBridge();
+  const old = await pairedPage(oldBridge, "press-cmd-old", "1.6.1");
+  const refused = await oldBridge.callTool("press_key", { page: old.page, key: "ctrl+a" }, "ses_press_old");
+  expect(refused.isError).toBe(true);
+  expect(refused.output).toContain("v1.6.2");
+  expect(framesOf(old.socket).some((frame) => frame.method === "page.press")).toBe(false);
+});
+
+test("batch preflights action step inputs before any step runs", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers, page } = await pairedPage(bridge, "batch-pre", "1.6.2");
+
+  expect(
+    bridge.nestedToolCalls(
+      "batch",
+      { page, steps: [{ tool: "snapshot_page" }, { tool: "click_element" }] },
+      "ses_batch_pre",
+    )?.length,
+  ).toBe(2);
+
+  const failed = await bridge.callTool(
+    "batch",
+    { page, steps: [{ tool: "snapshot_page" }, { tool: "click_element" }] },
+    "ses_batch_pre",
+  );
+  expect(failed.isError).toBe(true);
+  expect(failed.output).toContain("bad_batch");
+  expect(failed.output).toContain("step.input");
+  expect(framesOf(socket).some((frame) => frame.method === "page.snapshot" || frame.method === "page.click")).toBe(false);
+
+  const keyless = await bridge.callTool(
+    "batch",
+    { page, steps: [{ tool: "press_key", input: {} }] },
+    "ses_batch_pre",
+  );
+  expect(keyless.isError).toBe(true);
+  expect(keyless.output).toContain("needs key or text");
+
+  const okBatch = bridge.callTool(
+    "batch",
+    { page, steps: [{ tool: "click_element", input: { selector: "#btn" } }] },
+    "ses_batch_pre",
+  );
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.doctor"), { navEpoch: 0 });
+  await Bun.sleep(5);
+  const click = latestRequest(socket, "page.click");
+  expect(click.params.selector).toBe("#btn");
+  answerRequest(handlers, socket, click, { ok: true });
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.doctor"), { navEpoch: 0 });
+  const okResult = await okBatch;
+  expect(okResult.isError).toBeUndefined();
+  expect(okResult.output).toContain("Batch completed: 1/1");
+});
+
+test("drag_element supports expect and reports whether a drop event fired", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers, page } = await pairedPage(bridge, "drag-drop", "1.6.2");
+  expect(validateBrowserToolInput("drag_element", { page, selector: "#a", to_selector: "#b", expect: { text: "Done" } })).toBeUndefined();
+
+  const first = bridge.callTool("drag_element", { page, selector: "#a", to_selector: "#b", expect: { text: "Done" } }, "ses_drag");
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.drag"), { ok: true, docChanged: false, drops: 1 });
+  await Bun.sleep(5);
+  const wait = latestRequest(socket, "page.wait");
+  answerRequest(handlers, socket, wait, { met: true, waitedMs: 20 });
+  const res1 = await first;
+  expect(res1.isError).toBeUndefined();
+  expect(res1.output).toContain("(drop event fired)");
+  expect(res1.output).toContain("Page conditions met");
+
+  const second = bridge.callTool("drag_element", { page, selector: "#a", to_selector: "#b" }, "ses_drag");
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.drag"), { ok: true, docChanged: false, drops: 0 });
+  const res2 = await second;
+  expect(res2.isError).toBeUndefined();
+  expect(res2.output).toContain("no DOM drop event fired");
 });

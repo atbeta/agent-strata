@@ -98,7 +98,7 @@ const expectation = {
 export const manifest: PluginManifest = {
   id: "browser",
   name: "Chrome browser",
-  version: "1.6.1",
+  version: "1.6.2",
   description:
     "Work with tabs in the reader's own Chrome — every normal tab in shared mode, or the tabs the reader hands over in handoff mode: read page structure, click, type, navigate, screenshot, and inspect console or network output. Off until the reader enables it and pairs the Chrome extension.",
   summary: "Use tabs in the reader's Chrome",
@@ -470,7 +470,7 @@ export const manifest: PluginManifest = {
     {
       name: "batch",
       description:
-        "Run 1–12 whitelisted browser calls sequentially on one page in a single round trip. Allowed: snapshot_page, read_text, list_frames, text_events, console_messages, network, wait_for, wait_response, assert, click_element, hover_element, fill_element, insert_html, press_key and scroll_page. Prefer selector or text targeting (or refs from an earlier snapshot) for action steps. The host expands and authorizes every step independently before execution, including protected-site and deny rules. Stops on the first failure, cancellation, navigation, or 90-second total budget. No navigate/open/evaluate/route/close steps.",
+        'Run 1–12 whitelisted browser calls sequentially on one page in a single round trip. Allowed: snapshot_page, read_text, list_frames, text_events, console_messages, network, wait_for, wait_response, assert, click_element, hover_element, fill_element, insert_html, press_key and scroll_page. Each step MUST wrap that tool\'s arguments in its "input" object — e.g. { "steps": [{ "tool": "click_element", "input": { "selector": "#save" } }, { "tool": "press_key", "input": { "key": "Enter" } }] }. Never put selector/ref on the step itself. Prefer selector or text targeting inside "input" (or refs from an earlier snapshot). Steps missing required action arguments fail validation before any step runs. The host expands and authorizes every step independently before execution, including protected-site and deny rules. Stops on the first failure, cancellation, navigation, or 90-second total budget. No navigate/open/evaluate/route/close steps.',
       input: {
         type: "object",
         properties: {
@@ -483,7 +483,11 @@ export const manifest: PluginManifest = {
               type: "object",
               properties: {
                 tool: { type: "string", enum: [...BATCH_TOOL_NAMES] },
-                input: { type: "object", description: "That tool's normal input; page is inherited from the batch and cannot differ." },
+                input: {
+                  type: "object",
+                  description:
+                    'Required for action steps. That tool\'s normal arguments object (e.g. { "selector": "#save" } for click_element); page is inherited from the batch and cannot differ.',
+                },
               },
               required: ["tool"],
               additionalProperties: false,
@@ -582,7 +586,7 @@ export const manifest: PluginManifest = {
     {
       name: "drag_element",
       description:
-        "Drag one element onto another with a real trusted mouse drag, named by refs from the latest browser_snapshot_page or unique CSS selectors (with optional frame): ref/selector is the element to grab and to_ref/to_selector is the drop target (both must be visible in the viewport; the source is scrolled into view first). Sends mousePressed, several mouseMoved steps with the button held, then mouseReleased. Use for row sorting, kanban cards, layer lists and drag-to-resize handles.",
+        "Drag one element onto another with a real trusted mouse drag, named by refs from the latest browser_snapshot_page or unique CSS selectors (with optional frame): ref/selector is the element to grab and to_ref/to_selector is the drop target (both are scrolled/measured into the viewport before pressing the mouse; increase steps for long lists or virtualized drag libraries). Sends mousePressed, several mouseMoved steps with the button held, then mouseReleased. HTML5 drop targets must call preventDefault() on dragover for the browser to fire drop; the result notes whether a drop event fired. Use expect (or browser_assert afterwards) to verify the resulting order/state before claiming success. Use for row sorting, kanban cards, layer lists and drag-to-resize handles.",
       input: {
         type: "object",
         properties: {
@@ -600,6 +604,7 @@ export const manifest: PluginManifest = {
             description: "Pause after pressing before moving, for drag thresholds; default 100.",
           },
           timeout_ms: actionWait,
+          expect: expectation,
         },
         additionalProperties: false,
       },
@@ -729,13 +734,13 @@ export const manifest: PluginManifest = {
     {
       name: "press_key",
       description:
-        "Press a key or chord in the page (or target frame): Enter, Tab, Escape, Backspace, Delete, ArrowUp / ArrowDown / ArrowLeft / ArrowRight, Home, End, PageUp, PageDown, Space, or a single character. Chords join modifiers with +, such as ctrl+a, shift+Tab or meta+k. Give ref (or selector) to focus that element first. To type text one character at a time with real keydown/keyup events, pass text (and optional delay_ms) instead of key — use this for chips/ng-select/typeahead widgets that only react to keystrokes or need a per-key delay. A key press can submit data.",
+        "Press a key or chord in the page (or target frame): Enter, Tab, Escape, Backspace, Delete, ArrowUp / ArrowDown / ArrowLeft / ArrowRight, Home, End, PageUp, PageDown, Space, or a single character. Chords join modifiers with +, such as ctrl+a, shift+Tab or meta+k. Standard editing chords (select all: ctrl+a or meta+a; copy, cut, paste, undo, and redo with ctrl or meta, e.g. meta+c / ctrl+c / meta+z) execute the browser editing command reliably on all platforms while still firing trusted keydown events. On macOS, reader-style text selection shortcuts normally use meta (Cmd). Give ref (or selector) to focus that element first. To type text one character at a time with real keydown/keyup events, pass text (and optional delay_ms) instead of key — use this for chips/ng-select/typeahead widgets that only react to keystrokes or need a per-key delay. To replace an input's whole value prefer fill_element, or press_key select-all followed by text. A key press can submit data.",
       input: {
         type: "object",
         properties: {
           page,
           frame,
-          key: { type: "string", description: "Key name or modifier+key chord, e.g. Enter or ctrl+a. Omit when using text." },
+          key: { type: "string", description: 'Key name or modifier+key chord, e.g. Enter, ctrl+a or meta+a (both select all). Omit when using text.' },
           text: {
             type: "string",
             description:
@@ -903,18 +908,21 @@ export const manifest: PluginManifest = {
     {
       name: "route",
       description:
-        "Intercept this page's requests whose URL matches a pattern (* matches anything, ? one character, e.g. *://*/api/users*): fulfill them with a mocked response (status, json or body, headers), abort them with a network error, or continue them with request headers added or replaced (a Cookie or Authorization header scoped to this tab, without touching the reader's cookie jar). Only this tab is affected, including its cross-origin frames; routes end on browser_unroute, release, or stop. The newest matching route wins; times limits how often it applies.",
+        "Intercept this page's requests whose URL matches a pattern (* matches anything, ? one character, e.g. *://*/api/users*) and optionally whose HTTP method matches `method`: fulfill them with a mocked response (status, json or body, headers), abort them with a network error, or continue them with request headers added or replaced (a Cookie or Authorization header scoped to this tab, without touching the reader's cookie jar). Only this tab is affected, including its cross-origin frames; routes end on browser_unroute, release, or stop. The newest matching route wins; times limits how often it applies.",
       input: {
         type: "object",
         properties: {
           page,
           url: { type: "string", description: "URL glob pattern, e.g. *://*/api/users*." },
-          method: { type: "string", description: "Optional HTTP method to match, e.g. GET or POST." },
-          action: { type: "string", enum: ["fulfill", "abort", "continue"], description: "fulfill returns a mock response, abort fails the request, continue forwards it with optional headers." },
+          method: { type: "string", description: "Optional HTTP method to match (case-insensitive, e.g. GET or POST). Only matching requests are intercepted; other methods on the same URL pass through untouched. Needs extension 1.6.2+." },
+          action: { type: "string", enum: ["fulfill", "abort", "continue"], description: 'fulfill (default) returns a mock response, abort fails the request, continue forwards it with optional headers.' },
           status: { type: "integer", minimum: 100, maximum: 599, description: "With fulfill: HTTP status code; default 200." },
           content_type: { type: "string", description: "With fulfill: Content-Type header (default application/json for json, text/plain for body)." },
-          body: { type: "string", description: "With fulfill: response body text." },
-          json: { description: "With fulfill: JSON-serializable response body; cannot be combined with body." },
+          body: { type: "string", description: "With fulfill: response body text. Cannot be combined with json." },
+          json: {
+            description:
+              'With fulfill: response body as JSON (Content-Type defaults to application/json). Pass a JSON-serializable value (object, array, string, number, boolean, null) OR a pre-serialized JSON string like \'{"ok":true}\' — a string that parses as JSON is sent verbatim without double-encoding; a plain non-JSON string is encoded as a JSON string. Cannot be combined with body.',
+          },
           error: {
             type: "string",
             description: "With abort: Chrome network error reason (e.g. Failed, TimedOut, ConnectionRefused, InternetDisconnected).",
@@ -931,7 +939,7 @@ export const manifest: PluginManifest = {
           },
           times: { type: "integer", minimum: 1, maximum: 1000, description: "Stop matching after this many requests; omit for every matching request." },
         },
-        required: ["url", "action"],
+        required: ["url"],
         additionalProperties: false,
       },
       policy: { default: "allow", risk: "write" },
@@ -1017,7 +1025,18 @@ export const manifest: PluginManifest = {
         properties: {
           page,
           frame,
-          level: { type: "string", enum: ["all", "error", "warning", "info", "log"], description: "Default all." },
+          level: {
+            anyOf: [
+              { type: "string", enum: ["all", "error", "warning", "info", "log", "debug", "warn", "verbose"] },
+              {
+                type: "array",
+                minItems: 1,
+                items: { type: "string", enum: ["all", "error", "warning", "info", "log", "debug", "warn", "verbose"] },
+              },
+            ],
+            description:
+              'Filter by level: "all" (default, same as omitting) or one of "error", "warning", "info", "log", "debug" ("warn"/"verbose" accepted as aliases), or a non-empty array of those levels. Omit to get everything.',
+          },
           after: { type: "integer", minimum: 0, description: "Only return messages with sequence number > after." },
           limit: { type: "integer", minimum: 1, maximum: 200, description: "Default 50." },
         },

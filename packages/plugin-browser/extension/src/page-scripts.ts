@@ -417,6 +417,17 @@ function resolver(target: Target): string {
  * true, occlusion checks are skipped so custom overlays and continuously
  * animating elements can still be clicked.
  */
+export const DRAG_PROBE_EXPRESSION = `(() => {
+  const w = window;
+  if (!w.__strataDragProbe) {
+    const s = { drops: 0, dragstarts: 0 };
+    Object.defineProperty(w, "__strataDragProbe", { value: s, configurable: true });
+    document.addEventListener("dragstart", () => { s.dragstarts += 1; }, true);
+    document.addEventListener("drop", () => { s.drops += 1; }, true);
+  }
+  return { drops: w.__strataDragProbe.drops, dragstarts: w.__strataDragProbe.dragstarts };
+})()`;
+
 export function boxExpression(
   target: Target,
   scroll = true,

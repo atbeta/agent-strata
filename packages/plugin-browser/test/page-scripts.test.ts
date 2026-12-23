@@ -8,6 +8,7 @@ const expressions: Record<string, string> = {
   snapshot: scripts.snapshotExpression(200, true, "f1", "with-text", { ref: "e1" }, 5),
   box: scripts.boxExpression(target, true, false, { x: 1, y: 2 }),
   boxWithoutScroll: scripts.boxExpression({ text: "it's `quoted` ${here}", exact: true }, false),
+  dragProbe: scripts.DRAG_PROBE_EXPRESSION,
   scroll: scripts.containerScrollInfoExpression(target),
   observer: scripts.TEXT_OBSERVER_SCRIPT,
   fill: scripts.fillExpression(target, "a\n\"b\""),

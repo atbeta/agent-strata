@@ -613,6 +613,34 @@ describe("the MCP endpoint ACP agents are handed", () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
+  test("a 4xx error thrown during authorization returns its status and clean message instead of a 500", async () => {
+    const { host, dataDir } = openHost();
+    await host.enable("echo");
+    const routeWith = (authorize: () => Promise<{ allow: true }>) =>
+      pluginRoute(
+        new Request("http://x/plugins/echo/tools/say", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ session_id: "opencode:ses_auth", input: { text: "hi" } }),
+        }),
+        new URL("http://x/plugins/echo/tools/say"),
+        {
+          host,
+          resolveSession: (id) => id,
+          authorize,
+          directoryOf: () => undefined,
+          json: (data: unknown, status = 200) => Response.json(data, { status }),
+          onChanged: () => () => {},
+          ready: Promise.resolve(),
+        },
+      );
+    const clientError = await routeWith(() => Promise.reject(Object.assign(new Error("Step 1 input invalid"), { status: 400 })));
+    expect(clientError?.status).toBe(400);
+    expect(await clientError?.json()).toEqual({ error: "Step 1 input invalid" });
+    await expect(routeWith(() => Promise.reject(new Error("internal boom")))).rejects.toThrow("internal boom");
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
   test("initialize, tools/list and tools/call speak the protocol", async () => {
     const { host } = openHost();
     await host.enable("echo");

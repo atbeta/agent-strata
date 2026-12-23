@@ -288,7 +288,63 @@ const WRITE_TOOLS = new Set([
   "scroll_page",
   "unroute",
 ]);
-const EXPECT_TOOLS = new Set(["click_element", "fill_element", "press_key", "navigate_page"]);
+const EXPECT_TOOLS = new Set(["click_element", "fill_element", "press_key", "navigate_page", "drag_element"]);
+
+function editingCommandForChord(chord: string): string | undefined {
+  const parts = chord
+    .split("+")
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean);
+  if (parts.length < 2) return undefined;
+  const key = parts[parts.length - 1]!;
+  let ctrl = false;
+  let meta = false;
+  let shift = false;
+  let alt = false;
+  for (const mod of parts.slice(0, -1)) {
+    if (mod === "ctrl" || mod === "control") ctrl = true;
+    else if (mod === "meta" || mod === "cmd" || mod === "command") meta = true;
+    else if (mod === "shift") shift = true;
+    else if (mod === "alt" || mod === "option") alt = true;
+    else return undefined;
+  }
+  if (alt || ctrl === meta) return undefined;
+  if (key === "z") return shift ? "redo" : "undo";
+  if (shift) return undefined;
+  if (key === "a") return "selectAll";
+  if (key === "c") return "copy";
+  if (key === "x") return "cut";
+  if (key === "v") return "paste";
+  if (key === "y") return "redo";
+  return undefined;
+}
+
+function batchStepProblem(tool: string, input: Record<string, unknown>): string | undefined {
+  const hasTarget = typeof input.ref !== "undefined" || (typeof input.selector === "string" && input.selector.trim().length > 0) ||
+    (typeof input.text === "string" && input.text.trim().length > 0);
+  const hasRefOrSelector = (typeof input.ref === "string" && input.ref.trim().length > 0) ||
+    (typeof input.selector === "string" && input.selector.trim().length > 0);
+  switch (tool) {
+    case "click_element":
+      return hasTarget || isObject(input.position) ? undefined : "needs a target (selector, ref, text, or position)";
+    case "hover_element":
+      return hasTarget ? undefined : "needs a target (selector, ref, or text)";
+    case "fill_element":
+      if (Array.isArray(input.fields) && input.fields.length > 0) return undefined;
+      return hasRefOrSelector && typeof input.text === "string"
+        ? undefined
+        : "needs either fields, or a selector/ref together with text";
+    case "insert_html":
+      return hasRefOrSelector && typeof input.html === "string" ? undefined : "needs a selector/ref and html";
+    case "press_key":
+      return (typeof input.key === "string" && input.key.trim().length > 0) ||
+        (typeof input.text === "string" && input.text.length > 0)
+        ? undefined
+        : "needs key or text";
+    default:
+      return undefined;
+  }
+}
 const HISTORY_LIMIT = 50;
 const BATCH_TOOLS = new Set<string>(BATCH_TOOL_NAMES);
 const PROTECTED_TOOLS = new Set(
@@ -1575,8 +1631,6 @@ export class BrowserBridge {
   private batchSteps(raw: Record<string, unknown>, sessionId: string): BatchStep[] {
     const input = raw as BatchInput;
     if (input[BATCH_PLAN]) return input[BATCH_PLAN];
-    const outerErr = validateBrowserToolInput("batch", input);
-    if (outerErr) throw new BrowserError(outerErr, "bad_request", 400);
     if (!Array.isArray(input.steps) || input.steps.length < 1 || input.steps.length > 12) {
       throw new BrowserError(
         `steps must contain 1–12 items: [{ tool, input }]. Allowed tools: ${BATCH_TOOL_NAMES.join(", ")}.`,
@@ -1596,8 +1650,6 @@ export class BrowserBridge {
         throw new BrowserError(`Step ${index + 1} input must be an object.`, "bad_batch", 400);
       }
       const stepInput: Record<string, unknown> = { ...(isObject(rawStep.input) ? rawStep.input : {}) };
-      const stepErr = validateBrowserToolInput(rawStep.tool, stepInput);
-      if (stepErr) throw new BrowserError(`Step ${index + 1}: ${stepErr}`, "bad_request", 400);
       if (input.page !== undefined) {
         if (stepInput.page !== undefined && stepInput.page !== input.page) {
           throw new BrowserError("Every batch step must use the batch's page.", "bad_batch", 400);
@@ -2740,6 +2792,19 @@ export class BrowserBridge {
 
   private async batchTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     const steps = this.batchSteps(input, sessionId);
+    for (let index = 0; index < steps.length; index++) {
+      const step = steps[index]!;
+      const stepErr = validateBrowserToolInput(step.tool, step.input);
+      if (stepErr) throw new BrowserError(`Step ${index + 1}: ${stepErr}`, "bad_request", 400);
+      const missing = batchStepProblem(step.tool, step.input);
+      if (missing) {
+        throw new BrowserError(
+          `Step ${index + 1} (${step.tool}) ${missing}. Wrap that tool's arguments in step.input, e.g. { "tool": ${JSON.stringify(step.tool)}, "input": { "selector": "#target" } } — putting selector/ref on the step itself is invalid and agent runtimes strip such undeclared step keys before the tool runs.`,
+          "bad_batch",
+          400,
+        );
+      }
+    }
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
     this.requireExtensionFor(grant, [1, 6], "browser_batch");
@@ -2855,9 +2920,10 @@ export class BrowserBridge {
     }
     if (required) {
       throw new BrowserError(
-        allowText
+        (allowText
           ? "Give ref (from browser_snapshot_page), a CSS selector, or visible text."
-          : "Give ref (from browser_snapshot_page) or a CSS selector.",
+          : "Give ref (from browser_snapshot_page) or a CSS selector.") +
+          " If you already passed a target key, check its spelling and nesting — undeclared parameter names are stripped by agent runtimes before reaching the tool.",
         "bad_target",
         400,
       );
@@ -2963,14 +3029,20 @@ export class BrowserBridge {
     }
     const steps = intIn(input.steps, 12, 2, 60);
     const hold = intIn(input.hold_ms, 100, 0, 1000);
-    await this.sendToGrant(
+    const result = await this.sendToGrant<{ drops?: unknown }>(
       grant,
       "page.drag",
       { ...frame, ...from.params, ...to.params, steps, hold_ms: hold },
       signal,
     );
     this.touch(grant);
-    return { output: `Page ${grant.id}: dragged ${from.label} to ${to.label}.` + this.pauseNote(grant) };
+    const dropNote =
+      typeof result?.drops !== "number"
+        ? ""
+        : result.drops > 0
+          ? " (drop event fired)"
+          : " (mouse released, but no DOM drop event fired — normal for pointer-based drag; for HTML5 drag the target must preventDefault() on dragover. Verify state with expect or browser_assert)";
+    return { output: `Page ${grant.id}: dragged ${from.label} to ${to.label}${dropNote}.` + this.pauseNote(grant) };
   }
 
   private modifiersIn(raw: unknown): string[] {
@@ -3234,11 +3306,14 @@ export class BrowserBridge {
     }
     if (input.delay_ms !== undefined) throw new BrowserError("delay_ms is only valid with text.", "bad_delay", 400);
     if (input.dialog !== undefined) this.requireExtensionFor(grant, [1, 2], "dialog handling");
+    const command = editingCommandForChord(input.key);
+    if (command) this.requireExtensionFor(grant, [1, 6, 2], "editing key commands");
     const frame = this.frameIn(input, grant);
     const dialog = this.dialogIn(input);
     const params: Record<string, unknown> = {
       ...frame,
       key: input.key,
+      ...(command ? { command } : {}),
       ...this.targetIn(input, false, grant).params,
       ...dialog,
     };
@@ -3611,14 +3686,39 @@ export class BrowserBridge {
     }
     const action = input.action === "abort" || input.action === "continue" ? input.action : "fulfill";
     const params: Record<string, unknown> = { url: input.url, action };
+    if (input.method !== undefined) {
+      if (typeof input.method !== "string" || !/^[A-Za-z][A-Za-z0-9-]{0,31}$/.test(input.method.trim())) {
+        throw new BrowserError("method must be an HTTP method token such as GET or POST", "bad_route", 400);
+      }
+      this.requireExtensionFor(grant, [1, 6, 2], "route method filter");
+      params.method = input.method.trim().toUpperCase();
+    }
     if (action === "fulfill") {
       params.status = intIn(input.status, 200, 100, 599);
+      if (input.json !== undefined && input.body !== undefined) {
+        throw new BrowserError("Give json or body for a fulfilled route, not both.", "bad_route", 400);
+      }
       let body: string | undefined;
       if (input.json !== undefined) {
-        body = JSON.stringify(input.json);
+        if (typeof input.json === "string") {
+          const trimmed = input.json.trim();
+          try {
+            JSON.parse(trimmed);
+            body = trimmed;
+          } catch {
+            body = JSON.stringify(input.json);
+          }
+        } else {
+          try {
+            body = JSON.stringify(input.json);
+          } catch {
+            throw new BrowserError("json must be JSON-serializable", "bad_route", 400);
+          }
+        }
         params.content_type = "application/json";
       } else if (typeof input.body === "string") {
         body = input.body;
+        params.content_type = "text/plain";
       }
       if (body !== undefined) {
         if (body.length > 2_000_000) throw new BrowserError("the mocked body is limited to 2 MB", "bad_route", 400);
@@ -3676,7 +3776,8 @@ export class BrowserBridge {
     const lines = routes.map((route) => {
       const status = typeof route.status === "number" ? ` ${route.status}` : "";
       const times = typeof route.times === "number" ? `, ${route.times} time(s)` : "";
-      return `- ${textIn(route.id, "?", 10)}: ${textIn(route.url, "", 300)} → ${textIn(route.action, "?", 10)}${status} (hits ${Number(route.hits) || 0}${times})`;
+      const method = typeof route.method === "string" && route.method ? `${textIn(route.method, "", 32)} ` : "";
+      return `- ${textIn(route.id, "?", 10)}: ${method}${textIn(route.url, "", 300)} → ${textIn(route.action, "?", 10)}${status} (hits ${Number(route.hits) || 0}${times})`;
     });
     return `Active routes (newest wins):\n${lines.join("\n")}`;
   }
@@ -3827,23 +3928,29 @@ export class BrowserBridge {
     const params: Record<string, unknown> = { limit: intIn(input.limit, 50, 1, 200) };
     if (typeof input.after === "number" && Number.isFinite(input.after)) params.after = Math.max(0, Math.floor(input.after));
     let levels: string[] = [];
+    let allLevels = false;
     if (input.level !== undefined) {
       const rawLevels = Array.isArray(input.level) ? input.level : [input.level];
       if (rawLevels.length === 0) {
-        throw new BrowserError('level must be one of "error", "warning", "info", "log", "debug" (or an array of them).', "bad_level", 400);
+        throw new BrowserError('level must be "all" or one of "error", "warning", "info", "log", "debug" (or an array of them).', "bad_level", 400);
       }
       for (const raw of rawLevels) {
         if (typeof raw !== "string") {
-          throw new BrowserError('level must be one of "error", "warning", "info", "log", "debug" (or an array of them).', "bad_level", 400);
+          throw new BrowserError('level must be "all" or one of "error", "warning", "info", "log", "debug" (or an array of them).', "bad_level", 400);
         }
         let level = raw.toLowerCase();
         if (level === "warn") level = "warning";
         else if (level === "verbose") level = "debug";
+        if (level === "all") {
+          allLevels = true;
+          continue;
+        }
         if (!["error", "warning", "info", "log", "debug"].includes(level)) {
-          throw new BrowserError(`unknown console level "${raw}"; use error, warning, info, log, or debug.`, "bad_level", 400);
+          throw new BrowserError(`unknown console level "${raw}"; use all, error, warning, info, log, or debug.`, "bad_level", 400);
         }
         if (!levels.includes(level)) levels.push(level);
       }
+      if (allLevels) levels = [];
     }
     if (levels.length > 0) {
       this.requireExtensionFor(grant, [1, 5], "console level filtering");

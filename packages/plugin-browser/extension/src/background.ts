@@ -31,6 +31,7 @@ import {
   boxExpression,
   containerScrollInfoExpression,
   currentDocExpression,
+  DRAG_PROBE_EXPRESSION,
   fileInputProbeExpression,
   fillExpression,
   focusExpression,
@@ -100,6 +101,7 @@ interface NetworkEntry {
 interface Route {
   id: string;
   pattern: string;
+  method?: string;
   regex: RegExp;
   action: "fulfill" | "abort" | "continue";
   status: number;
@@ -2280,8 +2282,23 @@ function parseKeyChord(chord: string): { key: string; code: string; vk: number; 
   throw new PageError("BAD_KEY", t(`不认识的按键：${name}`, `Unknown key: ${name}`));
 }
 
-async function pressKey(tabId: number, chord: string): Promise<void> {
+const EDITING_COMMANDS = new Set(["selectAll", "copy", "cut", "paste", "undo", "redo"]);
+
+async function pressKey(tabId: number, chord: string, command?: string): Promise<void> {
   const parsed = parseKeyChord(chord);
+  if (command !== undefined) {
+    if (!EDITING_COMMANDS.has(command)) throw new PageError("BAD_KEY", `Unknown editing command: ${command}`);
+    const common = {
+      key: parsed.key,
+      code: parsed.code,
+      windowsVirtualKeyCode: parsed.vk,
+      nativeVirtualKeyCode: parsed.vk,
+      modifiers: parsed.modifiers,
+    };
+    await cdp(tabId, "Input.dispatchKeyEvent", { type: "keyDown", ...common, commands: [command] });
+    await cdp(tabId, "Input.dispatchKeyEvent", { type: "keyUp", ...common });
+    return;
+  }
   const common = {
     key: parsed.key,
     code: parsed.code,
@@ -2564,6 +2581,7 @@ function publicRoutes(runtime: TabRuntime) {
   return runtime.routes.map((route) => ({
     id: route.id,
     url: route.pattern,
+    ...(route.method ? { method: route.method } : {}),
     action: route.action,
     hits: route.hits,
     ...(route.action === "fulfill" ? { status: route.status } : {}),
@@ -2582,8 +2600,9 @@ async function onRequestPaused(
   if (!requestId) return;
   const request = isObject(data.request) ? data.request : {};
   const url = typeof request.url === "string" ? request.url : "";
+  const method = typeof request.method === "string" ? request.method.toUpperCase() : "GET";
   // The newest route wins, as in Playwright.
-  const route = [...runtime.routes].reverse().find((entry) => entry.regex.test(url));
+  const route = [...runtime.routes].reverse().find((entry) => entry.regex.test(url) && (!entry.method || entry.method === method));
   let resync = false;
   try {
     if (!route) {
@@ -3608,8 +3627,15 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
       const { frame: fromFrame, all } = await resolveTargetFrame(tabId, runtime, params.frame, params.ref);
       const { frame: toFrame } = await resolveTargetFrame(tabId, runtime, params.frame, params.to_ref);
       const budget = waitBudget(params);
+      await untilReady(tabId, runtime, toFrame, to, () => boxExpression(to, true), budget, signal);
       const fromBox = await untilReady(tabId, runtime, fromFrame, from, () => boxExpression(from), budget, signal);
       const toBox = await untilReady(tabId, runtime, toFrame, to, () => boxExpression(to, false), budget, signal);
+      const readProbe = async (frame: ResolvedFrame): Promise<{ drops: number }> => {
+        const raw = await evaluateInFrame(tabId, runtime, frame, DRAG_PROBE_EXPRESSION).catch(() => undefined);
+        return { drops: isObject(raw) ? Number(raw.drops) || 0 : 0 };
+      };
+      const beforeFromDrops = (await readProbe(fromFrame)).drops;
+      const beforeToDrops = fromFrame.frameId === toFrame.frameId ? beforeFromDrops : (await readProbe(toFrame)).drops;
       const fromOffset =
         fromFrame.alias === "f0" ? { x: 0, y: 0 } : await frameViewportRect(tabId, runtime, fromFrame, all, true);
       const toOffset =
@@ -3682,7 +3708,8 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
         runtime.refDocs.delete(fromFrame.frameId);
         if (fromFrame.alias === "f0") runtime.refDoc = undefined;
       }
-      return { ok: true, docChanged };
+      const afterToDrops = (await readProbe(toFrame)).drops;
+      return { ok: true, docChanged, drops: Math.max(0, afterToDrops - beforeToDrops) };
     }
     case "page.fill": {
       const runtime = await requireAttached(tabId);
@@ -3795,7 +3822,8 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
           const delay = Math.min(500, Math.max(0, typeof params.delay_ms === "number" ? Math.floor(params.delay_ms) : 0));
           typed = await typeText(tabId, text, delay, signal);
         } else {
-          await pressKey(tabId, key);
+          const command = typeof params.command === "string" ? params.command : undefined;
+          await pressKey(tabId, key, command);
         }
         await sleep(20);
       } finally {
@@ -3935,9 +3963,17 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
       if (isObject(params.request_headers)) {
         for (const [name, value] of Object.entries(params.request_headers)) if (typeof value === "string") requestHeaders[name] = value;
       }
+      let method: string | undefined;
+      if (params.method !== undefined) {
+        if (typeof params.method !== "string" || !/^[A-Za-z][A-Za-z0-9-]{0,31}$/.test(params.method.trim())) {
+          throw new PageError("BAD_REQUEST", "method must be an HTTP method token");
+        }
+        method = params.method.trim().toUpperCase();
+      }
       const route: Route = {
         id: `r${++runtime.routeSeq}`,
         pattern,
+        ...(method ? { method } : {}),
         regex: globToRegExp(pattern),
         action,
         status: typeof params.status === "number" ? Math.min(599, Math.max(100, Math.floor(params.status))) : 200,

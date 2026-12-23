@@ -188,7 +188,14 @@ export async function pluginRoute(
     // The same normalisation the MCP face applies: a client that sent the
     // schema instead of an instance of it should not reach the tool as-is.
     const input = coerceToolInput(found.entry.input, parsed.input);
-    const verdict = await deps.authorize(parsed.sessionId, found.entry, input);
+    let verdict: Awaited<ReturnType<typeof deps.authorize>>;
+    try {
+      verdict = await deps.authorize(parsed.sessionId, found.entry, input);
+    } catch (e) {
+      const status = typeof (e as { status?: unknown } | undefined)?.status === "number" ? (e as { status: number }).status : 0;
+      if (status >= 400 && status < 500) return json({ error: e instanceof Error ? e.message : String(e) }, status);
+      throw e;
+    }
     if (!verdict.allow) return json({ error: verdict.error }, verdict.status);
 
     // The caller's connection is the cancellation source: if it goes away, the
