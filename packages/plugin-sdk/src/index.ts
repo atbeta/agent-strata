@@ -454,6 +454,12 @@ export interface PluginContext {
   logger: Logger;
   /** Send an event to the host, which forwards it on the plugin's SSE stream. */
   emit(event: PluginEvent): void;
+  /**
+   * Aborted when the host cancels or times out this initialize attempt
+   * (for example a disable while starting). Cooperative plugins can stop
+   * pending init work early.
+   */
+  signal?: AbortSignal;
 }
 
 export interface PluginEvent {

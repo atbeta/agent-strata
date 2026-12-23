@@ -49,6 +49,11 @@ export interface PluginRecord {
   initializedAt?: number;
 }
 
+interface GenerationEntry {
+  generation: number;
+  abort?: AbortController;
+}
+
 export interface PluginLogger {
   info(message: string, data?: unknown): void;
   warn(message: string, data?: unknown): void;
@@ -81,6 +86,10 @@ export interface PluginHostOptions {
   pendingCall?: (sessionId: string, toolName: string) => string | undefined;
   /** Forward a plugin event to the service's own fan-out (dev.* events rely on this). */
   onStreamEvent?: (event: unknown) => void;
+  /** Max time an initialize() may run before it is aborted and marked failed (default 20s). */
+  initTimeoutMs?: number;
+  /** Max time a shutdown() may run before stop proceeds (default 10s). */
+  shutdownTimeoutMs?: number;
   /**
    * A tool's progress, for the live channel.
    *
@@ -104,6 +113,8 @@ interface EventSink {
 }
 
 const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_INIT_TIMEOUT_MS = 20_000;
+const DEFAULT_SHUTDOWN_TIMEOUT_MS = 10_000;
 
 /**
  * The host.
@@ -129,11 +140,46 @@ export class PluginHost {
   private readonly settings = new Map<string, Record<string, unknown>>();
   private readonly listeners = new Set<() => void>();
   private readonly stateFile: string;
+  private readonly initTimeoutMs: number;
+  private readonly shutdownTimeoutMs: number;
+  private readonly generations = new Map<string, GenerationEntry>();
   private stopping = false;
 
   constructor(private readonly options: PluginHostOptions) {
     this.stateFile = options.stateFile ?? join(options.dataDir, "plugins-state.json");
+    this.initTimeoutMs = options.initTimeoutMs ?? DEFAULT_INIT_TIMEOUT_MS;
+    this.shutdownTimeoutMs = options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
     this.loadState();
+  }
+
+  private beginGeneration(id: string, abort?: AbortController): GenerationEntry {
+    const entry: GenerationEntry = { generation: (this.generations.get(id)?.generation ?? 0) + 1, abort };
+    this.generations.set(id, entry);
+    return entry;
+  }
+
+  private currentGeneration(id: string): number {
+    return this.generations.get(id)?.generation ?? 0;
+  }
+
+  private bestEffortShutdown(instance: StrataPlugin): Promise<void> {
+    const cleanupMs = Math.min(5_000, this.shutdownTimeoutMs);
+    return withTimeout(Promise.resolve().then(() => instance.shutdown()), cleanupMs, "cleanup").then(
+      () => {},
+      () => {},
+    );
+  }
+
+  private cleanupAfterInterruptedInit(instance: StrataPlugin, initPromise: Promise<void>): void {
+    // If init itself settles after our immediate cleanup and opened more
+    // resources in between, give it one more teardown pass.
+    void initPromise.then(
+      () => {
+        void this.bestEffortShutdown(instance);
+      },
+      () => {},
+    );
+    void this.bestEffortShutdown(instance);
   }
 
   // -------------------------------------------------------------------------
@@ -155,12 +201,13 @@ export class PluginHost {
   }
 
   /**
-   * Start every registered plugin that is not disabled, in registration order.
-   *
-   * A plugin that ships disabled stays off until the reader turns it on, and
-   * it says so in the settings page rather than silently collecting data.
+   * Start every plugin that runs by default, in registration order. In safe
+   * mode, skip autostart without touching saved enable/disable choices; the
+   * reader can enable plugins one at a time from Settings to isolate a
+   * faulty one.
    */
-  async startAll(): Promise<void> {
+  async startAll(opts?: { safeMode?: boolean }): Promise<void> {
+    if (opts?.safeMode) return;
     for (const id of this.registered.keys()) {
       if (!this.runsByDefault(id)) continue;
       await this.enable(id).catch((e: unknown) => {
@@ -187,6 +234,9 @@ export class PluginHost {
     if (!record) throw new Error(`no plugin "${id}"`);
     if (record.state === "running" || record.state === "starting") return;
     this.guardEngines(record.manifest);
+    if (this.stopping) return;
+    const abort = new AbortController();
+    const gen = this.beginGeneration(id, abort).generation;
     record.state = "starting";
     record.error = undefined;
     this.changed();
@@ -208,6 +258,7 @@ export class PluginHost {
         error: (m, d) => this.log(id, "error", m, d),
       },
       emit: (event) => sink.emit(event),
+      signal: abort.signal,
     };
 
     // A fresh instance on every start: a plugin that failed half-way through
@@ -217,8 +268,13 @@ export class PluginHost {
     record.plugin = fresh;
     // A new instance may expose a different set; the old table is not it.
     this.forgetTools(id);
+    const initPromise = Promise.resolve().then(() => fresh.initialize(ctx));
     try {
-      await fresh.initialize(ctx);
+      await withTimeout(initPromise, this.initTimeoutMs, "initialize", () => abort.abort());
+      if (this.currentGeneration(id) !== gen || this.stopping) {
+        void this.bestEffortShutdown(fresh);
+        return;
+      }
       if (fresh.onEvent) fresh.onEvent((event) => sink.emit(event));
       record.state = "running";
       record.initializedAt = Date.now();
@@ -229,6 +285,14 @@ export class PluginHost {
       this.persist();
       this.changed();
     } catch (e) {
+      abort.abort();
+      if (this.currentGeneration(id) !== gen || this.stopping) {
+        this.cleanupAfterInterruptedInit(fresh, initPromise);
+        return;
+      }
+      // Clean what initialize managed to build, and also clean once more if
+      // init itself settles later and opened more resources after our cleanup.
+      this.cleanupAfterInterruptedInit(fresh, initPromise);
       record.state = "failed";
       record.error = e instanceof Error ? e.message : String(e);
       this.options.logger.error(`plugin ${id} failed to initialize`, e);
@@ -265,17 +329,26 @@ export class PluginHost {
   }
 
   private async stopRecord(record: PluginRecord): Promise<void> {
+    const id = record.manifest.id;
+    this.generations.get(id)?.abort?.abort();
+    const gen = this.beginGeneration(id).generation;
     if (record.state !== "running" && record.state !== "failed" && record.state !== "starting") {
-      record.state = "disabled";
+      if (record.state !== "disabled") {
+        record.state = "disabled";
+        this.changed();
+      }
       return;
     }
     record.state = "stopping";
     this.changed();
+    const instance = record.plugin;
     try {
-      await record.plugin.shutdown();
+      await withTimeout(Promise.resolve().then(() => instance.shutdown()), this.shutdownTimeoutMs, "shutdown");
     } catch (e) {
       this.options.logger.warn(`plugin ${record.manifest.id} failed to shut down`, e);
     }
+    if (this.currentGeneration(id) !== gen) return;
+    this.forgetTools(id);
     record.state = "disabled";
     record.initializedAt = undefined;
     this.changed();
@@ -896,9 +969,13 @@ function safeJson(value: unknown): string {
   }
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms: number, label?: string, onTimeout?: () => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms);
+    const timer = setTimeout(() => {
+      onTimeout?.();
+      reject(new Error(label ? `${label} timed out after ${ms}ms` : `timed out after ${ms}ms`));
+    }, ms);
+    (timer as unknown as { unref?: () => void }).unref?.();
     promise.then(
       (value) => {
         clearTimeout(timer);

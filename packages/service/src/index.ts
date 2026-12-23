@@ -149,6 +149,8 @@ export interface ServiceOpts {
    * exercise the real routes.
    */
   plugins?: RegisteredPlugin[];
+  /** Skip plugin autostart without changing saved choices; plugins can be enabled one by one in Settings. */
+  safeMode?: boolean;
 }
 
 export interface RunningService {
@@ -1412,7 +1414,11 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     return directory ? { directory, terminal } : undefined;
   };
 
-  const pluginsReady = plugins.startAll().catch((error: unknown) => {
+  const safeMode =
+    opts.safeMode === true ||
+    process.env.STRATA_SAFE_MODE === "1" ||
+    existsSync(join(desktopDir, "safe-mode"));
+  const pluginsReady = plugins.startAll({ safeMode }).catch((error: unknown) => {
     console.error("plugins failed to start:", error);
   });
 
