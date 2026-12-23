@@ -10,6 +10,7 @@ import { createIngestor } from "./ingest";
 import { singleFlight } from "./single-flight";
 import { OpencodeMapper } from "./map";
 import { OpencodeApiMismatch, runOpencodeStream, type OpencodeStreamError } from "./stream";
+import { checkHtmlOnJsonEndpoint, CompatObserver, type CompatSignal } from "./compat-observe";
 import type { OnAsk, OnQuestion, OpencodePromptPart, OpencodeSyncGuard, Sink } from "./types";
 
 export type { OnAsk, OnQuestion, OpencodePromptPart, OpencodeSyncGuard, Sink } from "./types";
@@ -305,6 +306,21 @@ export async function connectOpencode(opts: {
   // has its reader cancelled, and any later retried fetch hangs so the
   // abandoned generator goes inert instead of reconnecting forever.
   const rawFetch = opts.fetch ?? globalThis.fetch;
+  // Passive compatibility observation only: throttled warning logs plus the
+  // existing pure-notification onError sink (ErrorCollector). Never alters
+  // responses, capabilities, retries or control flow.
+  const compatObserver = new CompatObserver({
+    warn: (w) => {
+      const suffix = w.suppressed > 0 ? ` (${w.suppressed} similar suppressed)` : "";
+      console.warn(`[opencode-compat] ${w.code} at ${w.probe}: ${w.detail}${suffix}`);
+      opts.onError?.({
+        code: w.code,
+        kind: "env",
+        error: new Error(`opencode API contract drift at ${w.probe}`),
+      });
+    },
+  });
+  const onCompatSignal = (signal: CompatSignal) => compatObserver.report(signal);
   const openReaders = new Set<ReadableStreamDefaultReader<Uint8Array>>();
   const abortingFetch = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
@@ -339,6 +355,10 @@ export async function connectOpencode(opts: {
       const mime = res.headers.get("content-type") ?? "";
       if (res.ok && mime.includes("text/html") && url.pathname.endsWith("/event")) {
         throw new OpencodeApiMismatch();
+      }
+      if (res.ok && mime.toLowerCase().includes("text/html")) {
+        const signal = checkHtmlOnJsonEndpoint(res.status, mime, url.pathname);
+        if (signal) onCompatSignal(signal);
       }
       if (!res.body) return res;
       const real = res.body.getReader();
@@ -420,6 +440,7 @@ export async function connectOpencode(opts: {
     onSseError: (error: unknown) => {
       if (error instanceof OpencodeApiMismatch) throw error;
     },
+    onCompatSignal,
   } as Parameters<typeof createVersionedOpencodeClient>[0];
   const client: OpencodeClient = createVersionedOpencodeClient(clientConfig);
   const readRequestMs = opts.readRequestMs ?? READ_REQUEST_MS;

@@ -8,6 +8,7 @@ import {
 } from "@opencode-ai/sdk/v2";
 import type { OpencodePromptPart } from "./types";
 import { OPENCODE_MAPPER_EVENT_TYPES } from "./mapping/mapper";
+import { checkEventEnvelope, checkRows, type CompatSignal } from "./compat-observe";
 
 type Obj = Record<string, unknown>;
 type ClientConfig = NonNullable<Parameters<typeof createOpencodeClient>[0]>;
@@ -718,11 +719,19 @@ function historyParts(events: unknown[]): Part[] {
 }
 
 export function createVersionedOpencodeClient(
-  config: ClientConfig & { apiVersion?: "v1" | "v2" },
+  config: ClientConfig & { apiVersion?: "v1" | "v2"; onCompatSignal?: (signal: CompatSignal) => void },
 ): OpencodeClient {
-  const { apiVersion = "v1", ...clientConfig } = config;
+  const { apiVersion = "v1", onCompatSignal, ...clientConfig } = config;
   const client = createOpencodeClient(clientConfig);
   if (apiVersion === "v1") return client;
+  const observe = (signal: CompatSignal | undefined) => {
+    if (!signal || !onCompatSignal) return;
+    try {
+      onCompatSignal(signal);
+    } catch {
+      // Observer errors never affect client behavior.
+    }
+  };
 
   const rawFetch = (clientConfig.fetch ?? globalThis.fetch) as typeof fetch;
   const base = text(clientConfig.baseUrl, "http://localhost:4096").replace(/\/+$/, "");
@@ -760,6 +769,7 @@ export function createVersionedOpencodeClient(
     const pendingUsers: PendingUsers = new Map();
     const stream = (async function* () {
       for await (const raw of opened.stream) {
+        if (onCompatSignal) observe(checkEventEnvelope(rawEnvelope(raw).type));
         const events = normalizeV2Events(raw, pendingUsers);
         const kind = text(object(raw).type);
         const passedThrough = events.length > 0 && events.every((event) => event.type === kind);
@@ -767,7 +777,7 @@ export function createVersionedOpencodeClient(
           const label = kind || "a frame with no type";
           if (!unnamedTypes.has(label)) {
             unnamedTypes.add(label);
-            console.error(`opencode v2: the event ${label} has no mapping and is dropped`);
+            console.warn(`opencode v2: the event ${label} has no mapping and is dropped`);
           }
         }
         for (const event of events) yield event;
@@ -778,6 +788,9 @@ export function createVersionedOpencodeClient(
   const listSessions = async (options: Obj = {}) => {
     const limit = typeof options.limit === "number" ? Math.min(options.limit, 100) : options.limit;
     const result = await client.v2.session.list({ ...options, limit } as never);
+    if (onCompatSignal && !result.error && result.response?.ok !== false) {
+      observe(checkRows("session.list", unwrap<unknown>(result)));
+    }
     const rows = unwrap<unknown[]>(result) ?? [];
     return { ...result, data: rows.map(legacySession), cursor: object(result.data).cursor };
   };
@@ -786,6 +799,9 @@ export function createVersionedOpencodeClient(
   const questionSessions = new Map<string, string>();
   const listPermissions = async (directory?: string) => {
     const result = await client.v2.permission.request.list({ location: { directory } });
+    if (onCompatSignal && !result.error && result.response?.ok !== false) {
+      observe(checkRows("permission.list", object(result.data).data));
+    }
     const rows = (object(result.data).data ?? []) as unknown[];
     for (const raw of rows) {
       const row = object(raw);
@@ -813,6 +829,9 @@ export function createVersionedOpencodeClient(
         return { data: [] as unknown[] };
       }
       throw new Error(JSON.stringify(result.error));
+    }
+    if (onCompatSignal && result.response?.ok !== false) {
+      observe(checkRows("question.list", object(result.data).data));
     }
     const rows = (object(result.data).data ?? []) as unknown[];
     for (const raw of rows) {
@@ -842,6 +861,10 @@ export function createVersionedOpencodeClient(
       ...client.project,
       list: async () => {
         const result = await request("/api/project");
+        if (onCompatSignal && !result.error && result.response.ok) {
+          const candidate = Array.isArray(result.data) ? result.data : object(result.data).data;
+          observe(checkRows("project.list", candidate));
+        }
         const rows = (Array.isArray(result.data) ? result.data : object(result.data).data ?? []) as unknown[];
         return {
           ...result,

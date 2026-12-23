@@ -1132,9 +1132,14 @@ describe("v2 events the mapper does not know", () => {
       }) as unknown as typeof fetch,
     });
     const lines: string[] = [];
-    const original = console.error;
-    console.error = (...args: unknown[]) => {
+    const errorLines: string[] = [];
+    const originalWarn = console.warn;
+    const originalError = console.error;
+    console.warn = (...args: unknown[]) => {
       lines.push(args.map((arg) => String(arg)).join(" "));
+    };
+    console.error = (...args: unknown[]) => {
+      errorLines.push(args.map((arg) => String(arg)).join(" "));
     };
     try {
       const opened = await client.event.subscribe();
@@ -1142,8 +1147,10 @@ describe("v2 events the mapper does not know", () => {
         // drain
       }
     } finally {
-      console.error = original;
+      console.warn = originalWarn;
+      console.error = originalError;
     }
+    expect(errorLines).toEqual([]);
     const named = lines.filter((line) => line.includes("session.step.streamed"));
     // The frame is dropped, but it is named: a dropped event the log never
     // mentions leaves the next question with no answer to work from.
