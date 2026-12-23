@@ -108,44 +108,29 @@ export default {
   // The run status line: what the agent is doing while the transcript stops
   // moving. Every word is a fact that was received, and even not-knowing has a
   // word of its own — that is the reason the line exists.
+  // Session activity bar. Every word maps to a received fact; elapsed silence never recolours healthy work.
   "run.phase.idle": "Idle",
-  "run.phase.offline": "Service connection lost",
-  "run.phase.needsInput": "Waiting for your answer",
-  "run.phase.retry": "Retry {n}",
+  "run.phase.offline": "Connection lost, reconnecting…",
+  "run.phase.needsAuth": "Waiting for your approval",
+  "run.phase.needsReply": "Waiting for your answer",
+  "run.phase.retry": "Retry {n} in progress",
   "run.phase.retrying": "Retrying",
   "run.phase.compacting": "Compacting context",
-  // Output already arrived, then silence passed the threshold. It only says
-  // the wait is still going: the clock and the colour carry how long.
-  "run.phase.stalled": "Still waiting",
   "run.phase.tool": "Running {tool}",
-  "run.phase.streaming": "Writing",
+  "run.phase.streaming": "Generating",
   "run.phase.thinking": "Thinking",
-  // It says only that nothing has come back, not who owes it: the model, a
-  // backend queue and a lagging view look the same from here.
-  "run.phase.awaiting": "Waiting for a response",
+  "run.phase.working": "Working…",
+  "run.phase.awaiting": "Waiting for model response…",
 
-  // The evidence behind the line, for whoever is debugging. Every row is a
-  // value that was received; what was never received says so rather than 0.
-  "run.detail.open": "Show run status",
-  "run.detail.phase": "Phase",
-  "run.detail.lastEvent": "Last backend event",
-  "run.detail.lastEvent.none": "No event received",
-  "run.detail.ago": "{what} · {ago} ago",
-  "run.detail.stream": "Event stream",
-  // Only the frame that arrived. "Healthy" is a conclusion: a stream can sit
-  // half-open without an error, and the app cannot prove otherwise.
-  "run.detail.stream.ok": "Last frame · {ago} ago",
-  "run.detail.stream.down": "Disconnected",
-  "run.detail.stream.unknown": "No frame received",
-  "run.detail.session": "Session",
-  "run.detail.busy.yes": "Running",
-  "run.detail.busy.no": "Idle",
-  "run.detail.busy.compacting": "Compacting",
-  "run.detail.tools": "Tool in flight",
-  "run.detail.retry": "Retry",
-  "run.detail.retry.count": "Attempt {n}",
-  "run.detail.retry.next": "Attempt {n} · in {in}",
-  "run.detail.queued": "Queued messages",
-  "run.detail.started": "This run started",
-  "run.detail.threshold": "Wait indicator delay",
+  "run.bar.running": "Running",
+  "run.bar.linkOk": "Connected",
+  "run.bar.linkDown": "Link down",
+  "run.bar.quietMinutes": "No new output for {n}m",
+  "run.bar.tipStage": "Stage",
+  "run.bar.tipRunTime": "Run time",
+  "run.bar.tipLink": "Heartbeat",
+  "run.bar.heartbeatAgo": "{ago} ago",
+  "run.bar.notYet": "Not yet received",
+  "run.bar.jumpInput": "Jump to pending approval or question",
+  "run.bar.jumpShort": "Review",
 } as const;

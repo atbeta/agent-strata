@@ -22,7 +22,6 @@ import { createSessionViewLoader } from "./session-view-loader";
 import { outlineIsPartial, peekView, pinView, rememberView, TAIL_TURNS } from "./view-cache";
 import { t } from "./i18n";
 import { holdPane, publishPaneBusy, releasePane } from "./pane-activity";
-import { useRunStatus } from "./use-run-status";
 import type { SessionRowSummary } from "./pane-stage";
 import { Button } from "@/components/ui/button";
 import { SessionEmpty } from "./session-empty";
@@ -344,16 +343,6 @@ const turns = () => shown().turns;
     peerGenerating() &&
     (marks().working ?? turns().at(-1)?.turn_id) === turn.turn_id;
 
-  /** A pane nobody is typing into still watches a session that can stop moving. */
-  const runStatus = useRunStatus({
-    id: () => props.sessionId,
-    view: () => settled(view),
-    loading: () => view.loading,
-    generating: peerGenerating,
-    marks,
-    enabled: () => !(props.active && props.replayTurns?.() !== undefined),
-  });
-
   const childOf = (id: string) => {
     const r = props.sessions.find((s) => s.summary.session_id === id);
     if (!r) return undefined;
@@ -398,7 +387,6 @@ const turns = () => shown().turns;
           tailTurn={() => turn().turn_id === turns().at(-1)?.turn_id}
           ended={() => displayed()?.status !== "active"}
           queued={() => marks().queued.has(turn().turn_id)}
-          runStatus={runStatus}
           childOf={childOf}
           onOpenChild={props.onOpenChild}
           actions={() =>
@@ -418,6 +406,7 @@ const turns = () => shown().turns;
         />
       )}
     />
+
 
       <Show when={settled(view)?.plan && planVisible(settled(view)!.plan, peerGenerating())}>
         <div class="shrink-0 border-t border-border px-3 py-1.5">

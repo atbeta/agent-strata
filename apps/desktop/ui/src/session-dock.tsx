@@ -25,6 +25,7 @@ export function SessionDock(props: {
   onRestore: () => void;
   disconnected: boolean;
   children: JSX.Element;
+  ref?: (el: HTMLDivElement) => void;
 }) {
   return (
     /*
@@ -44,7 +45,7 @@ export function SessionDock(props: {
       out of it. `max-h-[55vh]` on the scrollable region keeps both,
       and the composer stays outside it, pinned where it is.
     */
-    <div class="session-dock shrink-0 bg-gradient-to-t from-background from-70% pb-5 pt-6">
+    <div ref={props.ref} class="session-dock shrink-0 bg-gradient-to-t from-background from-70% pb-5 pt-6">
       <div class="reading-column mx-auto w-full space-y-2" style={{ "--reading-width": `${contentW()}px` }}>
         {/* Pending asks and questions share the dock with the
             composer, and the dock is `shrink-0` — four stacked
@@ -54,7 +55,7 @@ export function SessionDock(props: {
             to it, landed in the title bar. The stack now takes at
             most half the window and scrolls; the composer stays
             where it is. */}
-        <div class="max-h-[40vh] overflow-y-auto">
+        <div class="max-h-[40vh] overflow-y-auto" data-session-asks tabindex={-1}>
           <div class="space-y-2">
             {/* A prompt that fails to load is the worst thing that can
                 happen here: the agent is waiting for an answer the user

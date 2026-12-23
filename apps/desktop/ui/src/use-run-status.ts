@@ -6,34 +6,13 @@ import { phaseShows, runFacts, runPhase, type RunPhase, type RunPhaseInput, type
 import { readRunStatusPref, RUN_STATUS_EVENT } from "./run-status-pref";
 
 /**
- * What the agent is doing while nothing moves, for whichever pane is showing
- * the session.
+ * What the fixed activity bar above the composer draws for one pane's session.
  *
- * It is a hook rather than a memo in the focused pane because every pane can
- * be watching a session that has stopped moving — a 2×2 grid has four of them
- * — and each one holds its own view. Only the clock is shared: the event
- * stream belongs to the window, so "when did anything last arrive" is a fact
- * about the session and not about the pane reading it.
- *
- * Every input is a fact already on the page: the projection's own `busy`,
- * `retry` and `compacting`, the working turn's pending call and partial
- * message, and what the stream last delivered. The tick is the only thing
- * added, and it exists because a silence cannot be read off a transcript that
- * is not changing — a memo recomputes when its inputs change, so one reading
- * `Date.now()` would sit on a stale instant for the whole silence it exists to
- * report. It runs only while a run is in progress.
- *
- * Two things here are about cost on the generation path, where a streaming
- * reply is a frame every few tens of milliseconds:
- *
- *   - **The line is the same object from one frame to the next** while what it
- *     would draw is unchanged. A pane watching a reply being written recomputes
- *     this memo as its view moves, and without that the tail row would redraw
- *     at the frame rate with the same three words on it. The evidence behind
- *     the line is a function instead of a value, so a status that is reused
- *     still reports the numbers as they are now.
- *   - **Nothing here walks the transcript per frame.** The working turn is a
- *     memo of the pane's own marks, and the clocks are coarse.
+ * Inputs are facts already on the page: projection busy/retry/compacting,
+ * pending permissions/questions, the working turn's pending tool and partial
+ * text, and the shared activity clock. A 1s tick runs only while a run is in
+ * progress, and statuses with an unchanged rendered key reuse the same object
+ * so streaming frames do not redraw the bar at frame rate.
  */
 export function useRunStatus(deps: {
   id: Accessor<string>;
@@ -44,6 +23,8 @@ export function useRunStatus(deps: {
   /** whether this window believes a run is in progress, handover included */
   generating: Accessor<boolean>;
   marks: Accessor<{ working?: string; queued: Set<string> }>;
+  /** Authoritative pending asks from /permissions + /questions; view.pending_permissions can lag or stay empty. */
+  asks?: Accessor<{ count: number; auth: boolean }>;
   /**
    * False while the pane is showing a replay.
    *
@@ -71,14 +52,14 @@ export function useRunStatus(deps: {
   });
 
   const live = () => deps.enabled?.() !== false;
-  const runActive = () => live() && (deps.generating() || own()?.busy === true);
+  const runActive = () => live() && (deps.generating() || own()?.busy === true || (deps.asks?.().count ?? 0) > 0);
   createEffect(() => {
     if (!runActive()) return;
     const id = setInterval(() => setTick(Date.now()), 1_000);
     onCleanup(() => clearInterval(id));
   });
 
-  /** How much of this the reader asked to be told. See `run-status-pref.ts`. */
+  /** Which modes the reader chose. See `run-status-pref.ts`. */
   onMount(() => {
     const onPref = () => setPref(readRunStatusPref());
     window.addEventListener(RUN_STATUS_EVENT, onPref);
@@ -178,11 +159,13 @@ export function useRunStatus(deps: {
     const frame = lastFrameAt();
     const alive = streamAlive();
     const runAt = runStartOf(id);
+    const ask = deps.asks?.();
     return {
-      busy: generating || v?.busy === true,
+      busy: generating || v?.busy === true || (ask?.count ?? 0) > 0,
       ...(v?.retry ? { retry: v.retry } : {}),
       compacting: v?.compacting === true,
-      needsInput: (v?.pending_permissions.length ?? 0) > 0 || (v?.pending_questions.length ?? 0) > 0,
+      needsInput: ask ? ask.count > 0 : (v?.pending_permissions.length ?? 0) > 0 || (v?.pending_questions.length ?? 0) > 0,
+      pendingAuth: ask ? ask.auth : (v?.pending_permissions.length ?? 0) > 0,
       liveText: live === "text",
       liveThinking: live === "thinking",
       ...(pending ? { runningTool: pending.tool } : {}),
@@ -193,7 +176,6 @@ export function useRunStatus(deps: {
       ...(frame !== undefined ? { lastFrameAt: frame } : {}),
       ...(alive !== undefined ? { streamAlive: alive } : {}),
       ...(runAt !== undefined ? { runStartedAt: runAt } : {}),
-      stallAfterMs: pref().stallAfterMs,
     };
   };
 
@@ -211,9 +193,8 @@ export function useRunStatus(deps: {
       p.kind,
       p.label,
       p.tone,
-      p.quiet ? "q" : "",
-      p.loud ? "l" : "",
       p.quietMs === undefined ? "" : String(Math.floor(p.quietMs / 1000)),
+      p.runMs === undefined ? "" : String(Math.floor(p.runMs / 1000)),
       JSON.stringify(p.vars ?? null),
     ].join("|");
 

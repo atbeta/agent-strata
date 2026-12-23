@@ -13,11 +13,8 @@ import {
 import { readThinkingOpen, saveThinkingOpen } from "./thinking";
 import {
   readRunStatusMode,
-  readStallAfterMs,
   RUN_STATUS_MODES,
   saveRunStatusMode,
-  saveStallAfterMs,
-  STALL_CHOICES,
   type RunStatusMode,
 } from "./run-status-pref";
 import { readConfirmQuit, saveConfirmQuit } from "./quit-confirm";
@@ -32,7 +29,6 @@ import { SoundSettings } from "./sound-settings";
 export function NotificationSettings() {
   const [thinkingOpen, setThinkingOpen] = createSignal(readThinkingOpen());
   const [runMode, setRunMode] = createSignal<RunStatusMode>(readRunStatusMode());
-  const [stallAfter, setStallAfter] = createSignal(readStallAfterMs());
   // The shell's file is the truth here, not the page: the toggle reads it back
   // rather than trusting a copy the webview keeps.
   const [confirmQuit, { mutate: setConfirmQuit }] = createResource(readConfirmQuit);
@@ -129,27 +125,6 @@ export function NotificationSettings() {
               }}
             />
           </Row>
-          {/* The threshold only means anything while the line is drawn at all. */}
-          <Show when={runMode() !== "off"}>
-            <Row
-              label={t("settings.runStatus.stall.title")}
-              hint={t("settings.runStatus.stall.hint", { n: stallAfter() / 1000 })}
-            >
-              <Segmented
-                label={t("settings.runStatus.stall.title")}
-                value={String(stallAfter())}
-                options={STALL_CHOICES.map((ms) => ({
-                  id: String(ms),
-                  label: t("latency.s", { n: ms / 1000 }),
-                }))}
-                onChange={(id) => {
-                  const ms = Number(id);
-                  setStallAfter(ms);
-                  saveStallAfterMs(ms);
-                }}
-              />
-            </Row>
-          </Show>
           {/* Quitting is a shell affair — a browser tab has no close request
               to intercept, so the row itself is desktop-only. */}
           <Show when={inDesktopShell()}>

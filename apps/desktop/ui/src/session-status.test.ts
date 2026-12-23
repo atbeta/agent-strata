@@ -178,8 +178,6 @@ describe("lists draw status through one primitive", () => {
     expect(theme).toContain("@keyframes compact-seam");
     const mark = read("components/ui/session-status.tsx");
     expect(mark).toContain('s().kind === "compacting" && "compact-working"');
-    const line = read("run-status.tsx");
-    expect(line).toContain('phase().kind === "compacting" && "compact-working"');
   });
 
   test("both lists use it", () => {

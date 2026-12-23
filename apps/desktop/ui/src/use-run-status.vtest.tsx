@@ -31,17 +31,6 @@ function viewOf(over: Partial<SessionView> = {}): SessionView {
   } as SessionView;
 }
 
-/** A turn the agent is still writing prose into. */
-const writing = viewOf({
-  turns: [
-    {
-      turn_id: "t1",
-      assistant: [{ content: [{ type: "text", text: "hello" }], partial: true }],
-      tool_calls: [],
-    },
-  ],
-});
-
 function pane(
   initial: { view?: SessionView; generating?: boolean; loading?: boolean; working?: string } = {},
 ) {
@@ -90,16 +79,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test("a reply being written does not redraw the line", () => {
-  saveRunStatusMode("always");
-  const p = pane({ view: writing, working: "t1" });
+test("a status the bar keeps showing does not redraw its object on every view update", () => {
+  const firstView = viewOf({ retry: { attempt: 2, message: "rate limit" } });
+  const p = pane({ view: firstView });
   const first = p.status();
-  expect(first?.phase.kind).toBe("streaming");
-  // A streaming reply: a frame every few tens of milliseconds, and a view that
-  // moves with it. None of that changes the three words on the line.
+  expect(first?.phase.kind).toBe("retry");
   for (let i = 0; i < 20; i += 1) {
-    noteFrame({ session_id: "a", type: "turn.assistant" });
-    p.setView({ ...writing, turns: [{ ...writing.turns[0]! }] });
+    p.setView({ ...firstView, turns: [{ ...viewOf().turns[0] }] } as SessionView);
   }
   expect(p.status()).toBe(first);
   p.dispose();
@@ -108,12 +94,13 @@ test("a reply being written does not redraw the line", () => {
 test("a view swapping under a live run does not restart the silence", () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
-  saveRunStatusMode("silent");
+  saveRunStatusMode("always");
   const p = paneWatchingRunStart();
   // Nothing has arrived for half a minute: the silence is past the threshold.
   vi.setSystemTime(NOW + 30_000);
   vi.advanceTimersByTime(1_000);
-  expect(p.status()?.phase.kind).toBe("no-response");
+  const beforeSwap = p.status()!.phase.quietMs!;
+  expect(beforeSwap).toBeGreaterThanOrEqual(30_000);
   // A refresh swaps the view under the run, and the next one is still in
   // flight. Neither may put the run's start back to "just now": the silence
   // has been thirty seconds long and it still is.
@@ -123,14 +110,15 @@ test("a view swapping under a live run does not restart the silence", () => {
   p.setLoading(false);
   p.setView(viewOf());
   vi.advanceTimersByTime(1_000);
-  expect(p.status()?.phase.kind).toBe("no-response");
+  expect(p.status()?.phase.kind).toBe("awaiting");
+  expect(p.status()?.phase.quietMs).toBeGreaterThanOrEqual(beforeSwap);
   p.dispose();
 });
 
-test("what the run has put on screen decides which silence it is", () => {
+test("what the run has put on screen decides the calm working label", () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
-  saveRunStatusMode("silent");
+  saveRunStatusMode("always");
   // A prompt that has not been answered: nothing of the agent's is on screen,
   // so the line keeps saying it is waiting for a response.
   const unanswered = paneWatchingRunStart({ view: viewOf({ turns: [{ turn_id: "t1", user: [{ type: "text", text: "hi" }], assistant: [], tool_calls: [] }] }) });
@@ -149,8 +137,10 @@ test("what the run has put on screen decides which silence it is", () => {
   });
   vi.setSystemTime(NOW + 30_000);
   vi.advanceTimersByTime(1_000);
-  expect(unanswered.status()?.phase.kind).toBe("no-response");
-  expect(answered.status()?.phase.kind).toBe("stalled");
+  expect(unanswered.status()?.phase.kind).toBe("awaiting");
+  expect(answered.status()?.phase.kind).toBe("working");
+  expect(unanswered.status()?.phase.tone).not.toBe("danger");
+  expect(answered.status()?.phase.tone).not.toBe("pending");
   unanswered.dispose();
   answered.dispose();
 });
@@ -158,7 +148,7 @@ test("what the run has put on screen decides which silence it is", () => {
 test("the last finished turn is not output of the run that just started", () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
-  saveRunStatusMode("silent");
+  saveRunStatusMode("always");
   const finished = {
     turn_id: "done",
     user: [{ type: "text", text: "earlier" }],
@@ -184,9 +174,9 @@ test("the last finished turn is not output of the run that just started", () => 
   });
   vi.setSystemTime(NOW + 30_000);
   vi.advanceTimersByTime(1_000);
-  expect(previousOnly.status()?.phase.kind).toBe("no-response");
+  expect(previousOnly.status()?.phase.kind).toBe("awaiting");
   expect(previousOnly.status()?.phase.label).toBe("run.phase.awaiting");
-  expect(newTurn.status()?.phase.kind).toBe("stalled");
+  expect(newTurn.status()?.phase.kind).toBe("working");
   previousOnly.dispose();
   newTurn.dispose();
 });
@@ -194,13 +184,13 @@ test("the last finished turn is not output of the run that just started", () => 
 test("a view still in flight cannot end a run, and a new run inherits nothing", () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
-  saveRunStatusMode("silent");
+  saveRunStatusMode("always");
   const p = paneWatchingRunStart();
   // Thirty seconds of nothing: the silence is past the threshold, and the run's
   // start is the only clock behind that.
   vi.setSystemTime(NOW + 30_000);
   vi.advanceTimersByTime(1_000);
-  expect(p.status()?.phase.kind).toBe("no-response");
+  expect(p.status()?.phase.quietMs).toBeGreaterThanOrEqual(30_000);
   // A refresh is in flight, and the view it has not replaced yet is one this
   // pane can no longer call a run: the composer's handover has run out and the
   // stale view says the session is idle. A view in flight settles nothing, so
@@ -217,7 +207,7 @@ test("a view still in flight cannot end a run, and a new run inherits nothing", 
     p.setLoading(false);
   });
   vi.advanceTimersByTime(1_000);
-  expect(p.status()?.phase.kind).toBe("no-response");
+  expect(p.status()?.phase.quietMs).toBeGreaterThanOrEqual(31_000);
   // The run ends, and nothing calls it a run any more.
   batch(() => {
     p.setGenerating(false);
@@ -239,7 +229,7 @@ test("a view still in flight cannot end a run, and a new run inherits nothing", 
 });
 
 test("a replay draws no status line", () => {
-  saveRunStatusMode("silent");
+  saveRunStatusMode("always");
   const [enabled, setEnabled] = createSignal(false);
   const [view, setView] = createSignal<SessionView | undefined>(viewOf());
   const generating = () => true;
@@ -261,7 +251,7 @@ test("a replay draws no status line", () => {
 });
 
 test("a view for another session draws nothing", () => {
-  saveRunStatusMode("silent");
+  saveRunStatusMode("always");
   // A resource keeps the previous session until the next fetch resolves, and
   // the route changes first. A line drawn from that view would be a statement
   // about the wrong conversation.
@@ -273,12 +263,12 @@ test("a view for another session draws nothing", () => {
 test("leaving the session and coming back does not restart the wait", () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
-  saveRunStatusMode("silent");
+  saveRunStatusMode("always");
   // The run begins under the first pane's nose: the clock starts honestly.
   const first = paneWatchingRunStart();
   vi.setSystemTime(NOW + 25_000);
   vi.advanceTimersByTime(1_000);
-  expect(first.status()?.phase.kind).toBe("no-response");
+  expect(first.status()?.phase.kind).toBe("awaiting");
   // The reader switches away — the pane is gone — and comes back half a
   // minute later. The new pane arrives inside a run already going: it never
   // saw the start, so it must not stamp one. The wait is the session's, and
@@ -288,7 +278,7 @@ test("leaving the session and coming back does not restart the wait", () => {
   vi.setSystemTime(NOW + 55_000);
   const back = pane();
   vi.advanceTimersByTime(1_000);
-  expect(back.status()?.phase.kind).toBe("no-response");
+  expect(back.status()?.phase.kind).toBe("awaiting");
   expect(back.status()?.phase.quietMs).toBeGreaterThanOrEqual(55_000);
   back.dispose();
 });
@@ -296,7 +286,7 @@ test("leaving the session and coming back does not restart the wait", () => {
 test("a cold open into a run already going has no clock of its own", () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
-  saveRunStatusMode("silent");
+  saveRunStatusMode("always");
   // Nothing was ever watched going idle, nothing arrived on the stream: the
   // honest answer is a wait with no figure, not one invented at mount time.
   const p = pane();
@@ -311,7 +301,7 @@ test("a cold open into a run already going has no clock of its own", () => {
 test("an idle observation from before a session switch does not stamp a returning run", () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
-  saveRunStatusMode("silent");
+  saveRunStatusMode("always");
   const [id, setId] = createSignal("a");
   const [view, setView] = createSignal<SessionView | undefined>(viewOf({ session_id: "a", busy: false }));
   const [generating, setGenerating] = createSignal(false);
@@ -342,7 +332,7 @@ test("an idle observation from before a session switch does not stamp a returnin
 test("a run that ends while the pane is away drops its start so a later run is not blamed for it", () => {
   vi.useFakeTimers();
   vi.setSystemTime(NOW);
-  saveRunStatusMode("silent");
+  saveRunStatusMode("always");
   const first = paneWatchingRunStart();
   expect(runStartOf("a")).toBe(NOW);
   first.dispose();
@@ -356,6 +346,72 @@ test("a run that ends while the pane is away drops its start so a later run is n
   const back = pane();
   vi.advanceTimersByTime(1_000);
   expect(back.status()?.phase.kind).toBe("awaiting");
-  expect(back.status()?.phase.quietMs).toBeUndefined();
+  expect(runStartOf("a")).toBeUndefined();
+  expect(back.status()?.phase.quietMs ?? 0).toBeLessThan(5_000);
   back.dispose();
+});
+
+test("default always mode stays mounted across thinking and tool updates without swapping object identity, and alerts hides routine phases", () => {
+  localStorage.clear();
+  const [view, setView] = createSignal<SessionView | undefined>(viewOf({
+    turns: [{ turn_id: "t1", assistant: [{ partial: true, content: [{ type: "thinking", text: "thinking hard" }] }], tool_calls: [] }],
+  }));
+  let status: Accessor<RunStatus | undefined> | undefined;
+  const dispose = createRoot((d) => {
+    status = useRunStatus({
+      id: () => "a",
+      view,
+      loading: () => false,
+      generating: () => true,
+      marks: () => ({ working: "t1", queued: new Set<string>() }),
+    });
+    return d;
+  });
+  const read = () => status!();
+  expect(read()?.phase.kind).toBe("thinking");
+  const steady = read();
+  for (let i = 0; i < 20; i += 1) {
+    setView(viewOf({
+      turns: [{ turn_id: "t1", assistant: [{ partial: true, content: [{ type: "thinking", text: `thinking hard ${i}` }] }], tool_calls: [] }],
+    }));
+  }
+  expect(read()).toBe(steady);
+
+  setView(viewOf({
+    turns: [{ turn_id: "t1", assistant: [], tool_calls: [{ call_id: "c1", tool: "bash", input: {}, status: "pending" }] }],
+  }));
+  expect(read()?.phase.kind).toBe("tool");
+
+  saveRunStatusMode("alerts");
+  expect(read()).toBeUndefined();
+  saveRunStatusMode("off");
+  expect(read()).toBeUndefined();
+  dispose();
+});
+
+test("authoritative asks from /permissions mark needs-input even when view.pending_permissions is empty", () => {
+  saveRunStatusMode("always");
+  const [asks, setAsks] = createSignal({ count: 0, auth: false });
+  let status: Accessor<RunStatus | undefined> | undefined;
+  const dispose = createRoot((d) => {
+    status = useRunStatus({
+      id: () => "a",
+      view: () => viewOf({ pending_permissions: [] }),
+      loading: () => false,
+      generating: () => true,
+      marks: () => ({ queued: new Set<string>() }),
+      asks,
+    });
+    return d;
+  });
+  const read = () => status!();
+  expect(read()?.phase.kind).not.toBe("needs-input");
+  setAsks({ count: 1, auth: true });
+  expect(read()?.phase.kind).toBe("needs-input");
+  expect(read()?.phase.label).toBe("run.phase.needsAuth");
+  setAsks({ count: 1, auth: false });
+  expect(read()?.phase.label).toBe("run.phase.needsReply");
+  setAsks({ count: 0, auth: false });
+  expect(read()?.phase.kind).not.toBe("needs-input");
+  dispose();
 });

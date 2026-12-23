@@ -44,7 +44,7 @@ import { TurnBlock } from "./transcript";
 import { TranscriptView, type TranscriptApi } from "./transcript-view";
 import { turnMarks, type StreamingSnapshot } from "./live";
 import { useRunStatus } from "./use-run-status";
-import { RUN_ICON } from "./run-status";
+import { RunStatusBar } from "./run-status";
 import { createScrollDeferral, deferTranscriptWrite } from "./scroll-defer";
 import { ChildBoard } from "./child-board";
 import { LinkedSessionStrip, noteLinksChanged } from "./linked-session-strip";
@@ -483,32 +483,18 @@ export function SessionDetail(props: {
     loading: () => view.loading,
     generating: () => composer.generating(),
     marks,
+    asks: () => ({ count: openAsks().length + openQuestions().length, auth: openAsks().length > 0 }),
     enabled: () => replayPos() === null,
   });
 
-  /**
-   * The word for a transcript with nothing in it yet.
-   *
-   * A brand-new session has no tail to hang the line on, so the centred empty
-   * state carries it — and it must not fall back to a guess the line itself
-   * refuses to make.
-   */
-  const silentTitle = createMemo(() => {
-    const s = runStatus();
-    return s ? t(s.phase.label, s.phase.vars) : t("transcript.thinking");
-  });
-
-  /**
-   * The glyph that goes with that word, from the table the line itself uses.
-   *
-   * A phase that drew one glyph on the line and another here would be the same
-   * sentence written in two hands — and the empty state is where a brand-new
-   * session spends the whole of its first wait.
-   */
-  const silentIcon = createMemo(() => {
-    const s = runStatus();
-    return s ? RUN_ICON[s.phase.kind] : "brain";
-  });
+  let dockEl: HTMLDivElement | undefined;
+  const jumpToInput = () => {
+    const stack = dockEl?.querySelector<HTMLElement>("[data-session-asks]");
+    if (!stack) return;
+    stack.scrollTop = 0;
+    stack.scrollIntoView({ block: "nearest" });
+    stack.focus({ preventScroll: true });
+  };
 
   /**
    * Whether a queued message can be taken back.
@@ -1140,8 +1126,8 @@ export function SessionDetail(props: {
                         fallback={
                           <div class="flex justify-center">
                             <EmptyState
-                              icon={silentIcon()}
-                              title={silentTitle()}
+                              icon="brain"
+                              title={t("run.bar.running")}
                               class="py-10"
                             />
                           </div>
@@ -1177,7 +1163,6 @@ export function SessionDetail(props: {
                         tailTurn={() => turn().turn_id === turns().at(-1)?.turn_id}
                         ended={() => displayed()?.status !== "active"}
                         queued={() => queuedTurns().has(turn().turn_id)}
-                        runStatus={runStatus}
                         childOf={childOf}
                         onOpenChild={openChild}
                         onEdit={transcriptWritable() ? composer.editTurn : undefined}
@@ -1199,99 +1184,105 @@ export function SessionDetail(props: {
                 )}
               />
 
-              <Show
-                when={!replaying()}
-                fallback={
-                  <ReplayBar
-                    block={traceBlock()}
-                    hasDraft={composer.draft().trim().length > 0 || composer.attachments().length > 0}
-                    liveRunning={liveSessionBusy()}
-                    canStepPrev={canStepPrev()}
-                    canStepNext={canStepNext()}
-                    onStepPrev={() => stepTrace(-1)}
-                    onStepNext={() => stepTrace(1)}
-                    onReturnLive={returnToLive}
-                  />
-                }
-              >
-                <SessionDock
-                  promptsFailed={promptsFailed()}
-                  onRetryPrompts={() => {
-                    void refetchQuestions();
-                    void refetchAsks();
-                  }}
-                  asks={openAsks()}
-                  questions={openQuestions()}
-                  from={asksFrom}
-                  onRespond={(id, decision, scope) => void respond(id, decision, scope)}
-                  onQuestionDone={() => {
-                    refetchQuestions();
-                    void refreshView();
-                  }}
-                  reverted={Boolean(v().revert_turn_id)}
-                  onRestore={() =>
-                    void unrevertSession(props.id).catch((err) =>
-                      composer.setSendErr(explain(err, "error.restore")),
-                    )
+              <div class="relative shrink-0">
+                <Show
+                  when={!replaying()}
+                  fallback={
+                    <ReplayBar
+                      block={traceBlock()}
+                      hasDraft={composer.draft().trim().length > 0 || composer.attachments().length > 0}
+                      liveRunning={liveSessionBusy()}
+                      canStepPrev={canStepPrev()}
+                      canStepNext={canStepNext()}
+                      onStepPrev={() => stepTrace(-1)}
+                      onStepNext={() => stepTrace(1)}
+                      onReturnLive={returnToLive}
+                    />
                   }
-                  disconnected={caps()?.connected === false}
                 >
-                  <SessionComposer
-                    c={composer}
-                    sessionId={() => props.id}
-                    plan={v().plan}
-                    title={v().title}
-                    permission={autoAcceptToggle}
-                    goal={v().goal}
-                    goalMet={v().goal_met}
-                    goalPaused={v().goal_paused}
-                    goalBlocked={v().goal_blocked}
-                    goalBlockedReason={v().goal_blocked_reason}
-                    readOnly={() =>
-                      v().parent_session_id
-                        ? t("composer.childReadonly")
-                        : v().archived
-                          ? t("composer.archivedReadonly")
+                  <SessionDock
+                    ref={(el) => (dockEl = el)}
+                    promptsFailed={promptsFailed()}
+                    onRetryPrompts={() => {
+                      void refetchQuestions();
+                      void refetchAsks();
+                    }}
+                    asks={openAsks()}
+                    questions={openQuestions()}
+                    from={asksFrom}
+                    onRespond={(id, decision, scope) => void respond(id, decision, scope)}
+                    onQuestionDone={() => {
+                      refetchQuestions();
+                      void refreshView();
+                    }}
+                    reverted={Boolean(v().revert_turn_id)}
+                    onRestore={() =>
+                      void unrevertSession(props.id).catch((err) =>
+                        composer.setSendErr(explain(err, "error.restore")),
+                      )
+                    }
+                    disconnected={caps()?.connected === false}
+                  >
+                    <SessionComposer
+                      c={composer}
+                      sessionId={() => props.id}
+                      plan={v().plan}
+                      title={v().title}
+                      permission={autoAcceptToggle}
+                      goal={v().goal}
+                      goalMet={v().goal_met}
+                      goalPaused={v().goal_paused}
+                      goalBlocked={v().goal_blocked}
+                      goalBlockedReason={v().goal_blocked_reason}
+                      readOnly={() =>
+                        v().parent_session_id
+                          ? t("composer.childReadonly")
+                          : v().archived
+                            ? t("composer.archivedReadonly")
+                            : undefined
+                      }
+                      background={
+                        opencode()
+                          ? {
+                              count: dev.count,
+                              commands: dev.commands,
+                              open: () => openPanel("background"),
+                              active: () =>
+                                panelOpen() && !traceBlock() && panelTab() === "background",
+                            }
                           : undefined
-                    }
-                    background={
-                      opencode()
-                        ? {
-                            count: dev.count,
-                            commands: dev.commands,
-                            open: () => openPanel("background"),
-                            active: () =>
-                              panelOpen() && !traceBlock() && panelTab() === "background",
-                          }
-                        : undefined
-                    }
-                    schedules={
-                      schedulesEnabled()
-                        ? {
-                            count: () => scheduleRows().length,
-                            names: () => scheduleRows().map((row) => row.name),
-                            next: scheduleNext,
-                            open: () => setSchedulesOpen(true),
-                            active: schedulesOpen,
-                          }
-                        : undefined
-                    }
-                    onOpenMcp={opencode() ? tools.toggleMcpPanel : undefined}
-                    onOpenSkills={opencode() && tools.skillsAvailable() ? tools.toggleSkillsPanel : undefined}
-                    terminals={
-                      terminalEnabled()
-                        ? {
-                            count: terminals.count,
-                            details: terminals.details,
-                            open: () => openPanel("plugin:terminal"),
-                            active: () =>
-                              panelOpen() && !traceBlock() && panelTab() === "plugin:terminal",
-                          }
-                        : undefined
-                    }
-                  />
-                </SessionDock>
-              </Show>
+                      }
+                      schedules={
+                        schedulesEnabled()
+                          ? {
+                              count: () => scheduleRows().length,
+                              names: () => scheduleRows().map((row) => row.name),
+                              next: scheduleNext,
+                              open: () => setSchedulesOpen(true),
+                              active: schedulesOpen,
+                            }
+                          : undefined
+                      }
+                      onOpenMcp={opencode() ? tools.toggleMcpPanel : undefined}
+                      onOpenSkills={opencode() && tools.skillsAvailable() ? tools.toggleSkillsPanel : undefined}
+                      terminals={
+                        terminalEnabled()
+                          ? {
+                              count: terminals.count,
+                              details: terminals.details,
+                              open: () => openPanel("plugin:terminal"),
+                              active: () =>
+                                panelOpen() && !traceBlock() && panelTab() === "plugin:terminal",
+                            }
+                          : undefined
+                      }
+                    />
+                  </SessionDock>
+                </Show>
+                <Show when={replayPos() === null}>
+                  <RunStatusBar status={runStatus} onJumpToInput={jumpToInput} />
+                </Show>
+              </div>
             </>
           )}
         </SessionViewGate>

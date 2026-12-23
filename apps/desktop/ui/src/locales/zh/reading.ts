@@ -105,42 +105,29 @@ export default {
   // 运行状态行。转录不动的时候，这一行说 agent 在干什么——每个词都对应一件
   // 已经收到的事实，没有一件是猜的；连"不知道"也有自己的词，因为那才是这一行
   // 存在的理由。
+  // 运行状态栏。每个词都对应已收到的事实；时间长短只驱动计时，从不把正常慢任务染成警示色。
   "run.phase.idle": "空闲",
-  "run.phase.offline": "与服务端连接中断",
-  "run.phase.needsInput": "等待回答",
-  "run.phase.retry": "第 {n} 次重试",
+  "run.phase.offline": "连接已断开，正在重连…",
+  "run.phase.needsAuth": "等待你的授权",
+  "run.phase.needsReply": "等待你的回答",
+  "run.phase.retry": "第 {n} 次重试中",
   "run.phase.retrying": "重试中",
   "run.phase.compacting": "正在压缩上下文",
-  // 已经出过内容、又超过等待提示时间。只说还在等：时钟和颜色负责「等了多久」，
-  // 这句话不判断是模型、后端还是视图停住了。
-  "run.phase.stalled": "仍在等待",
   "run.phase.tool": "正在运行 {tool}",
-  "run.phase.streaming": "正在输出",
+  "run.phase.streaming": "正在生成",
   "run.phase.thinking": "思考中",
-  // 只说"还没收到回应"，不说在等谁：模型、后端排队、视图落后，app 分不出来。
-  "run.phase.awaiting": "等待响应",
+  "run.phase.working": "正在处理…",
+  "run.phase.awaiting": "等待模型响应…",
 
-  // 点开这一行看到的依据。排障的人读的是这里，所以每一条都是收到的原值，
-  // 没收到的就写"未收到"，不填 0。
-  "run.detail.open": "查看运行状态",
-  "run.detail.phase": "阶段",
-  "run.detail.lastEvent": "上次后端事件",
-  "run.detail.lastEvent.none": "未收到事件",
-  "run.detail.ago": "{what} · {ago} 前",
-  "run.detail.stream": "事件流",
-  // 只报收到的那一帧。"正常"是结论：流可以半开着不出错，app 证不出来。
-  "run.detail.stream.ok": "最近一帧 · {ago} 前",
-  "run.detail.stream.down": "已中断",
-  "run.detail.stream.unknown": "未收到帧",
-  "run.detail.session": "会话",
-  "run.detail.busy.yes": "运行中",
-  "run.detail.busy.no": "空闲",
-  "run.detail.busy.compacting": "压缩中",
-  "run.detail.tools": "运行中的工具",
-  "run.detail.retry": "重试",
-  "run.detail.retry.count": "第 {n} 次",
-  "run.detail.retry.next": "第 {n} 次 · {in} 后",
-  "run.detail.queued": "排队消息",
-  "run.detail.started": "本次运行开始",
-  "run.detail.threshold": "等待提示时间",
+  "run.bar.running": "运行中",
+  "run.bar.linkOk": "连接正常",
+  "run.bar.linkDown": "链路中断",
+  "run.bar.quietMinutes": "已 {n} 分钟无新输出",
+  "run.bar.tipStage": "当前阶段",
+  "run.bar.tipRunTime": "本次运行",
+  "run.bar.tipLink": "连接心跳",
+  "run.bar.heartbeatAgo": "{ago} 前收到",
+  "run.bar.notYet": "尚未收到",
+  "run.bar.jumpInput": "前往处理待办授权或问题",
+  "run.bar.jumpShort": "去处理",
 } as const;

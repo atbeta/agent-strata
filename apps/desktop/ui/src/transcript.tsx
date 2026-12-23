@@ -72,8 +72,6 @@ import {
 } from "./transcript-format";
 import { MessageActions } from "./message-actions";
 import { clearProgress, progressLabel } from "./plugin-progress";
-import { RunStatusLine } from "./run-status";
-import type { RunStatus } from "./run-phase";
 import type { TurnPart } from "./turn-segments";
 
 /**
@@ -1780,7 +1778,6 @@ export function TurnBlock(props: {
    * told. Drawn once, at the tail of the transcript — the place the next thing
    * would have appeared.
    */
-  runStatus?: () => RunStatus | undefined;
   /**
    * The agent has been told about this message and has not reached it yet.
    * The message is in the session; it is answered at the next loop boundary.
@@ -2055,9 +2052,6 @@ export function TurnBlock(props: {
           );
         }}
       </For>
-      <Show when={lastPart() && props.tailTurn?.() ? props.runStatus?.() : undefined}>
-        {(status) => <RunStatusLine status={status} />}
-      </Show>
       <Show when={lastPart() ? props.turn.compaction : undefined}>
         {(c) => (
           <TranscriptDivider icon="compact">
