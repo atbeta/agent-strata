@@ -20,7 +20,7 @@ import type {
   ToolCallResult,
 } from "@agent-strata/plugin-sdk";
 import { BATCH_TOOL_NAMES } from "./manifest";
-import { validateBrowserToolInput } from "./input-check";
+import { normalizeBrowserToolInput, validateBrowserToolInput } from "./input-check";
 import {
   BROWSER_PROTOCOL,
   BRIDGE_PATH,
@@ -1649,7 +1649,10 @@ export class BrowserBridge {
       if (rawStep.input !== undefined && !isObject(rawStep.input)) {
         throw new BrowserError(`Step ${index + 1} input must be an object.`, "bad_batch", 400);
       }
-      const stepInput: Record<string, unknown> = { ...(isObject(rawStep.input) ? rawStep.input : {}) };
+      const stepInput: Record<string, unknown> = normalizeBrowserToolInput(
+        rawStep.tool,
+        { ...(isObject(rawStep.input) ? rawStep.input : {}) },
+      );
       if (input.page !== undefined) {
         if (stepInput.page !== undefined && stepInput.page !== input.page) {
           throw new BrowserError("Every batch step must use the batch's page.", "bad_batch", 400);

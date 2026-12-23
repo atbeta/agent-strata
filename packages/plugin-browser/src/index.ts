@@ -12,7 +12,7 @@ import { manifest } from "./manifest";
 
 export { BrowserBridge, BrowserError, MAX_SCREENSHOT_BASE64, type BrowserBridgeOptions } from "./bridge";
 export { BATCH_TOOL_NAMES, manifest } from "./manifest";
-export { validateBrowserToolInput } from "./input-check";
+export { normalizeBrowserToolInput, validateBrowserToolInput } from "./input-check";
 export * from "./protocol";
 
 export interface BrowserPluginOptions {

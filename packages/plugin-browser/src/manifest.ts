@@ -485,8 +485,9 @@ export const manifest: PluginManifest = {
                 tool: { type: "string", enum: [...BATCH_TOOL_NAMES] },
                 input: {
                   type: "object",
+                  additionalProperties: true,
                   description:
-                    'Required for action steps. That tool\'s normal arguments object (e.g. { "selector": "#save" } for click_element); page is inherited from the batch and cannot differ.',
+                    'Required for action steps. That tool\'s normal arguments object with real JSON numbers and booleans (e.g. { "selector": "#save" } for click_element, { "amount": 400 } for scroll_page, not quoted "400"); page is inherited from the batch and cannot differ.',
                 },
               },
               required: ["tool"],

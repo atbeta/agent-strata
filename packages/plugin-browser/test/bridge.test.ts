@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginSocket } from "@agent-strata/plugin-sdk";
 import { BrowserBridge, isLoopbackHostHeader, isLoopbackPeer } from "../src/bridge";
-import { validateBrowserToolInput } from "../src/input-check";
+import { normalizeBrowserToolInput, validateBrowserToolInput } from "../src/input-check";
 
 const ORIGIN = `chrome-extension://${"a".repeat(32)}`;
 let dir: string | undefined;
@@ -2300,4 +2300,83 @@ test("drag_element supports expect and reports whether a drop event fired", asyn
   const res2 = await second;
   expect(res2.isError).toBeUndefined();
   expect(res2.output).toContain("no DOM drop event fired");
+});
+
+test("batch step inputs quoted by the model have integers, numbers and booleans restored from the step schema before validation", () => {
+  const rawStep = {
+    selector: "400",
+    timeout_ms: "8000",
+    force: "true",
+    expect: { response: { url: "*api*", status: "200" }, timeout_ms: "5000" },
+  };
+  const normalized = normalizeBrowserToolInput("click_element", rawStep);
+  expect(normalized).toMatchObject({
+    selector: "400",
+    timeout_ms: 8000,
+    force: true,
+    expect: { response: { url: "*api*", status: 200 }, timeout_ms: 5000 },
+  });
+  expect(validateBrowserToolInput("click_element", normalized)).toBeUndefined();
+  // Caller's object and nested objects are never mutated.
+  expect(rawStep.timeout_ms).toBe("8000");
+  expect(rawStep.expect.response.status).toBe("200");
+
+  expect(normalizeBrowserToolInput("scroll_page", { amount: "400" }).amount).toBe(400);
+  // Genuine type errors stay untouched and still fail strict pre-validation.
+  for (const bad of ["abc", "4.5", "9007199254740993"]) {
+    const out = normalizeBrowserToolInput("scroll_page", { amount: bad });
+    expect(out.amount).toBe(bad);
+    expect(validateBrowserToolInput("scroll_page", out)).toContain("expected integer, got string");
+  }
+});
+
+test("browser_batch executes with model-quoted integer fields while keeping approval and execution on the same normalized plan, and still rejects non-numeric strings without dispatch", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_batch_ints", "bs_batch_ints", "1.6.2");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 77, title: "BatchInts", url: "https://batch-ints.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+  const input = {
+    page,
+    steps: [
+      { tool: "scroll_page", input: { direction: "down", amount: "400" } },
+      { tool: "click_element", input: { selector: "#save", timeout_ms: "8000", force: "true" } },
+    ],
+  };
+
+  const expanded = bridge.nestedToolCalls("batch", input, "ses_batch_ints")!;
+  expect(expanded[0]!.input.amount).toBe(400);
+  expect(expanded[1]!.input.timeout_ms).toBe(8000);
+  expect(expanded[1]!.input.force).toBe(true);
+  expect((input.steps[0]!.input as Record<string, unknown>).amount).toBe("400");
+
+  const pending = bridge.callTool("batch", input, "ses_batch_ints");
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.doctor"), { navEpoch: 0 });
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.scroll"), { ok: true });
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.doctor"), { navEpoch: 0 });
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.doctor"), { navEpoch: 0 });
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.click"), { ok: true });
+  await Bun.sleep(5);
+  answerRequest(handlers, socket, latestRequest(socket, "page.doctor"), { navEpoch: 0 });
+
+  const result = await pending;
+  expect(result.isError).toBeUndefined();
+  expect(result.output).toContain("Batch completed: 2/2 steps succeeded.");
+  expect(latestRequest(socket, "page.scroll").params.amount).toBe(400);
+
+  const bad = await bridge.callTool(
+    "batch",
+    { page, steps: [{ tool: "scroll_page", input: { direction: "down", amount: "4.5" } }] },
+    "ses_batch_ints",
+  );
+  expect(bad.isError).toBe(true);
+  expect(bad.output).toContain("Step 1: Wrong type for amount of browser_scroll_page: expected integer, got string");
+  expect(framesOf(socket).filter((frame) => frame.method === "page.scroll")).toHaveLength(1);
 });

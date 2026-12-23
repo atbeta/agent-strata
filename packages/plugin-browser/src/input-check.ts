@@ -167,3 +167,62 @@ export function validateBrowserToolInput(tool: string, input: Record<string, unk
   if (!schema) return undefined;
   return checkValue(tool, schema, input, "");
 }
+
+const INT_LITERAL = /^[+-]?\d+$/;
+const NUM_LITERAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+function normalizeValue(schema: JsonSchema | undefined, value: unknown): unknown {
+  if (!schema || value === undefined || value === null) return value;
+  if (schema.anyOf) {
+    for (const branch of schema.anyOf) {
+      const candidate = normalizeValue(branch, value);
+      if (checkValue("", schema, candidate, "") === undefined) return candidate;
+    }
+    return value;
+  }
+  const types = schema.type === undefined ? [] : Array.isArray(schema.type) ? schema.type : [schema.type];
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (types.includes("integer") && INT_LITERAL.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isSafeInteger(n)) return n;
+    }
+    if (types.includes("number") && NUM_LITERAL.test(trimmed)) {
+      const n = Number(trimmed);
+      if (Number.isFinite(n)) return n;
+    }
+    if (types.includes("boolean") && (trimmed === "true" || trimmed === "false")) {
+      return trimmed === "true";
+    }
+    return value;
+  }
+  if (isPlainObject(value)) {
+    if (!schema.properties) return value;
+    const out: Record<string, unknown> = { ...value };
+    for (const [key, childSchema] of Object.entries(schema.properties)) {
+      if (key in out) out[key] = normalizeValue(childSchema, out[key]);
+    }
+    return out;
+  }
+  if (Array.isArray(value) && schema.items) {
+    return value.map((item) => normalizeValue(schema.items, item));
+  }
+  return value;
+}
+
+/**
+ * Tool-callers sometimes hand nested, untyped parameter bags (like batch
+ * `steps[].input`) over with primitive values quoted: `"400"` for an integer
+ * or `"true"` for a boolean. Restore those exact shapes from the target
+ * tool's own schema before strict pre-validation runs. Strings for string
+ * fields and non-numeric strings for numbers are left untouched so genuine
+ * type errors still fail validation before anything executes.
+ */
+export function normalizeBrowserToolInput(
+  tool: string,
+  input: Record<string, unknown>,
+): Record<string, unknown> {
+  const schema = TOOL_SCHEMAS.get(tool);
+  if (!schema) return input;
+  return normalizeValue(schema, input) as Record<string, unknown>;
+}
