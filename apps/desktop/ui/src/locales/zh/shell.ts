@@ -1058,6 +1058,7 @@ export default {
   "settings.data.backendDb": "OpenCode 数据库 · {size}",
   "settings.data.backendDbHint": "对话历史由 OpenCode 维护，不纳入自动备份，建议定期备份。",
   "diagnostics.corrupt.banner": "本地数据库完整性校验未通过。",
+  "diagnostics.schemaNewer.banner": "本地数据库来自更新版本，已跳过结构迁移与索引重建。建议升级回最新版本；如需回退，可在「数据」设置中从备份恢复。",
   "diagnostics.corrupt.restore": "从最近备份恢复",
   "diagnostics.corrupt.export": "导出诊断包",
   "settings.backends.schemaDrift": "当前 OpenCode 版本与协议适配存在差异。",

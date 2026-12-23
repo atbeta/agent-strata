@@ -413,6 +413,7 @@ export function App() {
    *  sets the same true again, and nothing doubles. */
   const [quitAsked, setQuitAsked] = createSignal(false);
   const [dbCorrupt, setDbCorrupt] = createSignal(false);
+  const [schemaNewer, setSchemaNewer] = createSignal(false);
   const [latestBackup, setLatestBackup] = createSignal<string | undefined>();
   const [corruptRestoreOpen, setCorruptRestoreOpen] = createSignal(false);
   const [corruptRestoring, setCorruptRestoring] = createSignal(false);
@@ -422,6 +423,7 @@ export function App() {
     try {
       const summary = await readDiagnosticsSummary();
       setDbCorrupt(summary.db_corrupt);
+      setSchemaNewer(summary.schema?.newerThanSupported === true);
       setLatestBackup(summary.backups[0]?.name);
     } catch {
       // ignore if service is restarting
@@ -1080,6 +1082,15 @@ export function App() {
               {t("diagnostics.corrupt.restore")}
             </Button>
           </Show>
+        </div>
+      </Show>
+      <Show when={schemaNewer()}>
+        <div
+          role="status"
+          class="flex shrink-0 items-center gap-2 border-b border-border bg-muted px-4 py-2 text-xs text-foreground"
+        >
+          <Icon name="alert" class="size-3.5 shrink-0" />
+          <span>{t("diagnostics.schemaNewer.banner")}</span>
         </div>
       </Show>
       <div class="flex min-h-0 flex-1">

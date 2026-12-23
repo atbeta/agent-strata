@@ -5,6 +5,7 @@ import type { HousekeepingController } from "../housekeeping";
 import type { ErrorCollector } from "./collector";
 import { redactValue } from "./redact";
 import { makeZip } from "./zip";
+import type { StoreSchemaInfo } from "@agent-strata/store";
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const LOG_TAIL_LINES = 2_000;
@@ -25,6 +26,7 @@ export interface DiagnosticBundleDeps {
   }[];
   appVersion?: string;
   uiErrors?: unknown[];
+  schemaInfo?: () => StoreSchemaInfo;
 }
 
 export interface BundleResult {
@@ -163,6 +165,7 @@ export async function createDiagnosticBundle(deps: DiagnosticBundleDeps): Promis
   const summary = deps.housekeeping.summary();
   const pageStats = await deps.housekeeping.pageStats();
   const dbInfo = {
+    schema: deps.schemaInfo?.() ?? null,
     bytes: summary.db.bytes,
     large: summary.large,
     db_corrupt: summary.db_corrupt,

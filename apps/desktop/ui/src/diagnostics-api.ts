@@ -22,6 +22,12 @@ export interface DiagnosticsSummary {
   db_corrupt: boolean;
   large: boolean;
   backend_db?: BackendDbSummary;
+  schema?: {
+    version: number;
+    supported: number;
+    newerThanSupported: boolean;
+    migrationBackup?: string;
+  };
 }
 
 export interface DiagnosticErrorSample {

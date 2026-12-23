@@ -1059,6 +1059,7 @@ export default {
   "settings.data.backendDb": "OpenCode database · {size}",
   "settings.data.backendDbHint": "Conversation history is managed by OpenCode and excluded from automatic backups. Back it up separately.",
   "diagnostics.corrupt.banner": "Local database integrity check failed.",
+  "diagnostics.schemaNewer.banner": "This local database was written by a newer version. Schema migrations and index rebuilds were skipped. Upgrade back, or restore a backup in Data settings.",
   "diagnostics.corrupt.restore": "Restore latest backup",
   "diagnostics.corrupt.export": "Export diagnostic bundle",
   "settings.backends.schemaDrift": "OpenCode version differs from the expected adapter schema.",

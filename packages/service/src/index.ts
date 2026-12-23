@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, unwatchFile, watchFile
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { openStore, type AppendOptions, type Store } from "@agent-strata/store";
+import { openStore, SCHEMA_VERSION, type AppendOptions, type Store, type StoreSchemaInfo } from "@agent-strata/store";
 import { emptySessionView, projectSession, type SessionView } from "@agent-strata/projector";
 import { allowTool, loadPolicy, type Policy } from "@agent-strata/policy";
 import { createAuthorizer } from "./authorization";
@@ -271,7 +271,19 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   process.on("uncaughtException", onUncaughtException);
 
   const web = resolveWeb(opts);
-  const store = openStore(opts.db ?? ":memory:");
+  const store = openStore(opts.db ?? ":memory:", { migrationBackupDir: maintenanceDirsInfo.backupDir });
+  const schemaInfo = (): StoreSchemaInfo =>
+    store.schemaInfo?.() ?? { version: SCHEMA_VERSION, supported: SCHEMA_VERSION, newerThanSupported: false };
+  if (schemaInfo().newerThanSupported) {
+    const message = `database schema_version ${schemaInfo().version} is newer than supported ${schemaInfo().supported}; skipped DDL migrations and index rebuilds`;
+    console.error(message);
+    collector.record({
+      source: "service",
+      code: "db.schema_newer",
+      kind: "env",
+      error: new Error(message),
+    });
+  }
   let stopped = false;
   const conns = new ConnectionRegistry();
   const createdDirs = new Map<string, string>();
@@ -1280,6 +1292,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
       desktopDir,
       collector,
       housekeeping,
+      schemaInfo,
       connections: () =>
         [...conns.values()].map((c) => ({
           id: c.id,

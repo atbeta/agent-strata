@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { safeName } from "../maintenance";
 import type { HousekeepingController } from "../housekeeping";
+import type { StoreSchemaInfo } from "@agent-strata/store";
 import type { ErrorCollector, ErrorKind } from "./collector";
 import { createDiagnosticBundle, type DiagnosticBundleDeps } from "./bundle";
 
@@ -39,12 +40,17 @@ export async function diagnosticsRoute(
     housekeeping: HousekeepingController;
     connections: DiagnosticBundleDeps["connections"];
     appVersion?: string;
+    schemaInfo?: () => StoreSchemaInfo;
   },
 ): Promise<Response | undefined> {
   const path = url.pathname;
 
   if (path === "/diagnostics/summary" && req.method === "GET") {
-    return Response.json(deps.housekeeping.summary());
+    const summary = deps.housekeeping.summary();
+    return Response.json({
+      ...summary,
+      ...(deps.schemaInfo ? { schema: deps.schemaInfo() } : {}),
+    });
   }
 
   if (path === "/diagnostics/backup" && req.method === "POST") {
@@ -116,6 +122,7 @@ export async function diagnosticsRoute(
       housekeeping: deps.housekeeping,
       connections: deps.connections,
       appVersion: deps.appVersion,
+      ...(deps.schemaInfo ? { schemaInfo: deps.schemaInfo } : {}),
       uiErrors: Array.isArray(body?.ui_errors) ? body.ui_errors.slice(0, 50) : [],
     });
     return Response.json(result);

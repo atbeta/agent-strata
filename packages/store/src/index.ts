@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdirSync, renameSync, unlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
   EVENT_DATA_CLASS,
   Event,
@@ -310,6 +310,73 @@ export interface Store {
   reindexing(): boolean;
   /** Rewrites the database file; can take a while on a large store. */
   vacuum(): void;
+  /** Monotonic schema version stamp and any migration-backup / downgrade state from this open. */
+  schemaInfo?(): StoreSchemaInfo;
+}
+
+export const SCHEMA_VERSION = 1;
+
+export interface StoreSchemaInfo {
+  /** Stored schema_version after this open (the newer version's number when newerThanSupported). */
+  version: number;
+  /** Schema version this build writes. */
+  supported: number;
+  newerThanSupported: boolean;
+  /** Filename in backups/ of the full pre-migration snapshot taken during this open, if any. */
+  migrationBackup?: string;
+}
+
+/** Monotonic store schema version stored in store_meta under `schema_version`. */
+function readStoredSchemaVersion(path: string): number | undefined {
+  const ro = new Database(path, { readonly: true });
+  try {
+    const hasMeta = ro.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='store_meta'").get();
+    if (!hasMeta) return undefined;
+    const row = ro.query("SELECT v FROM store_meta WHERE k='schema_version'").get() as { v: string } | null;
+    const parsed = row ? Number(row.v) : NaN;
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+  } finally {
+    ro.close();
+  }
+}
+
+/**
+ * Full-database pre-migration snapshot. Unlike the daily local-only snapshot
+ * (which omits rebuildable transcript rows), a schema migration touches every
+ * table, so this uses `VACUUM INTO` for a complete copy and publishes it into
+ * backups/ only after an integrity_check passes.
+ */
+function writePreMigrationSnapshot(db: Database, dir: string, now = new Date()): string {
+  mkdirSync(dir, { recursive: true });
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(
+    now.getMinutes(),
+  )}${pad(now.getSeconds())}`;
+  let name = `pre-migrate-${stamp}.db`;
+  for (let i = 1; existsSync(join(dir, name)) && i < 1000; i++) name = `pre-migrate-${stamp}-${i}.db`;
+  const target = join(dir, name);
+  const tmp = join(dir, `.pre-migrate-${process.pid}-${Date.now()}.tmp`);
+  try {
+    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    const check = new Database(tmp, { readonly: true });
+    try {
+      const rows = check.query("PRAGMA integrity_check").all() as Record<string, unknown>[];
+      if (rows.length === 0 || rows.some((row) => String(Object.values(row)[0] ?? "") !== "ok")) {
+        throw new Error("pre-migration backup failed integrity_check");
+      }
+    } finally {
+      check.close();
+    }
+    renameSync(tmp, target);
+    return name;
+  } catch (error) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // nothing to clean up
+    }
+    throw error;
+  }
 }
 
 function ftsText(e: Event): string {
@@ -388,11 +455,27 @@ interface Parsed {
   clock: string | undefined;
 }
 
-export function openStore(path: string | ":memory:"): Store {
+export function openStore(path: string | ":memory:", opts?: { migrationBackupDir?: string }): Store {
   // SQLite does not create parent directories, so a first run against a fresh
   // ~/.agent-strata fails with SQLITE_CANTOPEN. Create it up front.
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  const existedBefore = path !== ":memory:" && existsSync(path);
+  const storedVersion = existedBefore ? readStoredSchemaVersion(path) : undefined;
+  const newerThanSupported = storedVersion !== undefined && storedVersion > SCHEMA_VERSION;
+  const needsSchemaVersionUpgrade = storedVersion === undefined || storedVersion < SCHEMA_VERSION;
   const db = new Database(path === ":memory:" ? ":memory:" : path);
+  db.exec("PRAGMA busy_timeout=5000");
+  let migrationBackupName: string | undefined;
+  // Snapshot a legacy or older-schema file DB before the first DDL below.
+  // If the snapshot cannot be written and verified, abort before touching DDL.
+  if (
+    opts?.migrationBackupDir &&
+    existedBefore &&
+    needsSchemaVersionUpgrade &&
+    !newerThanSupported
+  ) {
+    migrationBackupName = writePreMigrationSnapshot(db, opts.migrationBackupDir);
+  }
   // Whether the store has been closed.
   //
   // A write that arrives after the close is dropped, not thrown. The
@@ -410,9 +493,9 @@ export function openStore(path: string | ":memory:"): Store {
     closedNotice = true;
     console.error(`store is closed; dropped a late ${what}`);
   };
-  db.exec("PRAGMA busy_timeout=5000");
-  if (path !== ":memory:") db.exec("PRAGMA journal_mode=WAL");
-  db.exec(`
+  if (!newerThanSupported) {
+    if (path !== ":memory:") db.exec("PRAGMA journal_mode=WAL");
+    db.exec(`
     CREATE TABLE IF NOT EXISTS events(
       id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL,
@@ -451,44 +534,33 @@ export function openStore(path: string | ":memory:"): Store {
       v TEXT NOT NULL
     );
   `);
-  const sessionColumns = db.query("PRAGMA table_info(sessions)").all() as { name: string }[];
-  if (!sessionColumns.some((c) => c.name === "mapper")) db.exec("ALTER TABLE sessions ADD COLUMN mapper TEXT");
-  if (!sessionColumns.some((c) => c.name === "origin")) db.exec("ALTER TABLE sessions ADD COLUMN origin TEXT");
-  // A subagent's session names its parent, and the sidebar shows roots only.
-  // Without the column the list had to page first and filter afterwards, so a
-  // page could come back entirely subagents — and once did: during a full
-  // import every replay carried the wall clock, subagent sessions were written
-  // last, and the first 200 rows were all children. Filtered, that is an empty
-  // sidebar over a non-empty store.
-  if (!sessionColumns.some((c) => c.name === "parent_session_id")) {
-    db.exec("ALTER TABLE sessions ADD COLUMN parent_session_id TEXT");
+    const sessionColumns = db.query("PRAGMA table_info(sessions)").all() as { name: string }[];
+    if (!sessionColumns.some((c) => c.name === "mapper")) db.exec("ALTER TABLE sessions ADD COLUMN mapper TEXT");
+    if (!sessionColumns.some((c) => c.name === "origin")) db.exec("ALTER TABLE sessions ADD COLUMN origin TEXT");
+    // A subagent's session names its parent, and the sidebar shows roots only.
+    if (!sessionColumns.some((c) => c.name === "parent_session_id")) {
+      db.exec("ALTER TABLE sessions ADD COLUMN parent_session_id TEXT");
+    }
   }
-  // Rows left without any events (an interrupted rebuild, or a tombstone
-  // whose only event was removed) cannot be read or opened; drop them so the
-  // session list never advertises a session that answers "no such session".
-  const orphanSessions = db
-    .query("SELECT 1 AS ok FROM sessions s WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id=s.session_id) LIMIT 1")
-    .get();
-  if (orphanSessions) {
+  if (!newerThanSupported) {
+    // Rows left without any events cannot be opened and would show an empty sidebar row.
+    const orphanSessions = db
+      .query("SELECT 1 AS ok FROM sessions s WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id=s.session_id) LIMIT 1")
+      .get();
+    if (orphanSessions) {
+      db.exec("DELETE FROM sessions WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id=sessions.session_id)");
+      db.exec("DELETE FROM session_rev WHERE session_id NOT IN (SELECT session_id FROM sessions)");
+    }
     db.exec(
-      "DELETE FROM sessions WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id=sessions.session_id)",
+      "CREATE INDEX IF NOT EXISTS sessions_parent ON sessions(parent_session_id) WHERE parent_session_id IS NOT NULL",
     );
-    db.exec("DELETE FROM session_rev WHERE session_id NOT IN (SELECT session_id FROM sessions)");
-  }
-  // Recursive descendant lookups (`GET /sessions/:id/descendants`) join on
-  // parent_session_id at every depth; indexing only children keeps it small.
-  db.exec(
-    "CREATE INDEX IF NOT EXISTS sessions_parent ON sessions(parent_session_id) WHERE parent_session_id IS NOT NULL",
-  );
-  // Each origin in the order it was first seen, kept apart from the sessions:
-  // read off the sessions, the order moved whenever a server's earliest one
-  // was deleted, and with it every server's colour.
-  const hadOrigins = db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='origins'").get();
-  db.exec("CREATE TABLE IF NOT EXISTS origins(origin TEXT PRIMARY KEY)");
-  if (!hadOrigins) {
-    db.exec(
-      "INSERT OR IGNORE INTO origins(origin) SELECT origin FROM sessions WHERE origin IS NOT NULL GROUP BY origin ORDER BY MIN(rowid)",
-    );
+    const hadOrigins = db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='origins'").get();
+    db.exec("CREATE TABLE IF NOT EXISTS origins(origin TEXT PRIMARY KEY)");
+    if (!hadOrigins) {
+      db.exec(
+        "INSERT OR IGNORE INTO origins(origin) SELECT origin FROM sessions WHERE origin IS NOT NULL GROUP BY origin ORDER BY MIN(rowid)",
+      );
+    }
   }
   const noteOrigin = (origin: string): void => {
     db.query("INSERT OR IGNORE INTO origins(origin) VALUES(?)").run(origin);
@@ -535,7 +607,7 @@ export function openStore(path: string | ":memory:"): Store {
   };
   // A store with no events has nothing to re-index, so a fresh database is
   // already current. Only an existing one can be behind.
-  if (metaGet("fts_seg") === undefined) {
+  if (!newerThanSupported && metaGet("fts_seg") === undefined) {
     const anyEvent = db.query("SELECT 1 AS x FROM events LIMIT 1").get();
     if (!anyEvent) metaSet("fts_seg", FTS_TEXT_SEGMENTED);
   }
@@ -559,7 +631,7 @@ export function openStore(path: string | ":memory:"): Store {
   // way keeps the column empty and is retried on the next open — the store
   // must open either way.
   const PARENT_BACKFILLED = "1";
-  if (metaGet("parent_seg") !== PARENT_BACKFILLED) {
+  if (!newerThanSupported && metaGet("parent_seg") !== PARENT_BACKFILLED) {
     try {
       db.exec(
         `UPDATE sessions SET parent_session_id = (
@@ -574,6 +646,15 @@ export function openStore(path: string | ":memory:"): Store {
       console.error("parent backfill failed:", error);
     }
   }
+  if (!newerThanSupported && needsSchemaVersionUpgrade) {
+    metaSet("schema_version", String(SCHEMA_VERSION));
+  }
+  const schemaState: StoreSchemaInfo = {
+    version: newerThanSupported ? storedVersion! : SCHEMA_VERSION,
+    supported: SCHEMA_VERSION,
+    newerThanSupported,
+    ...(migrationBackupName ? { migrationBackup: migrationBackupName } : {}),
+  };
 
   const isSqliteBusy = (err: unknown): boolean => {
     if (!err || typeof err !== "object") return false;
@@ -1691,14 +1772,19 @@ export function openStore(path: string | ":memory:"): Store {
     },
 
     reindexPending() {
-      return metaGet("fts_seg") !== FTS_TEXT_SEGMENTED;
+      return !newerThanSupported && metaGet("fts_seg") !== FTS_TEXT_SEGMENTED;
     },
 
     reindexing() {
       return running !== undefined;
     },
 
+    schemaInfo() {
+      return { ...schemaState };
+    },
+
     reindex() {
+      if (newerThanSupported) return Promise.resolve();
       // Two callers must not rebuild at once. A second call joins the run in
       // flight instead of starting a second one — the second would begin by
       // deleting the rows the first is filling.

@@ -348,11 +348,18 @@ fn service_healthy(port: u16) -> bool {
 /// held shut by a backend that is not going to come up. Five seconds is enough
 /// for a cold Bun start on a slow disk and short enough that a failure is
 /// reported while the reader is still looking at the window.
-fn wait_service_ready(port: u16, deadline: Duration) -> bool {
+/// Gives startup schema snapshots room on large databases (30s), while a sidecar
+/// that exits on its own fails immediately instead of sitting out the deadline.
+const SERVICE_READY_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn wait_service_ready(child: &mut Child, port: u16, deadline: Duration) -> bool {
     let start = Instant::now();
     loop {
         if service_healthy(port) {
             return true;
+        }
+        if child.try_wait().ok().flatten().is_some() {
+            return false;
         }
         if start.elapsed() >= deadline {
             return false;
@@ -1436,7 +1443,7 @@ impl Sidecars {
         // that handle as proof and carry on.
         let service_child = match service_child {
             Some(mut child) => {
-                if wait_service_ready(port, Duration::from_secs(5)) {
+                if wait_service_ready(&mut child, port, SERVICE_READY_TIMEOUT) {
                     // Written before the identity is known, because learning it
                     // costs a cold PowerShell start on Windows and this is the
                     // launch path. The pid alone is enough for the next launch
@@ -1470,7 +1477,10 @@ impl Sidecars {
                         Ok(Some(status)) => format!(
                             "service on port {port} exited during startup (status {status})"
                         ),
-                        _ => format!("service on port {port} did not answer within 5s"),
+                        _ => format!(
+                            "service on port {port} did not answer within {}s",
+                            SERVICE_READY_TIMEOUT.as_secs()
+                        ),
                     };
                     eprintln!("agent-strata: {detail}");
                     log_note(&log, &detail);
@@ -2241,11 +2251,44 @@ mod tests {
     use std::fs;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
     use std::sync::{Arc, Mutex};
 
     extern "C" {
         fn kill(pid: i32, sig: i32) -> i32;
+    }
+
+    #[test]
+    fn wait_service_ready_stops_early_when_child_exits() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .expect("spawn quick child");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let started = Instant::now();
+        assert!(!super::wait_service_ready(&mut child, port, Duration::from_secs(30)));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn wait_service_ready_waits_deadline_for_live_child() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "sleep 2"])
+            .spawn()
+            .expect("spawn sleeping child");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let started = Instant::now();
+        assert!(!super::wait_service_ready(&mut child, port, Duration::from_millis(300)));
+        assert!(started.elapsed() >= Duration::from_millis(250));
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[test]
@@ -2516,7 +2559,7 @@ mod tests {
     #[test]
     fn a_failed_service_start_reaps_the_process_group() {
         let src = include_str!("main.rs");
-        let start = src.find("did not answer within 5s").expect("failure branch");
+        let start = src.find("did not answer within {}s").expect("failure branch");
         let body = &src[start..];
         let end = body.find("// The handshake").expect("branch end");
         let body = &body[..end];

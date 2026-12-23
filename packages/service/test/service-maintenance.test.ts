@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { openStore, SCHEMA_VERSION } from "@agent-strata/store";
 import { startService, type RunningService } from "../src/index";
 import { diagnosticsRoute } from "../src/diagnostics/routes";
 import { ev } from "./service-harness";
@@ -163,6 +164,72 @@ describe("store and diagnostics summary", () => {
     });
     expect(res?.status).toBe(409);
     expect(await res?.json()).toEqual({ error: "worker busy [REDACTED]", code: "backup_busy" });
+  });
+
+  test("service startup snapshots an unstamped legacy DB before stamping and reports schema info", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "strata-svc-mig-"));
+    const db = join(dir, "events.db");
+    try {
+      const seed = openStore(db);
+      seed.append([
+        ev("opencode:legacy", "session.started", { title: "Legacy", workspace: "/a" }, "2026-01-01T00:00:00Z"),
+      ]);
+      seed.close();
+      const raw = new Database(db);
+      raw.exec("DELETE FROM store_meta WHERE k='schema_version'");
+      raw.close();
+
+      const svc = startService({ db, port: 0, desktopDir: join(dir, "profile") });
+      try {
+        const summary = (await fetch(`http://127.0.0.1:${svc.port}/diagnostics/summary`).then((r) => r.json())) as {
+          schema: { version: number; newerThanSupported: boolean; migrationBackup?: string };
+        };
+        expect(summary.schema.version).toBe(SCHEMA_VERSION);
+        expect(summary.schema.newerThanSupported).toBe(false);
+        expect(summary.schema.migrationBackup?.startsWith("pre-migrate-")).toBe(true);
+        expect(existsSync(join(dir, "backups", summary.schema.migrationBackup!))).toBe(true);
+      } finally {
+        svc.stop();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("service startup on a newer schema_version stays available and warns instead of exiting", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "strata-svc-future-"));
+    const db = join(dir, "events.db");
+    try {
+      const seed = openStore(db);
+      seed.close();
+      const raw = new Database(db);
+      raw.query("UPDATE store_meta SET v=? WHERE k='schema_version'").run(String(SCHEMA_VERSION + 5));
+      raw.close();
+
+      const svc = startService({ db, port: 0, desktopDir: join(dir, "profile") });
+      try {
+        const summary = (await fetch(`http://127.0.0.1:${svc.port}/diagnostics/summary`).then((r) => r.json())) as {
+          schema: { version: number; supported: number; newerThanSupported: boolean };
+        };
+        expect(summary.schema).toMatchObject({
+          version: SCHEMA_VERSION + 5,
+          supported: SCHEMA_VERSION,
+          newerThanSupported: true,
+        });
+        const rawAfter = new Database(db, { readonly: true });
+        try {
+          expect(rawAfter.query("SELECT v FROM store_meta WHERE k='schema_version'").get()).toEqual({
+            v: String(SCHEMA_VERSION + 5),
+          });
+        } finally {
+          rawAfter.close();
+        }
+      } finally {
+        svc.stop();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("session data names the two classes, and local delete needs no backend", async () => {
