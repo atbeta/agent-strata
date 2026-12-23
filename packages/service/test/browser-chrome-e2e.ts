@@ -959,6 +959,29 @@ async function main(): Promise<void> {
     check(!asserted.is_error && asserted.output.includes("Assertion passed"), "browser_assert accepts a satisfied condition", asserted);
     const failedAssertion = await callTool("assert", { selector: "#does-not-exist", state: "visible", timeout_ms: 100 });
     check(failedAssertion.is_error === true && failedAssertion.output.includes("Assertion failed"), "browser_assert fails a missing element", failedAssertion);
+    const refilled = await callTool("fill_element", { selector: "#name", text: "Ada" });
+    check(!refilled.is_error, "refill without a network request succeeds", refilled);
+    const staleResponseAssertion = await callTool("assert", {
+      response: { url: "*/api", method: "GET", status: 200 },
+      timeout_ms: 150,
+    });
+    check(
+      staleResponseAssertion.is_error === true &&
+        staleResponseAssertion.output.includes("Response not matched since the last action") &&
+        staleResponseAssertion.output.includes("FAIL Response not matched"),
+      "browser_assert response conditions ignore requests from before the latest action",
+      staleResponseAssertion,
+    );
+    const bufferedResponseAssertion = await callTool("assert", {
+      response: { url: "*/api", method: "GET", status: 200 },
+      after: 0,
+      timeout_ms: 500,
+    });
+    check(
+      !bufferedResponseAssertion.is_error && bufferedResponseAssertion.output.includes("PASS Response:"),
+      "browser_assert explicit after=0 can still check the buffered response history",
+      bufferedResponseAssertion,
+    );
     const actionHistory = await callTool("history", { limit: 10 });
     check(
       actionHistory.output.includes("click_element") && actionHistory.output.includes("assert") && !actionHistory.output.includes("Ada"),

@@ -696,8 +696,8 @@ export function startService(opts: ServiceOpts = {}): RunningService {
       const source = policySourceFor(sessionId);
       return source ? source(sessionId) : policyForSession(sessionId);
     },
-    askPermission(sessionId, tool, input) {
-      return permissionRequests.askPermission(sessionId, tool, input);
+    askPermission(sessionId, tool, input, options) {
+      return permissionRequests.askPermission(sessionId, tool, input, options);
     },
     approvalFor(sessionId, tool, input) {
       return plugins.toolApproval(sessionId, tool, input);

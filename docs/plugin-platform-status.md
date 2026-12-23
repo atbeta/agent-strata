@@ -252,17 +252,17 @@ bun test packages && bun run test:ui
 **1.6：任务闭环、人工接管与受限场景能力（2026-12-23）**
 
 - **`browser_emulate`**：color_scheme/reduced_motion/forced_colors、online/offline/slow-3g/fast-3g、cpu_rate；只改指定字段，reset 清媒体/网络/CPU，viewport 仍由 resize 独立管理，release/stop/detach 随运行时清除。
-- **`browser_downloads`**：`Page.downloadWillBegin/Progress` 只在受控页动作时间窗内记录，按 frame 所属 tab 归属；Chrome downloads 事件只更新已关联记录，工具不列用户既有历史、不读文件。测试 Chrome 的下载目录固定在临时 profile。
-- **受保护来源**：设置 `protectedOrigins` 接受逗号/换行分隔的精确 http(s) origin，非法值使启动失败并可见。统一 authorizer 新增动态 `approvalFor`、批准后的内部 `approved` 凭据和 `nested` 展开；动态 ask 不被静态 allow/auto 绕过。Bridge 签发 30 秒、tab+tool 绑定的一次性票据，扩展消费；直接 Bridge 调用无票据同样拒绝，frame 目标保守要求审批。
-- **`browser_paste_secret`**：每次真实权限问答。Chrome 要求剪贴板读取文档聚焦，因此批准后短暂打开聚焦的扩展小窗、读取一次、关闭，再经 paste/insertText 写入；不返回内容、长度或字段值，history/审计不含秘密和 selector，clipboard 不变。新增 `clipboardRead`，不申请 clipboardWrite。
-- **`browser_batch`**：1–12 个白名单步骤，禁止 batch 嵌套及 navigate/open/evaluate/route/close；宿主先逐步跑 deny/allow/动态审批并把票据保留在展开计划中，Bridge 顺序执行并逐步写 history。失败、取消、90 秒预算或 main-frame navEpoch 改变即停。
-- **`browser_handoff`**：给页面显示纯文本原因与恢复提示，然后走扩展本地 `stops`、detach、`grant.revoke`；Bridge 在 shared 模式把 tab 加入排除列表并持久化，标签页不关闭，后续动作拒绝，读者显式 re-grant 才恢复。横幅注入失败不影响停止。未增加全局快捷键。
+- **`browser_downloads`**：`Page.downloadWillBegin/Progress` 只在受控页动作时间窗内记录，按 frame 所属 tab 归属；Chrome downloads 事件只更新已关联记录，工具不列用户既有历史、不读文件；输出的 `File:` 将主目录前缀脱敏为 `~`，其他自定义目录保留。测试 Chrome 的下载目录固定在临时 profile。
+- **受保护来源**：设置 `protectedOrigins` 接受逗号/换行分隔的精确 http(s) origin，非法值使启动失败并可见。统一 authorizer 新增动态 `approvalFor`、批准后的内部 `approved` 凭据和 `nested` 展开；动态 ask 不被静态 allow/auto 绕过。Bridge 签发 30 秒、tab+tool 绑定的一次性票据，扩展消费；直接 Bridge 调用无票据同样拒绝，frame 目标保守要求审批。batch 在执行每个受保护步骤前重新签发该步骤票据。
+- **`browser_paste_secret`**：每次真实权限问答；动态新鲜审批在权限卡片隐藏“始终允许”，服务端也忽略该 scope。Chrome 要求剪贴板读取文档聚焦，因此批准后短暂打开聚焦的扩展小窗、读取一次、关闭，再经 paste/insertText 写入；不返回内容、长度或字段值，history/审计不含秘密和 selector，clipboard 不变。新增 `clipboardRead`，不申请 clipboardWrite。
+- **`browser_batch`**：1–12 个白名单步骤，禁止 batch 嵌套及 navigate/open/evaluate/route/close；宿主先逐步跑 deny/allow/动态审批并把票据保留在展开计划中，Bridge 顺序执行前为每步重新签发一次性票据并逐步写 history。失败、取消、90 秒预算或 main-frame navEpoch 改变即停。
+- **`browser_handoff`**：给页面显示纯文本原因与恢复提示，然后走扩展本地 `stops`、detach、`grant.revoke`；paused/blocked 页也可交还（无 debugger 时横幅失败不影响释放）；Bridge 在 shared 模式把 tab 加入排除列表并持久化，标签页不关闭，后续动作拒绝，读者显式 re-grant 才恢复。横幅注入失败不影响停止。未增加全局快捷键。
 - **`browser_doctor`**：只读汇总扩展版本、grant/attach、脱敏文档地址、最近 5 个失败请求与控制台错误、pending/route/emulation/trace 状态及本会话最近失败；paused/blocked 页也可诊断，不返回 headers/body，不执行修复。
-- **运行期指引**：manifest 启用现有 `systemPrompt` hook，注入快照 → expect/assert → history/doctor → handoff 的短流程，以及未知写操作不自动重试；`sessionBlocked` 命中的远程/无人值守会话不注入。
-- **响应等待与断言**：新增 `browser_wait_response` 和 `browser_assert`。响应按完整 URL glob、方法、状态与 frame 匹配，可传 `after` 排除旧请求；先查最近 250 条网络缓冲再等待，快速响应不会丢。断言复用 `wait_for` 的 text/text_gone/selector/state/url_contains，失败返回 `isError`，不执行任意 JavaScript。
-- **动作级 `expect`**：click/fill/press/navigate 可在同一调用里要求响应和页面条件。Bridge 在动作前通过现有网络列表记录序号基线，动作成功后并行等待两类条件；动作失败则不检查 expect。shared 页签内响应只表示序号窗口内匹配，不声称已证明请求与动作的因果关系。
+- **运行期指引**：manifest 启用现有 `systemPrompt` hook，注入快照 → expect/assert → history/doctor → handoff 的短流程，以及未知写操作不自动重试、动作已执行但 expect 失败时也不自动重试；`sessionBlocked` 命中的远程/无人值守会话不注入。
+- **响应等待与断言**：新增 `browser_wait_response` 和 `browser_assert`。响应按完整 URL glob、方法、状态与 frame 匹配，可传 `after` 排除旧请求；`browser_assert` 默认从最近一次动作前的网络序号开始匹配（可显式 `after`，`0` 查缓冲历史）；先查最近 250 条网络缓冲再等待，快速响应不会丢。断言复用 `wait_for` 的 text/text_gone/selector/state/url_contains，失败返回 `isError`，不执行任意 JavaScript。
+- **动作级 `expect`**：click/fill/press/navigate 可在同一调用里要求响应和页面条件。Bridge 在动作前通过现有网络列表记录序号基线，动作成功后并行等待两类条件；动作失败则不检查 expect；动作成功但条件失败时结果说明动作已执行，history 记 `unverified` / `expectation_failed`。shared 页签内响应只表示序号窗口内匹配，不声称已证明请求与动作的因果关系。
 - **结构化失败**：工具错误保留可读消息，并追加 `Failure: {code, action, actionSent, outcome, retryable, hint}`。扩展明确的前置错误标为 `not_sent`；已发送请求的异常、超时与中断标为 `unknown`，写操作不自动重试。
-- **动作历史**：`browser_history` 每会话内存保留最近 50 次调用，记录工具、opaque page id、耗时、outcome、code 和 retryable，可限页/只看失败；不记录输入文本、selector、URL、Cookie、headers 或 body，会话删除时清除。
+- **动作历史**：`browser_history` 每会话内存保留最近 50 次调用，记录工具、opaque page id、耗时、outcome（含 `unverified`）、code 和 retryable，可限页/只看失败；不记录输入文本、selector、URL、Cookie、headers 或 body，会话删除时清除。
 - **版本与验证**：工具数 30 → 39，插件/扩展统一为 1.6.0，所有新增能力最低版本均为 1.6.0。1.5.1 对 wait/assert/expect、handoff/doctor、仿真/下载/batch 均在派发前拒绝，秘密粘贴不能签发票据。相关单元覆盖基线顺序、部分 expect 失败、写操作 unknown 不重试、stale ref 的 not_sent、history 隔离/脱敏、blocked 诊断、shared handoff 排除与 re-grant、动态审批及 nested deny；真实 Chrome 验证快速响应 expect、断言、doctor、横幅/撤权、CSS 媒体、offline/恢复、重命名下载、受保护 deny/allow、batch 两次独立审批、秘密粘贴与受保护脚本审批。新增权限为 `downloads` 和 `clipboardRead`。
 
 **1.5.1：单目标富文本、粘贴兜底与快照过滤（2026-12-22）**

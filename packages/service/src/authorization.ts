@@ -20,6 +20,7 @@ export function createAuthorizer(deps: {
     sessionId: string,
     tool: string,
     input: Record<string, unknown>,
+    options?: { fresh?: boolean },
   ): Promise<"allow" | "deny">;
   approvalFor?(sessionId: string, tool: ToolEntry, input: Record<string, unknown>): Promise<"ask" | undefined>;
   approved?(sessionId: string, tool: ToolEntry, input: Record<string, unknown>): Promise<Record<string, unknown> | undefined>;
@@ -36,7 +37,9 @@ export function createAuthorizer(deps: {
     input: Record<string, unknown>,
   ): Promise<AuthorizationResult> => {
     let verdict = judgeToolCall(deps.policyFor(sessionId), tool, input);
+    let fresh = false;
     if (verdict.decision !== "deny" && (await deps.approvalFor?.(sessionId, tool, input)) === "ask") {
+      fresh = true;
       verdict = { ...verdict, decision: "ask", reason: "plugin requires fresh approval" };
     }
     deps.audit?.(sessionId, tool, verdict);
@@ -46,7 +49,7 @@ export function createAuthorizer(deps: {
       return { allow: false, status: 403, error: why };
     }
     if (verdict.decision === "ask") {
-      const decision = await deps.askPermission(sessionId, tool.name, input);
+      const decision = await deps.askPermission(sessionId, tool.name, input, fresh ? { fresh: true } : undefined);
       if (decision === "deny") return { allow: false, status: 403, error: "permission denied" };
       Object.assign(input, await deps.approved?.(sessionId, tool, input));
     }

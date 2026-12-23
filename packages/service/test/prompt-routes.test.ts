@@ -217,6 +217,33 @@ describe("prompt response routes", () => {
     store.close();
   });
 
+  test("always is refused for a fresh-approval ask and the pending list says so", async () => {
+    const remembered: string[] = [];
+    const local = ask();
+    local.local = true;
+    local.fresh = true;
+    local.tool = "browser_paste_secret";
+    local.request_id = "perm_fresh";
+    const { requests, store } = harness({
+      asks: [local],
+      rememberAlways: (tool) => remembered.push(tool),
+    });
+
+    const listed = await promptRoute(new Request("http://localhost/permissions"), "/permissions", requests);
+    expect(listed!.status).toBe(200);
+    const pending = ((await listed!.json()) as { pending: PendingAsk[] }).pending;
+    expect(pending[0]?.fresh).toBe(true);
+
+    const res = await promptRoute(
+      post("/permissions/perm_fresh/respond", { decision: "allow", scope: "always" }),
+      "/permissions/perm_fresh/respond",
+      requests,
+    );
+    expect(res!.status).toBe(200);
+    expect(remembered).toEqual([]);
+    store.close();
+  });
+
   test("always for a backend ask is the backend's memory, not a policy rule", async () => {
     const remembered: string[] = [];
     const { requests, store } = harness({

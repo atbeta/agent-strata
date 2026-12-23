@@ -196,6 +196,8 @@ interface TabRuntime {
   consoleSeq: number;
   networkEntries: NetworkEntry[];
   networkSeq: number;
+  /** Network sequence captured just before the latest agent action on this tab. */
+  lastActionSeq?: number;
   /** Header sets Chrome reports separately (cookies, raw headers) by requestId. */
   networkExtras: Map<string, { request?: Record<string, string>; response?: Record<string, string> }>;
   mainFrameId?: string;
@@ -2709,6 +2711,12 @@ const ACTING_METHODS = new Set([
   "page.set_files",
 ]);
 
+/** Remember the network cursor before an action so a later response assertion cannot match older traffic. */
+function markActionBaseline(tabId: number): void {
+  const runtime = runtimes.get(tabId);
+  if (runtime) runtime.lastActionSeq = runtime.networkSeq;
+}
+
 /** Chrome lets a page open a window for about this long after an input. */
 const OPENS_AFTER_ACTION_MS = 5000;
 
@@ -2887,10 +2895,13 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
   if (method === "page.navigate") {
     const grant = needGrant(tabId, true, true);
     await enforceProtectedAction(tabId, grant, method, params);
+    markActionBaseline(tabId);
     return pageNavigate(tabId, params, signal);
   }
-  const grant = needGrant(tabId);
+  const handoff = method === "page.handoff";
+  const grant = needGrant(tabId, handoff, handoff);
   await enforceProtectedAction(tabId, grant, method, params);
+  if (ACTING_METHODS.has(method)) markActionBaseline(tabId);
 
   switch (method) {
     case "page.frames": {
@@ -3428,8 +3439,12 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
         typeof params.status === "number" && Number.isInteger(params.status) && params.status >= 100 && params.status <= 599
           ? params.status
           : undefined;
+      const explicitAfter =
+        typeof params.after === "number" && Number.isFinite(params.after)
+          ? Math.max(0, Math.floor(params.after))
+          : undefined;
       const after =
-        typeof params.after === "number" && Number.isFinite(params.after) ? Math.max(0, Math.floor(params.after)) : 0;
+        explicitAfter ?? (params.since_action === true ? (runtime.lastActionSeq ?? 0) : 0);
       const timeout = Math.min(30_000, Math.max(50, typeof params.timeout_ms === "number" ? Math.floor(params.timeout_ms) : 5000));
       const frame =
         typeof params.frame === "string" && params.frame

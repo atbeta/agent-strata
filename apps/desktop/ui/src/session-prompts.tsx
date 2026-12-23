@@ -60,6 +60,7 @@ export function AskCard(props: {
   const [confirming, setConfirming] = createSignal<string>();
   const alwaysLabel = () => t(props.ask.local ? "permission.alwaysTool" : "permission.always");
   const scopeHint = () => {
+    if (props.ask.fresh === true) return t("permission.scope.fresh");
     if (props.ask.local === undefined) return t("permission.scope.unknown");
     return t(props.ask.local ? "permission.scope.shared" : "permission.scope.backend");
   };
@@ -178,14 +179,16 @@ export function AskCard(props: {
           {t("permission.deny")}
         </Button>
         <div class="ml-auto flex flex-wrap justify-end gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            class="bg-card/40"
-            onClick={() => setConfirming(props.ask.request_id)}
-          >
-            {alwaysLabel()}
-          </Button>
+          <Show when={props.ask.fresh !== true}>
+            <Button
+              variant="outline"
+              size="sm"
+              class="bg-card/40"
+              onClick={() => setConfirming(props.ask.request_id)}
+            >
+              {alwaysLabel()}
+            </Button>
+          </Show>
           <Button size="sm" onClick={() => props.onRespond(props.ask.request_id, "allow", "once")}>
             {t("permission.once")}
           </Button>

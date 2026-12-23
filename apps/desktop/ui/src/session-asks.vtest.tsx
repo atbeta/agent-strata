@@ -77,6 +77,16 @@ test("once and deny answer directly", () => {
   expect(respond).toHaveBeenCalledTimes(2);
 });
 
+test("a fresh-approval ask hides always and explains why", () => {
+  const respond = vi.fn();
+  dispose = render(() => <AskCard ask={{ ...ask("fresh", true), fresh: true }} onRespond={respond} />, document.body);
+  expect(document.body.textContent).toContain(t("permission.scope.fresh"));
+  expect([...document.querySelectorAll("button")].some((b) => b.textContent === t("permission.alwaysTool"))).toBe(false);
+  const once = [...document.querySelectorAll("button")].find((b) => b.textContent === t("permission.once"));
+  once!.click();
+  expect(respond).toHaveBeenCalledWith("fresh", "allow", "once");
+});
+
 test("auto-approval only answers pending requests from this session and its children", async () => {
   const replies: string[] = [];
   let reads = 0;

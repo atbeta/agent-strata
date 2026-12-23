@@ -105,18 +105,21 @@ describe("tool authorization", () => {
     const input: Record<string, unknown> = {};
     const audits: Decision[] = [];
     let asks = 0;
+    let fresh: boolean | undefined;
     const authorize = createAuthorizer({
       policyFor: () => policy("allow"),
       approvalFor: async () => "ask",
       approved: async () => ({ __approval: "one-use" }),
-      askPermission: async () => {
+      askPermission: async (_session, _tool, _input, options) => {
         asks++;
+        fresh = options?.fresh;
         return "allow";
       },
       audit: (_session, _tool, verdict) => audits.push(verdict),
     });
     expect(await authorize("opencode:s1", tool(), input)).toEqual({ allow: true });
     expect(asks).toBe(1);
+    expect(fresh).toBe(true);
     expect(input.__approval).toBe("one-use");
     expect(audits[0]?.decision).toBe("ask");
   });

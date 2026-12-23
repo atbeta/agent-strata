@@ -45,6 +45,7 @@ export default {
   "permission.scope.shared": "「始终允许此工具」将添加共享规则，影响使用该策略的所有会话。",
   "permission.scope.backend": "「始终允许」的适用范围和有效期由后端决定。",
   "permission.scope.unknown": "无法确认「始终允许」的授权范围，可能影响其他会话。",
+  "permission.scope.fresh": "此操作每次调用都需要你重新确认，不能设为「始终允许」。",
   "permission.deny": "拒绝",
 
   // Errors that reach the reader from the network layer.

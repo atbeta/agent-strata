@@ -163,6 +163,22 @@ function textIn(value: unknown, fallback = "", max = 4000): string {
   return value.length > max ? value.slice(0, max) : value;
 }
 
+/** Download filenames arrive as full local paths; keep the reader's home folder out of tool output. */
+function redactLocalPath(raw: string): string {
+  if (!raw) return "";
+  const value = raw.replace(/\\/g, "/");
+  const home = homedir().replace(/\\/g, "/").replace(/\/+$/, "");
+  if (home && (value === home || value.startsWith(`${home}/`))) {
+    const rest = value === home ? "" : value.slice(home.length + 1);
+    return rest ? `~/${rest}` : "~";
+  }
+  const standard = value.replace(
+    /^(?:\/home\/[^/]+|\/Users\/[^/]+|[A-Za-z]:\/Users\/[^/]+)(?=\/|$)/,
+    "~",
+  );
+  return standard;
+}
+
 function isLoopbackHostHeader(host: string): boolean {
   if (!host) return false;
   try {
@@ -211,7 +227,7 @@ interface HistoryEntry {
   tool: string;
   page?: string;
   durationMs: number;
-  outcome: "completed" | "failed" | "not_sent" | "unknown";
+  outcome: "completed" | "failed" | "unverified" | "not_sent" | "unknown";
   code?: string;
   retryable?: boolean;
 }
@@ -236,6 +252,8 @@ interface BatchStep {
 
 const BATCH_PLAN = Symbol("browser.batch.plan");
 type BatchInput = Record<string, unknown> & { [BATCH_PLAN]?: BatchStep[] };
+const EXPECT_FAILED = Symbol("browser.expect.failed");
+type BrowserToolResult = ToolCallResult & { [EXPECT_FAILED]?: boolean };
 
 /** How long a session may still take over a tab its action opened. */
 const OPENED_TAB_TTL_MS = 10 * 60_000;
@@ -1543,10 +1561,21 @@ export class BrowserBridge {
     if (this.approvalFor(tool, input, sessionId) !== "ask") return undefined;
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
     this.requireActive(grant);
+    const token = await this.issueApproval(grant, tool);
+    return { __browserApproval: token };
+  }
+
+  /**
+   * Mint a one-use extension credential for an already-authorized action.
+   * Batch steps reissue right before each step runs: the reader approved
+   * before a possibly 90-second batch began, so a ticket issued then would
+   * expire behind earlier steps, waits or confirmations.
+   */
+  private async issueApproval(grant: BrowserGrant, tool: string): Promise<string> {
     this.requireExtensionFor(grant, [1, 6], "protected actions and clipboard-secret paste");
     const token = `ba_${randomBytes(24).toString("base64url")}`;
     await this.sendToGrant(grant, "page.approve", { approval: token, approvalTool: tool }, undefined, 5000);
-    return { __browserApproval: token };
+    return token;
   }
 
   nestedToolCalls(tool: string, input: Record<string, unknown>, sessionId: string): BatchStep[] | undefined {
@@ -1610,7 +1639,8 @@ export class BrowserBridge {
           : new BrowserError(`browser tool failed: ${errorMessage(error)}`, "browser_error", 500, WRITE_TOOLS.has(tool));
       result = this.failureResult(tool, failure);
     }
-      if (tool !== "history") this.recordHistory(tool, input, sessionId, started, result, failure);
+      const verificationFailed = (result as BrowserToolResult)[EXPECT_FAILED] === true;
+      if (tool !== "history") this.recordHistory(tool, input, sessionId, started, result, failure, verificationFailed);
       const note = await this.openedTabsNote(sessionId).catch(() => "");
       return note ? { ...result, output: result.output + note } : result;
     });
@@ -1644,9 +1674,18 @@ export class BrowserBridge {
     if (!expected || !grant) return result;
     if (result.isError) return { ...result, output: `${result.output}\nExpectation was not checked because the action failed.` };
     const checked = await this.checkExpectation(grant, expected, this.frameIn(input, grant), responseAfter, signal);
+    if (checked.isError) {
+      const failed: BrowserToolResult = {
+        output:
+          `${result.output}\n${checked.output}\n` +
+          "The action ran, but its expectation failed. Do not retry the action automatically; inspect the page and browser_history before deciding.",
+        isError: true,
+        [EXPECT_FAILED]: true,
+      };
+      return failed;
+    }
     return {
       output: `${result.output}\n${checked.output}`,
-      ...(checked.isError ? { isError: true } : {}),
     };
   }
 
@@ -1780,6 +1819,7 @@ export class BrowserBridge {
     started: number,
     result: ToolCallResult,
     failure?: BrowserError,
+    verificationFailed = false,
   ): void {
     const entries = this.histories.get(sessionId) ?? [];
     const rawPage = typeof input.page === "string" && input.page !== "all" ? input.page : this.activePage.get(sessionId);
@@ -1789,8 +1829,14 @@ export class BrowserBridge {
       tool,
       ...(rawPage ? { page: textIn(rawPage, "", 100) } : {}),
       durationMs: Math.max(0, this.now() - started),
-      outcome: failure?.outcome ?? (result.isError ? "failed" : "completed"),
-      ...(failure ? { code: failure.code.toLowerCase(), retryable: this.retryable(tool, failure) } : result.isError ? { code: "tool_failed" } : {}),
+      outcome: failure?.outcome ?? (verificationFailed ? "unverified" : result.isError ? "failed" : "completed"),
+      ...(failure
+        ? { code: failure.code.toLowerCase(), retryable: this.retryable(tool, failure) }
+        : verificationFailed
+          ? { code: "expectation_failed", retryable: false }
+          : result.isError
+            ? { code: "tool_failed" }
+            : {}),
     });
     this.histories.set(sessionId, entries.slice(-HISTORY_LIMIT));
   }
@@ -2625,7 +2671,9 @@ export class BrowserBridge {
     this.requireActive(grant);
     this.requireExtensionFor(grant, [1, 6], "browser_assert");
     const expected = this.expectationIn(input);
-    const checked = await this.checkExpectation(grant, expected, this.frameIn(input, grant), 0, signal);
+    const responseAfter =
+      input.after === undefined ? "last_action" : intIn(input.after, 0, 0, Number.MAX_SAFE_INTEGER);
+    const checked = await this.checkExpectation(grant, expected, this.frameIn(input, grant), responseAfter, signal);
     return { ...checked, output: `${checked.isError ? "Assertion failed" : "Assertion passed"}:\n${checked.output}` };
   }
 
@@ -2633,7 +2681,7 @@ export class BrowserBridge {
     grant: BrowserGrant,
     expected: Expectation,
     frame: { frame?: string },
-    responseAfter: number,
+    responseAfter: number | "last_action",
     signal?: AbortSignal,
   ): Promise<ToolCallResult> {
     const checks: Promise<{ ok: boolean; text: string }>[] = [];
@@ -2643,14 +2691,18 @@ export class BrowserBridge {
         this.sendToGrant<{ met?: boolean; waitedMs?: number; entry?: unknown }>(
           grant,
           "page.wait_response",
-          { ...condition, after: responseAfter, timeout_ms: expected.timeoutMs },
+          {
+            ...condition,
+            ...(responseAfter === "last_action" ? { since_action: true } : { after: responseAfter }),
+            timeout_ms: expected.timeoutMs,
+          },
           signal,
           45_000,
         ).then((result) => ({
           ok: result?.met === true,
           text: result?.met
             ? `Response: ${this.responseLine(result.entry)}`
-            : `Response not matched after #${responseAfter}: ${JSON.stringify(condition)}`,
+            : `Response not matched ${responseAfter === "last_action" ? "since the last action" : `after #${responseAfter}`}: ${JSON.stringify(condition)}`,
         })),
       );
     }
@@ -2698,6 +2750,12 @@ export class BrowserBridge {
       }
       const step = steps[index]!;
       const before = await this.navigationEpoch(grant, signal);
+      // Authorizations were decided before the batch started; give this step
+      // a fresh one-use ticket now so earlier waits and confirmations cannot
+      // consume its 30-second window before the action is dispatched.
+      if (typeof step.input.__browserApproval === "string") {
+        step.input.__browserApproval = await this.issueApproval(grant, step.tool);
+      }
       const result = await this.callTool(step.tool, step.input, sessionId, signal);
       const output = result.output.length > 4000 ? `${result.output.slice(0, 4000)}\n… step output truncated` : result.output;
       lines.push(`Step ${index + 1} · ${step.tool}:\n${output}`);
@@ -3860,7 +3918,10 @@ export class BrowserBridge {
       const state = textIn(entry.state, "in_progress", 30);
       const bytes = typeof entry.bytesReceived === "number" ? entry.bytesReceived : 0;
       const total = typeof entry.totalBytes === "number" && entry.totalBytes >= 0 ? `/${entry.totalBytes}` : "";
-      const file = typeof entry.filename === "string" && entry.filename ? `\n  File: ${entry.filename}` : "";
+      const file =
+        typeof entry.filename === "string" && entry.filename
+          ? `\n  File: ${redactLocalPath(textIn(entry.filename, "", 2000))}`
+          : "";
       const exists = entry.exists === undefined ? "" : ` · file ${entry.exists ? "exists" : "missing"}`;
       const error = typeof entry.error === "string" ? ` · ${textIn(entry.error, "", 200)}` : "";
       return `${id} · ${state} · ${bytes}${total} bytes${exists}${error}\n  ${url}${file}`;
@@ -3953,7 +4014,6 @@ export class BrowserBridge {
   private async handoffTool(input: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolCallResult> {
     if (input.page === "all") throw new BrowserError("handoff needs one page, not all.", "bad_page", 400);
     const grant = this.resolveTargets(sessionId, input.page)[0]!;
-    this.requireActive(grant);
     this.requireExtensionFor(grant, [1, 6], "browser_handoff");
     if (input.reason !== undefined && (typeof input.reason !== "string" || input.reason.length > 500)) {
       throw new BrowserError("reason must be a string of at most 500 characters.", "bad_reason", 400);

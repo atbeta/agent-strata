@@ -1512,7 +1512,14 @@ test("expect captures a response baseline before the action and checks all condi
   expect(result.isError).toBe(true);
   expect(result.output).toContain("PASS Response: #42");
   expect(result.output).toContain("FAIL Page conditions not met");
+  expect(result.output).toContain("The action ran, but its expectation failed");
+  expect(result.output).toContain("Do not retry the action automatically");
   expect(result.output).not.toContain("key=hidden");
+  const history = await bridge.callTool("history", { failed_only: true }, "ses_expect");
+  expect(history.output).toContain("click_element");
+  expect(history.output).toContain("unverified");
+  expect(history.output).toContain("code=expectation_failed");
+  expect(history.output).toContain("retryable=false");
 });
 
 test("a failed write is unknown once sent and does not run its expectation", async () => {
@@ -1578,6 +1585,43 @@ test("assert reports a failed condition without turning it into an unknown actio
   expect(history.output).toContain("assert");
   expect(history.output).toContain("failed");
   expect(history.output).not.toContain("#saved");
+});
+
+test("assert response conditions default to after the last action and accept an explicit after", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_assert_resp", "bs_assert_resp", "1.6.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 36, title: "Assert API", url: "https://assert.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+
+  const pending = bridge.callTool(
+    "assert",
+    { page, response: { url: "*/api", status: 200 }, timeout_ms: 100 },
+    "ses_assert_resp",
+  );
+  await Bun.sleep(5);
+  const check = latestRequest(socket, "page.wait_response");
+  expect(check.params.since_action).toBe(true);
+  expect(check.params.after).toBeUndefined();
+  answerRequest(handlers, socket, check, {
+    met: true,
+    entry: { seq: 12, method: "GET", url: "https://assert.example/api", status: 200 },
+  });
+  expect((await pending).isError).toBeUndefined();
+
+  const explicit = bridge.callTool(
+    "assert",
+    { page, response: { url: "*/api", status: 200 }, after: 0, timeout_ms: 100 },
+    "ses_assert_resp",
+  );
+  await Bun.sleep(5);
+  const replay = latestRequest(socket, "page.wait_response");
+  expect(replay.params.after).toBe(0);
+  expect(replay.params.since_action).toBeUndefined();
+  answerRequest(handlers, socket, replay, { met: false, waitedMs: 100 });
+  expect((await explicit).isError).toBe(true);
 });
 
 
@@ -1653,6 +1697,30 @@ test("handoff stops a shared tab until the reader explicitly grants it again", a
   expect(restored?.createdBy).toBe("user");
 });
 
+test("handoff releases a paused or blocked page instead of demanding an active one", async () => {
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_handoff_blocked", "bs_handoff_blocked", "1.6.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 43, title: "Blocked", url: "https://blocked.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "detached", tabId: 43, reason: "target_crashed", code: "target_crashed" } }),
+  );
+  expect((lastState(socket).grants[0] as { status?: string } | undefined)?.status).toBe("blocked");
+
+  const pending = bridge.callTool("handoff", { page, reason: "Take over" }, "ses_handoff_blocked");
+  await Bun.sleep(5);
+  const request = latestRequest(socket, "page.handoff");
+  answerRequest(handlers, socket, request, { ok: true, banner: false });
+  const result = await pending;
+  expect(result.isError).toBeUndefined();
+  expect(result.output).toContain("handed back to the reader");
+  expect(lastState(socket).grants).toEqual([]);
+});
+
 
 test("protected writes need a one-use approval credential bound to the tool", async () => {
   const { bridge } = makeBridge("https://protected.example");
@@ -1722,7 +1790,7 @@ test("paste_secret always needs approval and never carries or reports the secret
   expect(history.output).not.toContain("#password");
 });
 
-test("emulate and downloads forward narrow parameters and redact download URLs", async () => {
+test("emulate and downloads forward narrow parameters and redact download URLs and paths", async () => {
   const { bridge } = makeBridge();
   const { socket, handlers } = await pairClient(bridge, "client_scenarios", "bs_scenarios", "1.6.0");
   handlers.message(
@@ -1751,15 +1819,76 @@ test("emulate and downloads forward narrow parameters and redact download URLs",
       state: "complete",
       bytesReceived: 12,
       totalBytes: 12,
-      filename: "/tmp/report.csv",
+      filename: "/home/alice/Downloads/report.csv",
       exists: true,
     }],
   });
   const result = await downloading;
   expect(result.output).toContain("d_abc-123 · complete · 12/12 bytes");
   expect(result.output).toContain("https://scenario.example/report.csv");
-  expect(result.output).toContain("/tmp/report.csv");
+  expect(result.output).toContain("~/Downloads/report.csv");
+  expect(result.output).not.toContain("alice");
   expect(result.output).not.toContain("token=secret");
+});
+
+test("batch reissues each protected step's approval just before dispatch", async () => {
+  const { bridge } = makeBridge("https://protected.example");
+  const { socket, handlers } = await pairClient(bridge, "client_batch_approval", "bs_batch_approval", "1.6.0");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 55, title: "Protected batch", url: "https://protected.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+  const input = {
+    page,
+    steps: [
+      { tool: "snapshot_page", input: {} },
+      { tool: "click_element", input: { ref: "e1" } },
+      { tool: "press_key", input: { key: "Enter" } },
+    ],
+  };
+  const expanded = bridge.nestedToolCalls("batch", input, "ses_batch_approval")!;
+  expanded[1]!.input.__browserApproval = "ba_initial_click_token_123456";
+  expanded[2]!.input.__browserApproval = "ba_initial_press_token_123456";
+
+  let settled = false;
+  const pending = bridge.callTool("batch", input, "ses_batch_approval").finally(() => {
+    settled = true;
+  });
+  const answered = new Set<string>();
+  const approvals: { approvalTool: string; approval: string }[] = [];
+  const dispatched: { method: string; approval?: string }[] = [];
+  for (let i = 0; i < 100 && !settled; i++) {
+    await Bun.sleep(5);
+    for (const frame of framesOf(socket)) {
+      if (frame.t !== "req" || typeof frame.id !== "string" || answered.has(frame.id)) continue;
+      answered.add(frame.id);
+      const method = String(frame.method);
+      const params = (frame.params ?? {}) as Record<string, unknown>;
+      if (method === "page.approve") {
+        approvals.push({ approvalTool: String(params.approvalTool), approval: String(params.approval) });
+        answerRequest(handlers, socket, { id: frame.id }, { ok: true });
+      } else if (method === "page.click" || method === "page.press") {
+        dispatched.push({ method, approval: typeof params.approval === "string" ? params.approval : undefined });
+        answerRequest(handlers, socket, { id: frame.id }, { ok: true });
+      } else if (method === "page.doctor") {
+        answerRequest(handlers, socket, { id: frame.id }, { navEpoch: 0 });
+      } else if (method === "page.snapshot") {
+        answerRequest(handlers, socket, { id: frame.id }, { elements: [] });
+      } else {
+        answerRequest(handlers, socket, { id: frame.id }, { ok: true });
+      }
+    }
+  }
+  const result = await pending;
+
+  expect(result.isError).toBeUndefined();
+  expect(approvals.map((entry) => entry.approvalTool)).toEqual(["click_element", "press_key"]);
+  expect(dispatched).toHaveLength(2);
+  expect(dispatched[0]?.approval).toBe(approvals[0]?.approval);
+  expect(dispatched[1]?.approval).toBe(approvals[1]?.approval);
+  expect(dispatched[0]?.approval).not.toBe("ba_initial_click_token_123456");
+  expect(dispatched[1]?.approval).not.toBe("ba_initial_press_token_123456");
 });
 
 test("batch reuses the authorized plan and stops on navigation", async () => {

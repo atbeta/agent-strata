@@ -25,6 +25,8 @@ export interface PendingAsk {
   call_id?: string;
   submitting?: boolean;
   local?: boolean;
+  /** The tool requires fresh approval on every call, so "always allow" cannot apply. */
+  fresh?: boolean;
   resolve: (ans: { decision: "allow" | "deny"; scope?: "once" | "always"; external?: boolean }) => void;
 }
 
@@ -91,6 +93,7 @@ export class PermissionRequests {
   readonly onAsk = (
     req: Extract<EventInput, { type: "permission.requested" }>,
     local = false,
+    fresh = false,
   ): Promise<{ decision: "allow" | "deny"; scope?: "once" | "always"; external?: boolean }> => {
     this.deps.store.append([req]);
     const data = req.data;
@@ -107,6 +110,7 @@ export class PermissionRequests {
         call_id: data.call_id,
         asked_at: req.ts,
         local,
+        ...(fresh ? { fresh: true } : {}),
         resolve,
       });
       this.deps.waiting?.({ session_id: req.session_id, request_id: data.request_id });
@@ -240,6 +244,7 @@ export class PermissionRequests {
     sessionId: string,
     tool: string,
     input: Record<string, unknown>,
+    options?: { fresh?: boolean },
   ): Promise<"allow" | "deny"> {
     const requestId = `desktop:${tool}:${crypto.randomUUID()}`;
     const req = makeEvent({
@@ -252,7 +257,7 @@ export class PermissionRequests {
     const timed = new Promise<"timeout">((resolve) => {
       timer = setTimeout(() => resolve("timeout"), this.timeoutMs);
     });
-    const answer = await Promise.race([this.onAsk(req, true), timed]);
+    const answer = await Promise.race([this.onAsk(req, true, options?.fresh === true), timed]);
     if (timer) clearTimeout(timer);
     if (answer === "timeout") {
       this.pendingAsks.delete(requestId);
@@ -287,7 +292,8 @@ export class PermissionRequests {
         return { ok: false, status: 502, error: String(error) };
       }
     }
-    if (ask.local && decision === "allow" && scope === "always") {
+    const fresh = ask.fresh === true;
+    if (ask.local && decision === "allow" && scope === "always" && !fresh) {
       try {
         this.deps.rememberAlways?.(ask.tool);
       } catch (error) {
@@ -296,7 +302,7 @@ export class PermissionRequests {
     }
     this.pendingAsks.delete(ask.request_id);
     this.rememberAsk(ask.request_id, decision);
-    ask.resolve({ decision, scope });
+    ask.resolve({ decision, scope: fresh && decision === "allow" ? "once" : scope });
     return { ok: true };
   }
 

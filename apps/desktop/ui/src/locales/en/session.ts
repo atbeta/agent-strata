@@ -45,6 +45,7 @@ export default {
   "permission.scope.shared": "Always allowing this tool adds a rule for all sessions using the shared policy.",
   "permission.scope.backend": "The backend determines the scope and duration of “Always allow”.",
   "permission.scope.unknown": "The scope of “Always allow” is unknown and may include other sessions.",
+  "permission.scope.fresh": "This action needs fresh approval on every call and cannot be set to “Always allow”.",
   "permission.deny": "Deny",
 
   // Errors that reach the reader from the network layer.

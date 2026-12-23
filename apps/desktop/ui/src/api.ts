@@ -191,6 +191,8 @@ export interface SessionComparison {
 export interface PendingAsk {
   /** True for shared-policy requests, false for backend requests. Absent on older services. */
   local?: boolean;
+  /** This tool needs fresh approval every call; "always allow" does not apply. */
+  fresh?: boolean;
   request_id: string;
   session_id: string;
   tool: string;

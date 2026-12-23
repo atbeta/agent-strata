@@ -142,6 +142,8 @@ Bridge 复用现有 service 端口的插件 WS 升级路径，不另开端口。
 >
 > 同一 1.6 发布补受限场景能力：新增 `browser_emulate`（媒体、offline/弱网、CPU，按 tab 隔离，reset/release/stop/detach 恢复，不复位 viewport）、`browser_downloads`（CDP 按 frame + 动作时间窗关联，只查询匹配下载 id，不列既有历史、不读文件内容）、`browser_paste_secret` 和白名单 `browser_batch`。插件新增 `protectedOrigins` 精确 origin 设置；统一 authorizer 支持插件动态审批、批准后的一次性内部凭据及嵌套调用展开，HTTP/MCP 共用。受保护写入/脚本必须新鲜审批，Bridge 签发 30 秒、绑定 tab/tool 的票据，扩展动作前消费；framed 动作保守审批。秘密粘贴每次强制审批，短暂打开聚焦的扩展小窗满足 Chrome 剪贴板读取限制，内容不进参数、结果、history 或审计。batch 最多 12 步、总预算 90 秒，宿主先逐步执行策略/审批，再顺序执行，失败、取消或导航即停。扩展新增 `downloads` 与 `clipboardRead` 权限，不申请 clipboardWrite。工具数 30 → 39，扩展/插件统一为 1.6.0，所有新增能力的最低扩展版本均为 1.6.0。
 >
+> 1.6 复核修正（2026-12-23）：`browser_downloads` 展示的 `File:` 仅把主目录前缀脱敏为 `~`，其他自定义目录原样保留；`browser_assert` 的响应条件默认只匹配最近一次动作之后的请求，可用 `after` 指定序号（`0` 可查缓冲历史）；动作成功但 `expect` 失败时明确提示动作已执行，history 记为 `unverified` / `expectation_failed`；paused/blocked 页也可 `browser_handoff` 释放；`browser_batch` 在每一步执行前重新签发一次性审批票据，避免 30 秒票据被前面步骤、确认或等待耗掉；动态要求新鲜审批的权限卡片不再显示“始终允许”。
+>
 > **运行边界与硬约束**：
 > - **后台标签节流**：Chrome 会节流未激活/隐藏标签页的 `requestAnimationFrame` 与定时器。附着时默认开启 `Emulation.setFocusEmulationEnabled` 以维持基本交互，但做视觉/过渡/动画时序校验前应调用 `browser_activate` 将标签页切到前台。
 > - **被动观测不回溯**：`browser_text_events`、`browser_network`、`browser_console_messages` 仅记录附着（attach）之后发生的事件，无法回溯首次附着前的页面历史（用 `browser_open` 新开页签会先附着再导航，因此包含首屏）。
