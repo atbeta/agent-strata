@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeEvent } from "@agent-strata/schema";
-import { openStore, SCHEMA_VERSION } from "../src/index";
+import { openStore, preMigrationSpaceError, SCHEMA_VERSION } from "../src/index";
 
 const dirs: string[] = [];
 const tempDir = () => {
@@ -185,5 +185,88 @@ describe("schema_version and pre-migration snapshots", () => {
       s.close();
     }
     expect(readdirSync(backupDir)).toEqual([]);
+  });
+});
+
+
+async function expectOpenWaitsForExclusiveLock(journalSetup: string): Promise<void> {
+  const dir = tempDir();
+  const dbPath = join(dir, "events.db");
+  const sentinel = join(dir, "locked.flag");
+  const seed = openStore(dbPath);
+  seed.close();
+
+  const childCode = `
+    const { Database } = require("bun:sqlite");
+    const fs = require("node:fs");
+    const db = new Database(process.env.LOCK_DB);
+    db.exec(process.env.LOCK_PRAGMA);
+    db.exec("BEGIN EXCLUSIVE");
+    db.query("INSERT INTO store_meta(k, v) VALUES('lock_probe', '1')").run();
+    fs.writeFileSync(process.env.LOCK_SENTINEL, "locked");
+    Bun.sleepSync(250);
+    db.exec("COMMIT");
+    db.close();
+  `;
+  const proc = Bun.spawn([process.execPath, "-e", childCode], {
+    env: {
+      ...process.env,
+      LOCK_DB: dbPath,
+      LOCK_PRAGMA: journalSetup,
+      LOCK_SENTINEL: sentinel,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+
+  const spin = new Int32Array(new SharedArrayBuffer(4));
+  const waitStart = Date.now();
+  while (!existsSync(sentinel)) {
+    if (Date.now() - waitStart > 10_000) throw new Error("child never acquired exclusive lock");
+    Atomics.wait(spin, 0, 0, 10);
+  }
+
+  const t0 = Date.now();
+  const s = openStore(dbPath);
+  const elapsed = Date.now() - t0;
+  s.close();
+  const exitCode = await proc.exited;
+  expect(exitCode).toBe(0);
+  expect(elapsed).toBeLessThan(4_500);
+}
+
+describe("store open resilience around locks and pre-migration snapshots", () => {
+  test("a short rollback-journal EXCLUSIVE lock is waited out on the read-only version check", async () => {
+    await expectOpenWaitsForExclusiveLock("PRAGMA journal_mode=DELETE");
+  }, 15_000);
+
+  test("a short WAL locking_mode=EXCLUSIVE lock is waited out on the read-only version check", async () => {
+    await expectOpenWaitsForExclusiveLock("PRAGMA journal_mode=WAL; PRAGMA locking_mode=EXCLUSIVE");
+  }, 15_000);
+
+  test("snapshot preflight clears orphaned .tmp files and space check is explicit", () => {
+    const dir = tempDir();
+    const dbPath = join(dir, "events.db");
+    const backupDir = join(dir, "backups");
+    const seed = openStore(dbPath);
+    seed.close();
+    const raw = new Database(dbPath);
+    raw.exec("DELETE FROM store_meta WHERE k='schema_version'");
+    raw.close();
+
+    mkdirSync(backupDir, { recursive: true });
+    const orphan = join(backupDir, `.pre-migrate-99999-${Date.now()}.tmp`);
+    writeFileSync(orphan, "partial bytes from a killed vacuum");
+
+    const migrated = openStore(dbPath, { migrationBackupDir: backupDir });
+    migrated.close();
+    expect(existsSync(orphan)).toBe(false);
+    expect(listDbFiles(backupDir)).toHaveLength(1);
+
+    expect(preMigrationSpaceError(undefined, 10 * 1024 * 1024)).toBeUndefined();
+    expect(preMigrationSpaceError(1024 * 1024 * 1024, 10 * 1024 * 1024)).toBeUndefined();
+    const msg = preMigrationSpaceError(10 * 1024 * 1024, 10 * 1024 * 1024);
+    expect(msg).toContain("Not enough free disk space");
+    expect(msg).toContain("backups/");
   });
 });

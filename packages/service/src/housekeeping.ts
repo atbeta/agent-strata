@@ -90,22 +90,31 @@ export interface HousekeepingController {
 
 /**
  * Backup retention (local-only backups):
- * - Keep the 2 newest backups.
- * - Also keep 1 backup that is >= 7 days old (the newest one in that bucket,
- *   giving a sliding weekly safety net against delayed corruption discovery).
- * - Cap total kept bytes at `min(2 * dbBytes, 256 MiB)` (or 256 MiB if dbBytes
- *   is unknown), dropping oldest kept backups first, but NEVER dropping the
- *   single newest backup.
+ * - Keep the 2 newest regular backups.
+ * - Also keep 1 regular backup that is >= 7 days old (the newest one in that
+ *   bucket, giving a sliding weekly safety net against delayed corruption).
+ * - Cap total kept regular bytes at `min(2 * dbBytes, 256 MiB)` (or 256 MiB if
+ *   dbBytes is unknown), dropping oldest kept backups first, but NEVER dropping
+ *   the single newest regular backup.
+ * - Pre-migration full snapshots (`pre-migrate-*.db`) sit outside that rotation:
+ *   keep the newest 1 so routine backups never erase a migration's safety net
+ *   after two runs, and drop older pre-migration snapshots from earlier upgrades.
+ *   Their size is excluded from the regular backup cap so a large full snapshot
+ *   does not push regular backups out.
  */
 export function pickBackupsToDelete<T extends BackupEntry>(
   files: readonly T[],
   dbBytes: number,
   now = Date.now(),
 ): T[] {
-  if (files.length <= 1) return [];
   const sorted = [...files].sort((a, b) => b.modified_at - a.modified_at);
-  const kept: T[] = sorted.slice(0, 2);
-  const weekly = sorted.slice(2).find((f) => now - f.modified_at >= WEEK_MS);
+  const preMigrate = sorted.filter((f) => f.name.startsWith("pre-migrate-"));
+  const regular = sorted.filter((f) => !f.name.startsWith("pre-migrate-"));
+  const stalePreMigrate = preMigrate.slice(1);
+
+  if (regular.length <= 1) return stalePreMigrate;
+  const kept: T[] = regular.slice(0, 2);
+  const weekly = regular.slice(2).find((f) => now - f.modified_at >= WEEK_MS);
   if (weekly) kept.push(weekly);
 
   const cap =
@@ -117,7 +126,7 @@ export function pickBackupsToDelete<T extends BackupEntry>(
   }
 
   const keptNames = new Set(kept.map((f) => f.name));
-  return sorted.filter((f) => !keptNames.has(f.name));
+  return [...regular.filter((f) => !keptNames.has(f.name)), ...stalePreMigrate];
 }
 
 export function localDateKey(ms: number): string {

@@ -47,6 +47,22 @@ describe("pickBackupsToDelete (D4 retention)", () => {
     expect(dropped).toEqual(["d3.db", "d5.db", "d15.db"]);
   });
 
+  test("keeps the newest pre-migrate snapshot outside regular rotation and caps without its bytes", () => {
+    const files = [
+      b("events-3.db", 0, 100),
+      b("events-2.db", 1, 100),
+      b("events-1.db", 2, 100),
+      b("pre-migrate-20261220.db", 0.5, 50_000),
+      b("pre-migrate-20260101.db", 30, 50_000),
+    ];
+    // dbBytes is tiny so regular cap is tight: only pre-migrate bytes are excluded from the cap.
+    const dropped = pickBackupsToDelete(files, 60, now).map((f) => f.name);
+    expect(dropped).not.toContain("pre-migrate-20261220.db");
+    expect(dropped).toContain("pre-migrate-20260101.db");
+    // Regular backups still follow the 2-newest + size-cap policy.
+    expect(dropped).toContain("events-1.db");
+  });
+
   test("drops all extras when every backup is under 7 days old", () => {
     const files = [b("d0.db", 0, 50), b("d1.db", 1, 50), b("d2.db", 2, 50), b("d4.db", 4, 50)];
     expect(pickBackupsToDelete(files, 100, now).map((f) => f.name)).toEqual(["d2.db", "d4.db"]);

@@ -344,13 +344,14 @@ fn service_healthy(port: u16) -> bool {
 
 /// Wait for the service to answer, or give up.
 ///
-/// Bounded and short: this runs on the setup path, and the window must not be
-/// held shut by a backend that is not going to come up. Five seconds is enough
-/// for a cold Bun start on a slow disk and short enough that a failure is
-/// reported while the reader is still looking at the window.
-/// Gives startup schema snapshots room on large databases (30s), while a sidecar
-/// that exits on its own fails immediately instead of sitting out the deadline.
-const SERVICE_READY_TIMEOUT: Duration = Duration::from_secs(30);
+/// The first startup after an upgrade from a schema-unversioned store runs a
+/// full-database `VACUUM INTO` plus an integrity check before migrations. On a
+/// large store or slow disk that can take well over 30 seconds, and killing the
+/// child mid-snapshot would leave an incomplete temp file and restart the whole
+/// snapshot on the next launch. A sidecar that fails or exits on its own still
+/// fails immediately via `try_wait`, so this longer ceiling only lets live work
+/// finish instead of cutting it short.
+const SERVICE_READY_TIMEOUT: Duration = Duration::from_secs(180);
 
 fn wait_service_ready(child: &mut Child, port: u16, deadline: Duration) -> bool {
     let start = Instant::now();

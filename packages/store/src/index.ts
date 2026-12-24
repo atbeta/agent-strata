@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, renameSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, renameSync, statSync, statfsSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   EVENT_DATA_CLASS,
@@ -330,6 +330,10 @@ export interface StoreSchemaInfo {
 function readStoredSchemaVersion(path: string): number | undefined {
   const ro = new Database(path, { readonly: true });
   try {
+    // Without busy_timeout a short-lived EXCLUSIVE lock from another connection
+    // (e.g. a service still shutting down during a restart) fails this read in
+    // milliseconds, long before the main connection's busy_timeout takes effect.
+    ro.exec("PRAGMA busy_timeout=5000");
     const hasMeta = ro.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='store_meta'").get();
     if (!hasMeta) return undefined;
     const row = ro.query("SELECT v FROM store_meta WHERE k='schema_version'").get() as { v: string } | null;
@@ -346,8 +350,47 @@ function readStoredSchemaVersion(path: string): number | undefined {
  * table, so this uses `VACUUM INTO` for a complete copy and publishes it into
  * backups/ only after an integrity_check passes.
  */
-function writePreMigrationSnapshot(db: Database, dir: string, now = new Date()): string {
+/** Free bytes available to this user on the volume holding `dir`, or undefined where statfs cannot tell. */
+function availableDiskBytes(dir: string): number | undefined {
+  try {
+    const s = statfsSync(dir);
+    const bytes = Number(s.bavail) * Number(s.bsize);
+    return Number.isFinite(bytes) && bytes >= 0 ? bytes : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Checks that a full-database pre-migration snapshot fits on the target volume
+ * before `VACUUM INTO` runs. Returns a user-actionable error message when free
+ * space is clearly insufficient; `freeBytes === undefined` (statfs unsupported)
+ * never blocks a snapshot. `freeBytes` is a parameter so tests can exercise it
+ * without filling a real disk.
+ */
+export function preMigrationSpaceError(freeBytes: number | undefined, sourceBytes: number): string | undefined {
+  if (freeBytes === undefined) return undefined;
+  // VACUUM INTO writes roughly the main DB size; allow 20% slack plus 32 MiB.
+  const needed = Math.ceil(sourceBytes * 1.2) + 32 * 1024 * 1024;
+  if (freeBytes >= needed) return undefined;
+  const mib = (n: number) => Math.max(1, Math.ceil(n / (1024 * 1024)));
+  return `Not enough free disk space for the pre-migration backup: needs about ${mib(needed)} MiB free, but only ${mib(freeBytes)} MiB is available. Free up space on the disk holding the data directory (its backups/ folder) and start the app again.`;
+}
+
+function writePreMigrationSnapshot(db: Database, dir: string, sourceBytes: number, now = new Date()): string {
   mkdirSync(dir, { recursive: true });
+  // A previous attempt killed mid-VACUUM (for example by an outer startup
+  // timeout) can leave orphaned .tmp files that are never listed as backups.
+  for (const name of readdirSync(dir)) {
+    if (!name.startsWith(".pre-migrate-") || !name.endsWith(".tmp")) continue;
+    try {
+      unlinkSync(join(dir, name));
+    } catch {
+      // A leftover temp file we cannot remove is harmless; never block on it.
+    }
+  }
+  const spaceError = preMigrationSpaceError(availableDiskBytes(dir), sourceBytes);
+  if (spaceError) throw new Error(spaceError);
   const pad = (n: number) => String(n).padStart(2, "0");
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(
     now.getMinutes(),
@@ -474,7 +517,9 @@ export function openStore(path: string | ":memory:", opts?: { migrationBackupDir
     needsSchemaVersionUpgrade &&
     !newerThanSupported
   ) {
-    migrationBackupName = writePreMigrationSnapshot(db, opts.migrationBackupDir);
+    const sizeOf = (p: string) => (existsSync(p) ? statSync(p).size : 0);
+    const sourceBytes = sizeOf(path) + sizeOf(`${path}-wal`);
+    migrationBackupName = writePreMigrationSnapshot(db, opts.migrationBackupDir, sourceBytes);
   }
   // Whether the store has been closed.
   //
