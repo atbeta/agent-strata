@@ -7,6 +7,7 @@ type JsonSchema = {
   items?: JsonSchema;
   enum?: unknown[];
   anyOf?: JsonSchema[];
+  oneOf?: JsonSchema[];
   minItems?: number;
   additionalProperties?: boolean | JsonSchema;
 };
@@ -87,16 +88,22 @@ function checkValue(
   path: string,
 ): string | undefined {
   if (!schema) return undefined;
-  if (schema.anyOf) {
-    if (schema.anyOf.some((branch) => checkValue(tool, branch, value, path) === undefined)) return undefined;
-    const expected = schema.anyOf
+  if (schema.anyOf || schema.oneOf) {
+    const branches = schema.oneOf ?? schema.anyOf!;
+    const matches = branches.filter((branch) => checkValue(tool, branch, value, path) === undefined);
+    if (schema.oneOf ? matches.length === 1 : matches.length >= 1) return undefined;
+    if (tool === "snapshot_page" && path === "filter") {
+      return "Invalid value for filter of browser_snapshot_page: filter must be a non-empty string or an array of up to 20 strings.";
+    }
+    const expected = branches
       .map((branch) => {
         if (branch.enum) return branch.enum.join("|");
         if (branch.items?.enum) return `array of (${branch.items.enum.join("|")})`;
         return branch.type ?? "value";
       })
       .join(" or ");
-    return `Invalid value for ${whereLabel(tool, path)}: expected ${expected}, got ${JSON.stringify(value) ?? String(value)}.`;
+    const kind = schema.oneOf ? "exactly one of" : "";
+    return `Invalid value for ${whereLabel(tool, path)}: expected ${kind} ${expected}, got ${JSON.stringify(value) ?? String(value)}.`.replace("expected  ", "expected ");
   }
   if (value === undefined) return undefined;
   if (schema.type) {
@@ -173,8 +180,8 @@ const NUM_LITERAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 function normalizeValue(schema: JsonSchema | undefined, value: unknown): unknown {
   if (!schema || value === undefined || value === null) return value;
-  if (schema.anyOf) {
-    for (const branch of schema.anyOf) {
+  if (schema.anyOf || schema.oneOf) {
+    for (const branch of (schema.oneOf ?? schema.anyOf)!) {
       const candidate = normalizeValue(branch, value);
       if (checkValue("", schema, candidate, "") === undefined) return candidate;
     }

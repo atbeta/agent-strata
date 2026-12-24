@@ -2380,3 +2380,44 @@ test("browser_batch executes with model-quoted integer fields while keeping appr
   expect(bad.output).toContain("Step 1: Wrong type for amount of browser_scroll_page: expected integer, got string");
   expect(framesOf(socket).filter((frame) => frame.method === "page.scroll")).toHaveLength(1);
 });
+
+test("oneOf schemas reject invalid values at preflight without coercion ambiguity on string|boolean fields", async () => {
+  // Valid disjoint branches pass.
+  for (const value of ["true", true, false, "hello"]) {
+    expect(validateBrowserToolInput("fill_element", { fields: [{ selector: "#x", value }] })).toBeUndefined();
+  }
+  expect(validateBrowserToolInput("snapshot_page", { filter: "btn" })).toBeUndefined();
+  expect(validateBrowserToolInput("snapshot_page", { filter: ["btn", "input"] })).toBeUndefined();
+
+  // Non-member types are rejected instead of silently falling through oneOf.
+  expect(validateBrowserToolInput("fill_element", { fields: [{ selector: "#x", value: 42 }] })).toContain("value");
+  expect(validateBrowserToolInput("snapshot_page", { filter: 123 })).toContain("filter");
+
+  // string|boolean ambiguity: "true" stays a string so a text field never gets coerced.
+  expect(
+    normalizeBrowserToolInput("fill_element", { fields: [{ selector: "#x", value: "true" }] }),
+  ).toEqual({ fields: [{ selector: "#x", value: "true" }] });
+
+  // Inside browser_batch a non-string/boolean field value is caught BEFORE any earlier step executes.
+  const { bridge } = makeBridge();
+  const { socket, handlers } = await pairClient(bridge, "client_oneof", "bs_oneof", "1.6.2");
+  handlers.message(
+    socket as unknown as PluginSocket,
+    JSON.stringify({ t: "event", event: { type: "tabs", tabs: [{ tabId: 88, title: "OneOf", url: "https://oneof.example/" }] } }),
+  );
+  const page = lastState(socket).grants[0]!.id;
+  const result = await bridge.callTool(
+    "batch",
+    {
+      page,
+      steps: [
+        { tool: "click_element", input: { selector: "#first" } },
+        { tool: "fill_element", input: { fields: [{ selector: "#x", value: 42 }] } },
+      ],
+    },
+    "ses_oneof",
+  );
+  expect(result.isError).toBe(true);
+  expect(result.output).toContain("Step 2:");
+  expect(framesOf(socket).some((frame) => typeof frame.method === "string" && frame.method.startsWith("page."))).toBe(false);
+});
