@@ -52,10 +52,16 @@ export function useRunStatus(deps: {
   });
 
   const live = () => deps.enabled?.() !== false;
-  const runActive = () => live() && (deps.generating() || own()?.busy === true || (deps.asks?.().count ?? 0) > 0);
+  // Memoized so streaming `view` or `asks` object churn while a run stays
+  // active does not re-run the effect below and keep clearing/resetting the
+  // interval before it can tick.
+  const runActive = createMemo(
+    () => live() && (deps.generating() || own()?.busy === true || (deps.asks?.().count ?? 0) > 0),
+  );
   createEffect(() => {
     if (!runActive()) return;
-    const id = setInterval(() => setTick(Date.now()), 1_000);
+    setTick(Date.now());
+    const id = setInterval(() => setTick(Date.now()), 500);
     onCleanup(() => clearInterval(id));
   });
 

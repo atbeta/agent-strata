@@ -415,3 +415,50 @@ test("authoritative asks from /permissions mark needs-input even when view.pendi
   expect(read()?.phase.kind).not.toBe("needs-input");
   dispose();
 });
+
+test("elapsed run timer keeps ticking every second even under continuous sub-second view updates", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(NOW);
+  saveRunStatusMode("always");
+  const [view, setView] = createSignal<SessionView | undefined>(viewOf({ busy: false }));
+  const [asks, setAsks] = createSignal({ count: 0, auth: false });
+  let status: Accessor<RunStatus | undefined> | undefined;
+  const dispose = createRoot((d) => {
+    status = useRunStatus({
+      id: () => "a",
+      view,
+      loading: () => false,
+      // Mirrors composer.generating(), which reads view().busy on every view update.
+      generating: () => view()?.busy === true,
+      marks: () => ({ working: "t1", queued: new Set<string>() }),
+      asks,
+    });
+    return d;
+  });
+
+  // Transition idle -> busy so runStartedAt is recorded at NOW.
+  setView(viewOf({
+    busy: true,
+    turns: [{ turn_id: "t1", assistant: [{ partial: true, content: [{ type: "text", text: "a" }] }], tool_calls: [] }],
+  }));
+
+  // Stream a new view object every 200ms (and refresh asks object identity) for
+  // 5 seconds. Previously `runActive` was unmemoized, so every view update
+  // cleared and restarted the 1s setInterval and froze the timer indefinitely.
+  const seenSeconds: number[] = [];
+  for (let step = 1; step <= 25; step += 1) {
+    vi.advanceTimersByTime(200);
+    setView(viewOf({
+      busy: true,
+      turns: [{ turn_id: "t1", assistant: [{ partial: true, content: [{ type: "text", text: `chunk ${step}` }] }], tool_calls: [] }],
+    }));
+    setAsks({ count: 0, auth: false });
+    if (step % 5 === 0) {
+      const ms = status!()?.phase.runMs;
+      seenSeconds.push(ms === undefined ? -1 : Math.floor(ms / 1000));
+    }
+  }
+
+  expect(seenSeconds).toEqual([1, 2, 3, 4, 5]);
+  dispose();
+});
