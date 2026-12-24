@@ -2397,6 +2397,11 @@ test("oneOf schemas reject invalid values at preflight without coercion ambiguit
   expect(
     normalizeBrowserToolInput("fill_element", { fields: [{ selector: "#x", value: "true" }] }),
   ).toEqual({ fields: [{ selector: "#x", value: "true" }] });
+  // Branch order in oneOf/anyOf must not change that guarantee.
+  const { normalizeSchemaValue } = await import("../src/input-check");
+  expect(normalizeSchemaValue({ oneOf: [{ type: "boolean" }, { type: "string" }] }, "true")).toBe("true");
+  expect(normalizeSchemaValue({ anyOf: [{ type: "integer" }, { type: "string" }] }, "42")).toBe("42");
+  expect(normalizeSchemaValue({ oneOf: [{ type: "boolean" }, { type: "integer" }] }, "42")).toBe(42);
 
   // Inside browser_batch a non-string/boolean field value is caught BEFORE any earlier step executes.
   const { bridge } = makeBridge();

@@ -813,10 +813,9 @@ export function insertHtmlExpression(
     const deadline = Date.now() + WAIT_MS;
     while (Date.now() < deadline && el.innerHTML === before) await sleep(50);
     if (el.innerHTML !== before) await sleep(80);
-    if (addedSpacer && addedSpacer.isConnected && el.innerHTML !== before && isEmptySpacer(addedSpacer)) {
-      addedSpacer.remove();
-    }
-  } else if (addedSpacer && addedSpacer.isConnected) {
+  }
+  const changed = el.innerHTML !== before;
+  if (addedSpacer && addedSpacer.isConnected && isEmptySpacer(addedSpacer)) {
     addedSpacer.remove();
   }
   const htmlOut = el.innerHTML;
@@ -838,7 +837,7 @@ export function insertHtmlExpression(
     doc: found.doc,
     handled,
     fallback,
-    changed: htmlOut !== before,
+    changed,
     paragraphs,
     listItems,
     lists: el.querySelectorAll("ul,ol").length,

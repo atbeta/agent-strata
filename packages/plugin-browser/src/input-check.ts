@@ -178,11 +178,13 @@ export function validateBrowserToolInput(tool: string, input: Record<string, unk
 const INT_LITERAL = /^[+-]?\d+$/;
 const NUM_LITERAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 
-function normalizeValue(schema: JsonSchema | undefined, value: unknown): unknown {
+export function normalizeSchemaValue(schema: JsonSchema | undefined, value: unknown): unknown {
   if (!schema || value === undefined || value === null) return value;
   if (schema.anyOf || schema.oneOf) {
+    // Never coerce a value that already satisfies the union, regardless of branch order.
+    if (checkValue("", schema, value, "") === undefined) return value;
     for (const branch of (schema.oneOf ?? schema.anyOf)!) {
-      const candidate = normalizeValue(branch, value);
+      const candidate = normalizeSchemaValue(branch, value);
       if (checkValue("", schema, candidate, "") === undefined) return candidate;
     }
     return value;
@@ -207,12 +209,12 @@ function normalizeValue(schema: JsonSchema | undefined, value: unknown): unknown
     if (!schema.properties) return value;
     const out: Record<string, unknown> = { ...value };
     for (const [key, childSchema] of Object.entries(schema.properties)) {
-      if (key in out) out[key] = normalizeValue(childSchema, out[key]);
+      if (key in out) out[key] = normalizeSchemaValue(childSchema, out[key]);
     }
     return out;
   }
   if (Array.isArray(value) && schema.items) {
-    return value.map((item) => normalizeValue(schema.items, item));
+    return value.map((item) => normalizeSchemaValue(schema.items, item));
   }
   return value;
 }
@@ -231,5 +233,5 @@ export function normalizeBrowserToolInput(
 ): Record<string, unknown> {
   const schema = TOOL_SCHEMAS.get(tool);
   if (!schema) return input;
-  return normalizeValue(schema, input) as Record<string, unknown>;
+  return normalizeSchemaValue(schema, input) as Record<string, unknown>;
 }
