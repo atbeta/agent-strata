@@ -353,9 +353,17 @@ fn service_healthy(port: u16) -> bool {
 /// finish instead of cutting it short.
 const SERVICE_READY_TIMEOUT: Duration = Duration::from_secs(180);
 
-fn wait_service_ready(child: &mut Child, port: u16, deadline: Duration) -> bool {
+fn wait_service_ready(
+    child: &mut Child,
+    port: u16,
+    deadline: Duration,
+    shutdown: &AtomicBool,
+) -> bool {
     let start = Instant::now();
     loop {
+        if shutdown.load(Ordering::SeqCst) {
+            return false;
+        }
         if service_healthy(port) {
             return true;
         }
@@ -367,6 +375,29 @@ fn wait_service_ready(child: &mut Child, port: u16, deadline: Duration) -> bool 
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Read the service's own crash note when it was written by the attempt that
+/// just exited (checked against `since` with 1s slack for coarse mtimes).
+fn recent_service_crash_detail(
+    data: &Path,
+    db: &str,
+    since: std::time::SystemTime,
+) -> Option<String> {
+    let db_dir = Path::new(db).parent().unwrap_or(data);
+    let path = db_dir.join("service-crash.json");
+    let modified = fs::metadata(&path).ok()?.modified().ok()?;
+    let floor = since.checked_sub(Duration::from_secs(1)).unwrap_or(since);
+    if modified < floor {
+        return None;
+    }
+    let text = fs::read_to_string(&path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let detail = value.get("detail")?.as_str()?.trim();
+    if detail.is_empty() {
+        return None;
+    }
+    Some(detail.chars().take(500).collect())
 }
 
 const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
@@ -1113,7 +1144,13 @@ fn spawn_opencode_supervisor(
 }
 
 impl Sidecars {
-    fn start() -> Self {
+    /// Prepare the shell state without blocking on the service child.
+    ///
+    /// `bring_up()` runs on a background thread immediately after `setup`
+    /// manages this struct so a slow first-launch pre-migration snapshot
+    /// (`VACUUM INTO` + `integrity_check`, bounded at 180s) never keeps the
+    /// hidden main window from appearing or freezes the AppKit main thread.
+    fn prepare() -> Self {
         let shutdown = Arc::new(AtomicBool::new(false));
         let restart = Arc::new(AtomicBool::new(false));
         let opencode = Arc::new(Mutex::new(None));
@@ -1126,6 +1163,9 @@ impl Sidecars {
         };
         let log: Log = Arc::new(Mutex::new(log_file));
         log_note(&log, "---- agent-strata shell starting ----");
+        // Drop any stale failure note from an earlier launch before the webview
+        // mounts and polls `service_error`, while `bring_up()` runs off-thread.
+        let _ = fs::remove_file(data.join("service-error.json"));
 
         // The capability token, once per launch. It is what turns "a process
         // on this machine" into "this shell": the service asks for it on every
@@ -1185,9 +1225,9 @@ impl Sidecars {
             service_port: port,
             api_token,
         };
-        // Taken or not, the shell keeps this struct. A retry spawns into it;
-        // replacing the managed state is not something the shell can do.
-        let _ = sidecars.bring_up();
+        // Taken or not, the shell keeps this struct. The caller spawns
+        // `bring_up()` off the main thread so the window and `<StartupGate>`
+        // can paint while the service starts.
         sidecars
     }
 
@@ -1205,6 +1245,9 @@ impl Sidecars {
     /// in an empty shell, and the button then only re-read `/health` — which
     /// the other program answers, so the click changed nothing on screen.
     fn bring_up(&self) -> Result<(), String> {
+        if self.shutdown.load(Ordering::SeqCst) {
+            return Err("shutting down".into());
+        }
         if self.service_alive() {
             return Ok(());
         }
@@ -1377,7 +1420,7 @@ impl Sidecars {
         }
 
         let mut envs: Vec<(&str, String)> = vec![
-            ("STRATA_DB", db),
+            ("STRATA_DB", db.clone()),
             ("STRATA_PORT", port.to_string()),
             ("STRATA_POLICY", policy),
             // The token, always: the service asks for it on everything but the
@@ -1402,6 +1445,7 @@ impl Sidecars {
 
         let root = repo_root();
         let service = root.join("packages/service/src/index.ts");
+        let spawn_time = std::time::SystemTime::now();
         // The window used to wait here, up to eight seconds, before the webview
         // could paint. The page retries the first read instead.
         let service_child = if !cfg!(debug_assertions) {
@@ -1444,7 +1488,11 @@ impl Sidecars {
         // that handle as proof and carry on.
         let service_child = match service_child {
             Some(mut child) => {
-                if wait_service_ready(&mut child, port, SERVICE_READY_TIMEOUT) {
+                if wait_service_ready(&mut child, port, SERVICE_READY_TIMEOUT, &self.shutdown) {
+                    if self.shutdown.load(Ordering::SeqCst) {
+                        reap(&mut child);
+                        return Err("shutting down".into());
+                    }
                     // Written before the identity is known, because learning it
                     // costs a cold PowerShell start on Windows and this is the
                     // launch path. The pid alone is enough for the next launch
@@ -1468,6 +1516,10 @@ impl Sidecars {
                     let _ = fs::remove_file(data.join("service-error.json"));
                     Some(child)
                 } else {
+                    if self.shutdown.load(Ordering::SeqCst) {
+                        reap(&mut child);
+                        return Err("shutting down".into());
+                    }
                     // Distinguish "it died" from "it is running but silent":
                     // one is a command that cannot work, the other is a
                     // service still starting. A child that exits on its own
@@ -1487,6 +1539,19 @@ impl Sidecars {
                     log_note(&log, &detail);
                     record_shell_error(&data, "shell.sidecar_start", &detail, "env");
                     reap(&mut child);
+                    let surface_detail = recent_service_crash_detail(&data, &db, spawn_time)
+                        .unwrap_or_else(|| detail.clone());
+                    let err_path = data.join("service-error.json");
+                    let body = serde_json::json!({
+                        "code": "startFailed",
+                        "port": port,
+                        "detail": surface_detail,
+                    });
+                    if let Err(e) = fs::write(&err_path, format!("{body}\n")) {
+                        log_note(&log, &format!("could not write service-error.json: {e}"));
+                    } else {
+                        owner_only(&err_path);
+                    }
                     None
                 }
             }
@@ -1664,11 +1729,23 @@ fn service_url(state: tauri::State<Sidecars>) -> String {
 /// asked for changed nothing, and the panels kept saying they were restarting
 /// it. The probes have already failed, so the child is replaced.
 #[tauri::command]
-fn retry_service(state: tauri::State<Sidecars>, force: Option<bool>) -> Result<(), String> {
-    if force == Some(true) {
-        state.stop_service();
-    }
-    state.bring_up()
+async fn retry_service(app: tauri::AppHandle, force: Option<bool>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Sidecars>();
+        if force == Some(true) {
+            state.stop_service();
+        }
+        state.bring_up()
+    })
+    .await
+    .map_err(|e| format!("retry task failed: {e}"))?
+}
+
+/// True while the shell is actively spawning or waiting for the service child
+/// (including a long pre-migration snapshot on first upgrade launch).
+#[tauri::command]
+fn service_starting(state: tauri::State<Sidecars>) -> bool {
+    state.starting.load(Ordering::SeqCst)
 }
 
 /// Why the service is not running, when the shell knows.
@@ -2047,6 +2124,7 @@ fn main() {
             api_token,
             service_url,
             service_error,
+            service_starting,
             retry_service,
             service_crash,
             open_log_file,
@@ -2171,7 +2249,13 @@ fn main() {
                 eprintln!("agent-strata: could not prepare the Chrome extension: {error}");
             }
 
-            app.manage(Sidecars::start());
+            app.manage(Sidecars::prepare());
+            let launch_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if let Some(sidecars) = launch_handle.try_state::<Sidecars>() {
+                    let _ = sidecars.bring_up();
+                }
+            });
 
             // The page shows this window itself, after two frames, which is
             // what keeps a black webview from flashing with a native title bar
@@ -2269,9 +2353,37 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
+        let shutdown = AtomicBool::new(false);
         let started = Instant::now();
-        assert!(!super::wait_service_ready(&mut child, port, Duration::from_secs(30)));
+        assert!(!super::wait_service_ready(
+            &mut child,
+            port,
+            Duration::from_secs(30),
+            &shutdown
+        ));
         assert!(started.elapsed() < Duration::from_secs(5));
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn wait_service_ready_stops_immediately_on_shutdown() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "sleep 5"])
+            .spawn()
+            .expect("spawn sleeping child");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let shutdown = AtomicBool::new(true);
+        let started = Instant::now();
+        assert!(!super::wait_service_ready(
+            &mut child,
+            port,
+            Duration::from_secs(30),
+            &shutdown
+        ));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let _ = child.kill();
         let _ = child.wait();
     }
 
@@ -2284,12 +2396,49 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
+        let shutdown = AtomicBool::new(false);
         let started = Instant::now();
-        assert!(!super::wait_service_ready(&mut child, port, Duration::from_millis(300)));
+        assert!(!super::wait_service_ready(
+            &mut child,
+            port,
+            Duration::from_millis(300),
+            &shutdown
+        ));
         assert!(started.elapsed() >= Duration::from_millis(250));
         assert!(started.elapsed() < Duration::from_secs(5));
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    #[test]
+    fn recent_service_crash_detail_reads_fresh_and_ignores_stale() {
+        let dir = std::env::temp_dir().join(format!(
+            "strata-crash-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("events.db");
+        let crash = dir.join("service-crash.json");
+        let before = std::time::SystemTime::now();
+        fs::write(
+            &crash,
+            r#"{"code":"serviceCrashed","detail":"Not enough free disk space for the pre-migration backup"}"#,
+        )
+        .unwrap();
+        let got = super::recent_service_crash_detail(&dir, db.to_str().unwrap(), before);
+        assert_eq!(
+            got.as_deref(),
+            Some("Not enough free disk space for the pre-migration backup")
+        );
+        let far_future = std::time::SystemTime::now() + Duration::from_secs(60);
+        assert_eq!(
+            super::recent_service_crash_detail(&dir, db.to_str().unwrap(), far_future),
+            None
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

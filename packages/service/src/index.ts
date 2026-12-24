@@ -1670,6 +1670,8 @@ export function main(): void {
     });
     console.log(`agent-strata service listening on http://${exposed.bindHost}:${svc.port} (db: ${db})`);
   } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    noteCrash(db, detail);
     console.error(error);
     process.exit(1);
   }

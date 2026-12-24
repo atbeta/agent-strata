@@ -1,6 +1,11 @@
 import { createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { apiFetch, SERVICE_BOOT_MS } from "./api";
-import { readServiceError, retryDesktopService } from "./opencode-runtime";
+import {
+  readServiceError,
+  readServiceStarting,
+  retryDesktopService,
+  type ServiceErrorInfo,
+} from "./opencode-runtime";
 import { settled } from "./resource";
 import {
   STARTUP_SLOW_MS,
@@ -49,9 +54,7 @@ export function useStartup(opts: {
 }) {
   const [health, setHealth] = createSignal<StartupHealth>("checking");
   /** Why the shell did not start its service, once it has said so. */
-  const [serviceFault, setServiceFault] = createSignal<
-    { code?: string; port?: number } | undefined
-  >(undefined);
+  const [serviceFault, setServiceFault] = createSignal<ServiceErrorInfo | undefined>(undefined);
   const [elapsed, setElapsed] = createSignal(0);
   const [visible, setVisible] = createSignal(false);
   const [entered, setEntered] = createSignal(false);
@@ -73,9 +76,19 @@ export function useStartup(opts: {
         if (mine === generation) setHealth("up");
         return;
       }
-      if (Date.now() >= deadline) {
+      const fault = serviceFault();
+      if (fault?.code === "portInUse" || fault?.code === "startFailed") {
         if (mine === generation) setHealth("down");
         return;
+      }
+      if (Date.now() >= deadline) {
+        // Keep waiting while the desktop shell is actively bringing up a live
+        // service child (e.g. a first-upgrade pre-migration DB snapshot).
+        const stillStarting = await readServiceStarting();
+        if (!stillStarting) {
+          if (mine === generation) setHealth("down");
+          return;
+        }
       }
       await sleep(300);
       if (mine !== generation) return;

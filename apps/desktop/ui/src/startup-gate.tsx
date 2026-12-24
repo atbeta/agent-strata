@@ -5,7 +5,7 @@ import { Button } from "./components/ui/button";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { cn } from "./lib/utils";
-import { openOpencodeLog } from "./opencode-runtime";
+import { openOpencodeLog, type ServiceErrorInfo } from "./opencode-runtime";
 import { runtimeFaultText } from "./runtime-error";
 import { hostsTrafficLights, inDesktopShell } from "./shell";
 import { startupDisplayedStage, type StartupStage } from "./startup";
@@ -87,7 +87,7 @@ export function StartupGate(props: {
   /** True while a retry is in flight. The stage underneath may not move. */
   retrying: boolean;
   /** The shell's own note, when it could not start the service. */
-  serviceFault: () => { code?: string; port?: number } | undefined;
+  serviceFault: () => ServiceErrorInfo | undefined;
   attempts: readonly ConnectionAttempt[];
   slow: boolean;
   canEnter: boolean;
@@ -168,6 +168,13 @@ export function StartupGate(props: {
     return runtimeFaultText(l.runtime?.error);
   });
 
+  const startupDetail = createMemo(() => {
+    if (shown() !== "service-error") return undefined;
+    const f = props.serviceFault();
+    if (f?.code !== "startFailed") return undefined;
+    const text = f.detail?.trim();
+    return text ? text : undefined;
+  });
   const targets = createMemo(() =>
     props.attempts
       .filter((attempt) => attempt.phase === "failed")
@@ -203,6 +210,13 @@ export function StartupGate(props: {
           >
             {fault() ?? copy().hint}
           </p>
+          <Show when={startupDetail()}>
+            {(detail) => (
+              <p class="mt-2 break-words rounded-md bg-muted/60 px-2.5 py-2 font-mono text-2xs leading-5 text-destructive">
+                {detail()}
+              </p>
+            )}
+          </Show>
 
           <ol class="mt-7 space-y-3" aria-label={t("startup.steps")}>
             <StageRow label={t("startup.step.service")} state={serviceStep(shown())} />

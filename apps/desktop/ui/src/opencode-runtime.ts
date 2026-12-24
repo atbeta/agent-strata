@@ -97,15 +97,32 @@ export async function readServiceCrash(): Promise<{ code?: string; detail?: stri
   }
 }
 
-export async function readServiceError(): Promise<{ code?: string; port?: number } | undefined> {
+export interface ServiceErrorInfo {
+  code?: string;
+  port?: number;
+  detail?: string;
+}
+
+export async function readServiceError(): Promise<ServiceErrorInfo | undefined> {
   if (!inDesktopShell()) return undefined;
   const { invoke } = await import("@tauri-apps/api/core");
   try {
-    const value = await invoke<{ code?: string; port?: number } | null>("service_error");
+    const value = await invoke<ServiceErrorInfo | null>("service_error");
     return value ?? undefined;
   } catch {
     // An older shell has no such command, and a missing explanation is the
     // same as none having been written.
     return undefined;
+  }
+}
+
+export async function readServiceStarting(): Promise<boolean> {
+  if (!inDesktopShell()) return false;
+  const { invoke } = await import("@tauri-apps/api/core");
+  try {
+    return (await invoke<boolean>("service_starting")) === true;
+  } catch {
+    // Older shells without this command fall back to the fixed boot timeout.
+    return false;
   }
 }
