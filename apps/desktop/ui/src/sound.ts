@@ -50,9 +50,9 @@ export function soundName(id: SoundAsset): string {
   return `${family?.label ?? id} ${id.slice(id.lastIndexOf("-") + 1)}`;
 }
 
-export function readSound(kind: SoundKind, storage: SoundStorage = localStorage): SoundId {
+export function readSound(kind: SoundKind, storage?: SoundStorage): SoundId {
   try {
-    const value = storage.getItem(SOUND_KEY[kind]);
+    const value = (storage ?? localStorage).getItem(SOUND_KEY[kind]);
     return knownSound(value) ? value : DEFAULT_SOUND[kind];
   } catch {
     return DEFAULT_SOUND[kind];

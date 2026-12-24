@@ -52,6 +52,33 @@ async function ps(args: string[]): Promise<string> {
   return output;
 }
 
+async function terminalProcessGroups(child: PtyProcess): Promise<number[]> {
+  const groups = new Set<number>([child.pid]);
+  try {
+    const tty = (await ps(["-p", String(child.pid), "-o", "tty="])).trim();
+    if (tty && tty !== "??" && tty !== "?") {
+      const rows = (await ps(["-t", tty, "-o", "pgid=,tpgid="])).trim().split(/\s+/);
+      for (const token of rows) {
+        const pgid = Number(token);
+        if (Number.isSafeInteger(pgid) && pgid > 0) groups.add(pgid);
+      }
+    }
+  } catch {
+    // Best effort: fall back to the shell's own process group.
+  }
+  return [...groups];
+}
+
+function processGroupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (error) {
+    // EPERM means at least one member of the process group still exists.
+    return (error as NodeJS.ErrnoException | undefined)?.code === "EPERM";
+  }
+}
+
 export const terminatePty: PtyTerminate = async (child, platform) => {
   const waitExit = (ms: number) =>
     Promise.race([
@@ -60,42 +87,59 @@ export const terminatePty: PtyTerminate = async (child, platform) => {
     ]);
   let exited = false;
   if (platform === "win32") {
+    // Run `taskkill /T /F` while the root PID is still alive so Windows walks
+    // and terminates the entire descendant process tree instead of stranding
+    // grandchildren after the shell exits.
+    try {
+      const taskkill = bunSpawn(["taskkill", "/PID", String(child.pid), "/T", "/F"], {
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+        windowsHide: true,
+      });
+      await taskkill.exited;
+    } catch {}
     try {
       child.kill();
     } catch {}
-    exited = await waitExit(250);
-    if (!exited) {
-      try {
-        const taskkill = bunSpawn(["taskkill", "/PID", String(child.pid), "/T", "/F"], {
-          stdin: "ignore",
-          stdout: "ignore",
-          stderr: "ignore",
-          windowsHide: true,
-        });
-        await taskkill.exited;
-      } catch {}
-      exited = await waitExit(750);
-    }
+    exited = await waitExit(1000);
   } else {
-    // Give interactive shells and foreground programs (SSH, editors, DB CLIs)
-    // a brief chance to flush state and release locks on SIGHUP/SIGTERM before
-    // falling back to SIGKILL.
-    const signalGroup = (sig: NodeJS.Signals) => {
-      try {
-        process.kill(-child.pid, sig);
-      } catch {
+    // Capture every process group attached to this PTY (the shell's group plus
+    // any foreground/background job groups) before signaling the shell.
+    const pgids = await terminalProcessGroups(child);
+    const anyGroupAlive = () => pgids.some(processGroupAlive);
+    const waitAllDead = async (budgetMs: number): Promise<boolean> => {
+      const deadline = Date.now() + budgetMs;
+      if (!exited) {
+        const left = Math.max(0, deadline - Date.now());
+        exited = await waitExit(left);
+      }
+      while (exited && anyGroupAlive() && Date.now() < deadline) {
+        await Bun.sleep(25);
+      }
+      return exited && !anyGroupAlive();
+    };
+    const signalGroups = (sig: NodeJS.Signals) => {
+      for (const pgid of pgids) {
         try {
-          child.kill(sig);
+          process.kill(-pgid, sig);
         } catch {}
       }
+      try {
+        child.kill(sig);
+      } catch {}
     };
-    signalGroup("SIGHUP");
-    signalGroup("SIGTERM");
-    exited = await waitExit(300);
-    if (!exited) {
-      signalGroup("SIGKILL");
-      exited = await waitExit(700);
+    // Give interactive shells and foreground programs (SSH, editors, DB CLIs)
+    // a brief chance to flush state and release locks on SIGHUP/SIGTERM before
+    // escalating to SIGKILL for any surviving shell or job process group.
+    signalGroups("SIGHUP");
+    signalGroups("SIGTERM");
+    let allDead = await waitAllDead(300);
+    if (!allDead) {
+      signalGroups("SIGKILL");
+      allDead = await waitAllDead(700);
     }
+    exited = allDead;
   }
   try {
     child.terminal.close();

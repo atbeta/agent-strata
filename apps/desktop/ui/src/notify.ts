@@ -31,10 +31,11 @@ function migrateNotify(storage: NotifyStorage) {
   storage.removeItem(NOTIFY_LEGACY_KEY);
 }
 
-export function readNotify(kind: NotifyKind, storage: NotifyStorage = localStorage): boolean {
+export function readNotify(kind: NotifyKind, storage?: NotifyStorage): boolean {
   try {
-    migrateNotify(storage);
-    return storage.getItem(NOTIFY_KEYS[kind]) === "1";
+    const target = storage ?? localStorage;
+    migrateNotify(target);
+    return target.getItem(NOTIFY_KEYS[kind]) === "1";
   } catch {
     return false;
   }

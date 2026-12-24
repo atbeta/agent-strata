@@ -318,7 +318,8 @@ export function createTerminalPlugin(options: TerminalPluginOptions): StrataPlug
             throw new Error("data, key, or submit is required");
           }
           if (rawData.length > 64 * 1024) throw new Error("terminal input is too large");
-          const payload = `${rawData}${keySeq ?? ""}${req.input.submit === true ? "\r" : ""}`;
+          const submitSuffix = req.input.submit === true && keySeq !== "\r" ? "\r" : "";
+          const payload = `${rawData}${keySeq ?? ""}${submitSuffix}`;
           const offset = manager(req.sessionId).readAgent(req.sessionId, id).next_offset;
           const written = manager(req.sessionId).write(req.sessionId, id, payload, "agent");
           const maxBytes = optionalInteger(req.input.max_bytes, "max_bytes") ?? 16 * 1024;
@@ -327,7 +328,7 @@ export function createTerminalPlugin(options: TerminalPluginOptions): StrataPlug
           const until = optionalUntil(req.input.until);
           const page = await readWithWait(
             manager(req.sessionId), req.sessionId, id, offset,
-            Math.min(Math.max(maxBytes, 1), 64 * 1024), waitMs, quietMs, req.signal, until,
+            Math.min(Math.max(maxBytes, 1), 64 * 1024), waitMs, quietMs, req.signal, until, rawData,
           );
           return { output: JSON.stringify({ written, terminal: manager(req.sessionId).getAgent(req.sessionId, id), ...pageOutput(page) }) };
         }
@@ -493,6 +494,214 @@ function pageOutput(page: ReadResult) {
   };
 }
 
+const SCAN_CHUNK_BYTES = 16 * 1024;
+
+/**
+ * If a raw byte chunk ends inside an incomplete ANSI escape sequence, return
+ * how many trailing bytes to hold until the next chunk arrives so `terminalText`
+ * does not split CSI/OSC controls across incremental scan reads.
+ */
+function trailingIncompleteEscapeBytes(bytes: Uint8Array): number {
+  const start = Math.max(0, bytes.byteLength - 64);
+  let esc = -1;
+  for (let i = bytes.byteLength - 1; i >= start; i -= 1) {
+    if (bytes[i] === 0x1b) {
+      esc = i;
+      break;
+    }
+  }
+  if (esc < 0) return 0;
+  const tailLen = bytes.byteLength - esc;
+  if (tailLen === 1) return 1;
+  const next = bytes[esc + 1]!;
+  if (next === 0x5b) {
+    // CSI: ESC [ ... final byte 0x40-0x7e
+    for (let i = esc + 2; i < bytes.byteLength; i += 1) {
+      const b = bytes[i]!;
+      if (b >= 0x40 && b <= 0x7e) return 0;
+    }
+    return tailLen;
+  }
+  if (next === 0x5d) {
+    // OSC: ESC ] ... BEL (0x07) or ST (ESC \)
+    for (let i = esc + 2; i < bytes.byteLength; i += 1) {
+      if (bytes[i] === 0x07) return 0;
+      if (bytes[i] === 0x1b && i + 1 < bytes.byteLength && bytes[i + 1] === 0x5c) return 0;
+    }
+    return tailLen;
+  }
+  // 2/3-byte ESC sequence: ESC (intermediates 0x20-0x2f)* final 0x30-0x7e
+  for (let i = esc + 1; i < bytes.byteLength; i += 1) {
+    const b = bytes[i]!;
+    if (b >= 0x30 && b <= 0x7e) return 0;
+    if (b < 0x20 || b > 0x2f) return 0;
+  }
+  return tailLen;
+}
+
+/**
+ * Locate an echoed copy of `needle` near the start of `buf`, tolerating soft
+ * line wraps (`\n`) inserted by the terminal inside long command lines.
+ */
+function matchEchoWithWraps(
+  buf: string,
+  needle: string,
+): { kind: "matched"; end: number } | { kind: "partial" } | { kind: "none" } {
+  const maxStart = Math.min(buf.length, 256);
+  let hasPartial = false;
+  for (let start = 0; start < maxStart; start += 1) {
+    if (buf[start] !== needle[0]) continue;
+    let bi = start;
+    let ni = 0;
+    while (bi < buf.length && ni < needle.length) {
+      if (buf[bi] === needle[ni]) {
+        bi += 1;
+        ni += 1;
+      } else if (buf[bi] === "\n" && needle[ni] !== "\n") {
+        bi += 1;
+      } else {
+        break;
+      }
+    }
+    if (ni === needle.length) return { kind: "matched", end: bi };
+    if (bi === buf.length) hasPartial = true;
+  }
+  return hasPartial ? { kind: "partial" } : { kind: "none" };
+}
+
+/**
+ * Incremental substring matcher for `until`.
+ *
+ * Processes newly arriving bytes once (decoupled from `max_bytes` pagination),
+ * commits complete lines so `terminalText` folds `\r`, `\b`, ANSI controls, and
+ * trailing spaces with full line context, and strips initial command echoes
+ * (including kernel + shell line-editor double echo right after PTY spawn) when
+ * `ignoreEcho` itself contains `until`.
+ */
+function createUntilMatcher(until: string, ignoreEcho?: string): { push(chunk: Uint8Array): boolean } {
+  const echoNeedle = ignoreEcho ? ignoreEcho.replace(/\r\n?/g, "\n").replace(/\n+$/, "") : "";
+  // When `echoNeedle` is longer than `until`, a newly spawned shell may echo
+  // the command once in kernel tty echo and once in zle/readline after printing
+  // its prompt; allow stripping up to 2 leading echoes without risking a match
+  // on the shorter real output line.
+  const maxEchoes = echoNeedle.length > until.length ? 2 : 1;
+  let echoPending = echoNeedle.length > 0 && echoNeedle.includes(until);
+  let echoStripped = 0;
+  let echoBuf = "";
+  let tail = "";
+  let lineCarry = new Uint8Array(0);
+  const carryLimit = Math.max(4096, echoNeedle.length * 4 + 1024);
+  const carryKeep = Math.max(until.length * 4 + 64, 512);
+
+  const feedText = (text: string): boolean => {
+    if (!text) return false;
+    const combined = tail + text;
+    if (combined.includes(until)) return true;
+    tail = until.length > 1 ? combined.slice(-(until.length - 1)) : "";
+    return false;
+  };
+
+  const processCommitted = (decoded: string): boolean => {
+    if (!decoded) return false;
+    if (!echoPending) return feedText(decoded);
+
+    echoBuf += decoded;
+    while (echoPending) {
+      const hit = matchEchoWithWraps(echoBuf, echoNeedle);
+      if (hit.kind === "matched") {
+        echoStripped += 1;
+        echoBuf = echoBuf.slice(hit.end);
+        if (echoStripped >= maxEchoes) {
+          echoPending = false;
+          const rest = echoBuf;
+          echoBuf = "";
+          return feedText(rest);
+        }
+        continue;
+      }
+      if (hit.kind === "partial" && echoBuf.length < echoNeedle.length + 512) {
+        return false;
+      }
+      // If `until` appeared without matching the written command prefix (e.g.
+      // `stty -echo` or real output after a single echo) or output grew past
+      // any plausible echo window, evaluate buffered text normally.
+      if (echoBuf.includes(until) || echoBuf.length >= echoNeedle.length + 512) {
+        echoPending = false;
+        const flushed = echoBuf;
+        echoBuf = "";
+        return feedText(flushed);
+      }
+      return false;
+    }
+    return false;
+  };
+
+  const peekIncomplete = (decoded: string): boolean => {
+    if (!decoded) return false;
+    if (!echoPending) return (tail + decoded).includes(until);
+    let candidate = echoBuf + decoded;
+    let stripped = echoStripped;
+    while (stripped < maxEchoes) {
+      const hit = matchEchoWithWraps(candidate, echoNeedle);
+      if (hit.kind === "matched") {
+        stripped += 1;
+        candidate = candidate.slice(hit.end);
+        continue;
+      }
+      if (hit.kind === "partial" && candidate.length < echoNeedle.length + 512) {
+        return false;
+      }
+      break;
+    }
+    return (tail + candidate).includes(until);
+  };
+
+  return {
+    push(chunk: Uint8Array): boolean {
+      if (chunk.byteLength === 0) return false;
+      let merged = chunk;
+      if (lineCarry.byteLength > 0) {
+        merged = new Uint8Array(lineCarry.byteLength + chunk.byteLength);
+        merged.set(lineCarry, 0);
+        merged.set(chunk, lineCarry.byteLength);
+        lineCarry = new Uint8Array(0);
+      }
+
+      let lastNl = -1;
+      for (let i = merged.byteLength - 1; i >= 0; i -= 1) {
+        if (merged[i] === 0x0a) {
+          lastNl = i;
+          break;
+        }
+      }
+      if (lastNl >= 0) {
+        const committed = merged.subarray(0, lastNl + 1);
+        if (processCommitted(terminalText(committed))) return true;
+        merged = merged.subarray(lastNl + 1);
+      }
+
+      if (merged.byteLength > carryLimit) {
+        let safeCut = merged.byteLength - carryKeep;
+        while (safeCut > 0 && (merged[safeCut]! & 0xc0) === 0x80) safeCut -= 1;
+        const holdEsc = trailingIncompleteEscapeBytes(merged.subarray(0, safeCut));
+        safeCut = Math.max(0, safeCut - holdEsc);
+        if (safeCut > 0) {
+          if (processCommitted(terminalText(merged.subarray(0, safeCut)))) return true;
+          merged = merged.subarray(safeCut);
+        }
+      }
+
+      if (merged.byteLength > 0) {
+        lineCarry = new Uint8Array(merged);
+        const holdEsc = trailingIncompleteEscapeBytes(lineCarry);
+        const complete = holdEsc > 0 ? lineCarry.subarray(0, lineCarry.byteLength - holdEsc) : lineCarry;
+        if (complete.byteLength > 0 && peekIncomplete(terminalText(complete))) return true;
+      }
+      return false;
+    },
+  };
+}
+
 async function readWithWait(
   manager: PtyManager | RemotePtyManager,
   sessionId: string,
@@ -503,21 +712,48 @@ async function readWithWait(
   quietMs: number,
   signal: AbortSignal,
   until?: string,
+  ignoreEcho?: string,
 ): Promise<ReadResult> {
   const info = manager.getAgent(sessionId, id);
-  const immediate = manager.read(sessionId, id, offset, maxBytes);
-  const matchedNow = (page: PtyReadPage): boolean =>
-    until !== undefined && page.data.byteLength > 0 && terminalText(page.data).includes(until);
-  if (matchedNow(immediate)) {
-    return {
-      ...immediate,
-      new_output: true,
-      output_idle: info.status === "exited",
-      timed_out: false,
-      wait_reason: "matched",
-    };
+  const matcher = until !== undefined && offset !== undefined ? createUntilMatcher(until, ignoreEcho) : undefined;
+  let scanOffset = offset ?? 0;
+  const advanceScan = (): boolean => {
+    if (!matcher) return false;
+    while (true) {
+      const chunk = manager.read(sessionId, id, scanOffset, SCAN_CHUNK_BYTES);
+      if (chunk.data.byteLength === 0) return false;
+      scanOffset = chunk.next_offset;
+      if (matcher.push(chunk.data)) return true;
+      if (chunk.data.byteLength < SCAN_CHUNK_BYTES) return false;
+    }
+  };
+
+  if (matcher) {
+    if (advanceScan()) {
+      const page = manager.read(sessionId, id, offset, maxBytes);
+      return {
+        ...page,
+        new_output: page.data.byteLength > 0,
+        output_idle: info.status === "exited",
+        timed_out: false,
+        wait_reason: "matched",
+      };
+    }
+  } else if (until !== undefined) {
+    const immediate = manager.read(sessionId, id, offset, maxBytes);
+    if (immediate.data.byteLength > 0 && terminalText(immediate.data).includes(until)) {
+      return {
+        ...immediate,
+        new_output: true,
+        output_idle: info.status === "exited",
+        timed_out: false,
+        wait_reason: "matched",
+      };
+    }
   }
+
   if (offset === undefined || waitMs === 0 || info.status === "exited") {
+    const immediate = manager.read(sessionId, id, offset, maxBytes);
     const waitReason: TerminalWaitReason = info.status === "exited"
       ? "session_exit"
       : signal.aborted ? "aborted" : "output_idle";
@@ -563,9 +799,8 @@ async function readWithWait(
       quiet = setTimeout(() => finish("output_idle"), quietMs);
     };
     const checkUntil = () => {
-      if (until === undefined) return false;
-      const page = manager.read(sessionId, id, offset, maxBytes);
-      if (matchedNow(page)) {
+      if (!matcher) return false;
+      if (advanceScan()) {
         finish("matched");
         return true;
       }
@@ -587,15 +822,25 @@ async function readWithWait(
       finish("aborted");
       return;
     }
-    const afterAttach = manager.read(sessionId, id, offset, maxBytes);
-    if (afterAttach.data.byteLength > 0) {
-      sawData = true;
-      lastDataAt = Date.now();
-      if (matchedNow(afterAttach)) {
+    if (matcher) {
+      const before = scanOffset;
+      if (advanceScan()) {
+        sawData = true;
+        lastDataAt = Date.now();
         finish("matched");
         return;
       }
-      armQuiet();
+      if (scanOffset > before || scanOffset > offset) {
+        sawData = true;
+        lastDataAt = Date.now();
+      }
+    } else {
+      const afterAttach = manager.read(sessionId, id, offset, maxBytes);
+      if (afterAttach.data.byteLength > 0) {
+        sawData = true;
+        lastDataAt = Date.now();
+        armQuiet();
+      }
     }
     if (attached.info.status === "exited") {
       finish("session_exit");

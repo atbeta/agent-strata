@@ -17,7 +17,9 @@ export class OutputRing {
     const copy = new Uint8Array(data);
     this.chunks.push({ start: this.next, data: copy });
     this.next += copy.byteLength;
+    let evicted = false;
     while (this.next - this.base > this.capacity && this.chunks.length > 0) {
+      evicted = true;
       const excess = this.next - this.base - this.capacity;
       const first = this.chunks[0]!;
       if (first.data.byteLength <= excess) {
@@ -29,7 +31,7 @@ export class OutputRing {
         this.base += excess;
       }
     }
-    this.dropLeadingContinuationBytes();
+    if (evicted) this.dropLeadingContinuationBytes();
   }
 
   /**
@@ -66,9 +68,10 @@ export class OutputRing {
     const start = offset === undefined ? Math.max(this.base, this.next - maxBytes) : Math.max(offset, this.base);
     const dropped = offset !== undefined && offset < this.base;
     let from = Math.min(start, this.next);
-    // Tail reads (`offset === undefined`) can also land mid-UTF-8 sequence;
-    // step forward past up to 3 orphaned continuation bytes so decoding stays clean.
-    if (offset === undefined && from > this.base && from < this.next) {
+    // Any read starting past `base` (tail reads or an explicit cursor that
+    // landed mid-sequence) steps forward past up to 3 orphaned UTF-8
+    // continuation bytes so decoding stays clean.
+    if (from > this.base && from < this.next) {
       from = this.alignUtf8Start(from);
     }
     const parts: Uint8Array[] = [];
@@ -91,7 +94,7 @@ export class OutputRing {
     // If `maxBytes` cut through a multi-byte UTF-8 character while more bytes
     // remain in the ring, back off to the character boundary so `next_offset`
     // resumes cleanly on the next read instead of emitting U+FFFD.
-    if (from + length < this.next && length >= 4) {
+    if (from + length < this.next && length > 0) {
       const trim = trailingIncompleteUtf8Bytes(data);
       if (trim > 0 && trim < length) {
         length -= trim;

@@ -67,4 +67,48 @@ describe.skipIf(!posix)("native PTY", () => {
       await manager.closeAll();
     }
   }, 10_000);
+
+  test("closing a terminal kills stubborn children that ignore SIGHUP and SIGTERM", async () => {
+    const manager = new PtyManager();
+    const info = manager.create({
+      sessionId: "s",
+      title: "stubborn-child",
+      argv: ["/bin/sh"],
+      command: "/bin/sh",
+      cwd: process.cwd(),
+      mode: "shared",
+      rows: 24,
+      cols: 80,
+    });
+    let stubbornPid: number | undefined;
+    try {
+      manager.write(
+        "s",
+        info.id,
+        "(trap '' HUP TERM; sh -c 'printf \"STUBBORN\"\"_PID=%s\\n\" \"$$\"; exec sleep 30')\n",
+        "agent",
+      );
+      const out = await waitFor(manager, info.id, "STUBBORN_PID=");
+      const match = /STUBBORN_PID=(\d+)/.exec(out);
+      expect(match).not.toBeNull();
+      stubbornPid = Number(match![1]);
+      expect(() => process.kill(stubbornPid!, 0)).not.toThrow();
+
+      expect(await manager.close("s", info.id, "agent")).toEqual({ cleanup: "exited" });
+      let alive = true;
+      try {
+        process.kill(stubbornPid, 0);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ESRCH") alive = false;
+      }
+      expect(alive).toBe(false);
+    } finally {
+      if (stubbornPid !== undefined) {
+        try {
+          process.kill(stubbornPid, "SIGKILL");
+        } catch {}
+      }
+      await manager.closeAll();
+    }
+  }, 10_000);
 });

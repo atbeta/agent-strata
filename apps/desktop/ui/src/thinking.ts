@@ -1,9 +1,9 @@
 export const THINKING_KEY = "strata.thinking";
 
 /** Whether a thought starts open. A missing value is collapsed. */
-export function readThinkingOpen(storage: Pick<Storage, "getItem"> = localStorage): boolean {
+export function readThinkingOpen(storage?: Pick<Storage, "getItem">): boolean {
   try {
-    return storage.getItem(THINKING_KEY) === "open";
+    return (storage ?? localStorage).getItem(THINKING_KEY) === "open";
   } catch {
     return false;
   }

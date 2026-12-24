@@ -10,7 +10,7 @@ import { readRunStatusPref, RUN_STATUS_EVENT } from "./run-status-pref";
  *
  * Inputs are facts already on the page: projection busy/retry/compacting,
  * pending permissions/questions, the working turn's pending tool and partial
- * text, and the shared activity clock. A 1s tick runs only while a run is in
+ * text, and the shared activity clock. A 500ms tick runs only while a run is in
  * progress, and statuses with an unchanged rendered key reuse the same object
  * so streaming frames do not redraw the bar at frame rate.
  */

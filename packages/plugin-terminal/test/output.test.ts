@@ -85,5 +85,34 @@ describe("terminal output", () => {
     const tail = full.read(undefined, 5);
     expect(text(tail.data)).toBe("界");
     expect(text(tail.data)).not.toContain("\uFFFD");
+
+    // Small maxBytes (1–3) still backs off to a character boundary when a
+    // complete character precedes the cut ("a😀b" = [0x61, 0xf0, 0x9f, 0x98, 0x80, 0x62]).
+    const emoji = new OutputRing(64);
+    emoji.push(bytes("a😀b"));
+    const p1 = emoji.read(0, 2);
+    expect(text(p1.data)).toBe("a");
+    expect(p1.next_offset).toBe(1);
+    const p2 = emoji.read(p1.next_offset, 4);
+    expect(text(p2.data)).toBe("😀");
+    expect(p2.next_offset).toBe(5);
+    const p3 = emoji.read(p2.next_offset, 4);
+    expect(text(p3.data)).toBe("b");
+    expect(p3.next_offset).toBe(6);
+
+    // Explicit offset landing mid-character steps forward cleanly instead of emitting U+FFFD.
+    const mid = full.read(2, 10);
+    expect(text(mid.data)).toBe("好世界");
+    expect(text(mid.data)).not.toContain("\uFFFD");
+  });
+
+  test("leading continuation bytes are preserved when no eviction occurred", () => {
+    const ring = new OutputRing(64);
+    const raw = new Uint8Array([0x80, 0x81, 0x61, 0x62]);
+    ring.push(raw);
+    const page = ring.read(0, 10);
+    expect(page.dropped).toBe(false);
+    expect(Array.from(page.data)).toEqual([0x80, 0x81, 0x61, 0x62]);
+    expect(page.next_offset).toBe(4);
   });
 });

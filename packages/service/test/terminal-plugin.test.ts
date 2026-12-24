@@ -253,30 +253,70 @@ describe("native terminal plugin", () => {
     expect((await fetch(`${base}/plugins/terminal/terminals/${info.id}?${query}`, { method: "DELETE" })).status).toBe(200);
   });
 
-  test("write supports named keys and until matches early without waiting for quiet", async () => {
+  test("write ignores command echo for until, scans past max_bytes, and deduplicates enter+submit", async () => {
     const created = await call("create", { title: "until-test" });
     expect(created.is_error).toBe(false);
     const id = (JSON.parse(created.output) as { terminal: { id: string } }).terminal.id;
     try {
+      // 1. Literal marker inside the written command must not match its own echo
+      //    at 0ms — wait until the sleep finishes and the real output arrives.
       const cmd =
         process.platform === "win32"
           ? "echo phase1 && ping -n 2 127.0.0.1 >nul && echo DONE_MARKER"
-          : "printf 'phase1\\n'; sleep 0.25; printf 'DONE_MARKER\\n'";
+          : "printf 'phase1\\n'; sleep 0.3; printf 'DONE_MARKER\\n'";
+      const started = Date.now();
       const written = await call("write", {
         terminal_id: id,
         data: cmd,
         key: "enter",
+        submit: true,
         until: "DONE_MARKER",
         wait_ms: 5_000,
         quiet_ms: 50,
       });
+      const elapsed = Date.now() - started;
       expect(written.is_error).toBe(false);
-      const body = JSON.parse(written.output) as { output: string; wait_reason: string; timed_out: boolean };
-      expect(body.output).toContain("DONE_MARKER");
+      const body = JSON.parse(written.output) as {
+        written: number;
+        output: string;
+        wait_reason: string;
+        timed_out: boolean;
+      };
+      // `key: "enter"` + `submit: true` must send a single `\r`, not two.
+      expect(body.written).toBe(Buffer.byteLength(cmd) + 1);
       expect(body.wait_reason).toBe("matched");
       expect(body.timed_out).toBe(false);
+      expect(body.output).toContain("phase1");
+      expect(body.output).toContain("DONE_MARKER");
+      expect(elapsed).toBeGreaterThanOrEqual(250);
 
-      // Sending only a named key (without `data`) is valid.
+      // 2. Output larger than `max_bytes` before the `until` marker must still
+      //    match instead of timing out while rereading only the first `max_bytes`.
+      if (process.platform !== "win32") {
+        const floodCmd =
+          "python3 -c \"import sys; sys.stdout.write('x' * 40000 + '\\nDONE_' + 'XYZ\\n'); sys.stdout.flush()\" 2>/dev/null || " +
+          "awk 'BEGIN{for(i=0;i<40000;i++) printf \"x\"; printf \"\\nDONE_\" \"XYZ\\n\"}'";
+        const flood = await call("write", {
+          terminal_id: id,
+          data: floodCmd,
+          submit: true,
+          until: "DONE_XYZ",
+          max_bytes: 1024,
+          wait_ms: 5_000,
+          quiet_ms: 50,
+        });
+        expect(flood.is_error).toBe(false);
+        const floodBody = JSON.parse(flood.output) as {
+          output: string;
+          wait_reason: string;
+          timed_out: boolean;
+        };
+        expect(floodBody.wait_reason).toBe("matched");
+        expect(floodBody.timed_out).toBe(false);
+        expect(Buffer.byteLength(floodBody.output)).toBeLessThanOrEqual(1024);
+      }
+
+      // 3. Sending only a named key (without `data`) is valid.
       const enterOnly = await call("write", { terminal_id: id, key: "ctrl+c", wait_ms: 100 });
       expect(enterOnly.is_error).toBe(false);
     } finally {
