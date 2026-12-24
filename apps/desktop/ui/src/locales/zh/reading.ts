@@ -120,14 +120,14 @@ export default {
   "run.phase.awaiting": "等待模型响应…",
 
   "run.bar.running": "运行中",
-  "run.bar.linkOk": "连接正常",
   "run.bar.linkDown": "链路中断",
+  "run.bar.reconnecting": "连接重连中…",
+  "run.bar.quietFor": "无新输出 {time}",
   "run.bar.quietMinutes": "已 {n} 分钟无新输出",
   "run.bar.tipStage": "当前阶段",
   "run.bar.tipRunTime": "本次运行",
   "run.bar.tipLink": "连接心跳",
   "run.bar.heartbeatAgo": "{ago} 前收到",
   "run.bar.notYet": "尚未收到",
-  "run.bar.jumpInput": "前往处理待办授权或问题",
   "run.bar.jumpShort": "去处理",
 } as const;

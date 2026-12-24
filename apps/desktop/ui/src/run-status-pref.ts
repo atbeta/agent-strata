@@ -3,14 +3,16 @@
  *
  * It is a way of reading, not a fact about a session or backend: the choice
  * lives in this window's localStorage and nothing on the service sees it.
+ * Default is "alerts" (link trouble, retries, pending input, or long silence);
+ * "always" stays available for a continuous run timer.
  *
  * Migration from the old inline run-status line (`strata.runStatus`):
  * - an explicit old "off" stays "off";
  * - legacy "silent" was the old default (an inline timeout line), not a
  *   deliberate request for timeout alerts — it moves to the new default
- *   "always", along with legacy "always" and unset storage.
+ *   "alerts", along with legacy "always" and unset storage.
  * Only the v2 key is written, so old builds reading the legacy key are
- * undisturbed.
+ * undisturbed, and a saved v2 choice (including "always") always wins.
  */
 
 export const RUN_STATUS_MODE_KEY = "strata.runStatus";
@@ -27,14 +29,14 @@ export interface RunStatusPref {
 
 export function resolveRunStatusMode(current: string | null, legacy: string | null): RunStatusMode {
   if (current === "always" || current === "alerts" || current === "off") return current;
-  return legacy === "off" ? "off" : "always";
+  return legacy === "off" ? "off" : "alerts";
 }
 
 export function readRunStatusMode(storage: Pick<Storage, "getItem"> = localStorage): RunStatusMode {
   try {
     return resolveRunStatusMode(storage.getItem(RUN_STATUS_BAR_KEY), storage.getItem(RUN_STATUS_MODE_KEY));
   } catch {
-    return "always";
+    return "alerts";
   }
 }
 

@@ -41,7 +41,7 @@ test("activity bar settings expose plain modes, no delay threshold, and preserve
   dispose = render(() => <NotificationSettings />, host);
   expect(host.textContent).toContain("运行状态提示");
   expect(host.textContent).toContain("始终显示");
-  expect(host.textContent).toContain("仅异常与待办");
+  expect(host.textContent).toContain("异常、待办与长静默");
   expect(host.textContent).not.toContain("等待提示时间");
   expect(host.textContent).not.toContain("仅在等待时");
 
@@ -50,7 +50,7 @@ test("activity bar settings expose plain modes, no delay threshold, and preserve
   const buttons = [...group.querySelectorAll<HTMLButtonElement>("button")];
   buttons.find((b) => b.textContent === "关闭")!.click();
   expect(localStorage.getItem("strata.runStatus.v2")).toBe("off");
-  buttons.find((b) => b.textContent === "仅异常与待办")!.click();
+  buttons.find((b) => b.textContent === "异常、待办与长静默")!.click();
   expect(localStorage.getItem("strata.runStatus.v2")).toBe("alerts");
   expect(localStorage.getItem("strata.runStatus")).toBe("silent");
 });

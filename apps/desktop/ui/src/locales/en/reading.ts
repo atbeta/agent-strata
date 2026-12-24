@@ -123,14 +123,14 @@ export default {
   "run.phase.awaiting": "Waiting for model response…",
 
   "run.bar.running": "Running",
-  "run.bar.linkOk": "Connected",
   "run.bar.linkDown": "Link down",
+  "run.bar.reconnecting": "Link reconnecting…",
+  "run.bar.quietFor": "Quiet {time}",
   "run.bar.quietMinutes": "No new output for {n}m",
   "run.bar.tipStage": "Stage",
   "run.bar.tipRunTime": "Run time",
   "run.bar.tipLink": "Heartbeat",
   "run.bar.heartbeatAgo": "{ago} ago",
   "run.bar.notYet": "Not yet received",
-  "run.bar.jumpInput": "Jump to pending approval or question",
   "run.bar.jumpShort": "Review",
 } as const;

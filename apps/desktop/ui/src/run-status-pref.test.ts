@@ -18,19 +18,21 @@ const store = (seed: Record<string, string> = {}) => {
 };
 
 describe("activity bar preference and migration", () => {
-  test("fresh storage defaults to always, showing continuous feedback", () => {
-    expect(readRunStatusMode(store())).toBe("always");
-    expect(readRunStatusPref(store())).toEqual({ mode: "always" });
+  test("fresh storage defaults to alerts so routine runs do not show a redundant line", () => {
+    expect(readRunStatusMode(store())).toBe("alerts");
+    expect(readRunStatusPref(store())).toEqual({ mode: "alerts" });
   });
 
-  test("legacy silent (the old default) migrates to always while explicit legacy off stays off", () => {
+  test("legacy silent and always migrate to the new alerts default while explicit off and saved v2 choices stay", () => {
     expect(resolveRunStatusMode(null, "off")).toBe("off");
-    expect(resolveRunStatusMode(null, "silent")).toBe("always");
-    expect(resolveRunStatusMode(null, "always")).toBe("always");
-    expect(resolveRunStatusMode(null, "unknown-mode")).toBe("always");
+    expect(resolveRunStatusMode(null, "silent")).toBe("alerts");
+    expect(resolveRunStatusMode(null, "always")).toBe("alerts");
+    expect(resolveRunStatusMode(null, "unknown-mode")).toBe("alerts");
+    expect(resolveRunStatusMode("always", "off")).toBe("always");
 
     expect(readRunStatusMode(store({ [RUN_STATUS_MODE_KEY]: "off" }))).toBe("off");
-    expect(readRunStatusMode(store({ [RUN_STATUS_MODE_KEY]: "silent" }))).toBe("always");
+    expect(readRunStatusMode(store({ [RUN_STATUS_MODE_KEY]: "silent" }))).toBe("alerts");
+    expect(readRunStatusMode(store({ [RUN_STATUS_BAR_KEY]: "always", [RUN_STATUS_MODE_KEY]: "off" }))).toBe("always");
   });
 
   test("a saved v2 preference wins over legacy storage and legacy keys are never overwritten", () => {
@@ -58,7 +60,7 @@ describe("activity bar preference and migration", () => {
         throw new Error("denied");
       },
     };
-    expect(readRunStatusMode(broken)).toBe("always");
+    expect(readRunStatusMode(broken)).toBe("alerts");
     expect(() => saveRunStatusMode("off", broken)).not.toThrow();
   });
 });

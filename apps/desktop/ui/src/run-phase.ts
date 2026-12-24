@@ -94,7 +94,7 @@ export function runPhase(input: RunPhaseInput): RunPhase {
   const quietMs = lastActivity > 0 ? Math.max(0, now - lastActivity) : undefined;
   const runMs = input.runStartedAt !== undefined && input.runStartedAt > 0
     ? Math.max(0, now - input.runStartedAt)
-    : quietMs;
+    : undefined;
   const runFigure = runMs !== undefined && runMs >= QUIET_FIGURE_MS ? runMs : undefined;
   const qFigure = quietMs !== undefined && quietMs >= QUIET_FIGURE_MS ? quietMs : undefined;
 
@@ -181,12 +181,14 @@ export function runFacts(input: RunPhaseInput): RunFacts {
 
 export function phaseShows(p: RunPhase, mode: RunStatusMode): boolean {
   if (mode === "off" || p.kind === "idle") return false;
-  // Default ("always") stays steady for the whole run so it never flickers
-  // on/off between thinking and tool frames; it is absolutely positioned in
-  // zero layout space anyway. "alerts" limits to interruptions the reader
-  // actually needs to act on or know about.
+  // "always" stays steady for the whole run so it never flickers on/off between
+  // thinking and tool frames. Default "alerts" limits to interruptions the
+  // reader needs to act on or know about: alerts, pending input, and silence
+  // past QUIET_NOTICE_MS. Absolute placement in zero flex space means appearing
+  // never changes transcript height or tail-following.
   if (mode === "always") return true;
-  return p.kind === "offline" || p.kind === "retry" || p.kind === "needs-input";
+  if (p.kind === "offline" || p.kind === "retry" || p.kind === "needs-input") return true;
+  return p.quietMs !== undefined && p.quietMs >= QUIET_NOTICE_MS;
 }
 
 export interface RunStatus {

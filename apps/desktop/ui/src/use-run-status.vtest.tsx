@@ -351,7 +351,7 @@ test("a run that ends while the pane is away drops its start so a later run is n
   back.dispose();
 });
 
-test("default always mode stays mounted across thinking and tool updates without swapping object identity, and alerts hides routine phases", () => {
+test("default alerts mode hides routine phases, while always mode stays mounted across thinking and tool updates", () => {
   localStorage.clear();
   const [view, setView] = createSignal<SessionView | undefined>(viewOf({
     turns: [{ turn_id: "t1", assistant: [{ partial: true, content: [{ type: "thinking", text: "thinking hard" }] }], tool_calls: [] }],
@@ -368,6 +368,9 @@ test("default always mode stays mounted across thinking and tool updates without
     return d;
   });
   const read = () => status!();
+  expect(read()).toBeUndefined();
+
+  saveRunStatusMode("always");
   expect(read()?.phase.kind).toBe("thinking");
   const steady = read();
   for (let i = 0; i < 20; i += 1) {

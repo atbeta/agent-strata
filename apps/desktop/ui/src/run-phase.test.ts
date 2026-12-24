@@ -19,11 +19,13 @@ describe("the activity bar phase rules", () => {
     for (const mode of ["off", "alerts", "always"] as const) expect(phaseShows(p, mode)).toBe(false);
   });
 
-  test("always mode stays steady across every running phase; alerts shows alerts only; off never shows", () => {
+  test("always mode stays steady across every running phase; alerts shows alerts and long silence; off never shows", () => {
     const cases: Array<[RunPhaseInput, boolean, boolean]> = [
       // [input, shownInAlways, shownInAlerts]
       [base({ lastEventAt: NOW - 1_000 }), true, false], // awaiting
       [base({ produced: true, lastEventAt: NOW - 45_000 }), true, false], // working
+      [base({ produced: true, lastEventAt: NOW - (QUIET_NOTICE_MS - 1_000) }), true, false], // quiet below threshold
+      [base({ produced: true, runningTool: "bash", lastEventAt: NOW - QUIET_NOTICE_MS }), true, true], // long silence
       [base({ liveThinking: true }), true, false],
       [base({ liveText: true }), true, false],
       [base({ runningTool: "bash" }), true, false],
@@ -103,6 +105,8 @@ describe("the activity bar phase rules", () => {
     expect(runPhase(base({ lastEventAt: NOW - QUIET_FIGURE_MS })).quietMs).toBe(QUIET_FIGURE_MS);
     expect(runPhase(base({ lastEventAt: NOW + 5_000 })).quietMs).toBeUndefined();
     expect(runPhase(base()).quietMs).toBeUndefined();
+    expect(runPhase(base({ lastEventAt: NOW - 10_000 })).runMs).toBeUndefined();
+    expect(runPhase(base({ runStartedAt: NOW - 20_000, lastEventAt: NOW - 2_000 })).runMs).toBe(20_000);
   });
 });
 
