@@ -99,4 +99,13 @@ test("offline names reconnecting and link-down plainly", () => {
   const host = mount({ streamAlive: false, lastFrameAt: Date.now() - 10_000 });
   expect(host.textContent).toContain("连接已断开，正在重连…");
   expect(host.textContent).toContain("链路中断");
+  expect(host.querySelector(".bg-status-error")).not.toBeNull();
+});
+
+test("retry uses amber dot and text tone rather than green active dot", () => {
+  const host = mount({ retry: { attempt: 2, message: "rate limited", next: Date.now() + 5_000 } });
+  expect(host.textContent).toContain("第 2 次重试中");
+  expect(host.querySelector(".text-event-permission")).not.toBeNull();
+  expect(host.querySelector(".bg-event-permission")).not.toBeNull();
+  expect(host.querySelector(".bg-status-active")).toBeNull();
 });

@@ -21,6 +21,13 @@ const TONE: Record<RunTone, string> = {
   danger: "text-status-error",
 };
 
+const DOT: Record<RunTone, string> = {
+  live: "bg-status-active",
+  muted: "bg-status-active",
+  pending: "bg-event-permission",
+  danger: "bg-status-error",
+};
+
 function figure(ms: number | undefined): string | undefined {
   if (ms === undefined || !Number.isFinite(ms)) return undefined;
   const now = Date.now();
@@ -46,7 +53,6 @@ export function RunStatusBar(props: {
     }
     return t("run.bar.running");
   };
-  const linkOk = () => phase()?.kind !== "offline";
   const quietMinutes = () => {
     const p = phase();
     if (!p || p.kind === "offline" || p.tone === "pending" || p.quietMs === undefined) return undefined;
@@ -72,7 +78,7 @@ export function RunStatusBar(props: {
               when={phase()?.kind === "needs-input" && props.onJumpToInput}
               fallback={
                 <span class="inline-flex min-w-0 items-center gap-1.5 truncate" title={label()}>
-                  <span class={cn("size-1.5 shrink-0 rounded-full", linkOk() ? "bg-status-active" : "bg-status-error")} />
+                  <span class={cn("size-1.5 shrink-0 rounded-full", DOT[phase()!.tone])} />
                   <span class={cn("truncate", TONE[phase()!.tone])}>{label()}</span>
                   <Show when={figure(phase()!.runMs ?? phase()!.quietMs)}>
                     {(f) => <span class="shrink-0 font-mono tabular-nums text-muted-foreground/80">{f()}</span>}
