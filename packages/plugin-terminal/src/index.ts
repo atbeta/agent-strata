@@ -11,7 +11,15 @@ import type {
 import { PtyManager } from "./manager";
 import { terminalText } from "./output";
 import { listShells, shellArgv, shellByName, terminalSize, terminalTitle } from "./shells";
-import type { PtyInfo, PtyReadPage, PtyShell, RemotePtyApi, TerminalSignal, TerminalWaitReason } from "./types";
+import type {
+  PtyInfo,
+  PtyReadPage,
+  PtyShell,
+  RemotePtyApi,
+  TerminalKey,
+  TerminalSignal,
+  TerminalWaitReason,
+} from "./types";
 import { existsSync } from "node:fs";
 import { pathInside, resolveWorkdir } from "./workspace";
 import { RemotePtyManager } from "./remote";
@@ -54,8 +62,10 @@ export const manifest: PluginManifest = {
       description: [
         "Write text or control keys to a shared interactive terminal, then collect new output.",
         "For shell commands, set submit:true to press Enter after data; do not rely on a trailing",
-        "newline, which an upstream tool host may trim. data may be empty when only Enter is needed.",
+        "newline, which an upstream tool host may trim. data may be empty when only Enter or key is needed.",
+        "Use `key` for special keys (enter, tab, escape, backspace, ctrl+c, ctrl+d, ctrl+z, ctrl+l, up, down, left, right).",
         "wait_ms defaults to 1000 and quiet_ms to 200; set wait_ms to 0 to return immediately.",
+        "Pass `until` (substring) to wait until matching output appears or wait_ms elapses.",
         "The response includes output, next_offset, and wait_reason. output_idle is not command completion.",
       ].join("\n"),
       input: {
@@ -63,12 +73,18 @@ export const manifest: PluginManifest = {
         properties: {
           terminal_id: { type: "string" },
           data: { type: "string", description: "Raw terminal input. Use submit:true rather than a trailing newline for commands." },
+          key: {
+            type: "string",
+            enum: ["enter", "tab", "escape", "backspace", "ctrl+c", "ctrl+d", "ctrl+z", "ctrl+l", "up", "down", "left", "right"],
+            description: "Optional named control/navigation key to send (appended after data when both are set).",
+          },
           submit: { type: "boolean", description: "Press Enter after data. Safe for an empty data string." },
+          until: { type: "string", description: "Return as soon as newly collected output contains this text (wait_reason: matched)." },
           max_bytes: { type: "number" },
           wait_ms: { type: "number", description: "Maximum wait for output; default 1000, maximum 30000." },
           quiet_ms: { type: "number", description: "Quiet window after new output; default 200." },
         },
-        required: ["terminal_id", "data"],
+        required: ["terminal_id"],
       },
       policy: { default: "allow", risk: "exec" },
       timeout_ms: 45_000,
@@ -81,7 +97,8 @@ export const manifest: PluginManifest = {
         "Always pass the newest next_offset from the previous read or write; an older cursor repeats",
         "output by design. A successful write already returns new output, so do not immediately",
         "read it again. When no new output is available, wait_ms waits and quiet_ms settles a burst.",
-        "wait_reason reports output_idle,",
+        "Pass `until` (substring) to wait until matching output appears rather than settling on output_idle.",
+        "wait_reason reports output_idle, matched,",
         "timeout, session_exit, or aborted. output_idle only means no PTY output arrived in",
         "that window; it is not a command-completion signal. An interactive shell has no",
         "portable command boundary. For a long command, increase wait_ms; for process exit,",
@@ -96,6 +113,7 @@ export const manifest: PluginManifest = {
         properties: {
           terminal_id: { type: "string" },
           offset: { type: "number", description: "Pass next_offset from the previous read." },
+          until: { type: "string", description: "Return as soon as collected output contains this text (wait_reason: matched)." },
           max_bytes: { type: "number" },
           wait_ms: { type: "number", description: "Maximum wait for new output; default 1000, maximum 30000." },
           quiet_ms: { type: "number", description: "Quiet window after new output; default 200." },
@@ -156,6 +174,21 @@ export const manifest: PluginManifest = {
 };
 
 const TOOLS = new Set(["create", "write", "read", "list", "signal", "close"]);
+
+const KEY_SEQUENCES: Record<TerminalKey, string> = {
+  enter: "\r",
+  tab: "\t",
+  escape: "\x1b",
+  backspace: "\x7f",
+  "ctrl+c": "\x03",
+  "ctrl+d": "\x04",
+  "ctrl+z": "\x1a",
+  "ctrl+l": "\x0c",
+  up: "\x1b[A",
+  down: "\x1b[B",
+  right: "\x1b[C",
+  left: "\x1b[D",
+};
 
 export interface TerminalPluginOptions {
   workspaceOf(sessionId: string): string | undefined;
@@ -273,18 +306,28 @@ export function createTerminalPlugin(options: TerminalPluginOptions): StrataPlug
         if (!id) throw new Error("terminal_id is required");
         manager(req.sessionId).getAgent(req.sessionId, id);
         if (req.tool === "write") {
-          if (typeof req.input.data !== "string") throw new Error("data must be a string");
-          if (req.input.submit !== undefined && typeof req.input.submit !== "boolean") throw new Error("submit must be a boolean");
-          if (req.input.data.length > 64 * 1024) throw new Error("terminal input is too large");
-          const data = req.input.submit === true ? `${req.input.data}\r` : req.input.data;
+          if (req.input.data !== undefined && typeof req.input.data !== "string") {
+            throw new Error("data must be a string");
+          }
+          if (req.input.submit !== undefined && typeof req.input.submit !== "boolean") {
+            throw new Error("submit must be a boolean");
+          }
+          const keySeq = optionalKey(req.input.key);
+          const rawData = typeof req.input.data === "string" ? req.input.data : "";
+          if (req.input.data === undefined && keySeq === undefined && req.input.submit !== true) {
+            throw new Error("data, key, or submit is required");
+          }
+          if (rawData.length > 64 * 1024) throw new Error("terminal input is too large");
+          const payload = `${rawData}${keySeq ?? ""}${req.input.submit === true ? "\r" : ""}`;
           const offset = manager(req.sessionId).readAgent(req.sessionId, id).next_offset;
-          const written = manager(req.sessionId).write(req.sessionId, id, data, "agent");
+          const written = manager(req.sessionId).write(req.sessionId, id, payload, "agent");
           const maxBytes = optionalInteger(req.input.max_bytes, "max_bytes") ?? 16 * 1024;
           const waitMs = Math.min(optionalInteger(req.input.wait_ms, "wait_ms") ?? 1000, 30_000);
           const quietMs = Math.min(optionalInteger(req.input.quiet_ms, "quiet_ms") ?? 200, waitMs);
+          const until = optionalUntil(req.input.until);
           const page = await readWithWait(
             manager(req.sessionId), req.sessionId, id, offset,
-            Math.min(Math.max(maxBytes, 1), 64 * 1024), waitMs, quietMs, req.signal,
+            Math.min(Math.max(maxBytes, 1), 64 * 1024), waitMs, quietMs, req.signal, until,
           );
           return { output: JSON.stringify({ written, terminal: manager(req.sessionId).getAgent(req.sessionId, id), ...pageOutput(page) }) };
         }
@@ -293,9 +336,10 @@ export function createTerminalPlugin(options: TerminalPluginOptions): StrataPlug
           const maxBytes = optionalInteger(req.input.max_bytes, "max_bytes") ?? 16 * 1024;
           const waitMs = Math.min(optionalInteger(req.input.wait_ms, "wait_ms") ?? 1000, 30_000);
           const quietMs = Math.min(optionalInteger(req.input.quiet_ms, "quiet_ms") ?? 200, waitMs);
+          const until = optionalUntil(req.input.until);
           const page = await readWithWait(
             manager(req.sessionId), req.sessionId, id, offset,
-            Math.min(Math.max(maxBytes, 1), 64 * 1024), waitMs, quietMs, req.signal,
+            Math.min(Math.max(maxBytes, 1), 64 * 1024), waitMs, quietMs, req.signal, until,
           );
           return { output: JSON.stringify({ terminal: manager(req.sessionId).getAgent(req.sessionId, id), ...pageOutput(page) }) };
         }
@@ -458,9 +502,21 @@ async function readWithWait(
   waitMs: number,
   quietMs: number,
   signal: AbortSignal,
+  until?: string,
 ): Promise<ReadResult> {
   const info = manager.getAgent(sessionId, id);
   const immediate = manager.read(sessionId, id, offset, maxBytes);
+  const matchedNow = (page: PtyReadPage): boolean =>
+    until !== undefined && page.data.byteLength > 0 && terminalText(page.data).includes(until);
+  if (matchedNow(immediate)) {
+    return {
+      ...immediate,
+      new_output: true,
+      output_idle: info.status === "exited",
+      timed_out: false,
+      wait_reason: "matched",
+    };
+  }
   if (offset === undefined || waitMs === 0 || info.status === "exited") {
     const waitReason: TerminalWaitReason = info.status === "exited"
       ? "session_exit"
@@ -500,16 +556,29 @@ async function readWithWait(
     };
     const onAbort = () => finish("aborted");
     const armQuiet = () => {
+      // When waiting for an explicit `until` substring, do not settle early on
+      // a pause between bursts — wait until the pattern lands or wait_ms expires.
+      if (until !== undefined) return;
       if (quiet) clearTimeout(quiet);
       quiet = setTimeout(() => finish("output_idle"), quietMs);
     };
+    const checkUntil = () => {
+      if (until === undefined) return false;
+      const page = manager.read(sessionId, id, offset, maxBytes);
+      if (matchedNow(page)) {
+        finish("matched");
+        return true;
+      }
+      return false;
+    };
     const attached = manager.attach(sessionId, id, (event) => {
       if (event.type === "exit") {
-        finish("session_exit");
+        if (!checkUntil()) finish("session_exit");
         return;
       }
       sawData = true;
       lastDataAt = Date.now();
+      if (checkUntil()) return;
       armQuiet();
     });
     unsubscribe = attached.unsubscribe;
@@ -522,6 +591,10 @@ async function readWithWait(
     if (afterAttach.data.byteLength > 0) {
       sawData = true;
       lastDataAt = Date.now();
+      if (matchedNow(afterAttach)) {
+        finish("matched");
+        return;
+      }
       armQuiet();
     }
     if (attached.info.status === "exited") {
@@ -530,6 +603,22 @@ async function readWithWait(
     }
     deadline = setTimeout(() => finish("timeout"), waitMs);
   });
+}
+
+function optionalKey(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string") throw new Error("key must be a string");
+  const normalized = value.toLowerCase() as TerminalKey;
+  const seq = KEY_SEQUENCES[normalized];
+  if (!seq) throw new Error(`unknown terminal key: ${value}`);
+  return seq;
+}
+
+function optionalUntil(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string") throw new Error("until must be a string");
+  if (value.length > 1024) throw new Error("until pattern is too long");
+  return value;
 }
 
 function optionalInteger(value: unknown, name: string): number | undefined {
@@ -558,6 +647,7 @@ export type {
   PtySpawnInput,
   RemotePtyApi,
   TerminalActor,
+  TerminalKey,
   TerminalManager,
   TerminalMode,
   TerminalSignal,

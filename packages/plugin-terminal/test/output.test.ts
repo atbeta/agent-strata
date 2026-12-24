@@ -58,4 +58,32 @@ describe("terminal output", () => {
   test("a banner's run of blank lines collapses to one", () => {
     expect(terminalText(bytes("banner\n\n\n\nps\n"))).toBe("banner\n\nps\n");
   });
+
+  test("UTF-8 multi-byte characters are not split across read pages or ring eviction", () => {
+    // Each Chinese character is 3 UTF-8 bytes ("你好世界" = 12 bytes).
+    const ring = new OutputRing(10);
+    ring.push(bytes("你好世界"));
+    // Evicting 2 bytes from 12 lands mid-character; leading continuation byte
+    // must be skipped so replay starts cleanly on "好".
+    expect(text(ring.replay())).toBe("好世界");
+    expect(text(ring.replay())).not.toContain("\uFFFD");
+
+    // Paginated read with maxBytes=5 cuts mid-character ("你"=3 bytes, "好"=bytes 3..5).
+    const full = new OutputRing(64);
+    full.push(bytes("你好世界"));
+    const first = full.read(0, 5);
+    expect(text(first.data)).toBe("你");
+    expect(first.next_offset).toBe(3);
+    const second = full.read(first.next_offset, 5);
+    expect(text(second.data)).toBe("好");
+    expect(second.next_offset).toBe(6);
+    const rest = full.read(second.next_offset, 16);
+    expect(text(rest.data)).toBe("世界");
+    expect(rest.next_offset).toBe(12);
+
+    // Tail read landing mid-character steps forward to the next valid char.
+    const tail = full.read(undefined, 5);
+    expect(text(tail.data)).toBe("界");
+    expect(text(tail.data)).not.toContain("\uFFFD");
+  });
 });

@@ -29,6 +29,33 @@ export class OutputRing {
         this.base += excess;
       }
     }
+    this.dropLeadingContinuationBytes();
+  }
+
+  /**
+   * Evicting a raw byte prefix can slice through a multi-byte UTF-8 character,
+   * leaving 1–3 orphaned continuation bytes (10xxxxxx) at the ring start.
+   * Advancing `base` past those fragments keeps `replay()` and `read()` valid UTF-8.
+   */
+  private dropLeadingContinuationBytes(): void {
+    let dropped = 0;
+    while (dropped < 3 && this.chunks.length > 0) {
+      const first = this.chunks[0]!;
+      if (first.data.byteLength === 0) {
+        this.chunks.shift();
+        continue;
+      }
+      const byte = first.data[0]!;
+      if ((byte & 0xc0) !== 0x80) break;
+      if (first.data.byteLength === 1) {
+        this.chunks.shift();
+      } else {
+        first.data = first.data.slice(1);
+        first.start += 1;
+      }
+      this.base += 1;
+      dropped += 1;
+    }
   }
 
   replay(): Uint8Array {
@@ -38,7 +65,12 @@ export class OutputRing {
   read(offset: number | undefined, maxBytes: number): PtyReadPage {
     const start = offset === undefined ? Math.max(this.base, this.next - maxBytes) : Math.max(offset, this.base);
     const dropped = offset !== undefined && offset < this.base;
-    const from = Math.min(start, this.next);
+    let from = Math.min(start, this.next);
+    // Tail reads (`offset === undefined`) can also land mid-UTF-8 sequence;
+    // step forward past up to 3 orphaned continuation bytes so decoding stays clean.
+    if (offset === undefined && from > this.base && from < this.next) {
+      from = this.alignUtf8Start(from);
+    }
     const parts: Uint8Array[] = [];
     let remaining = maxBytes;
     for (const chunk of this.chunks) {
@@ -49,15 +81,66 @@ export class OutputRing {
       parts.push(part);
       remaining -= part.byteLength;
     }
-    const length = parts.reduce((sum, part) => sum + part.byteLength, 0);
-    const data = new Uint8Array(length);
+    let length = parts.reduce((sum, part) => sum + part.byteLength, 0);
+    let data = new Uint8Array(length);
     let at = 0;
     for (const part of parts) {
       data.set(part, at);
       at += part.byteLength;
     }
+    // If `maxBytes` cut through a multi-byte UTF-8 character while more bytes
+    // remain in the ring, back off to the character boundary so `next_offset`
+    // resumes cleanly on the next read instead of emitting U+FFFD.
+    if (from + length < this.next && length >= 4) {
+      const trim = trailingIncompleteUtf8Bytes(data);
+      if (trim > 0 && trim < length) {
+        length -= trim;
+        data = data.subarray(0, length);
+      }
+    }
     return { data, next_offset: from + length, dropped };
   }
+
+  private alignUtf8Start(at: number): number {
+    let cursor = at;
+    for (let step = 0; step < 3 && cursor < this.next; step += 1) {
+      const byte = this.byteAt(cursor);
+      if (byte === undefined || (byte & 0xc0) !== 0x80) break;
+      cursor += 1;
+    }
+    return cursor;
+  }
+
+  private byteAt(offset: number): number | undefined {
+    for (const chunk of this.chunks) {
+      const end = chunk.start + chunk.data.byteLength;
+      if (offset >= chunk.start && offset < end) return chunk.data[offset - chunk.start];
+    }
+    return undefined;
+  }
+}
+
+/** Count trailing bytes (0–3) belonging to an incomplete multi-byte UTF-8 sequence. */
+function trailingIncompleteUtf8Bytes(bytes: Uint8Array): number {
+  const len = bytes.byteLength;
+  if (len === 0) return 0;
+  // Walk back over up to 3 continuation bytes (10xxxxxx) to find the lead byte.
+  let idx = len - 1;
+  let continuations = 0;
+  while (idx >= 0 && continuations < 3 && (bytes[idx]! & 0xc0) === 0x80) {
+    idx -= 1;
+    continuations += 1;
+  }
+  if (idx < 0) return 0;
+  const lead = bytes[idx]!;
+  let expected = 1;
+  if ((lead & 0x80) === 0) expected = 1;
+  else if ((lead & 0xe0) === 0xc0) expected = 2;
+  else if ((lead & 0xf0) === 0xe0) expected = 3;
+  else if ((lead & 0xf8) === 0xf0) expected = 4;
+  else return 0;
+  const have = len - idx;
+  return have < expected ? have : 0;
 }
 
 /**

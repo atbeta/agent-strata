@@ -252,4 +252,35 @@ describe("native terminal plugin", () => {
     expect((await call("read", { terminal_id: info.id })).is_error).toBe(true);
     expect((await fetch(`${base}/plugins/terminal/terminals/${info.id}?${query}`, { method: "DELETE" })).status).toBe(200);
   });
+
+  test("write supports named keys and until matches early without waiting for quiet", async () => {
+    const created = await call("create", { title: "until-test" });
+    expect(created.is_error).toBe(false);
+    const id = (JSON.parse(created.output) as { terminal: { id: string } }).terminal.id;
+    try {
+      const cmd =
+        process.platform === "win32"
+          ? "echo phase1 && ping -n 2 127.0.0.1 >nul && echo DONE_MARKER"
+          : "printf 'phase1\\n'; sleep 0.25; printf 'DONE_MARKER\\n'";
+      const written = await call("write", {
+        terminal_id: id,
+        data: cmd,
+        key: "enter",
+        until: "DONE_MARKER",
+        wait_ms: 5_000,
+        quiet_ms: 50,
+      });
+      expect(written.is_error).toBe(false);
+      const body = JSON.parse(written.output) as { output: string; wait_reason: string; timed_out: boolean };
+      expect(body.output).toContain("DONE_MARKER");
+      expect(body.wait_reason).toBe("matched");
+      expect(body.timed_out).toBe(false);
+
+      // Sending only a named key (without `data`) is valid.
+      const enterOnly = await call("write", { terminal_id: id, key: "ctrl+c", wait_ms: 100 });
+      expect(enterOnly.is_error).toBe(false);
+    } finally {
+      await call("close", { terminal_id: id });
+    }
+  }, 15_000);
 });

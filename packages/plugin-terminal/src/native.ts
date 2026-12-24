@@ -53,32 +53,50 @@ async function ps(args: string[]): Promise<string> {
 }
 
 export const terminatePty: PtyTerminate = async (child, platform) => {
+  const waitExit = (ms: number) =>
+    Promise.race([
+      child.exited.then(() => true).catch(() => true),
+      Bun.sleep(ms).then(() => false),
+    ]);
+  let exited = false;
   if (platform === "win32") {
     try {
       child.kill();
     } catch {}
-    try {
-      const taskkill = bunSpawn(["taskkill", "/PID", String(child.pid), "/T", "/F"], {
-        stdin: "ignore",
-        stdout: "ignore",
-        stderr: "ignore",
-        windowsHide: true,
-      });
-      await taskkill.exited;
-    } catch {}
-  } else {
-    try {
-      process.kill(-child.pid, "SIGKILL");
-    } catch {
+    exited = await waitExit(250);
+    if (!exited) {
       try {
-        child.kill("SIGKILL");
+        const taskkill = bunSpawn(["taskkill", "/PID", String(child.pid), "/T", "/F"], {
+          stdin: "ignore",
+          stdout: "ignore",
+          stderr: "ignore",
+          windowsHide: true,
+        });
+        await taskkill.exited;
       } catch {}
+      exited = await waitExit(750);
+    }
+  } else {
+    // Give interactive shells and foreground programs (SSH, editors, DB CLIs)
+    // a brief chance to flush state and release locks on SIGHUP/SIGTERM before
+    // falling back to SIGKILL.
+    const signalGroup = (sig: NodeJS.Signals) => {
+      try {
+        process.kill(-child.pid, sig);
+      } catch {
+        try {
+          child.kill(sig);
+        } catch {}
+      }
+    };
+    signalGroup("SIGHUP");
+    signalGroup("SIGTERM");
+    exited = await waitExit(300);
+    if (!exited) {
+      signalGroup("SIGKILL");
+      exited = await waitExit(700);
     }
   }
-  const exited = await Promise.race([
-    child.exited.then(() => true).catch(() => true),
-    Bun.sleep(1000).then(() => false),
-  ]);
   try {
     child.terminal.close();
   } catch {}

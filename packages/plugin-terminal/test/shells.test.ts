@@ -15,8 +15,12 @@ describe("agent and user shell profiles", () => {
     expect(shellArgv(shell("fish"), undefined, "linux", { profile: false })).toEqual(["/bin/fish", "--no-config"]);
   });
 
-  test("panel-created shells keep the user's normal profile", () => {
-    expect(shellArgv(shell("zsh"), undefined, "darwin", { profile: true })).toEqual(["/bin/zsh"]);
+  test("panel-created shells keep the user's normal profile and use login shells on macOS", () => {
+    expect(shellArgv(shell("zsh"), undefined, "darwin", { profile: true })).toEqual(["/bin/zsh", "-l"]);
+    expect(shellArgv(shell("bash"), undefined, "darwin", { profile: true })).toEqual(["/bin/bash", "-l"]);
+    expect(shellArgv(shell("fish"), undefined, "darwin", { profile: true })).toEqual(["/bin/fish", "-l"]);
+    expect(shellArgv(shell("sh"), undefined, "darwin", { profile: true })).toEqual(["/bin/sh"]);
+    expect(shellArgv(shell("zsh"), undefined, "linux", { profile: true })).toEqual(["/bin/zsh"]);
     expect(shellArgv(shell("zsh"), undefined, "linux")).toEqual(["/bin/zsh"]);
   });
 

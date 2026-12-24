@@ -67,6 +67,14 @@ export function shellArgv(
     if (shell.name === "bash") return [shell.path, "--noprofile", "--norc"];
     if (shell.name === "fish") return [shell.path, "--no-config"];
   }
+  // Packaged macOS GUI apps inherit a minimal PATH (/usr/bin:/bin:...); start
+  // interactive user shells as login shells so .zprofile/.bash_profile (e.g.
+  // Homebrew shellenv) are sourced, matching Terminal.app / iTerm2 / VS Code.
+  if (platform === "darwin" && options.profile === true) {
+    if (shell.name === "zsh" || shell.name === "bash" || shell.name === "fish") {
+      return [shell.path, "-l"];
+    }
+  }
   return [shell.path];
 }
 

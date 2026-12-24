@@ -1,16 +1,33 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { render } from "solid-js/web";
 import { setLocale } from "./i18n";
-import { listTerminals, openTerminal, setTerminalMode } from "./api";
+import { closeTerminal, listTerminals, openTerminal, setTerminalMode } from "./api";
 import { TerminalPane } from "./terminal";
+
+const openedContainers: HTMLElement[] = [];
+const clearedCalls = { count: 0 };
+const lastTheme: { value?: Record<string, unknown> } = {};
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
     cols = 80;
     rows = 24;
-    options = {};
+    options: Record<string, unknown>;
+    constructor(opts: Record<string, unknown> = {}) {
+      this.options = opts;
+      lastTheme.value = opts.theme as Record<string, unknown> | undefined;
+    }
     loadAddon() {}
-    open() {}
+    open(el: HTMLElement) {
+      openedContainers.push(el);
+    }
+    focus() {}
+    clear() {
+      clearedCalls.count += 1;
+    }
+    reset() {}
+    clearTextureAtlas() {}
+    attachCustomKeyEventHandler() {}
     write() {}
     onData() {}
     dispose() {}
@@ -47,6 +64,11 @@ afterEach(() => {
   dispose = undefined;
   host?.remove();
   host = undefined;
+  openedContainers.length = 0;
+  clearedCalls.count = 0;
+  lastTheme.value = undefined;
+  delete document.documentElement.dataset.scheme;
+  vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -107,4 +129,82 @@ test("opening the rail tab does not start a terminal", async () => {
     expect(host?.textContent).toContain("暂无终端");
   });
   expect(openTerminal).not.toHaveBeenCalled();
+});
+
+test("panel empty -> create -> close all -> create again mounts xterm on a connected container", async () => {
+  setLocale("zh");
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    disconnect() {}
+  });
+  vi.mocked(listTerminals).mockResolvedValue({ shells: [], sessions: [] });
+  vi.mocked(closeTerminal).mockResolvedValue(undefined);
+  let seq = 0;
+  vi.mocked(openTerminal).mockImplementation(async () => {
+    seq += 1;
+    return { id: `pty_${seq}`, title: `终端 ${seq}`, command: "/bin/zsh", cwd: "/tmp", status: "running", mode: "user" };
+  });
+
+  host = document.createElement("div");
+  document.body.append(host);
+  dispose = render(() => <TerminalPane sessionId="opencode:s" layout="panel" />, host);
+
+  await vi.waitFor(() => {
+    expect(host?.textContent).toContain("暂无终端");
+  });
+
+  // First creation from EmptyState
+  const firstBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("新建终端"));
+  firstBtn?.click();
+  await vi.waitFor(() => {
+    expect(openedContainers).toHaveLength(1);
+  });
+  expect(openedContainers[0]!.isConnected).toBe(true);
+
+  // Close the only tab -> returns to EmptyState and unmounts old host container
+  const closeBtn = host.querySelector('button[aria-label="关闭终端"]') as HTMLButtonElement | null;
+  closeBtn?.click();
+  await vi.waitFor(() => {
+    expect(host?.textContent).toContain("暂无终端");
+  });
+  expect(openedContainers[0]!.isConnected).toBe(false);
+
+  // Second creation must open on the newly mounted, connected DOM element
+  const secondBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("新建终端"));
+  secondBtn?.click();
+  await vi.waitFor(() => {
+    expect(openedContainers).toHaveLength(2);
+  });
+  expect(openedContainers[1]!.isConnected).toBe(true);
+  expect(openedContainers[1]).not.toBe(openedContainers[0]);
+});
+
+test("exited tabs show exited status, clear button clears xterm, and light theme applies readable ANSI palette", async () => {
+  setLocale("zh");
+  document.documentElement.dataset.scheme = "light";
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    disconnect() {}
+  });
+  vi.mocked(listTerminals).mockResolvedValue({
+    shells: [],
+    sessions: [
+      { id: "done", title: "已完成", command: "", cwd: "", status: "exited", exit_code: 0, mode: "user" },
+    ],
+  });
+
+  host = document.createElement("div");
+  document.body.append(host);
+  dispose = render(() => <TerminalPane sessionId="opencode:s" />, host);
+
+  await vi.waitFor(() => {
+    expect(host?.querySelector('[data-terminal-status="exited"]')).not.toBeNull();
+  });
+  expect(host.querySelector('[aria-label="已退出（0）"]')).not.toBeNull();
+  expect(lastTheme.value?.yellow).toBe("#9a6700");
+
+  const clearBtn = host.querySelector('button[aria-label="清空屏幕"]') as HTMLButtonElement | null;
+  expect(clearBtn).not.toBeNull();
+  clearBtn?.click();
+  expect(clearedCalls.count).toBe(1);
 });

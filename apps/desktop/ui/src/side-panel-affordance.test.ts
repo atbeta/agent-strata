@@ -103,4 +103,11 @@ describe("the side panel is opened from the header, not from a strip on the edge
     expect(rail).toContain('aria-label={t("panel.hide")}');
     expect(rail).toContain("onClick={props.onClose}");
   });
+
+  test("bottom terminal dock and rail terminal panel are mutually exclusive", () => {
+    expect(detail).toContain('if (next && panelOpen() && !traceBlock() && panelTab() === "plugin:terminal")');
+    expect(detail).toContain('if (target === "plugin:terminal") setTerminalOn(false);');
+    expect(detail).toContain('if (tab === "plugin:terminal" && panelVisible()) setTerminalOn(false);');
+    expect(detail).toContain("terminalOn() && terminalEnabled() && !panelShowsTerminal()");
+  });
 });

@@ -136,7 +136,17 @@ export function SessionDetail(props: {
   } = useTraceReplay(props, maxSeq);
   const replaying = () => replayPos() !== null;
   const [terminalOn, setTerminalOn] = createSignal(false);
-  const toggleTerminal = () => setTerminalOn((on) => !on);
+  const toggleTerminal = () => {
+    const next = !terminalOn();
+    if (next && panelOpen() && !traceBlock() && panelTab() === "plugin:terminal") {
+      // Only one TerminalPane may own a session's PTY at a time; moving the
+      // terminal to the bottom dock closes the rail panel so two xterm mounts
+      // never fight over resize dimensions or duplicate WebSocket traffic.
+      setPanelOpen(false);
+      writePanelOpen(false);
+    }
+    setTerminalOn(next);
+  };
   const {
     view,
     displayed,
@@ -273,6 +283,8 @@ export function SessionDetail(props: {
    */
   const openPanel = (tab?: SidePanelTab) => {
     deselectTrace();
+    const target = tab ?? panelTab();
+    if (target === "plugin:terminal") setTerminalOn(false);
     if (tab) {
       setPanelTab(tab);
       writePanelTab(tab);
@@ -304,9 +316,11 @@ export function SessionDetail(props: {
     else openPanel();
   };
   const selectTab = (tab: SidePanelTab) => {
+    if (tab === "plugin:terminal" && panelVisible()) setTerminalOn(false);
     setPanelTab(tab);
     writePanelTab(tab);
   };
+  const panelShowsTerminal = () => panelVisible() && panelTab() === "plugin:terminal";
 
   /**
    * A path clicked in the transcript asks for the files panel and a row in it.
@@ -1286,7 +1300,7 @@ export function SessionDetail(props: {
             </>
           )}
         </SessionViewGate>
-        <Show when={terminalOn() && terminalEnabled()}>
+        <Show when={terminalOn() && terminalEnabled() && !panelShowsTerminal()}>
           <TerminalPane sessionId={props.id} onEmpty={() => setTerminalOn(false)} />
         </Show>
       </div>

@@ -1486,6 +1486,7 @@ export interface PtySession {
   command: string;
   cwd: string;
   status: "running" | "exited";
+  exit_code?: number | null;
   mode: "user" | "shared";
 }
 

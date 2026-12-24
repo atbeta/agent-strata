@@ -7,7 +7,20 @@ export interface PtyShell {
 export type TerminalMode = "user" | "shared";
 export type TerminalActor = "agent" | "user";
 export type TerminalSignal = "SIGINT" | "SIGTERM" | "SIGKILL" | "SIGTSTP" | "SIGHUP";
-export type TerminalWaitReason = "output_idle" | "timeout" | "session_exit" | "aborted";
+export type TerminalKey =
+  | "enter"
+  | "tab"
+  | "escape"
+  | "backspace"
+  | "ctrl+c"
+  | "ctrl+d"
+  | "ctrl+z"
+  | "ctrl+l"
+  | "up"
+  | "down"
+  | "left"
+  | "right";
+export type TerminalWaitReason = "output_idle" | "timeout" | "session_exit" | "aborted" | "matched";
 
 export interface PtyInfo {
   id: string;
