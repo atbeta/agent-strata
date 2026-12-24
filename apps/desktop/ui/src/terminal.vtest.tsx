@@ -7,6 +7,7 @@ import { TerminalPane } from "./terminal";
 const openedContainers: HTMLElement[] = [];
 const clearedCalls = { count: 0 };
 const lastTheme: { value?: Record<string, unknown> } = {};
+let lastKeyHandler: ((ev: KeyboardEvent) => boolean) | undefined;
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
@@ -27,7 +28,9 @@ vi.mock("@xterm/xterm", () => ({
     }
     reset() {}
     clearTextureAtlas() {}
-    attachCustomKeyEventHandler() {}
+    attachCustomKeyEventHandler(handler: (ev: KeyboardEvent) => boolean) {
+      lastKeyHandler = handler;
+    }
     write() {}
     onData() {}
     dispose() {}
@@ -67,6 +70,7 @@ afterEach(() => {
   openedContainers.length = 0;
   clearedCalls.count = 0;
   lastTheme.value = undefined;
+  lastKeyHandler = undefined;
   delete document.documentElement.dataset.scheme;
   vi.clearAllMocks();
   vi.unstubAllGlobals();
@@ -207,4 +211,41 @@ test("exited tabs show exited status, clear button clears xterm, and light theme
   expect(clearBtn).not.toBeNull();
   clearBtn?.click();
   expect(clearedCalls.count).toBe(1);
+});
+
+test("Cmd+K clears xterm only on macOS and leaves Windows Win+K untouched", async () => {
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    disconnect() {}
+  });
+  vi.mocked(listTerminals).mockResolvedValue({
+    shells: [],
+    sessions: [{ id: "t1", title: "终端 1", command: "", cwd: "", status: "running", mode: "user" }],
+  });
+  const ua = vi.spyOn(navigator, "userAgent", "get");
+  try {
+    ua.mockReturnValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)");
+    host = document.createElement("div");
+    document.body.append(host);
+    dispose = render(() => <TerminalPane sessionId="opencode:s" />, host);
+    await vi.waitFor(() => expect(lastKeyHandler).toBeDefined());
+    const beforeMac = clearedCalls.count;
+    expect(lastKeyHandler!(new KeyboardEvent("keydown", { key: "k", metaKey: true }))).toBe(false);
+    expect(clearedCalls.count).toBe(beforeMac + 1);
+    dispose();
+    dispose = undefined;
+    host.remove();
+
+    ua.mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    lastKeyHandler = undefined;
+    host = document.createElement("div");
+    document.body.append(host);
+    dispose = render(() => <TerminalPane sessionId="opencode:s" />, host);
+    await vi.waitFor(() => expect(lastKeyHandler).toBeDefined());
+    const beforeWin = clearedCalls.count;
+    expect(lastKeyHandler!(new KeyboardEvent("keydown", { key: "k", metaKey: true }))).toBe(true);
+    expect(clearedCalls.count).toBe(beforeWin);
+  } finally {
+    ua.mockRestore();
+  }
 });

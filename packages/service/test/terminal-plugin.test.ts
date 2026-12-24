@@ -254,7 +254,12 @@ describe("native terminal plugin", () => {
   });
 
   test("write ignores command echo for until, scans past max_bytes, and deduplicates enter+submit", async () => {
-    const created = await call("create", { title: "until-test" });
+    // On Windows without PowerShell 7 the default shell is PowerShell 5.1, which
+    // has no `&&`; pin this shell test to cmd so `&` separators are unambiguous.
+    const created = await call("create", {
+      title: "until-test",
+      ...(process.platform === "win32" ? { shell: "cmd" } : {}),
+    });
     expect(created.is_error).toBe(false);
     const id = (JSON.parse(created.output) as { terminal: { id: string } }).terminal.id;
     try {
@@ -262,7 +267,7 @@ describe("native terminal plugin", () => {
       //    at 0ms — wait until the sleep finishes and the real output arrives.
       const cmd =
         process.platform === "win32"
-          ? "echo phase1 && ping -n 2 127.0.0.1 >nul && echo DONE_MARKER"
+          ? "echo phase1 & ping -n 2 127.0.0.1 >nul & echo DONE_MARKER"
           : "printf 'phase1\\n'; sleep 0.3; printf 'DONE_MARKER\\n'";
       const started = Date.now();
       const written = await call("write", {
@@ -291,30 +296,29 @@ describe("native terminal plugin", () => {
       expect(elapsed).toBeGreaterThanOrEqual(250);
 
       // 2. Output larger than `max_bytes` before the `until` marker must still
-      //    match instead of timing out while rereading only the first `max_bytes`.
-      if (process.platform !== "win32") {
-        const floodCmd =
-          "python3 -c \"import sys; sys.stdout.write('x' * 40000 + '\\nDONE_' + 'XYZ\\n'); sys.stdout.flush()\" 2>/dev/null || " +
-          "awk 'BEGIN{for(i=0;i<40000;i++) printf \"x\"; printf \"\\nDONE_\" \"XYZ\\n\"}'";
-        const flood = await call("write", {
-          terminal_id: id,
-          data: floodCmd,
-          submit: true,
-          until: "DONE_XYZ",
-          max_bytes: 1024,
-          wait_ms: 5_000,
-          quiet_ms: 50,
-        });
-        expect(flood.is_error).toBe(false);
-        const floodBody = JSON.parse(flood.output) as {
-          output: string;
-          wait_reason: string;
-          timed_out: boolean;
-        };
-        expect(floodBody.wait_reason).toBe("matched");
-        expect(floodBody.timed_out).toBe(false);
-        expect(Buffer.byteLength(floodBody.output)).toBeLessThanOrEqual(1024);
-      }
+      //    match on every platform. Run a script file so no shell-specific
+      //    inline quoting is needed in cmd, PowerShell, or POSIX sh.
+      const floodScript = join(work, "terminal-until-flood.mjs");
+      writeFileSync(floodScript, 'process.stdout.write("x".repeat(40000) + "\\nDONE_" + "XYZ\\n");\n');
+      const floodCmd = `"${process.execPath}" "${floodScript}"`;
+      const flood = await call("write", {
+        terminal_id: id,
+        data: floodCmd,
+        submit: true,
+        until: "DONE_XYZ",
+        max_bytes: 1024,
+        wait_ms: 5_000,
+        quiet_ms: 50,
+      });
+      expect(flood.is_error).toBe(false);
+      const floodBody = JSON.parse(flood.output) as {
+        output: string;
+        wait_reason: string;
+        timed_out: boolean;
+      };
+      expect(floodBody.wait_reason).toBe("matched");
+      expect(floodBody.timed_out).toBe(false);
+      expect(Buffer.byteLength(floodBody.output)).toBeLessThanOrEqual(1024);
 
       // 3. Sending only a named key (without `data`) is valid.
       const enterOnly = await call("write", { terminal_id: id, key: "ctrl+c", wait_ms: 100 });

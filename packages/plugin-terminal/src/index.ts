@@ -10,7 +10,7 @@ import type {
 } from "@agent-strata/plugin-sdk";
 import { PtyManager } from "./manager";
 import { terminalText } from "./output";
-import { listShells, shellArgv, shellByName, terminalSize, terminalTitle } from "./shells";
+import { listShells, shellArgv, shellByName, shellsPlatform, terminalSize, terminalTitle } from "./shells";
 import type {
   PtyInfo,
   PtyReadPage,
@@ -235,7 +235,8 @@ export function createTerminalPlugin(options: TerminalPluginOptions): StrataPlug
     const remote = options.remoteOf?.(sessionId);
     const shells = remote ? await remote.api.shells(remote.directory).catch(() => [] as PtyShell[]) : listShells();
     if (remote && shells.length === 0) throw new Error("the backend did not offer any shells");
-    const shell = shellByName(shells, input.shell);
+    const platform: NodeJS.Platform = remote ? shellsPlatform(shells) : process.platform;
+    const shell = shellByName(shells, input.shell, platform);
     if (!shell) throw new Error("unknown shell");
     const root = workspace(sessionId);
     const cwd = remote ? resolveRemoteWorkdir(root, input.workdir) : resolveWorkdir(root, input.workdir);
@@ -246,11 +247,6 @@ export function createTerminalPlugin(options: TerminalPluginOptions): StrataPlug
     }
     const command = typeof input.command === "string" && input.command.trim() ? input.command : undefined;
     const size = terminalSize(input.rows ?? 24, input.cols ?? 240);
-    const platform: NodeJS.Platform = remote
-      ? shells.some((s) => s.name === "cmd" || s.name === "powershell")
-        ? "win32"
-        : "linux"
-      : process.platform;
     return manager(sessionId).create({
       sessionId,
       title: terminalTitle(input.title) ?? command?.slice(0, 40) ?? shell.name,

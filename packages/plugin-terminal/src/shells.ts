@@ -37,10 +37,33 @@ function executable(path: string): boolean {
   }
 }
 
-export function shellByName(shells: PtyShell[], name: unknown): PtyShell | undefined {
+function windowsShellName(name: string): string {
+  const base = name.trim().toLowerCase();
+  return base.endsWith(".exe") ? base.slice(0, -4) : base;
+}
+
+/** Best-effort platform read of a backend's shell list for remote sessions. */
+export function shellsPlatform(shells: readonly PtyShell[]): NodeJS.Platform {
+  const windows = shells.some((shell) => {
+    const base = windowsShellName(shell.name);
+    return base === "cmd" || base === "powershell" || shell.path.toLowerCase().endsWith(".exe");
+  });
+  return windows ? "win32" : "linux";
+}
+
+export function shellByName(
+  shells: PtyShell[],
+  name: unknown,
+  platform: NodeJS.Platform = process.platform,
+): PtyShell | undefined {
   if (name === undefined || name === "") return shells[0];
   if (typeof name !== "string") return undefined;
-  return shells.find((shell) => shell.name === name && shell.acceptable && shell.path.length > 0);
+  const wanted = platform === "win32" ? windowsShellName(name) : name;
+  return shells.find((shell) => {
+    if (!shell.acceptable || shell.path.length === 0) return false;
+    const candidate = platform === "win32" ? windowsShellName(shell.name) : shell.name;
+    return candidate === wanted;
+  });
 }
 
 export function shellArgv(
@@ -49,11 +72,16 @@ export function shellArgv(
   platform: NodeJS.Platform = process.platform,
   options: { profile?: boolean } = {},
 ): string[] {
-  if (command !== undefined) {
-    if (platform === "win32") {
-      if (shell.name === "cmd") return [shell.path, "/d", "/s", "/c", command];
+  if (platform === "win32") {
+    const winName = windowsShellName(shell.name);
+    if (command !== undefined) {
+      if (winName === "cmd") return [shell.path, "/d", "/s", "/c", command];
       return [shell.path, "-NoLogo", "-NoProfile", "-Command", command];
     }
+    if (winName === "cmd") return [shell.path];
+    return [shell.path, "-NoLogo", "-NoProfile"];
+  }
+  if (command !== undefined) {
     if (options.profile === false) {
       if (shell.name === "zsh") return [shell.path, "-f", "-c", command];
       if (shell.name === "bash") return [shell.path, "--noprofile", "--norc", "-c", command];
@@ -61,7 +89,6 @@ export function shellArgv(
     }
     return [shell.path, "-c", command];
   }
-  if (platform === "win32" && shell.name !== "cmd") return [shell.path, "-NoLogo", "-NoProfile"];
   if (options.profile === false) {
     if (shell.name === "zsh") return [shell.path, "-f"];
     if (shell.name === "bash") return [shell.path, "--noprofile", "--norc"];

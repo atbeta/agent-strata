@@ -31,6 +31,7 @@ import {
 } from "./terminal-shell";
 import { terminalFontSize } from "./font";
 import { t } from "./i18n";
+import { osPlatform } from "./shell";
 import { Icon } from "./icons";
 import { Tip } from "@/tip";
 import { explain, fadeSignal } from "./errors";
@@ -296,9 +297,17 @@ export function TerminalPane(props: { sessionId: string; onEmpty?: () => void; l
     fit.fit();
     term.focus?.();
     activeTerm = term;
-    // Cmd+K clears the screen on macOS without interfering with POSIX Ctrl+K (kill-line).
+    // Cmd+K clears the screen on macOS only; on Windows metaKey is the Win key.
     term.attachCustomKeyEventHandler?.((ev) => {
-      if (ev.type === "keydown" && ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "k") {
+      if (
+        osPlatform() === "macos" &&
+        ev.type === "keydown" &&
+        ev.metaKey &&
+        !ev.ctrlKey &&
+        !ev.shiftKey &&
+        !ev.altKey &&
+        ev.key.toLowerCase() === "k"
+      ) {
         term.clear?.();
         return false;
       }

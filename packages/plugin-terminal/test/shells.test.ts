@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { shellArgv } from "../src/shells";
+import { shellArgv, shellByName, shellsPlatform } from "../src/shells";
 import type { PtyShell } from "../src/types";
 
 const shell = (name: string): PtyShell => ({ name, path: `/bin/${name}`, acceptable: true });
@@ -43,5 +43,22 @@ describe("agent and user shell profiles", () => {
       "-NoLogo",
       "-NoProfile",
     ]);
+  });
+
+  test("Windows shell names and platform detection tolerate case and .exe suffixes", () => {
+    const shells: PtyShell[] = [
+      { name: "PowerShell", path: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", acceptable: true },
+      { name: "Cmd", path: "C:\\Windows\\System32\\cmd.exe", acceptable: true },
+    ];
+    expect(shellsPlatform(shells)).toBe("win32");
+    expect(shellByName(shells, "powershell", "win32")?.name).toBe("PowerShell");
+    expect(shellByName(shells, "CMD.EXE", "win32")?.name).toBe("Cmd");
+    expect(shellArgv(shells[1]!, "echo ok", "win32")).toEqual([shells[1]!.path, "/d", "/s", "/c", "echo ok"]);
+    expect(shellArgv(shells[1]!, undefined, "win32")).toEqual([shells[1]!.path]);
+
+    const pwshOnly: PtyShell[] = [{ name: "pwsh", path: "C:\\Program Files\\PowerShell\\7\\pwsh.exe", acceptable: true }];
+    expect(shellsPlatform(pwshOnly)).toBe("win32");
+    expect(shellsPlatform([{ name: "bash", path: "/bin/bash", acceptable: true }])).toBe("linux");
+    expect(shellByName([shell("bash")], "Bash", "linux")).toBeUndefined();
   });
 });
