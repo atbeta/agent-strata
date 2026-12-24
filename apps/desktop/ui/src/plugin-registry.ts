@@ -75,6 +75,9 @@ const [loaded, setLoaded] = createSignal(false);
 const [readFailed, setReadFailed] = createSignal(false);
 const [version, setVersion] = createSignal(0);
 
+/** Monotonic id so an older slow or failed read cannot overwrite a newer one. */
+let refreshSeq = 0;
+
 export interface PanelContribution {
   plugin: string;
   id: string;
@@ -99,13 +102,15 @@ export interface BackgroundContribution {
  * because one request raced a restart.
  */
 export async function refreshPlugins(): Promise<void> {
+  const seq = ++refreshSeq;
   let list: PluginSummary[];
   try {
     list = await listPlugins();
   } catch {
-    setReadFailed(true);
+    if (seq === refreshSeq) setReadFailed(true);
     return;
   }
+  if (seq !== refreshSeq) return;
   const nextRenderers: Record<string, ToolRenderer> = {};
   const nextPanels: PanelContribution[] = [];
   const nextBackgrounds: BackgroundContribution[] = [];

@@ -169,4 +169,89 @@ describe("the plugin registry", () => {
     await registry.refreshPlugins();
     expect(registry.backgroundContribution()).toBeUndefined();
   });
+
+  test("an older slow or failed refresh cannot overwrite a newer one", async () => {
+    const registry = await import("./plugin-registry");
+    let releaseFirst!: (res: Response) => void;
+    let rejectStale!: (err: Error) => void;
+    let calls = 0;
+    globalThis.fetch = (async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise<Response>((resolve) => {
+          releaseFirst = resolve;
+        });
+      }
+      if (calls === 2) {
+        return Response.json({
+          plugins: [
+            {
+              id: "terminal",
+              name: "Interactive terminals",
+              version: "1.0.0",
+              state: "running",
+              provides: ["tools", "resources", "panel"],
+              tools: [],
+              resources: [],
+              panel: { id: "terminal", title: "Terminal", kind: "component", icon: "terminal" },
+            },
+          ],
+        });
+      }
+      if (calls === 3) {
+        return new Promise<Response>((_resolve, reject) => {
+          rejectStale = reject;
+        });
+      }
+      return Response.json({
+        plugins: [
+          {
+            id: "terminal",
+            name: "Interactive terminals",
+            version: "1.0.0",
+            state: "running",
+            provides: ["tools", "resources", "panel"],
+            tools: [],
+            resources: [],
+            panel: { id: "terminal", title: "Terminal", kind: "component", icon: "terminal" },
+          },
+        ],
+      });
+    }) as unknown as typeof fetch;
+
+    const first = registry.refreshPlugins();
+    const second = registry.refreshPlugins();
+    await second;
+    expect(registry.panelContributions().map((p) => p.plugin)).toEqual(["terminal"]);
+    expect(registry.pluginsReadFailed()).toBe(false);
+
+    // Late stale response (e.g. captured while terminal was still disabled) must be ignored.
+    releaseFirst(
+      Response.json({
+        plugins: [
+          {
+            id: "terminal",
+            name: "Interactive terminals",
+            version: "1.0.0",
+            state: "disabled",
+            provides: ["tools", "resources", "panel"],
+            tools: [],
+            resources: [],
+            panel: { id: "terminal", title: "Terminal", kind: "component", icon: "terminal" },
+          },
+        ],
+      }),
+    );
+    await first;
+    expect(registry.panelContributions().map((p) => p.plugin)).toEqual(["terminal"]);
+
+    // Late failure from an older request must not flip readFailed back to true.
+    const third = registry.refreshPlugins();
+    const fourth = registry.refreshPlugins();
+    await fourth;
+    rejectStale(new Error("connection refused"));
+    await third;
+    expect(registry.pluginsReadFailed()).toBe(false);
+    expect(registry.panelContributions().map((p) => p.plugin)).toEqual(["terminal"]);
+  });
 });

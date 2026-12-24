@@ -702,6 +702,10 @@ export function App() {
       es.onopen = () => {
         setStreamAlive(true);
         void conns.reconcileTicks();
+        // Catch up with any `plugins.changed` broadcast before the stream
+        // opened (initial boot while plugins were starting, or a reconnect
+        // after a service restart).
+        void refreshPlugins();
         // Whatever the stream said while it was down never arrived, and the
         // pull that used to cover for it is minutes away now.
         if (opened) {

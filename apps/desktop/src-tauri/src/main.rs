@@ -837,22 +837,27 @@ fn reap(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Plan the embedded server and start the thread that keeps it alive.
+struct PlannedOpencode {
+    bin: PathBuf,
+    api_version: OpencodeApiVersion,
+    plan: OpencodePlan,
+    status_path: PathBuf,
+    pid_path: PathBuf,
+}
+
+/// Resolve the binary, clean up any stale embedded server, and pick the port
+/// and credentials without spawning the child yet.
 ///
-/// The same path runs at launch and when the settings page asks for a server
-/// nothing supervises — a mode switched mid-run, or a supervisor that gave
-/// up. The plan comes back with the thread so the launch path can still hand
-/// the address to the service it is about to spawn.
-fn spawn_opencode_supervisor(
+/// Planning ahead lets `bring_up_inner` hand `STRATA_OPENCODE_*` to the
+/// service while deferring the actual `opencode serve` spawn until the service
+/// is listening on `/health` — so the OpenCode plugin shim never calls
+/// `/plugins/tools` against a closed port and snapshots an empty tool table.
+fn plan_opencode_supervisor(
     data: &Path,
     log: &Log,
     service_port: u16,
     api_token: &str,
-    shutdown: Arc<AtomicBool>,
-    restart: Arc<AtomicBool>,
-    opencode: Arc<Mutex<Option<Child>>>,
-    login: Arc<Mutex<Option<LoginPipe>>>,
-) -> Option<(JoinHandle<()>, OpencodePlan)> {
+) -> Option<PlannedOpencode> {
     let status_path = data.join("opencode-status.json");
     let pid_path = data.join("opencode.pid");
     // Re-resolve rather than trusting the launch result: a binary chosen or
@@ -918,6 +923,31 @@ fn spawn_opencode_supervisor(
     // the token the service expects. The plan carries it into the child's
     // environment.
     planned.api_token = Some(api_token.to_string());
+    Some(PlannedOpencode {
+        bin,
+        api_version,
+        plan: planned,
+        status_path,
+        pid_path,
+    })
+}
+
+fn start_opencode_supervisor(
+    launch: PlannedOpencode,
+    data: &Path,
+    log: &Log,
+    shutdown: Arc<AtomicBool>,
+    restart: Arc<AtomicBool>,
+    opencode: Arc<Mutex<Option<Child>>>,
+    login: Arc<Mutex<Option<LoginPipe>>>,
+) -> (JoinHandle<()>, OpencodePlan) {
+    let PlannedOpencode {
+        bin,
+        api_version,
+        plan: planned,
+        status_path,
+        pid_path,
+    } = launch;
     let supervise_log = log.clone();
     // One stage shared across respawns: a refusal stays visible even when the
     // prompt is re-read by a replacement child, until an answer goes in.
@@ -1140,7 +1170,27 @@ fn spawn_opencode_supervisor(
             move |line: &str| log_note(&note_log, line),
         );
     });
-    Some((handle, handle_plan))
+    (handle, handle_plan)
+}
+
+/// Plan the embedded server and start the thread that keeps it alive.
+///
+/// Used when the settings page asks for a server nothing supervises — a mode
+/// switched mid-run, or a supervisor that gave up.
+fn spawn_opencode_supervisor(
+    data: &Path,
+    log: &Log,
+    service_port: u16,
+    api_token: &str,
+    shutdown: Arc<AtomicBool>,
+    restart: Arc<AtomicBool>,
+    opencode: Arc<Mutex<Option<Child>>>,
+    login: Arc<Mutex<Option<LoginPipe>>>,
+) -> Option<(JoinHandle<()>, OpencodePlan)> {
+    let planned = plan_opencode_supervisor(data, log, service_port, api_token)?;
+    Some(start_opencode_supervisor(
+        planned, data, log, shutdown, restart, opencode, login,
+    ))
 }
 
 impl Sidecars {
@@ -1280,6 +1330,7 @@ impl Sidecars {
         let mode = resolve_mode(env_embed.as_deref(), Some(file_mode));
 
         let mut extras: Vec<(String, String)> = Vec::new();
+        let mut pending_opencode: Option<PlannedOpencode> = None;
 
         if port_open(port) {
             // Most of the time this is our own service from a run that was
@@ -1402,19 +1453,11 @@ impl Sidecars {
                     if let Some(env) = self.opencode_service_env() {
                         extras.extend(env);
                     }
-                } else if let Some((handle, planned)) = spawn_opencode_supervisor(
-                    &data,
-                    &log,
-                    port,
-                    &api_token,
-                    self.shutdown.clone(),
-                    self.restart.clone(),
-                    self.opencode.clone(),
-                    self.login.clone(),
-                ) {
-                    extras.extend(service_env(&planned));
-                    *self.opencode_plan.lock().unwrap_or_else(|e| e.into_inner()) = Some(planned);
-                    *self.supervise.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+                } else if let Some(planned) =
+                    plan_opencode_supervisor(&data, &log, port, &api_token)
+                {
+                    extras.extend(service_env(&planned.plan));
+                    pending_opencode = Some(planned);
                 }
             }
         }
@@ -1600,6 +1643,26 @@ impl Sidecars {
         *self.handshake.lock().unwrap_or_else(|e| e.into_inner()) = handshake;
         *self.service.lock().unwrap_or_else(|e| e.into_inner()) = service_child;
         if started {
+            // Start the embedded OpenCode server only once the service answers
+            // `/health` and the handshake file is written: the plugin shim
+            // fetches `/plugins/tools` during OpenCode's plugin setup, and a
+            // server that comes up ahead of the service would catch ECONNREFUSED
+            // and register zero Strata tools until a manual plugin restart.
+            if !self.shutdown.load(Ordering::SeqCst) {
+                if let Some(planned) = pending_opencode {
+                    let (handle, plan) = start_opencode_supervisor(
+                        planned,
+                        &data,
+                        &log,
+                        self.shutdown.clone(),
+                        self.restart.clone(),
+                        self.opencode.clone(),
+                        self.login.clone(),
+                    );
+                    *self.opencode_plan.lock().unwrap_or_else(|e| e.into_inner()) = Some(plan);
+                    *self.supervise.lock().unwrap_or_else(|e| e.into_inner()) = Some(handle);
+                }
+            }
             Ok(())
         } else {
             Err("service did not start".into())
@@ -2814,5 +2877,34 @@ mod tests {
         assert!(recorded.contains("shell.port_in_use"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn embedded_opencode_starts_only_after_service_is_ready() {
+        let src = include_str!("main.rs");
+        let start = src.find("fn bring_up_inner").expect("bring_up_inner");
+        let body = &src[start..];
+        let end = body.find("\n/// A webview download").unwrap_or(body.len());
+        let body = &body[..end];
+        let planned_at = body
+            .find("plan_opencode_supervisor(")
+            .expect("plan_opencode_supervisor in bring_up_inner");
+        let wait_at = body
+            .find("wait_service_ready(")
+            .expect("wait_service_ready in bring_up_inner");
+        let handshake_at = body
+            .find("fs::write(&handshake")
+            .expect("handshake write in bring_up_inner");
+        let started_at = body
+            .find("start_opencode_supervisor(")
+            .expect("start_opencode_supervisor in bring_up_inner");
+        assert!(
+            planned_at < wait_at,
+            "opencode must be planned before spawning the service so STRATA_OPENCODE_* env is populated"
+        );
+        assert!(
+            wait_at < started_at && handshake_at < started_at,
+            "embedded opencode must not spawn until the service is ready and the handshake is written"
+        );
     }
 }

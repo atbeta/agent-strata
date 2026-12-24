@@ -6,6 +6,7 @@ import {
   retryDesktopService,
   type ServiceErrorInfo,
 } from "./opencode-runtime";
+import { pluginsLoaded, pluginsReadFailed, refreshPlugins } from "./plugin-registry";
 import { settled } from "./resource";
 import {
   STARTUP_SLOW_MS,
@@ -137,6 +138,7 @@ export function useStartup(opts: {
       opts.conns.refetchConns();
       opts.list.refetch();
       opts.ws.refetchWs();
+      void refreshPlugins();
     }
     if (!up) wasUp = false;
   });
@@ -161,6 +163,18 @@ export function useStartup(opts: {
     if (settled(opts.list.data)) return;
     if (!opts.list.data.error) return;
     const timer = setInterval(() => opts.list.refetch(), 1_500);
+    onCleanup(() => clearInterval(timer));
+  });
+
+  // Same for the plugin registry: the initial read in App's onMount races an
+  // off-thread sidecar start, and leaving it failed hides plugin panels (such
+  // as Interactive Terminals) until something triggers a manual refresh.
+  createEffect(() => {
+    if (health() !== "up") return;
+    if (serviceFault()?.code === "portInUse") return;
+    if (pluginsLoaded()) return;
+    if (!pluginsReadFailed()) return;
+    const timer = setInterval(() => void refreshPlugins(), 1_500);
     onCleanup(() => clearInterval(timer));
   });
 
@@ -220,6 +234,7 @@ export function useStartup(opts: {
         opts.conns.refetchConns();
         opts.list.refetch();
         opts.ws.refetchWs();
+        void refreshPlugins();
       }
       setServiceFault(fault);
       setRetrying(false);
