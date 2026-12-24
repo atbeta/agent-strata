@@ -50,7 +50,8 @@ let resolved
 async function serviceTarget() {
   const fromEnv = process.env.STRATA_SERVICE_URL
   if (fromEnv) return { url: fromEnv, token: process.env.STRATA_API_TOKEN || "" }
-  resolved ??= probeHandshake()
+  if (resolved) return resolved
+  resolved = await probeHandshake()
   return resolved
 }
 
@@ -92,14 +93,38 @@ async function available() {
   }
 }
 
-async function call(path, init) {
-  const target = await serviceTarget()
-  if (!target) throw new Error(NO_SERVICE)
+async function send(path, init, target) {
   const headers = { "content-type": "application/json", ...init?.headers }
   // The service may want the token the shell gave it. The handshake is the
   // fallback for a server this shell did not start.
   if (target.token) headers["authorization"] = "Bearer " + target.token
-  const response = await fetch(new URL(path, target.url), { ...init, headers })
+  return fetch(new URL(path, target.url), { ...init, headers })
+}
+
+/** A 401 means the service restarted with a new per-launch token; re-read the handshake once. */
+async function refreshedTarget(current) {
+  const next = await probeHandshake()
+  if (!next) return undefined
+  const clean = (url) => String(url || "").replace(/\/+$/, "")
+  if (current && clean(next.url) !== clean(current.url)) return undefined
+  if (current && next.token === current.token) return undefined
+  if (!process.env.STRATA_SERVICE_URL) resolved = next
+  return next
+}
+
+async function call(path, init) {
+  const target = await serviceTarget()
+  if (!target) throw new Error(NO_SERVICE)
+  let response = await send(path, init, target)
+  if (response.status === 401) {
+    const fresh = await refreshedTarget(target)
+    if (fresh) {
+      try {
+        await response.body?.cancel()
+      } catch {}
+      response = await send(path, init, fresh)
+    }
+  }
   const text = await response.text()
   let body
   try {

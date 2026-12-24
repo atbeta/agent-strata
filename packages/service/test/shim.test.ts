@@ -333,3 +333,48 @@ describe("the shim with a service", () => {
     ).resolves.toBeUndefined();
   }, 30_000);
 });
+
+test("a stale shim token retries once from the handshake instead of reporting unauthorized", async () => {
+  const desktop = mkdtempSync(join(tmpdir(), "strata-shim-token-"));
+  const work = mkdtempSync(join(tmpdir(), "strata-shim-token-work-"));
+  const svc = startService({
+    db: ":memory:",
+    port: 0,
+    desktopDir: desktop,
+    apiToken: "fresh-service-token",
+    plugins: echoPlugin(),
+  });
+  const base = `http://127.0.0.1:${svc.port}`;
+  // The shim is installed beside the handshake file as `<config>/plugin/...`;
+  // in this checkout the plugin file lives in `<repo>/plugins/`.
+  const handshake = join(import.meta.dir, "..", "..", "..", "strata-service.json");
+  writeFileSync(handshake, JSON.stringify({ url: base, token: "fresh-service-token", pid: 1 }));
+  try {
+    withService(base, "stale-service-token");
+    const plugin = await loadShim();
+    expect(Object.keys(plugin.tool)).toContain("echo_say");
+
+    const v2Specifier = ["..", "..", "..", "plugins", "strata-shim-v2.ts"].join("/");
+    const v2 = (await import(/* @vite-ignore */ v2Specifier)) as {
+      default: { setup(ctx: unknown): Promise<void> };
+    };
+    const added: unknown[] = [];
+    await v2.default.setup({
+      tool: {
+        async transform(fn: (editor: { add(tool: unknown): void }) => void) {
+          fn({ add: (tool) => added.push(tool) });
+        },
+      },
+    });
+    expect(added.length).toBeGreaterThan(0);
+  } finally {
+    svc.stop();
+    rmSync(handshake, { force: true });
+    rmSync(desktop, { recursive: true, force: true });
+    rmSync(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    if (originalUrl === undefined) delete process.env.STRATA_SERVICE_URL;
+    else process.env.STRATA_SERVICE_URL = originalUrl;
+    if (originalToken === undefined) delete process.env.STRATA_API_TOKEN;
+    else process.env.STRATA_API_TOKEN = originalToken;
+  }
+});
