@@ -60,7 +60,7 @@ import {
   readDiagnosticsSummary,
   restoreBackup,
 } from "./diagnostics-api";
-import { flushPendingErrors, setErrorReporter } from "./error-log";
+import { flushPendingErrors, probeLocalStorage, setErrorReporter } from "./error-log";
 import { confirmQuit, installQuitListener } from "./quit-confirm";
 import {
   changesSessionList,
@@ -439,6 +439,7 @@ export function App() {
   onMount(() => {
     setErrorReporter(postDiagnosticErrors);
     onCleanup(() => setErrorReporter(undefined));
+    probeLocalStorage();
     const onHash = () => setRoute(parseHash());
     window.addEventListener("hashchange", onHash);
     // The shell emits when a quit needs the reader's yes; outside the desktop

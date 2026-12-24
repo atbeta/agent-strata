@@ -9,7 +9,11 @@ export function readThinkingOpen(storage: Pick<Storage, "getItem"> = localStorag
   }
 }
 
-export function saveThinkingOpen(open: boolean, storage: Pick<Storage, "setItem"> = localStorage): void {
-  storage.setItem(THINKING_KEY, open ? "open" : "closed");
+export function saveThinkingOpen(open: boolean, storage?: Pick<Storage, "setItem">): void {
+  try {
+    (storage ?? localStorage).setItem(THINKING_KEY, open ? "open" : "closed");
+  } catch {
+    // Private or read-only storage; still notify listeners in this window.
+  }
   if (typeof window !== "undefined") window.dispatchEvent(new Event("strata-thinking"));
 }

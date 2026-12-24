@@ -274,4 +274,17 @@ describe("the project lens", () => {
     expect(split.projects.map((g) => g.key)).toEqual(["repo", "none"]);
     expect(split.worktrees.map((g) => g.key)).toEqual(["wt", "empty"]);
   });
+
+  test("refusing storage falls back cleanly when reading or writing the lens", () => {
+    const refusing = {
+      getItem: (): string | null => {
+        throw new Error("storage blocked");
+      },
+      setItem: (): void => {
+        throw new Error("storage blocked");
+      },
+    };
+    expect(readLens(refusing)).toEqual(NO_LENS);
+    expect(() => writeLens({ ...NO_LENS, query: "beta" }, refusing)).not.toThrow();
+  });
 });

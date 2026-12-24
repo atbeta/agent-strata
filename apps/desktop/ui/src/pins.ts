@@ -10,19 +10,19 @@ import { readStoredIds, writeStoredIds } from "./stored-ids";
 export const PINS_KEY = "strata.pins.v1";
 export const PROJECT_PINS_KEY = "strata.projectPins.v1";
 
-export function readPins(storage: Pick<Storage, "getItem"> = localStorage): string[] {
+export function readPins(storage?: Pick<Storage, "getItem">): string[] {
   return readStoredIds(PINS_KEY, storage);
 }
 
-export function writePins(ids: string[], storage: Pick<Storage, "setItem"> = localStorage): void {
+export function writePins(ids: string[], storage?: Pick<Storage, "setItem">): void {
   writeStoredIds(PINS_KEY, ids, storage);
 }
 
-export function readProjectPins(storage: Pick<Storage, "getItem"> = localStorage): string[] {
+export function readProjectPins(storage?: Pick<Storage, "getItem">): string[] {
   return readStoredIds(PROJECT_PINS_KEY, storage);
 }
 
-export function writeProjectPins(ids: string[], storage: Pick<Storage, "setItem"> = localStorage): void {
+export function writeProjectPins(ids: string[], storage?: Pick<Storage, "setItem">): void {
   writeStoredIds(PROJECT_PINS_KEY, ids, storage);
 }
 

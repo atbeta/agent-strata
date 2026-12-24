@@ -1,7 +1,7 @@
 /** Local sidebar preferences share an ordered, deduplicated list of ids or paths. */
-export function readStoredIds(key: string, storage: Pick<Storage, "getItem"> = localStorage): string[] {
+export function readStoredIds(key: string, storage?: Pick<Storage, "getItem">): string[] {
   try {
-    const raw = storage.getItem(key);
+    const raw = (storage ?? localStorage).getItem(key);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -14,10 +14,10 @@ export function readStoredIds(key: string, storage: Pick<Storage, "getItem"> = l
 export function writeStoredIds(
   key: string,
   ids: readonly string[],
-  storage: Pick<Storage, "setItem"> = localStorage,
+  storage?: Pick<Storage, "setItem">,
 ): void {
   try {
-    storage.setItem(key, JSON.stringify(ids));
+    (storage ?? localStorage).setItem(key, JSON.stringify(ids));
   } catch {
     // A window without storage still keeps its choices until it closes.
   }

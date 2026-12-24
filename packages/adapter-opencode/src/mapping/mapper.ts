@@ -1,6 +1,6 @@
 import type { Event } from "@opencode-ai/sdk/v2";
 import type { EventInput } from "@agent-strata/schema";
-import { sessionDiagnostic, sourceTime } from "./model";
+import { abortedDiagnostic, sessionDiagnostic, sourceTime } from "./model";
 import { permissionRequest, questionRequest } from "./interactions";
 import { TurnsRuntime } from "./turns";
 import { reconcileIdleSessions } from "./run";
@@ -296,15 +296,27 @@ export class OpencodeMapper extends TurnsRuntime {
         return out;
       }
       case "session.error": {
+        const diagnostic = sessionDiagnostic(evt.properties.error);
         if (!sessionID) {
           // Skill and plugin failures carry no session — nothing to hang the
           // diagnostic on. Dropping it silently made a broken skill invisible;
           // the log is where a session-less fault can still be found.
-          console.error("opencode session error:", sessionDiagnostic(evt.properties.error));
+          console.error("opencode session error:", diagnostic);
           return out;
         }
         const { s, out: pre } = this.ensureSession(sessionID);
         out.push(...pre);
+        if (!evt.id.startsWith("import:")) {
+          // Always log session-scoped errors — including aborted diagnostics
+          // that map to a silent "stopped" state on screen — so service.log
+          // reveals why a turn stopped unexpectedly.
+          console.warn("opencode session.error:", {
+            sessionID,
+            workspace: s.workspace,
+            aborted: abortedDiagnostic(diagnostic),
+            ...diagnostic,
+          });
+        }
         this.noteSessionError(s, out, evt.properties.error, `opencode:${sessionID}:error:${evt.id}`);
         return out;
       }

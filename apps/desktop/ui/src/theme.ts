@@ -389,9 +389,13 @@ export function applyAppearance(appearance: Appearance) {
 }
 
 export function saveAppearance(appearance: Appearance) {
-  localStorage.setItem(SCHEME_KEY, appearance.scheme);
-  localStorage.setItem(THEME_KEY, appearance.theme);
-  localStorage.setItem(SHAPE_KEY, appearance.shape);
-  localStorage.setItem(DENSITY_KEY, appearance.density);
+  try {
+    localStorage.setItem(SCHEME_KEY, appearance.scheme);
+    localStorage.setItem(THEME_KEY, appearance.theme);
+    localStorage.setItem(SHAPE_KEY, appearance.shape);
+    localStorage.setItem(DENSITY_KEY, appearance.density);
+  } catch {
+    // Storage may refuse writes; still apply appearance for this session.
+  }
   applyAppearance(appearance);
 }

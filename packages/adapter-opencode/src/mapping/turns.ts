@@ -1,6 +1,7 @@
 import type { Event, Part } from "@opencode-ai/sdk/v2";
 import type { ContentBlock, EventInput, SessionRetry } from "@agent-strata/schema";
 import {
+  abortedDiagnostic,
   assistantFailure,
   collapseRepeatedBlocks,
   contentTimes,
@@ -473,6 +474,28 @@ export class TurnsRuntime {
         this.held.delete(info.id);
         const content = this.contentOf(m);
         const failure = assistantFailure(info.error);
+        const latencyMs = Math.max(0, Math.round(info.time.completed - info.time.created));
+        if (failure && !evt.id.startsWith("import:")) {
+          // Log assistant-level failures (including aborts that UI renders as
+          // "stopped") without any prompt text, so service.log carries model,
+          // workspace, latency, and raw error details for field diagnosis.
+          const diag = sessionDiagnostic(info.error);
+          console.warn("opencode assistant message error:", {
+            sessionID: s.sessionID,
+            msgID: info.id,
+            workspace: s.workspace,
+            model: `${info.providerID}/${info.modelID}`,
+            agent: info.agent,
+            variant: info.variant,
+            finish: info.finish,
+            latencyMs,
+            aborted: abortedDiagnostic(diag),
+            errorName: diag.name,
+            errorMessage: failure,
+            statusCode: diag.statusCode,
+            providerID: diag.providerID,
+          });
+        }
         const u = info.tokens;
         // Providers occasionally report a negative count (usually output);
         // CASF keeps usage non-negative, and clamping here beats dropping
@@ -498,7 +521,7 @@ export class TurnsRuntime {
                 cache_write: count(u.cache.write),
               },
               cost_usd: info.cost,
-              latency_ms: Math.max(0, Math.round(info.time.completed - info.time.created)),
+              latency_ms: latencyMs,
               stop_reason: info.finish ?? (failure ? "error" : undefined),
               ...(failure ? { error: failure } : {}),
               ...(info.summary === true ? { summary: true } : {}),

@@ -3,6 +3,7 @@ import {
   ERROR_LOG_KEY,
   describeError,
   flushPendingErrors,
+  probeLocalStorage,
   readLoggedErrors,
   recordError,
   setErrorReporter,
@@ -105,6 +106,47 @@ describe("the ring", () => {
       await flushPendingErrors(storage);
       expect(sent).toHaveLength(1);
       expect(JSON.parse(store.get("strata.errors.pending") ?? "[]")).toEqual([]);
+    } finally {
+      setErrorReporter(undefined);
+    }
+  });
+
+  test("probeLocalStorage succeeds on working storage and queues an in-memory diagnostic when storage refuses", async () => {
+    const store = new Map<string, string>();
+    const okStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    };
+    expect(probeLocalStorage(okStorage)).toBe(true);
+    expect(store.size).toBe(0);
+
+    const brokenStorage = {
+      getItem: (): string | null => {
+        throw new Error("access denied");
+      },
+      setItem: (): void => {
+        throw new Error("access denied");
+      },
+      removeItem: (): void => {
+        throw new Error("access denied");
+      },
+    };
+    setErrorReporter(undefined);
+    expect(probeLocalStorage(brokenStorage)).toBe(false);
+
+    const sent: Array<{ where?: string; message: string }> = [];
+    setErrorReporter(async (entries) => {
+      sent.push(...entries);
+      return true;
+    });
+    try {
+      await flushPendingErrors();
+      expect(sent.some((e) => e.where === "startup:localStorage" && e.message.includes("access denied"))).toBe(true);
+      // Once flushed, the in-memory queue is empty.
+      sent.length = 0;
+      await flushPendingErrors();
+      expect(sent).toEqual([]);
     } finally {
       setErrorReporter(undefined);
     }

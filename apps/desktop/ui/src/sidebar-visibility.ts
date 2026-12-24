@@ -9,21 +9,21 @@
  */
 export const SIDEBAR_KEY = "strata.sidebar";
 
-export function readSidebarOpen(storage: Pick<Storage, "getItem"> = localStorage): boolean {
+export function readSidebarOpen(storage?: Pick<Storage, "getItem">): boolean {
   try {
     // Open is the default, so anything that is not an explicit "closed" reads
     // as open. A key written by a newer build must not leave the window
     // without a way into the list.
-    return storage.getItem(SIDEBAR_KEY) !== "closed";
+    return (storage ?? localStorage).getItem(SIDEBAR_KEY) !== "closed";
   } catch {
     // Private mode can refuse storage; the list still shows.
     return true;
   }
 }
 
-export function writeSidebarOpen(open: boolean, storage: Pick<Storage, "setItem"> = localStorage): void {
+export function writeSidebarOpen(open: boolean, storage?: Pick<Storage, "setItem">): void {
   try {
-    storage.setItem(SIDEBAR_KEY, open ? "open" : "closed");
+    (storage ?? localStorage).setItem(SIDEBAR_KEY, open ? "open" : "closed");
   } catch {
     // A window that cannot remember the choice still folds and unfolds.
   }

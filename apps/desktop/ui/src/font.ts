@@ -189,6 +189,10 @@ export function saveFonts(choice: FontChoice) {
     leading: choice.leading,
     ligatures: choice.ligatures,
   };
-  localStorage.setItem(FONT_KEY, JSON.stringify(next));
+  try {
+    localStorage.setItem(FONT_KEY, JSON.stringify(next));
+  } catch {
+    // Storage may refuse writes; still apply fonts for this session.
+  }
   applyFonts(next);
 }

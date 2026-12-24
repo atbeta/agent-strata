@@ -42,6 +42,12 @@ type ErrorReporter = (entries: readonly LoggedError[]) => Promise<boolean>;
 let reporter: ErrorReporter | undefined;
 const REPORT_DEDUPE_MS = 5_000;
 const recentReports = new Map<string, number>();
+/**
+ * In-memory fallback for pending diagnostic errors: if WebView localStorage
+ * itself is broken or read-only, errors recorded before the service is up must
+ * still reach `POST /diagnostics/errors` once the app connects.
+ */
+let pendingMemory: LoggedError[] = [];
 
 function shouldReportNow(logged: LoggedError): boolean {
   const key = `${logged.kind}|${logged.where ?? ""}|${logged.message}`;
@@ -99,16 +105,61 @@ export function readLoggedErrors(storage?: ErrorStorage): LoggedError[] {
   return readRing(ERROR_LOG_KEY, storage);
 }
 
+function queuePending(logged: LoggedError, storage?: ErrorStorage): void {
+  if (!storage) {
+    pendingMemory = [...pendingMemory, logged].slice(-KEEP);
+  }
+  writeRing(PENDING_ERROR_KEY, [...readRing(PENDING_ERROR_KEY, storage), logged], storage);
+}
+
 /** Flush any UI errors queued while the local service was unavailable. */
 export async function flushPendingErrors(storage?: ErrorStorage): Promise<void> {
   if (!reporter) return;
-  const pending = readRing(PENDING_ERROR_KEY, storage);
+  const fromStorage = readRing(PENDING_ERROR_KEY, storage);
+  const fromMemory = storage ? [] : pendingMemory;
+  const seen = new Set<string>();
+  const pending: LoggedError[] = [];
+  for (const item of [...fromStorage, ...fromMemory]) {
+    const key = `${item.at}|${item.kind}|${item.where ?? ""}|${item.message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    pending.push(item);
+  }
   if (pending.length === 0) return;
   try {
     const ok = await reporter(pending);
-    if (ok) writeRing(PENDING_ERROR_KEY, [], storage);
+    if (ok) {
+      writeRing(PENDING_ERROR_KEY, [], storage);
+      if (!storage) pendingMemory = [];
+    }
   } catch {
     // Never re-record a failure of the error reporter itself.
+  }
+}
+
+/**
+ * Verify that `localStorage` can read, write, and delete a tiny key.
+ *
+ * When a user's OS profile or WebView data directory has broken permissions or
+ * a full quota, recording this once at startup ensures the exported diagnostic
+ * bundle immediately names storage failure instead of showing silent symptoms.
+ */
+export function probeLocalStorage(
+  storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">,
+): boolean {
+  const probeKey = "strata.__storage_probe__";
+  try {
+    const target = storage ?? localStorage;
+    target.setItem(probeKey, "1");
+    const got = target.getItem(probeKey);
+    target.removeItem(probeKey);
+    if (got !== "1") {
+      throw new Error(`localStorage probe read back ${JSON.stringify(got)}`);
+    }
+    return true;
+  } catch (err) {
+    recordError({ kind: "error", error: err, where: "startup:localStorage" });
+    return false;
   }
 }
 
@@ -144,15 +195,13 @@ export function recordError(
       const send = reporter;
       void send([logged])
         .then((ok) => {
-          if (!ok) {
-            writeRing(PENDING_ERROR_KEY, [...readRing(PENDING_ERROR_KEY), logged]);
-          }
+          if (!ok) queuePending(logged);
         })
         .catch(() => {
-          writeRing(PENDING_ERROR_KEY, [...readRing(PENDING_ERROR_KEY), logged]);
+          queuePending(logged);
         });
     } else {
-      writeRing(PENDING_ERROR_KEY, [...readRing(PENDING_ERROR_KEY), logged]);
+      queuePending(logged);
     }
   }
   return logged;

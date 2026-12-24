@@ -86,11 +86,32 @@ fn opencode_config_dir_from(
         .map(|home| PathBuf::from(home).join(".config").join("opencode"))
 }
 
+fn preferred_home<'a>(
+    windows: bool,
+    home: Option<&'a std::ffi::OsStr>,
+    userprofile: Option<&'a std::ffi::OsStr>,
+) -> Option<&'a std::ffi::OsStr> {
+    let (first, second) = if windows {
+        (userprofile, home)
+    } else {
+        (home, userprofile)
+    };
+    first
+        .filter(|v| !v.is_empty())
+        .or_else(|| second.filter(|v| !v.is_empty()))
+}
+
 pub fn opencode_config_dir() -> Option<PathBuf> {
     let explicit = std::env::var_os("OPENCODE_CONFIG_DIR");
     let xdg = std::env::var_os("XDG_CONFIG_HOME");
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
-    opencode_config_dir_from(explicit.as_deref(), xdg.as_deref(), home.as_deref())
+    let home_var = std::env::var_os("HOME");
+    let userprofile_var = std::env::var_os("USERPROFILE");
+    let home = preferred_home(
+        cfg!(windows),
+        home_var.as_deref(),
+        userprofile_var.as_deref(),
+    );
+    opencode_config_dir_from(explicit.as_deref(), xdg.as_deref(), home)
 }
 
 /// The handshake a globally loaded plugin reads to find this service.
@@ -149,14 +170,40 @@ pub fn config_content(plugin: &Path) -> String {
     value.to_string()
 }
 
+fn percent_encode_path(text: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(text.len());
+    for (idx, seg) in text.split('/').enumerate() {
+        if idx > 0 {
+            out.push('/');
+        }
+        // Keep a Windows drive letter (`C:`, `D:`) unencoded as the first segment.
+        let bytes = seg.as_bytes();
+        if idx == 0 && bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            out.push_str(seg);
+            continue;
+        }
+        for &b in bytes {
+            let unreserved = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~');
+            if unreserved {
+                out.push(b as char);
+            } else {
+                let _ = write!(out, "%{b:02X}");
+            }
+        }
+    }
+    out
+}
+
 /// A `file://` URL for a path, which is what OpenCode's plugin loader expects.
 fn file_url(path: &Path) -> String {
     let text = path.to_string_lossy().replace('\\', "/");
-    if text.starts_with('/') {
-        format!("file://{text}")
+    let encoded = percent_encode_path(&text);
+    if encoded.starts_with('/') {
+        format!("file://{encoded}")
     } else {
         // A Windows path such as `C:/Users/...` needs the third slash.
-        format!("file:///{text}")
+        format!("file:///{encoded}")
     }
 }
 
@@ -301,5 +348,33 @@ mod tests {
         assert!(windows.contains("file:///C:/Users/u/AppData/Roaming/strata/plugin/strata-shim.ts"));
         // Backslashes would be read as escapes inside a JSON string.
         assert!(!windows.contains("\\\\"));
+    }
+
+    #[test]
+    fn file_url_percent_encodes_spaces_reserved_chars_and_non_ascii_segments() {
+        let win = file_url(Path::new(
+            "D:\\Users\\张三 100%#1\\AppData\\strata\\plugin\\strata-shim.ts",
+        ));
+        assert_eq!(
+            win,
+            "file:///D:/Users/%E5%BC%A0%E4%B8%89%20100%25%231/AppData/strata/plugin/strata-shim.ts"
+        );
+
+        let unix = file_url(Path::new("/Users/my name/dir?v=1/strata-shim.ts"));
+        assert_eq!(
+            unix,
+            "file:///Users/my%20name/dir%3Fv%3D1/strata-shim.ts"
+        );
+    }
+
+    #[test]
+    fn preferred_home_matches_platform_precedence() {
+        use std::ffi::OsStr;
+        let home = Some(OsStr::new("C:\\Users\\old"));
+        let up = Some(OsStr::new("D:\\Users\\moved"));
+        assert_eq!(preferred_home(true, home, up), up);
+        assert_eq!(preferred_home(false, home, up), home);
+        assert_eq!(preferred_home(true, home, Some(OsStr::new(""))), home);
+        assert_eq!(preferred_home(false, Some(OsStr::new("")), up), up);
     }
 }

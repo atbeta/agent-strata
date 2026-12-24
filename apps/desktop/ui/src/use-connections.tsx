@@ -99,10 +99,21 @@ export function useConnections(opts: {
   const [connPass, setConnPass] = createSignal("");
   const [connecting, setConnecting] = createSignal(false);
 
-  const [newConn, setNewConn] = createSignal<string | null>(localStorage.getItem(NEW_CONN_KEY));
+  const readNewConn = (): string | null => {
+    try {
+      return localStorage.getItem(NEW_CONN_KEY);
+    } catch {
+      return null;
+    }
+  };
+  const [newConn, setNewConn] = createSignal<string | null>(readNewConn());
   const chooseNewConn = (id: string) => {
     setNewConn(id);
-    localStorage.setItem(NEW_CONN_KEY, id);
+    try {
+      localStorage.setItem(NEW_CONN_KEY, id);
+    } catch {
+      // Storage may be unavailable; keep the selection in memory for this window.
+    }
   };
   const newSessionConnection = () => {
     const list = settled(conns)?.connections ?? [];

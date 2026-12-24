@@ -241,7 +241,15 @@ fn repo_root() -> PathBuf {
 }
 
 fn home_dir() -> PathBuf {
-    for key in ["HOME", "USERPROFILE"] {
+    // On Windows, Bun/Node `os.homedir()` and WebView/profile redirection use
+    // `USERPROFILE` rather than `HOME` (which Git Bash or stale shell profiles
+    // may still point at C:\Users\... after moving a profile to D:).
+    let keys = if cfg!(windows) {
+        ["USERPROFILE", "HOME"]
+    } else {
+        ["HOME", "USERPROFILE"]
+    };
+    for key in keys {
         if let Ok(value) = std::env::var(key) {
             if !value.is_empty() {
                 return PathBuf::from(value);
@@ -249,6 +257,49 @@ fn home_dir() -> PathBuf {
         }
     }
     PathBuf::from(".")
+}
+
+fn log_startup_env(log: &Log, data_dir: &Path, opencode_config_dir: Option<&Path>) {
+    let mut parts = vec![
+        format!("data_dir={}", data_dir.display()),
+        format!(
+            "opencode_config_dir={}",
+            opencode_config_dir
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "<none>".into())
+        ),
+    ];
+    for (label, key) in [
+        ("localappdata", "LOCALAPPDATA"),
+        ("xdg_config_home", "XDG_CONFIG_HOME"),
+        ("opencode_config_dir_env", "OPENCODE_CONFIG_DIR"),
+    ] {
+        if let Ok(val) = std::env::var(key) {
+            if !val.is_empty() {
+                parts.push(format!("{label}={val}"));
+            }
+        }
+    }
+    log_note(log, &format!("env summary: {}", parts.join(", ")));
+
+    let home = std::env::var("HOME").ok().filter(|v| !v.is_empty());
+    let userprofile = std::env::var("USERPROFILE").ok().filter(|v| !v.is_empty());
+    if let (Some(h), Some(up)) = (home, userprofile) {
+        let same = if cfg!(windows) {
+            h.eq_ignore_ascii_case(&up)
+        } else {
+            h == up
+        };
+        if !same {
+            log_note(
+                log,
+                &format!(
+                    "env notice: HOME ({h}) differs from USERPROFILE ({up}); using {}",
+                    home_dir().display()
+                ),
+            );
+        }
+    }
 }
 
 fn which(name: &str) -> Option<PathBuf> {
@@ -1397,7 +1448,9 @@ impl Sidecars {
         // bug — the external server never saw the tools, so the model kept
         // reaching for `Start-Process`.
         let api_version = read_api_version(&data.join("desktop.json"));
-        if let Some(dir) = plugin_install::opencode_config_dir() {
+        let config_dir = plugin_install::opencode_config_dir();
+        log_startup_env(&log, &data, config_dir.as_deref());
+        if let Some(dir) = config_dir {
             let installed = if api_version == OpencodeApiVersion::V2 {
                 plugin_install::install_v2_plugin(&dir)
             } else {

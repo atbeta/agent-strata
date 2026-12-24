@@ -104,11 +104,16 @@ function parseLens(raw: string | null): ProjectLens | null {
   };
 }
 
-export function readLens(storage: Pick<Storage, "getItem"> = localStorage): ProjectLens {
-  const current = parseLens(storage.getItem(LENS_KEY));
-  if (current) return current;
-  const legacy = parseLens(storage.getItem(LEGACY_LENS_KEY));
-  return legacy ?? NO_LENS;
+export function readLens(storage?: Pick<Storage, "getItem">): ProjectLens {
+  try {
+    const store = storage ?? localStorage;
+    const current = parseLens(store.getItem(LENS_KEY));
+    if (current) return current;
+    const legacy = parseLens(store.getItem(LEGACY_LENS_KEY));
+    return legacy ?? NO_LENS;
+  } catch {
+    return NO_LENS;
+  }
 }
 
 /** Keep linked checkouts out of the ordinary project sections without losing their management rows. */
@@ -122,9 +127,9 @@ export function partitionWorktreeGroups<T extends { dir?: string }>(
   return { projects, worktrees };
 }
 
-export function writeLens(lens: ProjectLens, storage: Pick<Storage, "setItem"> = localStorage): void {
+export function writeLens(lens: ProjectLens, storage?: Pick<Storage, "setItem">): void {
   try {
-    storage.setItem(LENS_KEY, JSON.stringify(lens));
+    (storage ?? localStorage).setItem(LENS_KEY, JSON.stringify(lens));
   } catch {
     // Private mode can refuse storage; the lens simply does not persist.
   }

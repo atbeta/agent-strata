@@ -1105,5 +1105,93 @@ describe("reconciling only what the server owns", () => {
     conn.stop();
     store.close();
   });
+
+  test("session.error and assistant message errors log structured diagnostics even when aborted", () => {
+    const warns: unknown[][] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => {
+      warns.push(args);
+    };
+    try {
+      const m = new OpencodeMapper();
+      m.handle(sessionCreated());
+      m.handle(msgUpdated({ id: "u1", sessionID: sid, role: "user", time: { created: 1000 } }));
+
+      const errEvs = m.handle({
+        id: freshId("err"),
+        type: "session.error",
+        properties: {
+          sessionID: sid,
+          error: { name: "MessageAbortedError", data: { message: "Aborted" } },
+        },
+      } as unknown as Event);
+      // Aborted errors still clear the session error to null on the wire.
+      expect(errEvs.find((e) => e.type === "session.error")?.data).toEqual({ error: null });
+
+      const tokens = { input: 10, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+      const msgEvs = m.handle(
+        msgUpdated({
+          id: "a1",
+          sessionID: sid,
+          role: "assistant",
+          parentID: "u1",
+          time: { created: 1000, completed: 1250 },
+          providerID: "corp",
+          modelID: "claude-sonnet",
+          agent: "build",
+          tokens,
+          error: { name: "MessageAbortedError", data: { message: "Aborted" } },
+        }),
+      );
+      expect(msgEvs.find((e) => e.type === "turn.assistant")?.data).toMatchObject({
+        error: "Aborted",
+        stop_reason: "error",
+      });
+
+      const sessionLog = warns.find((w) => w[0] === "opencode session.error:");
+      expect(sessionLog?.[1]).toMatchObject({
+        sessionID: sid,
+        aborted: true,
+        name: "MessageAbortedError",
+        message: "Aborted",
+      });
+
+      const assistantLog = warns.find((w) => w[0] === "opencode assistant message error:");
+      expect(assistantLog?.[1]).toMatchObject({
+        sessionID: sid,
+        msgID: "a1",
+        model: "corp/claude-sonnet",
+        agent: "build",
+        latencyMs: 250,
+        aborted: true,
+        errorName: "MessageAbortedError",
+        errorMessage: "Aborted",
+      });
+
+      // Historical imports must not spam live error diagnostics.
+      warns.length = 0;
+      m.handle({
+        id: "import:a2",
+        type: "message.updated",
+        properties: {
+          info: {
+            id: "a2",
+            sessionID: sid,
+            role: "assistant",
+            parentID: "u1",
+            time: { created: 2000, completed: 2100 },
+            providerID: "corp",
+            modelID: "claude-sonnet",
+            agent: "build",
+            tokens,
+            error: { name: "MessageAbortedError", data: { message: "Aborted" } },
+          },
+        },
+      } as unknown as Event);
+      expect(warns).toEqual([]);
+    } finally {
+      console.warn = origWarn;
+    }
+  });
 });
 });

@@ -59,8 +59,12 @@ export function readSound(kind: SoundKind, storage: SoundStorage = localStorage)
   }
 }
 
-export function saveSound(kind: SoundKind, id: SoundId, storage: SoundStorage = localStorage) {
-  storage.setItem(SOUND_KEY[kind], id);
+export function saveSound(kind: SoundKind, id: SoundId, storage?: SoundStorage) {
+  try {
+    (storage ?? localStorage).setItem(SOUND_KEY[kind], id);
+  } catch {
+    // Private or read-only storage; ignore persistence failure.
+  }
 }
 
 export function soundForEvent(event: {

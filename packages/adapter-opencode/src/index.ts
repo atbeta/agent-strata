@@ -884,6 +884,13 @@ export async function connectOpencode(opts: {
       let sent: Awaited<ReturnType<typeof client.session.promptAsync>>;
       const timeout = AbortSignal.timeout(promptAcceptMs);
       const started = performance.now();
+      const promptCtx = {
+        sessionID,
+        directory,
+        model: promptOpts?.model ? `${promptOpts.model.providerID}/${promptOpts.model.modelID}` : undefined,
+        agent: promptOpts?.agent,
+        variant: promptOpts?.variant,
+      };
       try {
         sent = await client.session.promptAsync(
           {
@@ -908,13 +915,14 @@ export async function connectOpencode(opts: {
         const why = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
         console.error(
           `opencode prompt not accepted after ${Math.round(performance.now() - started)} ms: ${why}`,
+          promptCtx,
         );
         // No answer came back, so the prompt may still have landed. The cause
         // keeps the timeout or abort for a caller that has to tell the two apart.
         throw new Error(promptFailure(err, said), { cause: err });
       }
       if ("error" in sent && sent.error) {
-        console.error(`opencode prompt refused: ${errorMessage(sent.error)}`);
+        console.error(`opencode prompt refused: ${errorMessage(sent.error)}`, promptCtx);
         throw new Error(promptFailure(sent.error, said));
       }
       // A refusal that answers with an empty body carries no error object, and
@@ -922,7 +930,7 @@ export async function connectOpencode(opts: {
       // never going to come, with nothing on screen to show for it.
       const status = sent.response?.status;
       if (status !== undefined && status >= 400) {
-        console.error(`opencode prompt refused with status ${status}`);
+        console.error(`opencode prompt refused with status ${status}`, promptCtx);
         throw new Error(promptFailure(status, said));
       }
     },
@@ -1099,6 +1107,7 @@ export async function connectOpencode(opts: {
     },
     async abort(sessionID: string, directory?: string) {
       const dir = directory ?? opts.directory;
+      console.info("opencode abort requested:", { sessionID, directory: dir });
       const started = performance.now();
       const res = await client.session.abort(
         { sessionID, directory: dir },

@@ -3,6 +3,7 @@ import { getJson, type WorkspaceInfo } from "./api";
 import { settled } from "./resource";
 import { readProjectPins, togglePin, writeProjectPins } from "./pins";
 import { readStoredIds, writeStoredIds } from "./stored-ids";
+import { recordError } from "./error-log";
 
 const LAST_DIR_KEY = "strata.lastDir";
 const ADDED_DIRS_KEY = "strata.projectDirs";
@@ -17,6 +18,23 @@ function readDirs(): string[] {
   }
 }
 
+function readLastDir(): string | null {
+  try {
+    return localStorage.getItem(LAST_DIR_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorageItem(key: string, value: string | null, where: string): void {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch (err) {
+    recordError({ kind: "error", error: err, where });
+  }
+}
+
 /**
  * The sidebar's project directories: what the service reports, plus the paths
  * a person opened by hand — a project is a place sessions live, so one with
@@ -28,7 +46,7 @@ function readDirs(): string[] {
  * the picker — two ways to say the same thing, one of them modal.
  */
 export function useWorkspace() {
-  const [lastDir, setLastDir] = createSignal<string | null>(localStorage.getItem(LAST_DIR_KEY));
+  const [lastDir, setLastDir] = createSignal<string | null>(readLastDir());
   const [addedDirs, setAddedDirs] = createSignal<string[]>(readDirs());
   const [projectPins, setProjectPins] = createSignal(readProjectPins());
   const [hiddenDirs, setHiddenDirs] = createSignal<ReadonlySet<string>>(new Set(readStoredIds(HIDDEN_DIRS_KEY)));
@@ -114,7 +132,7 @@ export function useWorkspace() {
   const rememberDir = (dir: string | undefined) => {
     if (!dir) return;
     setLastDir(dir);
-    localStorage.setItem(LAST_DIR_KEY, dir);
+    writeStorageItem(LAST_DIR_KEY, dir, "workspace:rememberDir");
   };
 
   /**
@@ -131,7 +149,7 @@ export function useWorkspace() {
     if (!addedDirs().includes(d)) {
       const next = [...addedDirs(), d];
       setAddedDirs(next);
-      localStorage.setItem(ADDED_DIRS_KEY, JSON.stringify(next));
+      writeStorageItem(ADDED_DIRS_KEY, JSON.stringify(next), "workspace:addDir");
     }
     rememberDir(d);
     setDirOpen(false);
@@ -155,13 +173,13 @@ export function useWorkspace() {
     if (!isBookmark(dir)) return;
     const next = addedDirs().filter((d) => d !== dir);
     setAddedDirs(next);
-    localStorage.setItem(ADDED_DIRS_KEY, JSON.stringify(next));
+    writeStorageItem(ADDED_DIRS_KEY, JSON.stringify(next), "workspace:removeDir");
     // The bare "+" must not keep aiming at a place the reader just took off
     // the list; falling back to the active session's project is the honest
     // answer once the bookmark is gone.
     if (lastDir() === dir) {
       setLastDir(null);
-      localStorage.removeItem(LAST_DIR_KEY);
+      writeStorageItem(LAST_DIR_KEY, null, "workspace:clearLastDir");
     }
   };
 
@@ -171,11 +189,16 @@ export function useWorkspace() {
       resolves with nothing, and a caller that switches what the list shows has
       to know the difference. */
   const pickDir = async (): Promise<string | undefined> => {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const dir = await open({ directory: true });
-    if (typeof dir !== "string") return undefined;
-    addDir(dir);
-    return dir;
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const dir = await open({ directory: true });
+      if (typeof dir !== "string") return undefined;
+      addDir(dir);
+      return dir;
+    } catch (err) {
+      recordError({ kind: "error", error: err, where: "workspace:pickDir" });
+      return undefined;
+    }
   };
 
   return {

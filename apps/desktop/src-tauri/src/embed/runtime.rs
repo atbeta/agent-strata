@@ -21,7 +21,12 @@ fn now_secs() -> u64 {
 }
 
 fn home_dir() -> Option<PathBuf> {
-    for key in ["HOME", "USERPROFILE"] {
+    let keys = if cfg!(windows) {
+        ["USERPROFILE", "HOME"]
+    } else {
+        ["HOME", "USERPROFILE"]
+    };
+    for key in keys {
         if let Ok(value) = env::var(key) {
             if !value.is_empty() {
                 return Some(PathBuf::from(value));

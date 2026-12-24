@@ -40,11 +40,16 @@ export function readNotify(kind: NotifyKind, storage: NotifyStorage = localStora
   }
 }
 
-export function saveNotify(kind: NotifyKind, on: boolean, storage: NotifyStorage = localStorage) {
+export function saveNotify(kind: NotifyKind, on: boolean, storage?: NotifyStorage) {
   // Saving one kind must not strand the other on the legacy value, so the
   // copy happens before the write rather than only on read.
-  migrateNotify(storage);
-  storage.setItem(NOTIFY_KEYS[kind], on ? "1" : "0");
+  try {
+    const target = storage ?? localStorage;
+    migrateNotify(target);
+    target.setItem(NOTIFY_KEYS[kind], on ? "1" : "0");
+  } catch {
+    // Private or read-only storage; ignore persistence failure.
+  }
 }
 
 export type BusyRow = { id: string; title: string; busy: boolean; needsInput?: boolean; failed?: boolean };
