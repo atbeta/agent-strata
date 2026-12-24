@@ -51,6 +51,7 @@ export default {
   "trace.event.goal": "Goal",
   "trace.event.goal.met": "met",
   "trace.event.goal.paused": "paused",
+  "trace.event.goal.blocked": "blocked",
   "trace.event.plan": "Plan updated",
   "trace.event.summary": "Context summary",
   "trace.event.auto": "auto",

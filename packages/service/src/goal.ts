@@ -1,4 +1,5 @@
 import type { SessionView } from "@agent-strata/projector";
+import { makeEvent, type EventInput } from "@agent-strata/schema";
 
 /** The only reply that means the goal is finished. Anything else keeps going. */
 export const GOAL_MET = "GOAL MET";
@@ -81,9 +82,10 @@ export function sessionAwaiting(
 /** The latest finished assistant text, skipping a message still being written. */
 export function lastAssistantReply(
   turns: SessionView["turns"],
-): { text: string; seq?: number } | undefined {
+): { text: string; key: string; seq?: number } | undefined {
   for (let i = turns.length - 1; i >= 0; i--) {
-    const assistants = turns[i]!.assistant;
+    const turn = turns[i]!;
+    const assistants = turn.assistant;
     for (let j = assistants.length - 1; j >= 0; j--) {
       const message = assistants[j]!;
       if (message.partial) continue;
@@ -92,10 +94,39 @@ export function lastAssistantReply(
         .map((block) => block.text)
         .join("\n")
         .trim();
-      if (text) return { text, ...(message.seq !== undefined ? { seq: message.seq } : {}) };
+      if (text) {
+        const key =
+          message.msg_id !== undefined
+            ? `id:${message.msg_id}`
+            : JSON.stringify([turn.turn_id, text]);
+        return {
+          text,
+          key,
+          ...(message.seq !== undefined ? { seq: message.seq } : {}),
+        };
+      }
     }
   }
   return undefined;
+}
+
+/**
+ * Whether a reply can speak for the current goal. It must come after the goal
+ * event; when the goal also recorded the reply that was current then, the same
+ * fingerprint is still that old reply even if a rebuild gave it a new seq (and
+ * even when the reply carries no message id).
+ */
+function freshGoalReply(input: {
+  goalSeq?: number;
+  goalAfterMsg?: string;
+  reply?: { seq?: number; key?: string };
+}): boolean {
+  if (!input.reply) return false;
+  if (input.goalSeq !== undefined) {
+    if (input.reply.seq === undefined || input.reply.seq <= input.goalSeq) return false;
+  }
+  if (input.goalAfterMsg && input.reply.key === input.goalAfterMsg) return false;
+  return true;
 }
 
 /**
@@ -107,13 +138,11 @@ export function goalMetByReply(input: {
   goal?: string;
   met?: boolean;
   goalSeq?: number;
-  reply?: { text: string; seq?: number };
+  goalAfterMsg?: string;
+  reply?: { text: string; seq?: number; key?: string };
 }): boolean {
-  if (!input.goal || input.met || !input.reply || !goalIsMet(input.reply.text)) return false;
-  if (input.goalSeq !== undefined) {
-    if (input.reply.seq === undefined || input.reply.seq <= input.goalSeq) return false;
-  }
-  return true;
+  if (!input.goal || input.met || !goalIsMet(input.reply?.text ?? "")) return false;
+  return freshGoalReply(input);
 }
 
 /**
@@ -125,15 +154,68 @@ export function goalBlockedByReply(input: {
   goal?: string;
   blocked?: boolean;
   goalSeq?: number;
-  reply?: { text: string; seq?: number };
+  goalAfterMsg?: string;
+  reply?: { text: string; seq?: number; key?: string };
 }): { reason?: string } | undefined {
   if (!input.goal || input.blocked || !input.reply) return undefined;
   const hit = goalBlockedReason(input.reply.text);
   if (!hit) return undefined;
-  if (input.goalSeq !== undefined) {
-    if (input.reply.seq === undefined || input.reply.seq <= input.goalSeq) return undefined;
+  return freshGoalReply(input) ? hit : undefined;
+}
+
+/** One goal write, stamped with the reply it must not accept as new work. */
+export function goalEvent(
+  sessionId: string,
+  data: {
+    text: string;
+    met?: boolean;
+    paused?: boolean;
+    interrupted?: boolean;
+    blocked?: boolean;
+    reason?: string;
+  },
+  view?: Pick<SessionView, "turns">,
+): EventInput {
+  const after = view ? lastAssistantReply(view.turns)?.key : undefined;
+  return makeEvent({
+    session_id: sessionId,
+    source: { backend: "desktop" },
+    type: "session.goal",
+    data: { ...data, ...(after ? { after_msg: after } : {}) },
+  }) as EventInput;
+}
+
+/**
+ * The failure an idle run ended with, from whichever record survived last.
+ *
+ * A mapper-closed abort emits `turn.assistant` with `stop_reason: "stopped"`
+ * and no `error`, followed by `session.error { error: null }` (which clears
+ * `session_error`); idle-path closes use `"interrupted"` instead and are not
+ * an abort signal.
+ */
+export function runFailure(
+  view: Pick<SessionView, "session_error" | "turns">,
+): { reason: string; aborted: boolean } | undefined {
+  if (view.session_error) {
+    const message = view.session_error.message;
+    return { reason: message, aborted: abortFailure(message) };
   }
-  return hit;
+  const last = view.turns.at(-1)?.assistant.at(-1);
+  if (last?.error) return { reason: last.error, aborted: abortFailure(last.error) };
+  if (last?.stop_reason === "stopped") return { reason: "Aborted", aborted: true };
+  return undefined;
+}
+
+/** The wording opencode uses for a deliberate stop, trailing dot included. */
+export function abortFailure(text: string): boolean {
+  const one = text.trim().toLowerCase();
+  return one === "aborted" || one === "the operation was aborted" || one === "the operation was aborted.";
+}
+
+/** Failure text is a status the reader scans, not a stack trace. */
+export function goalFailureReason(text: string): string {
+  const one = text.replace(/\s+/g, " ").trim();
+  return one.length > 500 ? `${one.slice(0, 499)}…` : one;
 }
 
 /**

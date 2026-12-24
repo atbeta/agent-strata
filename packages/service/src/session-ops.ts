@@ -42,8 +42,8 @@ export function adoptSession(
 }
 
 /**
- * Send a prompt the way the prompt route does: let a paused goal run again,
- * mark the session touched until the turn lands — a conditional delete
+ * Send a prompt the way the prompt route does: let an interrupted goal run
+ * again, mark the session touched until the turn lands — a conditional delete
  * arriving first must already see it used — and take the mark back when the
  * backend refuses.
  */
@@ -55,15 +55,20 @@ export async function sendPrompt(
   parts: PromptPart[],
   opts: PromptOpts = {},
 ): Promise<void> {
-  deps.goalRunner.allow(sessionId);
+  const lifted = deps.goalRunner.allow(sessionId);
   // The request is accepted — its turn is only a store event away, but a
   // conditional delete arriving first must already see the session used.
   deps.touched.add(sessionId);
   try {
     await conn.prompt(native, parts, { ...opts, directory: deps.directoryOf(sessionId) });
   } catch (error) {
-    // A send the backend refused is not a used session.
+    // A send the backend refused is not a used session, and it did not earn
+    // the interrupted hold it was about to lift either.
     deps.touched.delete(sessionId);
+    if (lifted) {
+      deps.goalRunner.pause(sessionId);
+      deps.goalRunner.interrupt(sessionId);
+    }
     throw error;
   }
 }

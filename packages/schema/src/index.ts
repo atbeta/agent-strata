@@ -177,10 +177,17 @@ const data = {
     // Present when the reader paused this goal. Omitting it starts again,
     // the same way omitting `met` does.
     paused: z.boolean().optional(),
-    // Present when the model reported itself blocked. Omitting it resumes,
-    // the same way omitting `met` does.
+    // Present when the model reported itself blocked or the run behind it
+    // failed. Omitting it resumes, the same way omitting `met` does.
     blocked: z.boolean().optional(),
     reason: z.string().optional(),
+    // Written only together with `paused`: the hold came from an abort, so a
+    // reader message lifts it where an explicit pause does not.
+    interrupted: z.boolean().optional(),
+    // Fingerprint of the last finished assistant reply when this goal was
+    // written. A rebuild re-inserts that reply with a new seq, and this key
+    // (message id, or turn/text when no id) proves it is still the old one.
+    after_msg: z.string().optional(),
   }),
   "session.compacted": z.object({
     message_id: z.string().min(1),

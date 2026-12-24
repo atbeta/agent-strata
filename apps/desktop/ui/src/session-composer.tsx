@@ -1647,9 +1647,9 @@ export function SessionComposer(props: {
   goalMet?: boolean;
   /** The reader paused the goal. The text stays; idle does not continue it. */
   goalPaused?: boolean;
-  /** The model reported itself blocked on the goal. The text stays; the loop stops. */
+  /** The model reported itself blocked, or the run behind the goal failed. The text stays; the loop stops. */
   goalBlocked?: boolean;
-  /** Why the model reported itself blocked, when it said. */
+  /** Why the goal is blocked, when the report or failure said. */
   goalBlockedReason?: string;
   /** Set when the session cannot take input — the reason replaces the
    *  placeholder and the box goes read-only. */

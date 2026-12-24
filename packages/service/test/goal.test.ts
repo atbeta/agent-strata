@@ -54,10 +54,11 @@ describe("whether a goal should continue", () => {
 describe("a goal continues the session when it goes idle", () => {
   const sid = "opencode:ses_g";
 
-  async function boot() {
+  async function boot(routes: Record<string, (url: URL, req: Request) => Response | Promise<Response>> = {}) {
     const upstream = fakeOpencode({
       "/session/ses_g/prompt_async": () => new Response(null, { status: 204 }),
       "/session/ses_g/abort": () => new Response(null, { status: 200 }),
+      ...routes,
     });
     const prompts = () => upstream.seen.filter((s) => s.path === "/session/ses_g/prompt_async");
     const svc = startService({ db: ":memory:", port: 0 });
@@ -115,10 +116,10 @@ describe("a goal continues the session when it goes idle", () => {
           } as EventInput),
         ]);
       },
-      rebuild() {
+      rebuild(events?: EventInput[]) {
         svc.sink.replaceSession(
           sid,
-          [
+          events ?? [
             makeEvent({
               session_id: sid,
               type: "session.started",
@@ -204,15 +205,303 @@ describe("a goal continues the session when it goes idle", () => {
     run.stop();
   });
 
+  const rebuiltWithReply = (text: string, msgId?: string): EventInput[] => [
+    makeEvent({
+      session_id: sid,
+      type: "session.started",
+      ts: "2026-01-01T00:00:10Z",
+      source: { backend: "opencode" },
+      data: { title: "g", workspace: "/repo" },
+    } as EventInput),
+    makeEvent({
+      session_id: sid,
+      type: "turn.user",
+      ts: "2026-01-01T00:00:11Z",
+      source: { backend: "opencode" },
+      data: { turn_id: "t-old", content: [{ type: "text", text: "do it" }] },
+    } as EventInput),
+    makeEvent({
+      session_id: sid,
+      type: "turn.assistant",
+      ts: "2026-01-01T00:00:12Z",
+      source: { backend: "opencode" },
+      data: {
+        turn_id: "t-old",
+        ...(msgId ? { msg_id: msgId } : {}),
+        content: [{ type: "text", text }],
+      },
+    } as EventInput),
+  ];
+
+  const staleAfterRebuild = async (text: string, blocked: boolean, withMsgId = true) => {
+    const run = await boot();
+    run.append("turn.user", { turn_id: "t-old", content: [{ type: "text", text: "do it" }] }, "2026-01-01T00:00:00Z");
+    run.append(
+      "turn.assistant",
+      {
+        turn_id: "t-old",
+        ...(withMsgId ? { msg_id: "m-old" } : {}),
+        content: [{ type: "text", text }],
+      },
+      "2026-01-01T00:00:01Z",
+    );
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.rebuild(rebuiltWithReply(text, withMsgId ? "m-old" : undefined));
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:03Z");
+    await run.waitFor(2);
+    expect(run.prompts()).toHaveLength(2);
+    const view = await run.view();
+    expect(blocked ? view.goal_blocked : view.goal_met).toBeUndefined();
+    run.stop();
+    return run;
+  };
+
+  test("a rebuilt copy of an old GOAL MET does not complete a new goal", async () => {
+    await staleAfterRebuild("GOAL MET", false);
+  });
+
+  test("a rebuilt copy of an old GOAL BLOCKED does not block a new goal", async () => {
+    await staleAfterRebuild("GOAL BLOCKED: stale", true);
+  });
+
+  test("rebuild protection covers old replies without a message id", async () => {
+    await staleAfterRebuild("GOAL MET", false, false);
+    await staleAfterRebuild("GOAL BLOCKED: stale", true, false);
+  });
+
+  test("a new GOAL MET after the rebuild still completes the goal", async () => {
+    const run = await boot();
+    run.append("turn.user", { turn_id: "t-old", content: [{ type: "text", text: "do it" }] }, "2026-01-01T00:00:00Z");
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-old", msg_id: "m-old", content: [{ type: "text", text: "GOAL MET" }] },
+      "2026-01-01T00:00:01Z",
+    );
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.rebuild(rebuiltWithReply("GOAL MET", "m-old"));
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-new", msg_id: "m-new", content: [{ type: "text", text: "GOAL MET" }] },
+      "2026-01-01T00:00:04Z",
+    );
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:05Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:06Z");
+    await Bun.sleep(40);
+    expect((await run.view()).goal_met).toBe(true);
+    expect(run.prompts()).toHaveLength(1);
+    run.stop();
+  });
+
+  test("a session error at idle blocks the goal instead of looping", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("turn.user", { turn_id: "t-fail", content: [{ type: "text", text: "continue" }] }, "2026-01-01T00:00:03Z");
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-fail", msg_id: "m-part", content: [{ type: "text", text: "partial" }] },
+      "2026-01-01T00:00:04Z",
+    );
+    run.append("session.error", { error: { message: "provider returned 401" } }, "2026-01-01T00:00:05Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:06Z");
+    await Bun.sleep(60);
+    expect(run.prompts()).toHaveLength(1);
+    const view = await run.view();
+    expect(view.goal_blocked).toBe(true);
+    expect(view.goal_blocked_reason).toBe("provider returned 401");
+    const resumed = await run.hold(false);
+    expect(resumed.status).toBe(200);
+    await run.waitFor(2);
+    expect(run.prompts()).toHaveLength(2);
+    // The old failure is still in the projection until the new run reports
+    // busy. The kick is what proves this idle is not a second failure.
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:07Z");
+    await Bun.sleep(40);
+    expect(run.prompts()).toHaveLength(2);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
+  test("a session error without assistant output still blocks the goal", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "provider returned 401" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    await Bun.sleep(50);
+    expect((await run.view()).goal_blocked).toBe(true);
+    expect(run.prompts()).toHaveLength(1);
+    run.stop();
+  });
+
+  test("a failed assistant message is the failure after it clears session_error", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "first report" } }, "2026-01-01T00:00:03Z");
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-fail", msg_id: "m-fail", content: [], error: "provider returned 401" },
+      "2026-01-01T00:00:04Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:05Z");
+    await Bun.sleep(50);
+    const view = await run.view();
+    expect(view.session_error).toBeUndefined();
+    expect(view.goal_blocked).toBe(true);
+    expect(view.goal_blocked_reason).toBe("provider returned 401");
+    expect(run.prompts()).toHaveLength(1);
+    run.stop();
+  });
+
+  test("new work after a session error is compaction recovery, not a failed run", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "context overflow" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:04Z");
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-ok", msg_id: "m-ok", content: [{ type: "text", text: "continuing" }] },
+      "2026-01-01T00:00:05Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:06Z");
+    await run.waitFor(2);
+    expect(run.prompts()).toHaveLength(2);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
+  test("an abort reported by another client becomes an interrupted hold", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-stop", msg_id: "m-stop", content: [], error: "The operation was aborted." },
+      "2026-01-01T00:00:03Z",
+    );
+    run.append("session.error", { error: null }, "2026-01-01T00:00:04Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:05Z");
+    await Bun.sleep(50);
+    const view = await run.view();
+    expect(view.goal_paused).toBe(true);
+    expect(view.goal_interrupted).toBe(true);
+    expect(view.goal_blocked).toBeUndefined();
+    expect(run.prompts()).toHaveLength(1);
+    run.stop();
+  });
+
+  test("an abort mapped with stop_reason stopped and no error still holds the goal", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    // Real OpencodeMapper output for MessageAbortedError: closeOpenMessages
+    // writes stop_reason "stopped" without error, then session.error clears it.
+    run.append(
+      "turn.assistant",
+      {
+        turn_id: "t-stop",
+        msg_id: "m-stop",
+        content: [{ type: "text", text: "half written" }],
+        stop_reason: "stopped",
+      },
+      "2026-01-01T00:00:03Z",
+    );
+    run.append("session.error", { error: null }, "2026-01-01T00:00:04Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:05Z");
+    await Bun.sleep(50);
+    const view = await run.view();
+    expect(view.goal_paused).toBe(true);
+    expect(view.goal_interrupted).toBe(true);
+    expect(view.goal_blocked).toBeUndefined();
+    expect(run.prompts()).toHaveLength(1);
+    run.stop();
+  });
+
+  test("an unfinished message closed by an ordinary idle is not an abort", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("turn.user", { turn_id: "t-live", content: [{ type: "text", text: "work" }] }, "2026-01-01T00:00:02Z");
+    run.append(
+      "turn.assistant",
+      {
+        turn_id: "t-live",
+        msg_id: "m-live",
+        content: [{ type: "text", text: "still working" }],
+        stop_reason: "interrupted",
+      },
+      "2026-01-01T00:00:03Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    await run.waitFor(2);
+    const view = await run.view();
+    expect(view.goal_paused).toBeUndefined();
+    expect(view.goal_interrupted).toBeUndefined();
+    expect(view.goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
+  test("a failure next to an unanswered reader message does not mark the goal blocked", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "provider returned 401" } }, "2026-01-01T00:00:03Z");
+    run.append(
+      "turn.user",
+      { turn_id: "t-reader", content: [{ type: "text", text: "try it this way instead" }] },
+      "2026-01-01T00:00:04Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:05Z");
+    await Bun.sleep(60);
+    const view = await run.view();
+    expect(view.goal_blocked).toBeUndefined();
+    expect(run.prompts()).toHaveLength(1);
+    run.stop();
+  });
+
+  test("a continuation the backend refuses blocks the goal", async () => {
+    const run = await boot({
+      "/session/ses_g/prompt_async": () => new Response(null, { status: 500 }),
+    });
+    await run.goal("PUT", "ship the fix");
+    let view: Record<string, unknown> = {};
+    for (let i = 0; i < 40 && !view.goal_blocked; i++) {
+      await Bun.sleep(15);
+      view = await run.view();
+    }
+    expect(view.goal_blocked).toBe(true);
+    expect(typeof view.goal_blocked_reason).toBe("string");
+    expect(run.prompts()).toHaveLength(1);
+    run.stop();
+  });
+
   test("an abort holds the goal until the user sends their own prompt", async () => {
     const run = await boot();
     await run.goal("PUT", "ship the fix");
     await run.waitFor(1);
     expect((await run.post(`/sessions/${encodeURIComponent(sid)}/abort`)).status).toBe(200);
+    expect((await run.view()).goal_paused).toBe(true);
+    expect((await run.view()).goal_interrupted).toBe(true);
     run.append("session.status", { state: "idle" }, "2026-01-01T00:00:07Z");
     await Bun.sleep(50);
     expect(run.prompts()).toHaveLength(1);
     expect((await run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "keep going" })).status).toBe(200);
+    expect((await run.view()).goal_paused).toBeUndefined();
+    expect((await run.view()).goal_interrupted).toBeUndefined();
     run.append("session.status", { state: "busy" }, "2026-01-01T00:00:08Z");
     run.append("session.status", { state: "idle" }, "2026-01-01T00:00:09Z");
     await run.waitFor(3);
@@ -221,6 +510,54 @@ describe("a goal continues the session when it goes idle", () => {
     expect(await fetch(`${run.base}/sessions/${encodeURIComponent(sid)}/goal`).then((r) => r.json())).toMatchObject({
       text: "ship the fix",
     });
+    run.stop();
+  });
+
+  test("an explicit pause is not lifted by a message", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    expect((await run.hold(true)).status).toBe(200);
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "still hold" })).status).toBe(200);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:03Z");
+    await Bun.sleep(50);
+    expect((await run.view()).goal_paused).toBe(true);
+    // The first continuation and the reader's own message; nothing more.
+    expect(run.prompts()).toHaveLength(2);
+    run.stop();
+  });
+
+  test("a failed abort leaves the goal active", async () => {
+    const run = await boot({
+      "/session/ses_g/abort": () => new Response(null, { status: 500 }),
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/abort`)).status).toBe(502);
+    expect((await run.view()).goal_paused).toBeUndefined();
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:03Z");
+    await run.waitFor(2);
+    expect(run.prompts()).toHaveLength(2);
+    run.stop();
+  });
+
+  test("pausing an interrupted goal makes a later message keep the hold", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/abort`)).status).toBe(200);
+    expect((await run.view()).goal_interrupted).toBe(true);
+    expect((await run.hold(true)).status).toBe(200);
+    expect((await run.view()).goal_paused).toBe(true);
+    expect((await run.view()).goal_interrupted).toBeUndefined();
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "do not resume" })).status).toBe(200);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:03Z");
+    await Bun.sleep(50);
+    expect((await run.view()).goal_paused).toBe(true);
+    expect(run.prompts()).toHaveLength(2);
     run.stop();
   });
 

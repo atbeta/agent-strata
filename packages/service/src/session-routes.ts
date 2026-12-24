@@ -7,6 +7,7 @@ import type { ConnectionRegistry } from "./connection-registry";
 import type { BackendDriver, PromptPart } from "./driver";
 import { forkBefore, forkTitle } from "./fork";
 import type { GoalRunner } from "./goal-runner";
+import { goalEvent } from "./goal";
 import type { SessionClaims } from "./identity";
 import type { LiveOverlay } from "./live";
 import { mcpAddRequest, safeMcpError } from "./mcp-add";
@@ -314,11 +315,13 @@ export async function sessionRoute(
       deps.goalRunner.pause(sessionId);
       try {
         await conn.abort(native, directory);
-        return Response.json({ ok: true });
       } catch (error) {
-        deps.goalRunner.allow(sessionId);
+        // A refused abort never happened, so it must not lift a hold either.
+        deps.goalRunner.unpause(sessionId);
         return Response.json({ error: String(error) }, { status: 502 });
       }
+      deps.goalRunner.interrupt(sessionId);
+      return Response.json({ ok: true });
     }
     if ((command === "rename" || command === "archive" || command === "unarchive") && req.method === "POST") {
       if (!conn.capabilities.manage) {
@@ -405,6 +408,7 @@ export async function sessionRoute(
         }
         parts = read;
       }
+      const lifted = deps.goalRunner.allow(sessionId);
       deps.touched.add(sessionId);
       try {
         await conn.command(native, body.command, typeof body.arguments === "string" ? body.arguments : "", {
@@ -417,6 +421,10 @@ export async function sessionRoute(
         return Response.json({ ok: true });
       } catch (error) {
         deps.touched.delete(sessionId);
+        if (lifted) {
+          deps.goalRunner.pause(sessionId);
+          deps.goalRunner.interrupt(sessionId);
+        }
         return Response.json(
           { error: error instanceof Error ? error.message : String(error) },
           { status: error instanceof UnknownCommandError ? 400 : 502 },
@@ -444,7 +452,7 @@ export async function sessionRoute(
       if (body.agent !== undefined && typeof body.agent !== "string") {
         return Response.json({ error: "agent must be a string" }, { status: 400 });
       }
-      deps.goalRunner.allow(sessionId);
+      const lifted = deps.goalRunner.allow(sessionId);
       deps.touched.add(sessionId);
       try {
         await conn.shell(native, body.command, {
@@ -455,6 +463,10 @@ export async function sessionRoute(
         return Response.json({ ok: true });
       } catch (error) {
         deps.touched.delete(sessionId);
+        if (lifted) {
+          deps.goalRunner.pause(sessionId);
+          deps.goalRunner.interrupt(sessionId);
+        }
         return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 502 });
       }
     }
@@ -812,6 +824,7 @@ export async function sessionRoute(
       let paused = false;
       let met = false;
       let blocked = false;
+      let interrupted = false;
       let reason: string | undefined;
       try {
         const view = deps.sessionView(sessionId);
@@ -819,11 +832,20 @@ export async function sessionRoute(
         paused = view.goal_paused === true;
         met = view.goal_met === true;
         blocked = view.goal_blocked === true;
+        interrupted = view.goal_interrupted === true;
         reason = view.goal_blocked_reason;
       } catch {
         text = null;
       }
-      return Response.json({ text, paused, met, blocked, ...(reason ? { reason } : {}), session_id: sessionId });
+      return Response.json({
+        text,
+        paused,
+        met,
+        blocked,
+        ...(interrupted ? { interrupted } : {}),
+        ...(reason ? { reason } : {}),
+        session_id: sessionId,
+      });
     }
     if (req.method === "DELETE") {
       store.append([
@@ -852,29 +874,17 @@ export async function sessionRoute(
           // Pausing a blocked goal would silently lift the block: the write
           // carries no `blocked`, and omission is what clears the flag.
           if (view.goal_blocked) return Response.json({ error: "goal is blocked" }, { status: 409 });
-          if (!view.goal_paused) {
-            store.append([
-              makeEvent({
-                session_id: sessionId,
-                source: { backend: "desktop" },
-                type: "session.goal",
-                data: { text: view.goal, paused: true },
-              }) as EventInput,
-            ]);
+          // An interrupted hold becomes an explicit pause here; a goal already
+          // plainly paused is the no-op this branch used to be for both.
+          if (!view.goal_paused || view.goal_interrupted) {
+            store.append([goalEvent(sessionId, { text: view.goal, paused: true }, view)]);
           }
           return Response.json({ ok: true, text: view.goal, paused: true, session_id: sessionId });
         }
         if (view.goal_paused || view.goal_blocked) {
           // The same write resumes either hold: the event carries no flag,
           // so whichever of paused/blocked stood is lifted by its absence.
-          store.append([
-            makeEvent({
-              session_id: sessionId,
-              source: { backend: "desktop" },
-              type: "session.goal",
-              data: { text: view.goal },
-            }) as EventInput,
-          ]);
+          store.append([goalEvent(sessionId, { text: view.goal }, view)]);
           deps.goalRunner.restart(sessionId);
         }
         return Response.json({ ok: true, text: view.goal, paused: false, session_id: sessionId });
@@ -882,14 +892,14 @@ export async function sessionRoute(
       const text = typeof body?.text === "string" ? body.text.trim() : "";
       if (!text) return Response.json({ error: "text required" }, { status: 400 });
       if (text.length > 4_000) return Response.json({ error: "text is too long" }, { status: 400 });
-      store.append([
-        makeEvent({
-          session_id: sessionId,
-          source: { backend: "desktop" },
-          type: "session.goal",
-          data: { text },
-        }) as EventInput,
-      ]);
+      let view: SessionView | undefined;
+      try {
+        view = deps.sessionView(sessionId);
+      } catch {
+        // The write is still valid for a view the service cannot project yet;
+        // without it there is simply no old reply to fingerprint.
+      }
+      store.append([goalEvent(sessionId, { text }, view)]);
       deps.goalRunner.restart(sessionId);
       return Response.json({ ok: true, text, session_id: sessionId });
     }

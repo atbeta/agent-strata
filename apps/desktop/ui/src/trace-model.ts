@@ -668,7 +668,13 @@ export function traceBlocks(events: TraceSourceEvent[]): TraceBlock[] {
           kind: "goal",
           titleKey: "trace.event.goal",
           preview: strOf(d.text) ?? "",
-          event: { text: strOf(d.text) ?? null, met: d.met === true, paused: d.paused === true },
+          event: {
+            text: strOf(d.text) ?? null,
+            met: d.met === true,
+            paused: d.paused === true,
+            blocked: d.blocked === true,
+            reason: strOf(d.reason),
+          },
           tone: "bg-event-assistant",
         }),
       );

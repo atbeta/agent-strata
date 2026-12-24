@@ -239,7 +239,7 @@ describe("traceBlocks", () => {
     const blocks = traceBlocks([
       user("t1"),
       ev("session.compacted", { message_id: "m0", auto: true }, 2_000),
-      ev("session.goal", { text: "ship it", met: true }, 3_000),
+      ev("session.goal", { text: "ship it", blocked: true, reason: "need credentials" }, 3_000),
       ev("plan.updated", { entries: [{ content: "step one", status: "in_progress" }] }, 4_000),
     ]);
     expect(blocks.find((b) => b.kind === "compacted")).toMatchObject({
@@ -249,6 +249,10 @@ describe("traceBlocks", () => {
     expect(blocks.find((b) => b.kind === "goal")).toMatchObject({
       tone: "bg-event-assistant",
       preview: "ship it",
+    });
+    expect(blocks.find((b) => b.kind === "goal")?.event).toMatchObject({
+      blocked: true,
+      reason: "need credentials",
     });
     expect(blocks.find((b) => b.kind === "plan")).toMatchObject({
       tone: "bg-muted-foreground",

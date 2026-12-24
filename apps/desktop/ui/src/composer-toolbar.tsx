@@ -19,6 +19,11 @@ export interface ComposerActionGroup {
   items: ComposerAction[];
 }
 
+/** The menu row grammar other composer menus reuse so adjacent popovers read as one control. */
+export const ACTION_MENU_GROUP_LABEL_CLASS = "px-2 pb-1 pt-1.5 text-2xs font-medium text-muted-foreground";
+export const ACTION_MENU_ROW_CLASS =
+  "h-auto w-full justify-start gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-normal text-foreground hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:ring-0";
+
 /**
  * The composer's footer row: actions and session context on the left, the
  * model and its effort on the right, then send and stop. Pickers arrive as
@@ -211,7 +216,7 @@ function ComposerActionMenu(props: { groups: ComposerActionGroup[]; anchor?: () 
               const group = () => props.groups[groupIndex()]!;
               return (
                 <>
-                  <div class="px-2 pb-1 pt-1.5 text-2xs font-medium text-muted-foreground">{group().label}</div>
+                  <div class={ACTION_MENU_GROUP_LABEL_CLASS}>{group().label}</div>
                   <For each={group().items.map((item) => item.id)}>
                     {(id, itemIndex) => {
                       const action = () => group().items[itemIndex()]!;
@@ -220,7 +225,7 @@ function ComposerActionMenu(props: { groups: ComposerActionGroup[]; anchor?: () 
                           type="button"
                           variant="quiet"
                           role="menuitem"
-                          class="h-auto w-full justify-start gap-2.5 rounded-md px-2 py-1.5 text-left text-xs font-normal text-foreground hover:bg-secondary hover:text-foreground focus-visible:bg-secondary focus-visible:ring-0"
+                          class={ACTION_MENU_ROW_CLASS}
                           data-action={id}
                           onClick={() => choose(action())}
                         >

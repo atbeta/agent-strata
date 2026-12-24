@@ -50,6 +50,7 @@ export default {
   "trace.event.goal": "目标",
   "trace.event.goal.met": "已达成",
   "trace.event.goal.paused": "已暂停",
+  "trace.event.goal.blocked": "已阻塞",
   "trace.event.plan": "计划更新",
   "trace.event.summary": "上下文摘要",
   "trace.event.auto": "自动",

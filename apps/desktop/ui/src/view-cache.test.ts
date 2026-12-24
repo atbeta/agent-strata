@@ -133,5 +133,12 @@ describe("reader view cache", () => {
     const paused = structuredClone(heldGoal);
     paused.goal_paused = true;
     expect(tailMatches(heldGoal, tailOf(paused))).toBe(false);
+    const blocked = structuredClone(heldGoal);
+    blocked.goal_blocked = true;
+    blocked.goal_blocked_reason = "need credentials";
+    expect(tailMatches(heldGoal, tailOf(blocked))).toBe(false);
+    const interrupted = structuredClone(heldGoal);
+    interrupted.goal_interrupted = true;
+    expect(tailMatches(heldGoal, tailOf(interrupted))).toBe(false);
   });
 });

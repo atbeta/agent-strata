@@ -4015,7 +4015,7 @@ textarea {
 }
 /* Keep labels readable over the transcript even when WebKit skips the
    backdrop blur in a positioned portal. */
-[data-shape="soft"] .surface-popover:is([role="menu"], [role="search"], [role="alert"]) {
+[data-shape="soft"] .surface-popover:is([role="menu"], [role="search"], [role="alert"], [role="dialog"]) {
   --popover-fill: var(--popover);
   --popover-blur: 0px;
 }

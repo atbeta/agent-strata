@@ -248,6 +248,18 @@ describe("sessionBriefing", () => {
     expect(text).not.toContain("status: met");
   });
 
+  test("a blocked goal stays in the briefing with its reason", () => {
+    const s = openStore(":memory:");
+    s.append([
+      mk("a", "session.started", { workspace: "/repo", title: "auth" }, "2026-01-01T00:00:00Z", "opencode"),
+      mk("a", "session.goal", { text: "ship the auth fix", blocked: true, reason: "need registry credentials" }, "2026-01-01T00:00:01Z"),
+    ]);
+    const text = sessionBriefing(projectSession(s.read({ session_id: "a" })));
+    s.close();
+    expect(text).toContain("status: blocked");
+    expect(text).toContain("reason: need registry credentials");
+  });
+
   test("leaves out tool bodies, diffs, thoughts, reverted turns and secrets", () => {
     const text = briefed();
     expect(text).not.toContain("OUTPUT_SENTINEL_do_not_copy");

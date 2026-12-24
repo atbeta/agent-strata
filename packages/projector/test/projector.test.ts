@@ -558,6 +558,31 @@ describe("projector", () => {
     expect(cleared.goal_paused).toBeUndefined();
   });
 
+  test("a goal carries its interrupted flag and reply fingerprint only until the next goal event", () => {
+    const interrupted = projectSession([
+      mk("s", "session.started", { workspace: "/w" }),
+      mk("s", "session.goal", { text: "ship the fix", paused: true, interrupted: true, after_msg: "m-old" }),
+    ]);
+    expect(interrupted.goal_paused).toBe(true);
+    expect(interrupted.goal_interrupted).toBe(true);
+    expect(interrupted.goal_after_msg).toBe("m-old");
+    const lifted = projectSession([
+      mk("s2", "session.started", { workspace: "/w" }),
+      mk("s2", "session.goal", { text: "ship the fix", paused: true, interrupted: true, after_msg: "m-old" }),
+      mk("s2", "session.goal", { text: "ship the fix" }),
+    ]);
+    expect(lifted.goal_paused).toBeUndefined();
+    expect(lifted.goal_interrupted).toBeUndefined();
+    expect(lifted.goal_after_msg).toBeUndefined();
+    const cleared = projectSession([
+      mk("s3", "session.started", { workspace: "/w" }),
+      mk("s3", "session.goal", { text: "ship the fix", paused: true, interrupted: true, after_msg: "m-old" }),
+      mk("s3", "session.goal", { text: null }),
+    ]);
+    expect(cleared.goal_interrupted).toBeUndefined();
+    expect(cleared.goal_after_msg).toBeUndefined();
+  });
+
   test("busy flag and pending questions follow the latest events", () => {
     const v = projectSession([
       mk("s", "session.started", { workspace: "/w" }),

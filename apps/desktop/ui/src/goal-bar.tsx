@@ -1,9 +1,11 @@
-import { createEffect, createSignal, on, Show } from "solid-js";
+import { createEffect, createSignal, For, on, Show } from "solid-js";
 import { clearGoal, setGoal, setGoalPaused } from "./api";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { explain, fadeSignal } from "./errors";
 import { Tip } from "./tip";
+import { GOAL_PRESETS } from "./goal-presets";
+import { ACTION_MENU_GROUP_LABEL_CLASS, ACTION_MENU_ROW_CLASS } from "./composer-toolbar";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
@@ -26,6 +28,7 @@ export function useGoal(
   // null follows the view. true/false is the pause we just wrote, until the
   // view agrees.
   const [heldPause, setHeldPause] = createSignal<boolean | null>(null);
+  const [heldBlocked, setHeldBlocked] = createSignal<boolean | null>(null);
   const shown = () => (held() === null ? goal() : held() || undefined);
   // A save rearms the goal before the view catches up. While that text is
   // held, the strip stays the active one.
@@ -35,10 +38,18 @@ export function useGoal(
     if (heldPause() !== null) return heldPause() === true;
     return paused() === true;
   };
-  const blockedShown = () => !metShown() && blocked() === true;
+  const blockedShown = () => {
+    if (held() !== null || metShown()) return false;
+    if (heldBlocked() !== null) return heldBlocked() === true;
+    return blocked() === true;
+  };
 
   createEffect(() => {
     if (heldPause() === (paused() === true)) setHeldPause(null);
+  });
+
+  createEffect(() => {
+    if (heldBlocked() === (blocked() === true)) setHeldBlocked(null);
   });
 
   createEffect(() => {
@@ -54,6 +65,7 @@ export function useGoal(
       () => {
         setHeld(null);
         setHeldPause(null);
+        setHeldBlocked(null);
         setErr("");
         setOpen(false);
         setDraft("");
@@ -68,15 +80,16 @@ export function useGoal(
     setOpen(true);
   };
 
-  const save = async () => {
-    const text = draft().trim();
-    if (!text || busy()) return;
+  const start = async (text: string) => {
+    const goal = text.trim();
+    if (!goal || busy()) return;
     setBusy(true);
     setErr("");
     try {
-      await setGoal(sessionId(), text);
-      setHeld(text);
+      await setGoal(sessionId(), goal);
+      setHeld(goal);
       setHeldPause(false);
+      setHeldBlocked(false);
       setOpen(false);
     } catch (e) {
       setErr(explain(e, "goal.err"));
@@ -84,6 +97,7 @@ export function useGoal(
       setBusy(false);
     }
   };
+  const save = () => start(draft());
 
   const remove = async () => {
     if (busy()) return;
@@ -93,6 +107,7 @@ export function useGoal(
       await clearGoal(sessionId());
       setHeld("");
       setHeldPause(null);
+      setHeldBlocked(null);
       setOpen(false);
     } catch (e) {
       setErr(explain(e, "goal.err"));
@@ -108,6 +123,7 @@ export function useGoal(
     try {
       await setGoalPaused(sessionId(), next);
       setHeldPause(next);
+      setHeldBlocked(next ? null : false);
     } catch (e) {
       setErr(explain(e, "goal.err"));
     } finally {
@@ -115,7 +131,7 @@ export function useGoal(
     }
   };
 
-  return { draft, setDraft, err, busy, open, setOpen, shown, metShown, pausedShown, blockedShown, blockedReason, openEditor, save, remove, hold };
+  return { draft, setDraft, err, busy, open, setOpen, shown, metShown, pausedShown, blockedShown, blockedReason, openEditor, start, save, remove, hold };
 }
 
 export type GoalCtl = ReturnType<typeof useGoal>;
@@ -157,21 +173,17 @@ export function GoalButton(props: { g: GoalCtl }) {
         </PopoverTrigger>
       </Tip>
       <PopoverContent
-        class="w-80 p-3"
+        class="w-[min(22rem,calc(100vw-1rem))] p-0"
         aria-label={t("goal.label")}
         onOpenAutoFocus={(e) => {
           e.preventDefault();
           area?.focus();
         }}
       >
-        <div class="flex items-center gap-1.5">
-          <Icon name="target" class="size-3.5 text-primary" />
-          <span class="text-xs font-medium">{t("goal.label")}</span>
-        </div>
         <textarea
           ref={area}
-          rows={3}
-          class="mt-2 w-full resize-none rounded-md border border-input bg-transparent px-2.5 py-2 text-sm leading-relaxed placeholder:text-muted-foreground focus:border-ring focus:outline-none"
+          rows={g().shown() ? 4 : 2}
+          class="block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-sm leading-relaxed placeholder:text-muted-foreground focus:outline-none"
           value={g().draft()}
           placeholder={t("goal.placeholder")}
           aria-label={t("goal.label")}
@@ -186,17 +198,16 @@ export function GoalButton(props: { g: GoalCtl }) {
             }
           }}
         />
-        <p class="mt-2 text-2xs leading-4 text-muted-foreground">{t("goal.hint")}</p>
-        <Show when={g().err()}>
-          <p class="mt-2 text-2xs text-destructive">{g().err()}</p>
-        </Show>
-        <div class="mt-3 flex items-center gap-2">
-          <Show when={g().shown()}>
+        <div class="flex items-center gap-2 px-3.5 pb-3 pt-1">
+          <Show
+            when={g().shown()}
+            fallback={<span class="min-w-0 flex-1 text-2xs text-muted-foreground">{t("goal.hint")}</span>}
+          >
             <Button
               type="button"
               size="xs"
               variant="quiet"
-              class="text-destructive hover:text-destructive"
+              class="pl-0 text-destructive hover:text-destructive"
               disabled={g().busy()}
               onClick={() => void g().remove()}
             >
@@ -206,21 +217,39 @@ export function GoalButton(props: { g: GoalCtl }) {
           <Button
             type="button"
             size="xs"
-            variant="quiet"
             class="ml-auto"
-            onClick={() => g().setOpen(false)}
-          >
-            {t("goal.cancel")}
-          </Button>
-          <Button
-            type="button"
-            size="xs"
             disabled={g().busy() || !g().draft().trim()}
             onClick={() => void g().save()}
           >
             {g().metShown() ? t("goal.restart") : g().shown() ? t("goal.update") : t("goal.save")}
           </Button>
         </div>
+        <Show when={g().err()}>
+          <p class="px-3.5 pb-3 text-2xs text-destructive">{g().err()}</p>
+        </Show>
+        <Show when={!g().shown() || g().metShown()}>
+          <div class="border-t border-border p-1.5">
+            <div class={ACTION_MENU_GROUP_LABEL_CLASS}>{t("goal.quick")}</div>
+            <For each={GOAL_PRESETS}>
+              {(preset) => (
+                <Button
+                  type="button"
+                  variant="quiet"
+                  class={ACTION_MENU_ROW_CLASS}
+                  data-goal-preset={preset.id}
+                  disabled={g().busy()}
+                  onClick={() => void g().start(t(preset.text))}
+                >
+                  <Icon name={preset.icon} class="size-3.5 shrink-0 text-muted-foreground" />
+                  <span class="shrink-0">{t(preset.label)}</span>
+                  <span class="ml-auto min-w-0 truncate pl-2 text-right text-2xs text-muted-foreground">
+                    {t(preset.detail)}
+                  </span>
+                </Button>
+              )}
+            </For>
+          </div>
+        </Show>
       </PopoverContent>
     </Popover>
   );
@@ -255,16 +284,23 @@ export function GoalStrip(props: { g: GoalCtl }) {
               </Button>
             </Tip>
             <Show when={!g().metShown()}>
-              <Button
-                type="button"
-                size="xs"
-                variant="quiet"
-                class="shrink-0"
-                disabled={g().busy()}
-                onClick={() => void g().hold(!g().blockedShown() && !g().pausedShown())}
-              >
-                {g().pausedShown() || g().blockedShown() ? t("goal.resume") : t("goal.pause")}
-              </Button>
+              <Tip label={g().pausedShown() || g().blockedShown() ? t("goal.resume") : t("goal.pause")}>
+                <Button
+                  type="button"
+                  variant="icon"
+                  size="icon-2xs"
+                  class="shrink-0 hover:bg-background"
+                  aria-label={g().pausedShown() || g().blockedShown() ? t("goal.resume") : t("goal.pause")}
+                  aria-pressed={g().pausedShown() || g().blockedShown()}
+                  disabled={g().busy()}
+                  onClick={() => void g().hold(!g().blockedShown() && !g().pausedShown())}
+                >
+                  <Icon
+                    name={g().pausedShown() || g().blockedShown() ? "play" : "pause"}
+                    class="size-3.5"
+                  />
+                </Button>
+              </Tip>
             </Show>
             <Button
               type="button"

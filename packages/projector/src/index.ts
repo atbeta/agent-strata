@@ -165,12 +165,16 @@ export interface SessionView {
   goal_met?: boolean;
   /** The reader paused the goal. A later goal event without `paused` starts it again. */
   goal_paused?: boolean;
-  /** The model reported itself blocked. A later goal event without `blocked` resumes it. */
+  /** The model reported itself blocked, or the run behind the goal failed. A later goal event without `blocked` resumes it. */
   goal_blocked?: boolean;
-  /** Why the model reported itself blocked, when it said. */
+  /** Why the goal is blocked, when the report or failure said. */
   goal_blocked_reason?: string;
+  /** The hold came from an abort rather than the reader's pause button. */
+  goal_interrupted?: boolean;
   /** Seq of the goal event that set the current text, so an older reply cannot complete a goal that was just saved. */
   goal_seq?: number;
+  /** The assistant reply current when the goal was written; a rebuilt copy of it is still stale. */
+  goal_after_msg?: string;
   turns: Turn[];
   orphans: ToolCallView[];
   pending_permissions: PermissionInfo[];
@@ -395,12 +399,18 @@ export function projectSession(events: Event[]): SessionView {
           else delete view.goal_blocked;
           if (e.data.reason) view.goal_blocked_reason = e.data.reason;
           else delete view.goal_blocked_reason;
+          if (e.data.interrupted) view.goal_interrupted = true;
+          else delete view.goal_interrupted;
+          if (e.data.after_msg) view.goal_after_msg = e.data.after_msg;
+          else delete view.goal_after_msg;
         } else {
           delete view.goal;
           delete view.goal_met;
           delete view.goal_paused;
           delete view.goal_blocked;
           delete view.goal_blocked_reason;
+          delete view.goal_interrupted;
+          delete view.goal_after_msg;
           delete view.goal_seq;
         }
         break;

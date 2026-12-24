@@ -1067,11 +1067,20 @@ function EventFacts(props: { block: TraceBlock }) {
         <Show when={s(ev().text)}>
           <Fact label={t("trace.event.goal")} value={s(ev().text)!} />
         </Show>
-        <Show when={ev().met === true || ev().paused === true}>
+        <Show when={ev().met === true || ev().blocked === true || ev().paused === true}>
           <Fact
             label={t("trace.field.status")}
-            value={t(ev().met === true ? "trace.event.goal.met" : "trace.event.goal.paused")}
+            value={t(
+              ev().met === true
+                ? "trace.event.goal.met"
+                : ev().blocked === true
+                  ? "trace.event.goal.blocked"
+                  : "trace.event.goal.paused",
+            )}
           />
+        </Show>
+        <Show when={ev().blocked === true && s(ev().reason)}>
+          <Fact label={t("trace.field.error")} value={s(ev().reason)!} />
         </Show>
       </Show>
     </dl>
