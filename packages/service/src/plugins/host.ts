@@ -143,6 +143,8 @@ export class PluginHost {
   private readonly initTimeoutMs: number;
   private readonly shutdownTimeoutMs: number;
   private readonly generations = new Map<string, GenerationEntry>();
+  private readonly stoppingOps = new Map<string, Promise<void>>();
+  private readonly disableSeq = new Map<string, number>();
   private stopping = false;
 
   constructor(private readonly options: PluginHostOptions) {
@@ -232,6 +234,9 @@ export class PluginHost {
   async enable(id: string): Promise<void> {
     const record = this.records.get(id);
     if (!record) throw new Error(`no plugin "${id}"`);
+    while (this.stoppingOps.has(id)) {
+      await this.stoppingOps.get(id);
+    }
     if (record.state === "running" || record.state === "starting") return;
     this.guardEngines(record.manifest);
     if (this.stopping) return;
@@ -304,6 +309,7 @@ export class PluginHost {
   async disable(id: string): Promise<void> {
     const record = this.records.get(id);
     if (!record) throw new Error(`no plugin "${id}"`);
+    this.disableSeq.set(id, (this.disableSeq.get(id) ?? 0) + 1);
     this.disabled.add(id);
     // A plugin that ships off is back to its default: the reader's "on" no
     // longer applies, so the next restart leaves it where it started.
@@ -316,7 +322,9 @@ export class PluginHost {
   async restart(id: string): Promise<void> {
     const record = this.records.get(id);
     if (!record) throw new Error(`no plugin "${id}"`);
+    const disablesBefore = this.disableSeq.get(id) ?? 0;
     await this.stopRecord(record);
+    if (this.stopping || (this.disableSeq.get(id) ?? 0) !== disablesBefore) return;
     await this.enable(id);
   }
 
@@ -330,8 +338,14 @@ export class PluginHost {
 
   private async stopRecord(record: PluginRecord): Promise<void> {
     const id = record.manifest.id;
+    const inFlight = this.stoppingOps.get(id);
+    if (inFlight) {
+      await inFlight;
+      return;
+    }
     this.generations.get(id)?.abort?.abort();
     const gen = this.beginGeneration(id).generation;
+    this.forgetTools(id);
     if (record.state !== "running" && record.state !== "failed" && record.state !== "starting") {
       if (record.state !== "disabled") {
         record.state = "disabled";
@@ -342,16 +356,23 @@ export class PluginHost {
     record.state = "stopping";
     this.changed();
     const instance = record.plugin;
-    try {
-      await withTimeout(Promise.resolve().then(() => instance.shutdown()), this.shutdownTimeoutMs, "shutdown");
-    } catch (e) {
-      this.options.logger.warn(`plugin ${record.manifest.id} failed to shut down`, e);
-    }
-    if (this.currentGeneration(id) !== gen) return;
-    this.forgetTools(id);
-    record.state = "disabled";
-    record.initializedAt = undefined;
-    this.changed();
+    let op: Promise<void> | undefined;
+    op = (async () => {
+      try {
+        await withTimeout(Promise.resolve().then(() => instance.shutdown()), this.shutdownTimeoutMs, "shutdown");
+      } catch (e) {
+        this.options.logger.warn(`plugin ${record.manifest.id} failed to shut down`, e);
+      } finally {
+        if (this.stoppingOps.get(id) === op) this.stoppingOps.delete(id);
+      }
+      if (this.currentGeneration(id) !== gen) return;
+      this.forgetTools(id);
+      record.state = "disabled";
+      record.initializedAt = undefined;
+      this.changed();
+    })();
+    this.stoppingOps.set(id, op);
+    await op;
   }
 
   private guardEngines(manifest: PluginManifest): void {

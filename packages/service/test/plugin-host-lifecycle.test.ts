@@ -207,6 +207,106 @@ describe("PluginHost lifecycle hardening", () => {
     expect(host.get("race")?.state).toBe("disabled");
   });
 
+  test("concurrent disable/stopAll while stopping waits for shutdown and forgets tools", async () => {
+    const dir = tempDir();
+    const stopDef = deferred();
+    let shutdownCalls = 0;
+    let secondSettled = false;
+    const host = makeHost(dir, { initTimeoutMs: 200, shutdownTimeoutMs: 2_000 });
+    host.register({
+      manifest: manifestOf("slowstop"),
+      create: () =>
+        basePlugin(
+          async () => {},
+          () => {
+            shutdownCalls += 1;
+            return stopDef.promise;
+          },
+        ),
+    });
+    await host.enable("slowstop");
+    expect(host.toolTable().map((t) => t.name)).toContain("slowstop_ping");
+
+    const first = host.disable("slowstop");
+    expect(host.get("slowstop")?.state).toBe("stopping");
+    expect(host.toolTable()).toEqual([]);
+
+    const second = host.disable("slowstop").then(() => {
+      secondSettled = true;
+    });
+    await sleep(20);
+    expect(secondSettled).toBe(false);
+    expect(host.get("slowstop")?.state).toBe("stopping");
+    expect(shutdownCalls).toBe(1);
+
+    stopDef.resolve();
+    await Promise.all([first, second]);
+    expect(secondSettled).toBe(true);
+    expect(host.get("slowstop")?.state).toBe("disabled");
+    expect(host.toolTable()).toEqual([]);
+  });
+
+  test("enable while stopping waits for old shutdown before initializing fresh instance, and disable during restart's stopping phase wins", async () => {
+    const dir = tempDir();
+    const stopDef = deferred();
+    const events: string[] = [];
+    let runSeq = 0;
+    const host = makeHost(dir, { initTimeoutMs: 200, shutdownTimeoutMs: 2_000 });
+    host.register({
+      manifest: manifestOf("serial"),
+      create: () => {
+        let n = 0;
+        return basePlugin(
+          async () => {
+            n = ++runSeq;
+            events.push(`init:${n}`);
+          },
+          async () => {
+            events.push(`shutdown-start:${n}`);
+            if (n === 1) await stopDef.promise;
+            events.push(`shutdown-end:${n}`);
+          },
+        );
+      },
+    });
+    await host.enable("serial");
+
+    const disabling = host.disable("serial");
+    expect(host.get("serial")?.state).toBe("stopping");
+    const enabling = host.enable("serial");
+    await sleep(20);
+    expect(events).toEqual(["init:1", "shutdown-start:1"]);
+
+    stopDef.resolve();
+    await Promise.all([disabling, enabling]);
+    expect(events).toEqual(["init:1", "shutdown-start:1", "shutdown-end:1", "init:2"]);
+    expect(host.get("serial")?.state).toBe("running");
+
+    // Disable arriving during restart's stopping phase must prevent restart from re-enabling.
+    const stopDef2 = deferred();
+    const host2 = makeHost(tempDir(), { initTimeoutMs: 200, shutdownTimeoutMs: 2_000 });
+    let inits2 = 0;
+    host2.register({
+      manifest: manifestOf("rstop"),
+      create: () =>
+        basePlugin(
+          async () => {
+            inits2 += 1;
+          },
+          () => stopDef2.promise,
+        ),
+    });
+    await host2.enable("rstop");
+    const restarting = host2.restart("rstop");
+    await sleep(10);
+    expect(host2.get("rstop")?.state).toBe("stopping");
+    const dis = host2.disable("rstop");
+    stopDef2.resolve();
+    await Promise.all([restarting, dis]);
+    expect(inits2).toBe(1);
+    expect(host2.get("rstop")?.state).toBe("disabled");
+  });
+
   test("safe mode skips autostart without touching persisted choices and allows manual enable", async () => {
     const dir = tempDir();
     const regA = { manifest: manifestOf("alpha", "enabled"), create: () => basePlugin(async () => {}, async () => {}) };
