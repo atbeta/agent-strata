@@ -158,7 +158,7 @@ export function SessionHeader(props: {
       class="@container flex h-9 shrink-0 items-center gap-3 border-b border-border/50 pr-2.5 pl-4 select-none"
       data-tauri-drag-region={inDesktopShell() ? "" : undefined}
     >
-      <div class="@container/identity flex min-w-0 flex-1 items-baseline gap-1.5">
+      <div class="@container/identity flex min-w-0 flex-1 items-center gap-1.5">
         <Show when={props.view.parent_session_id}>
           {(parentId) => {
             const parent = () => props.sessions.find((s) => s.summary.session_id === parentId());
@@ -183,7 +183,7 @@ export function SessionHeader(props: {
                     read as one run-on name. */}
                 <Icon
                   name="chevron-right"
-                  class="size-3 shrink-0 self-center text-faint-foreground"
+                  class="size-3 shrink-0 text-faint-foreground"
                 />
               </>
             );
@@ -202,7 +202,7 @@ export function SessionHeader(props: {
         <Show when={realWorkspace(props.view.workspace)}>
           {(ws) => (
             <Tip
-              label={copied() === "path" ? t("message.copied") : t("header.path.tip", { path: ws() })}
+              label={copied() === "path" ? t("message.copied") : ws()}
               class="min-w-0 max-w-[21%] @max-[360px]/identity:hidden"
             >
               <Button
@@ -220,7 +220,7 @@ export function SessionHeader(props: {
         </Show>
         <Show when={props.remote}>
           <Tip label={t("session.remote.tip")} class="shrink-0 @max-[260px]/identity:hidden">
-            <span class="flex shrink-0 items-baseline gap-1 rounded-sm bg-secondary/60 px-1.5 py-0.5 text-2xs text-muted-foreground">
+            <span class="flex shrink-0 items-center gap-1 rounded-sm bg-secondary/60 px-1.5 py-0.5 text-2xs text-muted-foreground">
               {t("session.remote.badge")}
             </span>
           </Tip>
@@ -228,11 +228,7 @@ export function SessionHeader(props: {
         <Show when={props.branch}>
           {(branch) => (
             <Tip
-              label={
-                copied() === "branch"
-                  ? t("message.copied")
-                  : t("header.branch.tip", { branch: branch() })
-              }
+              label={copied() === "branch" ? t("message.copied") : branch()}
               class="min-w-0 max-w-[19%] @max-[440px]/identity:hidden"
             >
               <Button

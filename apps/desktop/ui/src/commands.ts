@@ -92,8 +92,18 @@ export function commandForChord(e: KeyLike): AppCommand | undefined {
   return undefined;
 }
 
+export function isMacPlatform(): boolean {
+  return (
+    shellPlatform() === "macos" ||
+    (typeof navigator !== "undefined" &&
+      /Mac|iPhone|iPad/i.test(navigator.userAgent) &&
+      shellPlatform() !== "windows" &&
+      shellPlatform() !== "linux")
+  );
+}
+
 export function formatChord(chord: Chord): string {
-  const mac = shellPlatform() === "macos" || (typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.userAgent) && shellPlatform() !== "windows" && shellPlatform() !== "linux");
+  const mac = isMacPlatform();
   const key = chord.key === "`" ? "`" : chord.key.length === 1 ? chord.key.toUpperCase() : chord.key;
   if (mac) return `${chord.alt ? "⌥" : ""}${chord.shift ? "⇧" : ""}⌘${key}`;
   const parts = ["Ctrl"];

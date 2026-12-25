@@ -1,5 +1,6 @@
 import { For, Show, type JSX } from "solid-js";
 import { folderLabel, realWorkspace } from "./api";
+import { isMacPlatform } from "./commands";
 import { Icon } from "./icons";
 import { t } from "./i18n";
 import { Button } from "@/components/ui/button";
@@ -27,10 +28,11 @@ export function SessionEmpty(props: {
   onPick?: (text: string) => void;
 }) {
   const real = () => realWorkspace(props.workspace);
+  const newlineKeys = () => ["Shift", isMacPlatform() ? "Return" : "Enter"] as const;
   const suggestions = [
-    { icon: "folder-open", label: "session.empty.suggest.explain" },
-    { icon: "files", label: "session.empty.suggest.changes" },
-    { icon: "terminal", label: "session.empty.suggest.tests" },
+    { icon: "compass", label: "session.empty.suggest.explain" },
+    { icon: "file-diff", label: "session.empty.suggest.changes" },
+    { icon: "flask-conical", label: "session.empty.suggest.tests" },
   ] as const;
   return (
     <div
@@ -71,7 +73,10 @@ export function SessionEmpty(props: {
                 class="group h-auto min-h-[var(--control-md)] min-w-0 justify-start whitespace-normal rounded-lg bg-card px-3 py-1.5 text-left text-xs font-normal text-foreground/90 hover:border-input"
                 onClick={() => props.onPick?.(t(item.label))}
               >
-                <Icon name={item.icon} class="size-3.5 text-muted-foreground transition-colors group-hover:text-primary group-focus-visible:text-primary" />
+                <Icon
+                  name={item.icon}
+                  class="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary group-focus-visible:text-primary"
+                />
                 {t(item.label)}
               </Button>
             )}
@@ -85,12 +90,12 @@ export function SessionEmpty(props: {
         {(hints) => (
           <div class="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-2xs text-muted-foreground">
             <Show when={hints().mention}>
-              <Hint keys="@">{t("session.empty.mention")}</Hint>
+              <Hint keys={["@"]}>{t("session.empty.mention")}</Hint>
             </Show>
             <Show when={hints().command}>
-              <Hint keys="/">{t("session.empty.command")}</Hint>
+              <Hint keys={["/"]}>{t("session.empty.command")}</Hint>
             </Show>
-            <Hint keys="⇧ ↵">{t("session.empty.newline")}</Hint>
+            <Hint keys={newlineKeys()}>{t("session.empty.newline")}</Hint>
           </div>
         )}
       </Show>
@@ -98,12 +103,18 @@ export function SessionEmpty(props: {
   );
 }
 
-function Hint(props: { keys: string; children: JSX.Element }) {
+function Hint(props: { keys: readonly string[]; children: JSX.Element }) {
   return (
     <span class="inline-flex items-center gap-1.5">
-      <kbd class="inline-flex h-5 min-w-5 items-center justify-center rounded-sm border border-border bg-secondary/50 px-1.5 font-mono text-2xs text-foreground/80">
-        {props.keys}
-      </kbd>
+      <span class="inline-flex items-center gap-1">
+        <For each={props.keys}>
+          {(key) => (
+            <kbd class="inline-flex h-5 min-w-5 items-center justify-center rounded-sm border border-border bg-secondary/50 px-1.5 font-mono text-[11px] leading-none text-foreground/80">
+              {key}
+            </kbd>
+          )}
+        </For>
+      </span>
       <span>{props.children}</span>
     </span>
   );

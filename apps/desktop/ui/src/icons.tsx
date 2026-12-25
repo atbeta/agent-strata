@@ -32,6 +32,9 @@ export type Name =
   | "trash"
   | "eraser"
   | "wrap-text"
+  | "compass"
+  | "file-diff"
+  | "flask-conical"
 
   | "spark"
   | "scroll-text"
@@ -473,6 +476,33 @@ function glyphFor(name: Name, cls: string | undefined): JSX.Element {
         <path d="M3 12h14.5a1 1 0 0 1 0 7H13" />
         <path d="M3 19h6" />
         <path d="M3 5h18" />
+      </Glyph>
+    );
+  // Lucide `compass` (24 grid, verbatim): explore/explain a project.
+  if (name === "compass")
+    return (
+      <Glyph class={cls} box="0 0 24 24" weight="2.25">
+        <circle cx="12" cy="12" r="10" />
+        <path d="m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z" />
+      </Glyph>
+    );
+  // Lucide `file-diff` (24 grid, verbatim): uncommitted file changes.
+  if (name === "file-diff")
+    return (
+      <Glyph class={cls} box="0 0 24 24" weight="2.25">
+        <path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z" />
+        <path d="M9 10h6" />
+        <path d="M12 13V7" />
+        <path d="M9 17h6" />
+      </Glyph>
+    );
+  // Lucide `flask-conical` (24 grid, verbatim): run tests.
+  if (name === "flask-conical")
+    return (
+      <Glyph class={cls} box="0 0 24 24" weight="2.25">
+        <path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2" />
+        <path d="M6.453 15h11.094" />
+        <path d="M8.5 2h7" />
       </Glyph>
     );
   if (name === "spark")

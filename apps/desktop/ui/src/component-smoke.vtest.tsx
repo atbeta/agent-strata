@@ -581,7 +581,11 @@ test("empty sessions offer localized drafts only where a composer is attached", 
     <SessionEmpty workspace="/work/demo" hints={{ mention: true, command: false }} onPick={pick} />
   ), host);
   try {
-    expect(host.querySelectorAll("kbd")).toHaveLength(2);
+    expect([...host.querySelectorAll("kbd")].map((el) => el.textContent)).toEqual([
+      "@",
+      "Shift",
+      expect.stringMatching(/^(Return|Enter)$/),
+    ]);
     expect(host.querySelectorAll("button")).toHaveLength(3);
     setLocale("en");
     host.querySelector("button")!.click();
