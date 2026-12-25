@@ -712,7 +712,6 @@ export default {
   "skills.noConnectionsHint": "请前往「{section}」连接 OpenCode。",
   "skills.connection": "连接",
   "skills.workspace": "工作区",
-  "skills.workspaceHint": "项目技能从该工作区读取；全局技能对所有工作区生效。",
   "skills.noWorkspace": "没有已知工作区",
   "skills.remoteHint": "这是远程服务器上的工作区。技能可以查看，但不能在本机编辑。",
   "skills.installed": "已发现的技能",
@@ -1089,7 +1088,6 @@ export default {
   "settings.backends.schemaDrift": "当前 OpenCode 版本与协议适配存在差异。",
   "settings.about.title": "应用",
   "settings.about.tagline": "面向多智能体的统一桌面工作台。",
-  "settings.about.version": "版本",
   "settings.about.source": "源代码",
   "settings.about.sourceHint": "可在项目仓库提交问题或反馈。",
 

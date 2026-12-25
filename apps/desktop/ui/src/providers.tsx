@@ -127,7 +127,7 @@ function ProviderDetail(props: {
   );
 
   return (
-    <div class="mt-1.5 rounded-md bg-secondary/35 px-3.5 py-3">
+    <div class="mt-1.5 mb-0.5 rounded-md bg-secondary/35 px-2 py-2.5">
       {/* The sign-in flow takes the whole panel: it is a sequence of steps, not
           a form you keep editing beside a list of alternatives. */}
       <Show

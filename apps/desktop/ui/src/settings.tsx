@@ -378,7 +378,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
     SETTINGS_SECTIONS.find((item) => item.id === section()) ?? SETTINGS_SECTIONS[0];
   const wideSection = () =>
     section() === "plugins" || section() === "skills" || section() === "mcp";
-  const navDividerBefore = new Set(["backends", "permission"]);
+  const navDividerBefore = new Set(["backends", "about"]);
 
   return (
     // Anchored to the left edge rather than centred: a settings page is a
@@ -387,7 +387,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
     <div ref={page} class="flex w-full flex-col items-start gap-5 px-5 py-6 @min-[880px]/main:flex-row @min-[880px]/main:gap-8 @min-[880px]/main:p-8">
       {/* Pin the flex item itself. A sticky nav in a wrapper of the same
           height has no room to travel. Narrow windows keep wrapping tabs. */}
-      <div class="w-full shrink-0 @min-[880px]/main:sticky @min-[880px]/main:top-8 @min-[880px]/main:w-44">
+      <div class="w-full shrink-0 @min-[880px]/main:sticky @min-[880px]/main:top-8 @min-[880px]/main:w-fit @min-[880px]/main:min-w-44">
         <nav class="flex flex-wrap gap-1 @min-[880px]/main:flex-col @min-[880px]/main:gap-0.5" role="tablist" aria-label={t("settings.title")}>
           <For each={SETTINGS_SECTIONS}>
             {(item, index) => (
@@ -640,12 +640,14 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
       <Group>
         <Card>
           <div class="flex flex-col items-center py-7 text-center">
-            <img
-              src="/favicon.svg"
-              alt=""
-              draggable={false}
-              class="size-16 rounded-2xl"
-            />
+            <div class="size-14 overflow-hidden rounded-[13px] ring-1 ring-foreground/10">
+              <img
+                src="/favicon.svg"
+                alt=""
+                draggable={false}
+                class="-m-1 block size-16 max-w-none"
+              />
+            </div>
             <div class="mt-3 flex items-center gap-2">
               <span class="text-base font-semibold tracking-tight text-foreground">{APP_NAME}</span>
               <span class="rounded-sm bg-secondary/70 px-1.5 py-0.5 font-mono text-2xs tabular-nums text-muted-foreground">

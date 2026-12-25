@@ -382,312 +382,320 @@ export function PluginSettings(props: {
               <div class={props.pluginId ? "min-w-0" : "hidden min-w-0 @min-[1100px]/main:block"}>
               <Show
                 when={activePluginId()}
+                fallback={
+                  <EmptyState
+                    icon="plug"
+                    layout="inline"
+                    title={t("settings.plugins.select")}
+                    description={t("settings.plugins.selectHint")}
+                  />
+                }
               >
-                <Show
-                  when={selected()?.id}
-                  keyed
-                  fallback={
-                    <EmptyState
-                      icon="plug"
-                      layout="inline"
-                      title={t("settings.plugins.notFound")}
-                      description={t("settings.plugins.notFoundHint")}
-                      action={
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => { location.hash = "/settings/plugins"; }}
-                        >
-                          {t("settings.plugins.back")}
-                        </Button>
-                      }
-                    />
-                  }
-                >
-                  {(id) => {
-                    const plugin = () => selected()!;
-                    const name = () => pluginDisplayName(plugin().id, plugin().name);
-                    const busy = () => busyId() === plugin().id;
-                    const transitional = () => plugin().state === "starting" || plugin().state === "stopping";
-                    const restartConfirming = () => confirming() === `${plugin().id}:restart`;
-                    return (
-                      <section data-plugin-detail={id} class="min-w-0">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="quiet"
-                          class="-ml-2 mb-4 @min-[1100px]/main:hidden"
-                          onClick={() => { location.hash = "/settings/plugins"; }}
-                        >
-                          <Icon name="arrow-left" class="size-3.5" />
-                          {t("settings.plugins.back")}
-                        </Button>
+                  <Show
+                    when={selected()?.id}
+                    keyed
+                    fallback={
+                      <EmptyState
+                        icon="plug"
+                        layout="inline"
+                        title={t("settings.plugins.notFound")}
+                        description={t("settings.plugins.notFoundHint")}
+                        action={
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => { location.hash = "/settings/plugins"; }}
+                          >
+                            {t("settings.plugins.back")}
+                          </Button>
+                        }
+                      />
+                    }
+                  >
+                    {(id) => {
+                      const plugin = () => selected()!;
+                      const name = () => pluginDisplayName(plugin().id, plugin().name);
+                      const busy = () => busyId() === plugin().id;
+                      const transitional = () => plugin().state === "starting" || plugin().state === "stopping";
+                      const restartConfirming = () => confirming() === `${plugin().id}:restart`;
+                      return (
+                        <section data-plugin-detail={id} class="min-w-0">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="quiet"
+                            class="-ml-2 mb-4 @min-[1100px]/main:hidden"
+                            onClick={() => { location.hash = "/settings/plugins"; }}
+                          >
+                            <Icon name="arrow-left" class="size-3.5" />
+                            {t("settings.plugins.back")}
+                          </Button>
 
-                        <header class="flex items-start gap-3.5">
-                          <span class="flex size-11 shrink-0 items-center justify-center rounded-xl bg-secondary/70 text-foreground/80">
-                            <Icon name={pluginDisplayIcon(plugin().id, plugin().icon)} class="size-5" />
-                          </span>
-                          <div class="min-w-0 flex-1">
-                            <div class="flex items-start justify-between gap-4">
-                              <div class="min-w-0">
-                                <h3 class="truncate text-lg font-semibold tracking-tight text-foreground">{name()}</h3>
-                                <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
-                                  <span class="font-mono">v{plugin().version}</span>
-                                  <span aria-hidden="true">·</span>
-                                  <span class="flex items-center gap-1.5">
-                                    <span class={`size-1.5 rounded-full ${STATE_TONES[plugin().state]}`} />
-                                    {t(STATE_KEYS[plugin().state])}
-                                  </span>
-                                </div>
-                              </div>
-                              <Switch
-                                checked={plugin().state !== "disabled"}
-                                disabled={busy() || transitional()}
-                                aria-label={t(
-                                  plugin().state === "disabled" ? "settings.plugins.enable" : "settings.plugins.disable",
-                                  { name: name() },
-                                )}
-                                onChange={(next) => request(plugin(), next ? "enable" : "disable")}
-                              />
-                            </div>
-                            <Show when={pluginDisplayDescription(plugin().id, plugin().description)}>
-                              <p class="mt-3 max-w-2xl text-xs leading-5 text-muted-foreground">
-                                {pluginDisplayDescription(plugin().id, plugin().description)}
-                              </p>
-                            </Show>
-                          </div>
-                        </header>
-
-                        {messages(plugin())}
-
-                        <DetailTabs
-                          value={detailTab()}
-                          settings={hasSettings(plugin())}
-                          guide={pluginDisplayGuide(plugin().id).length > 0}
-                          onChange={setDetailTab}
-                        />
-
-                        <div id="plugin-detail-panel" role="tabpanel" class="mt-5">
-                          <Show when={detailTab() === "settings"}>
-                            <Show when={plugin().ui?.settings?.component}>
-                              <PluginSettingsComponent
-                                name={plugin().ui!.settings!.component}
-                                disabled={plugin().state !== "running"}
-                                onEnable={() => request(plugin(), "enable")}
-                                onChanged={refreshPlugins}
-                              />
-                            </Show>
-                            <Show when={plugin().settings}>
-                              <div class={plugin().ui?.settings?.component ? "mt-6" : ""}>
-                                <Show when={plugin().ui?.settings?.component}>
-                                  <h4 class="mb-2 text-xs font-medium text-foreground">
-                                    {t("settings.plugins.settings")}
-                                  </h4>
-                                </Show>
-                                <Card>
-                                  <For each={Object.entries(plugin().settings!.schema.properties)}>
-                                    {([key, setting]) => (
-                                      <Row
-                                        label={pluginSettingTitle(plugin().id, key, setting.title ?? key)}
-                                        hint={setting.description
-                                          ? pluginSettingDescription(plugin().id, key, setting.description)
-                                          : undefined}
-                                      >
-                                        <Show when={setting.type === "boolean"}>
-                                          <Switch
-                                            checked={String(settingValue(plugin(), key)) === "true"}
-                                            aria-label={pluginSettingTitle(plugin().id, key, key)}
-                                            onChange={(next) => setSetting(plugin(), key, next ? "true" : "false")}
-                                          />
-                                        </Show>
-                                        <Show when={setting.type === "enum"}>
-                                          <Segmented
-                                            label={pluginSettingTitle(plugin().id, key, key)}
-                                            value={String(settingValue(plugin(), key) ?? "")}
-                                            options={(setting.enum ?? []).map((value) => ({
-                                              id: value,
-                                              label: pluginSettingValueLabel(plugin().id, key, value),
-                                            }))}
-                                            onChange={(value) => setSetting(plugin(), key, value)}
-                                          />
-                                        </Show>
-                                        <Show when={setting.type === "string" || setting.type === "number"}>
-                                          <Show
-                                            when={
-                                              setting.type === "number" &&
-                                              setting.minimum !== undefined &&
-                                              setting.maximum !== undefined
-                                            }
-                                            fallback={
-                                              <TextFieldInput
-                                                type="text"
-                                                inputmode={setting.type === "number" ? "numeric" : undefined}
-                                                value={String(settingValue(plugin(), key) ?? "")}
-                                                onInput={(e) => setSetting(plugin(), key, e.currentTarget.value)}
-                                              />
-                                            }
-                                          >
-                                            <div class="flex h-8 w-full items-center gap-3">
-                                              <RangeField
-                                                min={setting.minimum}
-                                                max={setting.maximum}
-                                                step={setting.step ?? 1}
-                                                value={String(settingValue(plugin(), key) ?? "")}
-                                                aria-label={pluginSettingTitle(plugin().id, key, key)}
-                                                onInput={(e) => setSetting(plugin(), key, e.currentTarget.value)}
-                                              />
-                                              <span class="w-14 shrink-0 text-right text-2xs text-muted-foreground">
-                                                {String(settingValue(plugin(), key) ?? "")}{setting.unit}
-                                              </span>
-                                            </div>
-                                          </Show>
-                                        </Show>
-                                      </Row>
-                                    )}
-                                  </For>
-                                </Card>
-                                <Show when={draft()[plugin().id] || savedFeedback()[plugin().id]}>
-                                  <div class="sticky bottom-0 z-10 -mx-1 mt-3 flex justify-end gap-2 border-t border-border bg-background/95 px-1 py-3 backdrop-blur">
-                                    <Show
-                                      when={draft()[plugin().id]}
-                                      fallback={
-                                        <p role="status" class="flex items-center gap-1.5 text-xs text-emerald-500">
-                                          <Icon name="check" class="size-3.5" />
-                                          {savedFeedback()[plugin().id]}
-                                        </p>
-                                      }
-                                    >
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="quiet"
-                                        disabled={savingId() === plugin().id}
-                                        onClick={() => discardSettings(plugin())}
-                                      >
-                                        {t("confirm.cancel")}
-                                      </Button>
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        disabled={savingId() === plugin().id}
-                                        aria-busy={savingId() === plugin().id}
-                                        onClick={() => void saveSettings(plugin())}
-                                      >
-                                        {savingId() === plugin().id
-                                          ? t("settings.plugins.settings.saving")
-                                          : plugin().state === "running" || plugin().state === "starting"
-                                            ? t("settings.plugins.settings.save")
-                                            : t("settings.plugins.settings.saveOnly")}
-                                      </Button>
-                                    </Show>
+                          <header class="flex items-start gap-3.5">
+                            <span class="flex size-11 shrink-0 items-center justify-center rounded-xl bg-secondary/70 text-foreground/80">
+                              <Icon name={pluginDisplayIcon(plugin().id, plugin().icon)} class="size-5" />
+                            </span>
+                            <div class="min-w-0 flex-1">
+                              <div class="flex items-start justify-between gap-4">
+                                <div class="min-w-0">
+                                  <h3 class="truncate text-lg font-semibold tracking-tight text-foreground">{name()}</h3>
+                                  <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
+                                    <span class="font-mono">v{plugin().version}</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span class="flex items-center gap-1.5">
+                                      <span class={`size-1.5 rounded-full ${STATE_TONES[plugin().state]}`} />
+                                      {t(STATE_KEYS[plugin().state])}
+                                    </span>
                                   </div>
-                                </Show>
+                                </div>
+                                <Switch
+                                  checked={plugin().state !== "disabled"}
+                                  disabled={busy() || transitional()}
+                                  aria-label={t(
+                                    plugin().state === "disabled" ? "settings.plugins.enable" : "settings.plugins.disable",
+                                    { name: name() },
+                                  )}
+                                  onChange={(next) => request(plugin(), next ? "enable" : "disable")}
+                                />
                               </div>
-                            </Show>
-                          </Show>
-
-                          <Show when={detailTab() === "guide"}>
-                            <div class="flex flex-col gap-3">
-                              <For each={pluginDisplayGuide(plugin().id)}>
-                                {(section) => (
-                                  <section class="surface-card rounded-lg border border-border bg-card p-4">
-                                    <div class="flex items-start gap-3">
-                                      <span class="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary/70 text-muted-foreground">
-                                        <Icon name={section.icon} class="size-3.5" />
-                                      </span>
-                                      <div class="min-w-0 flex-1">
-                                        <h4 class="text-sm font-medium text-foreground">{section.title}</h4>
-                                        <p class="mt-1 text-xs leading-5 text-muted-foreground">{section.body}</p>
-                                        <Show when={section.items && section.items.length > 0}>
-                                          <ul class="mt-2.5 flex flex-col gap-1.5 text-2xs leading-5 text-muted-foreground">
-                                            <For each={section.items}>
-                                              {(item) => (
-                                                <li class="flex items-start gap-2">
-                                                  <span class="mt-2 size-1 shrink-0 rounded-full bg-muted-foreground/60" aria-hidden="true" />
-                                                  <span>{item}</span>
-                                                </li>
-                                              )}
-                                            </For>
-                                          </ul>
-                                        </Show>
-                                      </div>
-                                    </div>
-                                  </section>
-                                )}
-                              </For>
+                              <Show when={pluginDisplayDescription(plugin().id, plugin().description)}>
+                                <p class="mt-3 max-w-2xl text-xs leading-5 text-muted-foreground">
+                                  {pluginDisplayDescription(plugin().id, plugin().description)}
+                                </p>
+                              </Show>
                             </div>
-                          </Show>
+                          </header>
 
-                          <Show when={detailTab() === "capabilities"}>
-                            <dl class="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-4 gap-y-4 surface-card rounded-lg border border-border bg-card p-4 text-xs">
-                              <dt class="text-muted-foreground">{t("settings.plugins.tools")}</dt>
-                              <dd>
-                                <Show when={plugin().tools.length > 0} fallback={t("settings.plugins.none")}>
-                                  <div class="flex flex-wrap gap-1.5">
-                                    <For each={plugin().tools}>
-                                      {(tool) => (
-                                        <code class="rounded-sm bg-secondary/70 px-1.5 py-0.5 font-mono text-2xs">
-                                          {plugin().id}_{tool.name}
-                                        </code>
+                          {messages(plugin())}
+
+                          <DetailTabs
+                            value={detailTab()}
+                            settings={hasSettings(plugin())}
+                            guide={pluginDisplayGuide(plugin().id).length > 0}
+                            onChange={setDetailTab}
+                          />
+
+                          <div id="plugin-detail-panel" role="tabpanel" class="mt-5">
+                            <Show when={detailTab() === "settings"}>
+                              <Show when={plugin().ui?.settings?.component}>
+                                <PluginSettingsComponent
+                                  name={plugin().ui!.settings!.component}
+                                  disabled={plugin().state !== "running"}
+                                  onEnable={() => request(plugin(), "enable")}
+                                  onChanged={refreshPlugins}
+                                />
+                              </Show>
+                              <Show when={plugin().settings}>
+                                <div class={plugin().ui?.settings?.component ? "mt-6" : ""}>
+                                  <Show when={plugin().ui?.settings?.component}>
+                                    <h4 class="mb-2 text-xs font-medium text-foreground">
+                                      {t("settings.plugins.settings")}
+                                    </h4>
+                                  </Show>
+                                  <Card>
+                                    <For each={Object.entries(plugin().settings!.schema.properties)}>
+                                      {([key, setting]) => (
+                                        <Row
+                                          label={pluginSettingTitle(plugin().id, key, setting.title ?? key)}
+                                          hint={setting.description
+                                            ? pluginSettingDescription(plugin().id, key, setting.description)
+                                            : undefined}
+                                        >
+                                          <Show when={setting.type === "boolean"}>
+                                            <Switch
+                                              checked={String(settingValue(plugin(), key)) === "true"}
+                                              aria-label={pluginSettingTitle(plugin().id, key, key)}
+                                              onChange={(next) => setSetting(plugin(), key, next ? "true" : "false")}
+                                            />
+                                          </Show>
+                                          <Show when={setting.type === "enum"}>
+                                            <Segmented
+                                              label={pluginSettingTitle(plugin().id, key, key)}
+                                              value={String(settingValue(plugin(), key) ?? "")}
+                                              options={(setting.enum ?? []).map((value) => ({
+                                                id: value,
+                                                label: pluginSettingValueLabel(plugin().id, key, value),
+                                              }))}
+                                              onChange={(value) => setSetting(plugin(), key, value)}
+                                            />
+                                          </Show>
+                                          <Show when={setting.type === "string" || setting.type === "number"}>
+                                            <Show
+                                              when={
+                                                setting.type === "number" &&
+                                                setting.minimum !== undefined &&
+                                                setting.maximum !== undefined
+                                              }
+                                              fallback={
+                                                <TextFieldInput
+                                                  type="text"
+                                                  inputmode={setting.type === "number" ? "numeric" : undefined}
+                                                  value={String(settingValue(plugin(), key) ?? "")}
+                                                  onInput={(e) => setSetting(plugin(), key, e.currentTarget.value)}
+                                                />
+                                              }
+                                            >
+                                              <div class="flex h-8 w-full items-center gap-3">
+                                                <RangeField
+                                                  min={setting.minimum}
+                                                  max={setting.maximum}
+                                                  step={setting.step ?? 1}
+                                                  value={String(settingValue(plugin(), key) ?? "")}
+                                                  aria-label={pluginSettingTitle(plugin().id, key, key)}
+                                                  onInput={(e) => setSetting(plugin(), key, e.currentTarget.value)}
+                                                />
+                                                <span class="w-14 shrink-0 text-right text-2xs text-muted-foreground">
+                                                  {String(settingValue(plugin(), key) ?? "")}{setting.unit}
+                                                </span>
+                                              </div>
+                                            </Show>
+                                          </Show>
+                                        </Row>
                                       )}
                                     </For>
-                                  </div>
-                                </Show>
-                              </dd>
-                              <dt class="text-muted-foreground">{t("settings.plugins.resources")}</dt>
-                              <dd class="break-words font-mono text-2xs leading-5">
-                                {plugin().resources.length
-                                  ? plugin().resources.map((resource) => resource.key).join(", ")
-                                  : t("settings.plugins.none")}
-                              </dd>
-                              <dt class="text-muted-foreground">{t("settings.plugins.panel")}</dt>
-                              <dd>
-                                {plugin().panel
-                                  ? `${pluginDisplayName(plugin().id, plugin().panel!.title)} (${plugin().panel!.kind})`
-                                  : t("settings.plugins.none")}
-                              </dd>
-                              <dt class="text-muted-foreground">{t("settings.plugins.hooks")}</dt>
-                              <dd>{hookSummary(plugin())}</dd>
-                            </dl>
-                          </Show>
-
-                          <Show when={detailTab() === "about"}>
-                            <dl class="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-4 gap-y-3 surface-card rounded-lg border border-border bg-card p-4 text-xs">
-                              <dt class="text-muted-foreground">{t("settings.plugins.id")}</dt>
-                              <dd><code class="font-mono text-2xs">{plugin().id}</code></dd>
-                              <dt class="text-muted-foreground">{t("settings.plugins.version")}</dt>
-                              <dd class="font-mono text-2xs">{plugin().version}</dd>
-                            </dl>
-                            <Show when={plugin().state !== "disabled"}>
-                              <div class="mt-4 flex flex-col gap-3 surface-card rounded-lg border border-border bg-card p-4 @min-[560px]/main:flex-row @min-[560px]/main:items-center @min-[560px]/main:justify-between">
-                                <div>
-                                  <p class="text-sm font-medium text-foreground">{t("settings.plugins.restart")}</p>
-                                  <p class="mt-1 max-w-xl text-2xs leading-4 text-muted-foreground">
-                                    {t("settings.plugins.restartHint")}
-                                  </p>
+                                  </Card>
+                                  <Show when={draft()[plugin().id] || savedFeedback()[plugin().id]}>
+                                    <div class="sticky bottom-0 z-10 -mx-1 mt-3 flex justify-end gap-2 border-t border-border bg-background/95 px-1 py-3 backdrop-blur">
+                                      <Show
+                                        when={draft()[plugin().id]}
+                                        fallback={
+                                          <p role="status" class="flex items-center gap-1.5 text-xs text-emerald-500">
+                                            <Icon name="check" class="size-3.5" />
+                                            {savedFeedback()[plugin().id]}
+                                          </p>
+                                        }
+                                      >
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="quiet"
+                                          disabled={savingId() === plugin().id}
+                                          onClick={() => discardSettings(plugin())}
+                                        >
+                                          {t("confirm.cancel")}
+                                        </Button>
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          disabled={savingId() === plugin().id}
+                                          aria-busy={savingId() === plugin().id}
+                                          onClick={() => void saveSettings(plugin())}
+                                        >
+                                          {savingId() === plugin().id
+                                            ? t("settings.plugins.settings.saving")
+                                            : plugin().state === "running" || plugin().state === "starting"
+                                              ? t("settings.plugins.settings.save")
+                                              : t("settings.plugins.settings.saveOnly")}
+                                        </Button>
+                                      </Show>
+                                    </div>
+                                  </Show>
                                 </div>
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant={restartConfirming() ? "destructive" : "outline"}
-                                  class="shrink-0"
-                                  disabled={busy() || transitional()}
-                                  onClick={() => request(plugin(), "restart")}
-                                >
-                                  {restartConfirming()
-                                    ? t("settings.plugins.restartConfirm")
-                                    : t("settings.plugins.restart")}
-                                </Button>
+                              </Show>
+                            </Show>
+
+                            <Show when={detailTab() === "guide"}>
+                              <div class="flex flex-col gap-3">
+                                <For each={pluginDisplayGuide(plugin().id)}>
+                                  {(section) => (
+                                    <section class="surface-card rounded-lg border border-border bg-card p-4">
+                                      <div class="flex items-start gap-3">
+                                        <span class="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary/70 text-muted-foreground">
+                                          <Icon name={section.icon} class="size-3.5" />
+                                        </span>
+                                        <div class="min-w-0 flex-1">
+                                          <h4 class="text-sm font-medium text-foreground">{section.title}</h4>
+                                          <p class="mt-1 text-xs leading-5 text-muted-foreground">{section.body}</p>
+                                          <Show when={section.items && section.items.length > 0}>
+                                            <ul class="mt-2.5 flex flex-col gap-1.5 text-2xs leading-5 text-muted-foreground">
+                                              <For each={section.items}>
+                                                {(item) => (
+                                                  <li class="flex items-start gap-2">
+                                                    <span class="mt-2 size-1 shrink-0 rounded-full bg-muted-foreground/60" aria-hidden="true" />
+                                                    <span>{item}</span>
+                                                  </li>
+                                                )}
+                                              </For>
+                                            </ul>
+                                          </Show>
+                                        </div>
+                                      </div>
+                                    </section>
+                                  )}
+                                </For>
                               </div>
                             </Show>
-                          </Show>
-                        </div>
-                      </section>
-                    );
-                  }}
+
+                            <Show when={detailTab() === "capabilities"}>
+                              <dl class="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-4 gap-y-4 surface-card rounded-lg border border-border bg-card p-4 text-xs">
+                                <dt class="text-muted-foreground">{t("settings.plugins.tools")}</dt>
+                                <dd>
+                                  <Show when={plugin().tools.length > 0} fallback={t("settings.plugins.none")}>
+                                    <div class="flex flex-wrap gap-1.5">
+                                      <For each={plugin().tools}>
+                                        {(tool) => (
+                                          <code class="rounded-sm bg-secondary/70 px-1.5 py-0.5 font-mono text-2xs">
+                                            {plugin().id}_{tool.name}
+                                          </code>
+                                        )}
+                                      </For>
+                                    </div>
+                                  </Show>
+                                </dd>
+                                <dt class="text-muted-foreground">{t("settings.plugins.resources")}</dt>
+                                <dd class="break-words font-mono text-2xs leading-5">
+                                  {plugin().resources.length
+                                    ? plugin().resources.map((resource) => resource.key).join(", ")
+                                    : t("settings.plugins.none")}
+                                </dd>
+                                <dt class="text-muted-foreground">{t("settings.plugins.panel")}</dt>
+                                <dd>
+                                  {plugin().panel
+                                    ? `${pluginDisplayName(plugin().id, plugin().panel!.title)} (${plugin().panel!.kind})`
+                                    : t("settings.plugins.none")}
+                                </dd>
+                                <dt class="text-muted-foreground">{t("settings.plugins.hooks")}</dt>
+                                <dd>{hookSummary(plugin())}</dd>
+                              </dl>
+                            </Show>
+
+                            <Show when={detailTab() === "about"}>
+                              <dl class="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-4 gap-y-3 surface-card rounded-lg border border-border bg-card p-4 text-xs">
+                                <dt class="text-muted-foreground">{t("settings.plugins.id")}</dt>
+                                <dd><code class="font-mono text-2xs">{plugin().id}</code></dd>
+                                <dt class="text-muted-foreground">{t("settings.plugins.version")}</dt>
+                                <dd class="font-mono text-2xs">{plugin().version}</dd>
+                              </dl>
+                              <Show when={plugin().state !== "disabled"}>
+                                <div class="mt-4 flex flex-col gap-3 surface-card rounded-lg border border-border bg-card p-4 @min-[560px]/main:flex-row @min-[560px]/main:items-center @min-[560px]/main:justify-between">
+                                  <div>
+                                    <p class="text-sm font-medium text-foreground">{t("settings.plugins.restart")}</p>
+                                    <p class="mt-1 max-w-xl text-2xs leading-4 text-muted-foreground">
+                                      {t("settings.plugins.restartHint")}
+                                    </p>
+                                  </div>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant={restartConfirming() ? "destructive" : "outline"}
+                                    class="shrink-0"
+                                    disabled={busy() || transitional()}
+                                    onClick={() => request(plugin(), "restart")}
+                                  >
+                                    {restartConfirming()
+                                      ? t("settings.plugins.restartConfirm")
+                                      : t("settings.plugins.restart")}
+                                  </Button>
+                                </div>
+                              </Show>
+                            </Show>
+                          </div>
+                        </section>
+                      );
+                    }}
+                  </Show>
                 </Show>
-              </Show>
               </div>
             </div>
           </Show>

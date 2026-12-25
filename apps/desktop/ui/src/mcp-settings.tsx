@@ -477,7 +477,7 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
                 <span class="truncate">{currentConn() ? connectionName(currentConn()!) : "—"}</span>
                 <Icon name="chevron" class="size-3 shrink-0 text-muted-foreground" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent>
+              <DropdownMenuContent class="max-h-80 w-[var(--kb-popper-anchor-width)] min-w-0 overflow-y-auto">
                 <For each={opencodeConns()}>
                   {(conn) => (
                     <DropdownMenuItem
@@ -489,7 +489,10 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
                         setAuthCode("");
                       }}
                     >
-                      {connectionName(conn)}
+                      <span class="min-w-0 flex-1 truncate">{connectionName(conn)}</span>
+                      <Show when={currentConn()?.id === conn.id}>
+                        <Icon name="check" class="size-3" />
+                      </Show>
                     </DropdownMenuItem>
                   )}
                 </For>
@@ -506,14 +509,20 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
                 </span>
                 <Icon name="chevron" class="size-3 shrink-0 text-muted-foreground" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent>
+              <DropdownMenuContent class="max-h-80 w-[var(--kb-popper-anchor-width)] min-w-0 overflow-y-auto">
                 <DropdownMenuItem onSelect={() => setSelectedWorkspace("")}>
-                  {t("settings.mcp.allGlobal")}
+                  <span class="min-w-0 flex-1 truncate">{t("settings.mcp.allGlobal")}</span>
+                  <Show when={!selectedWorkspace()}>
+                    <Icon name="check" class="size-3" />
+                  </Show>
                 </DropdownMenuItem>
                 <For each={data()?.workspaces ?? []}>
                   {(ws) => (
                     <DropdownMenuItem onSelect={() => setSelectedWorkspace(ws.directory)}>
-                      {ws.name || folderLabel(ws.directory)}
+                      <span class="min-w-0 flex-1 truncate">{ws.name || folderLabel(ws.directory)}</span>
+                      <Show when={selectedWorkspace() === ws.directory}>
+                        <Icon name="check" class="size-3" />
+                      </Show>
                     </DropdownMenuItem>
                   )}
                 </For>

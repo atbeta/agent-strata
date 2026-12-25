@@ -712,7 +712,6 @@ export default {
   "skills.noConnectionsHint": "Connect to OpenCode under {section} to view skills.",
   "skills.connection": "Connection",
   "skills.workspace": "Workspace",
-  "skills.workspaceHint": "Project skills are read from this workspace; global skills apply everywhere.",
   "skills.noWorkspace": "No known workspace",
   "skills.remoteHint": "This workspace is on a remote server. Its skills can be viewed, but not edited here.",
   "skills.installed": "Discovered skills",
@@ -1090,7 +1089,6 @@ export default {
   "settings.backends.schemaDrift": "OpenCode version differs from the expected adapter schema.",
   "settings.about.title": "Application",
   "settings.about.tagline": "A unified desktop workspace for coding agents.",
-  "settings.about.version": "Version",
   "settings.about.source": "Source",
   "settings.about.sourceHint": "Report issues or share feedback in the project repository.",
 
