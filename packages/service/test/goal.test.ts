@@ -557,6 +557,54 @@ describe("a goal continues the session when it goes idle", () => {
     run.stop();
   });
 
+  test("a finished abort does not hide a later failure from the retry count", async () => {
+    let aborts = 0;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = await boot({
+      "/session/ses_g/abort": async () => {
+        aborts += 1;
+        if (aborts === 1) return new Response(null, { status: 200 });
+        await held;
+        return new Response(null, { status: 500 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/abort`)).status).toBe(200);
+    expect((await run.view()).goal_interrupted).toBe(true);
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "keep going" })).status).toBe(200);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:05Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:06Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:07Z");
+    await run.waitFor(3);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:08Z");
+    const aborting = run.post(`/sessions/${encodeURIComponent(sid)}/abort`);
+    await Bun.sleep(20);
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:09Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:10Z");
+    release();
+    expect((await aborting).status).toBe(502);
+    await run.waitFor(4);
+    expect(run.prompts()).toHaveLength(4);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:11Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:12Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:13Z");
+    let view: Record<string, unknown> = {};
+    for (let i = 0; i < 40 && !view.goal_blocked; i++) {
+      await Bun.sleep(15);
+      view = await run.view();
+    }
+    expect(view.goal_blocked).toBe(true);
+    expect(run.prompts()).toHaveLength(4);
+    run.stop();
+  });
+
   test("a refused abort recounts a failure that landed while it was outstanding", async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => {

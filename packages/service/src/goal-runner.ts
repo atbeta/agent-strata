@@ -121,6 +121,9 @@ export class GoalRunner {
   /** Make an abort visible without making it an explicit pause. */
   interrupt(sessionId: string): void {
     if (!this.goalPaused.has(sessionId)) return;
+    // The abort finished. These flags only describe an abort that is still outstanding.
+    this.retryPaused.delete(sessionId);
+    this.retryTimerHeld.delete(sessionId);
     let view: SessionView;
     try {
       view = this.deps.sessionView(sessionId);
