@@ -557,6 +557,21 @@ describe("a goal continues the session when it goes idle", () => {
     run.stop();
   });
 
+  test("pausing a goal stops a waiting retry", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    expect((await run.hold(true)).status).toBe(200);
+    await Bun.sleep(80);
+    expect(run.prompts()).toHaveLength(1);
+    expect((await run.view()).goal_paused).toBe(true);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
   test("a reader message cancels a waiting retry", async () => {
     const run = await boot();
     await run.goal("PUT", "ship the fix");

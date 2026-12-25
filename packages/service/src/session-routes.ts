@@ -418,6 +418,7 @@ export async function sessionRoute(
           variant: body.variant,
           directory,
         });
+        deps.goalRunner.noteSendAccepted(sessionId);
         return Response.json({ ok: true });
       } catch (error) {
         deps.touched.delete(sessionId);
@@ -462,6 +463,7 @@ export async function sessionRoute(
           agent: body.agent,
           directory,
         });
+        deps.goalRunner.noteSendAccepted(sessionId);
         return Response.json({ ok: true });
       } catch (error) {
         deps.touched.delete(sessionId);

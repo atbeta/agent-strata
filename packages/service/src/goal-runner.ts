@@ -23,6 +23,8 @@ const GOAL_RETRY_DELAYS_MS = [5_000, 15_000, 30_000];
 interface GoalRetry {
   failures: number;
   reason: string;
+  /** The turn and message this count already covers, so a repeated idle is not a new failure. */
+  key?: string;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -30,6 +32,10 @@ export class GoalRunner {
   private readonly goalKicked = new Set<string>();
   private readonly goalPaused = new Set<string>();
   private readonly retries = new Map<string, GoalRetry>();
+  /** Sessions whose waiting retry was held for a reader send that has not finished. */
+  private readonly retryHeld = new Set<string>();
+  /** Retries held because an abort asked the backend to stop. */
+  private readonly retryPaused = new Set<string>();
   private readonly retryDelaysMs: readonly number[];
 
   constructor(
@@ -48,6 +54,7 @@ export class GoalRunner {
   handleEvent(event: EventInput): void {
     if (event.type === "session.status" && event.data.state === "busy") {
       this.goalKicked.delete(event.session_id);
+      this.retryHeld.delete(event.session_id);
     }
     // A session error proves the kicked run reached the backend; without this
     // a second idle would still be suppressed by the first continuation.
@@ -64,12 +71,19 @@ export class GoalRunner {
 
   pause(sessionId: string): void {
     this.goalPaused.add(sessionId);
-    this.holdRetry(sessionId);
+    if (this.holdRetry(sessionId)) this.retryPaused.add(sessionId);
   }
 
   unpause(sessionId: string): void {
     this.goalPaused.delete(sessionId);
-    this.resumeRetry(sessionId);
+    if (!this.retryPaused.delete(sessionId)) return;
+    const retry = this.retries.get(sessionId);
+    if (!retry || retry.timer) return;
+    if (!this.retryStillWanted(sessionId)) {
+      this.clearRetry(sessionId);
+      return;
+    }
+    this.armRetry(sessionId, retry);
   }
 
   /** Make an abort visible without making it an explicit pause. */
@@ -95,7 +109,7 @@ export class GoalRunner {
     this.goalPaused.delete(sessionId);
     // The reader's message is the next turn. A waiting retry must not land
     // beside it and become the last thing the agent answers.
-    this.holdRetry(sessionId);
+    if (this.holdRetry(sessionId)) this.retryHeld.add(sessionId);
     let view: SessionView;
     try {
       view = this.deps.sessionView(sessionId);
@@ -110,6 +124,8 @@ export class GoalRunner {
   reset(sessionId: string): void {
     this.goalPaused.delete(sessionId);
     this.goalKicked.delete(sessionId);
+    this.retryHeld.delete(sessionId);
+    this.retryPaused.delete(sessionId);
     this.clearRetry(sessionId);
   }
 
@@ -133,21 +149,49 @@ export class GoalRunner {
     const retry = this.retries.get(sessionId);
     if (retry?.timer) clearTimeout(retry.timer);
     this.retries.delete(sessionId);
+    this.retryHeld.delete(sessionId);
+    this.retryPaused.delete(sessionId);
   }
 
   /** Stop a waiting retry without forgetting how many failures it already counted. */
-  private holdRetry(sessionId: string): void {
+  private holdRetry(sessionId: string): boolean {
     const retry = this.retries.get(sessionId);
-    if (!retry?.timer) return;
+    if (!retry?.timer) return false;
     clearTimeout(retry.timer);
     retry.timer = undefined;
+    return true;
   }
 
-  /** Put back a retry that pause or a reader message held, without counting it again. */
+  /** The reader send that held the retry was accepted, so a later failure must not restart it. */
+  noteSendAccepted(sessionId: string): void {
+    this.retryHeld.delete(sessionId);
+  }
+
+  /** Put back the retry this failed send held, and only while that send is still the latest. */
   resumeRetry(sessionId: string): void {
+    if (!this.retryHeld.delete(sessionId)) return;
     const retry = this.retries.get(sessionId);
     if (!retry || retry.timer || this.goalPaused.has(sessionId)) return;
+    if (!this.retryStillWanted(sessionId)) {
+      this.clearRetry(sessionId);
+      return;
+    }
     this.armRetry(sessionId, retry);
+  }
+
+  /** A retry should wake again only while the goal is still allowed to continue. */
+  private retryStillWanted(sessionId: string): boolean {
+    if (this.goalPaused.has(sessionId) || this.goalKicked.has(sessionId)) return false;
+    let view: SessionView;
+    try {
+      view = this.deps.sessionView(sessionId);
+    } catch {
+      return true;
+    }
+    if (!view.goal || view.goal_met || view.goal_paused || view.goal_blocked) return false;
+    if (view.deleted || view.archived || view.status !== "active") return false;
+    if (view.busy || hasUnansweredMessage(view) || sessionAwaiting(view) || this.deps.hasPending(sessionId)) return false;
+    return true;
   }
 
   private armRetry(sessionId: string, retry: GoalRetry): void {
@@ -158,8 +202,20 @@ export class GoalRunner {
       current.timer = undefined;
       this.consider(sessionId, false, current.reason);
       const again = this.retries.get(sessionId);
-      if (again && !again.timer && !this.goalKicked.has(sessionId) && !this.goalPaused.has(sessionId)) {
+      if (again && !again.timer && this.retryStillWanted(sessionId)) {
         this.armRetry(sessionId, again);
+      } else if (again && !again.timer && !this.retryStillWanted(sessionId)) {
+        // A pause, a finished goal, or the reader's own turn owns the next step.
+        // Busy and an unanswered message are left held: their idle decides.
+        let view: SessionView | undefined;
+        try {
+          view = this.deps.sessionView(sessionId);
+        } catch {
+          view = undefined;
+        }
+        if (!view?.goal || view.goal_met || view.goal_paused || view.goal_blocked || view.deleted || view.archived) {
+          this.clearRetry(sessionId);
+        }
       }
     }, delay);
     timer.unref?.();
@@ -174,13 +230,18 @@ export class GoalRunner {
    */
   private retryLater(sessionId: string, goal: string, reason: string, view: SessionView): void {
     const current = this.retries.get(sessionId);
-    if (current?.timer) return;
+    const key = `${view.turns.at(-1)?.turn_id ?? ""}:${reason}`;
+    if (current?.timer && current.key === key) return;
+    if (current?.timer) {
+      clearTimeout(current.timer);
+      current.timer = undefined;
+    }
     const failures = (current?.failures ?? 0) + 1;
     if (failures > this.retryDelaysMs.length) {
       this.block(sessionId, goal, reason, view);
       return;
     }
-    this.armRetry(sessionId, { failures, reason });
+    this.armRetry(sessionId, { failures, reason, key });
   }
 
   consider(sessionId: string, atIdle = false, retryReason?: string): void {
@@ -203,6 +264,7 @@ export class GoalRunner {
         reply,
       })
     ) {
+      this.clearRetry(sessionId);
       this.deps.store.append([goalEvent(sessionId, { text: goal, met: true }, view)]);
       return;
     }
@@ -216,6 +278,7 @@ export class GoalRunner {
         reply,
       });
     if (goal && blockedReport) {
+      this.clearRetry(sessionId);
       this.deps.store.append([
         goalEvent(
           sessionId,
