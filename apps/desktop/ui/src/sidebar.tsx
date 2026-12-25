@@ -37,7 +37,7 @@ import {
   sidebarWidthLimit,
   writeSidebarWidth,
 } from "./sidebar-width";
-import type { WorkspaceCtl } from "./use-workspace";
+import type { OpenDirResult, WorkspaceCtl } from "./use-workspace";
 import { createWheelSmoother, type WheelSmoother } from "./smooth-wheel";
 import { SessionListItem } from "./sidebar-row";
 import { ComparePick } from "./compare-pick";
@@ -264,7 +264,8 @@ export function Sidebar(props: {
     setProjectFolds(next);
     writeStoredIds(PROJECT_FOLDS_KEY, [...next]);
   };
-  const [notice, setNotice] = fadeSignal("", 2400);
+  const [notice, setNotice] = fadeSignal("", 3000);
+  const [highlightedDir, setHighlightedDir] = fadeSignal("", 2200);
   const [justHidden, setJustHidden] = fadeSignal("", 6000);
   const copyProjectPath = async (dir: string) => {
     if (await copyText(dir)) setNotice(t("sidebar.project.copied"));
@@ -277,25 +278,48 @@ export function Sidebar(props: {
   /** Rows offered before a long group asks for the rest. */
   const PAGE = 10;
 
-  createEffect(() => {
-    const dir = props.focusDir?.();
-    if (!dir) return;
+  let revealRaf1: number | undefined;
+  let revealRaf2: number | undefined;
+  onCleanup(() => {
+    if (revealRaf1 !== undefined) cancelAnimationFrame(revealRaf1);
+    if (revealRaf2 !== undefined) cancelAnimationFrame(revealRaf2);
+  });
+
+  const revealDirectory = (dir: string) => {
     setRevealed((s) => {
       if (s.has(dir)) return s;
       const next = new Set(s);
       next.add(dir);
       return next;
     });
+    if (props.ws.worktreeOf(dir) !== undefined) setWorktreesOpen(true);
     const group = list().groups().find((g) => g.key === dir);
     if (group && (group.held ?? 0) > 0 && group.rows.length === 0) list().loadDirectory(dir);
     if (projectFolds().has(dir)) foldProjects([dir], false);
     setCollapsed((s) => foldGroups([dir], s, false));
-    props.clearFocusDir?.();
-    // After the uncollapse settles, not before — the group may not be in the
-    // DOM on the frame the effect runs.
-    requestAnimationFrame(() => {
-      document.querySelector(`[data-group="${CSS.escape(dir)}"]`)?.scrollIntoView({ block: "nearest" });
+    setHighlightedDir(dir);
+    // Wait for uncollapse, view switches, or newly added rows to mount before
+    // scrolling the section into view.
+    if (revealRaf1 !== undefined) cancelAnimationFrame(revealRaf1);
+    if (revealRaf2 !== undefined) cancelAnimationFrame(revealRaf2);
+    revealRaf1 = requestAnimationFrame(() => {
+      revealRaf1 = undefined;
+      revealRaf2 = requestAnimationFrame(() => {
+        revealRaf2 = undefined;
+        const root = scroller ?? document;
+        const target = [...root.querySelectorAll<HTMLElement>("[data-group]")].find(
+          (el) => el.dataset.group === dir,
+        );
+        target?.scrollIntoView?.({ block: "center" });
+      });
     });
+  };
+
+  createEffect(() => {
+    const dir = props.focusDir?.();
+    if (!dir) return;
+    revealDirectory(dir);
+    props.clearFocusDir?.();
   });
 
   /** Pinned and waiting are lanes; projects and days are places. The label
@@ -450,8 +474,44 @@ export function Sidebar(props: {
    * Done once here rather than at each call site, so the typed path and the
    * native picker cannot drift apart.
    */
-  const afterOpeningDirectory = () => {
+  const knownProjectDirs = () => {
+    const dirs = new Set<string>();
+    for (const g of list().groups()) if (g.dir) dirs.add(g.dir);
+    for (const s of list().sessions()) {
+      const ws = list().sessionWorkspace?.(s);
+      if (ws) dirs.add(ws);
+    }
+    return dirs;
+  };
+
+  /**
+   * A directory is a place, so opening one brings the places back into view,
+   * clears any filter hiding it, scrolls to it, spotlights it, and tells the
+   * reader whether it was added, restored, or already present.
+   *
+   * Done once here rather than at each call site, so the typed path and the
+   * native picker cannot drift apart.
+   */
+  const afterOpeningDirectory = (result: OpenDirResult) => {
     if (needsProjectView(list().lens())) list().setGroupBy("project");
+    // A directory the reader explicitly opened must actually become visible.
+    if (!list().groups().some((g) => g.key === result.dir)) {
+      const lens = list().lens();
+      if (lens.hideEmpty) list().setHideEmpty?.(false);
+      if (lens.query.trim()) list().setQuery?.("");
+      if (lens.status !== "all") list().setStatus?.("all");
+      if (lens.period !== "all") list().setPeriod?.("all");
+      if (lens.type !== "") list().setType?.("");
+    }
+    revealDirectory(result.dir);
+    const name = repoBase(result.dir);
+    const key =
+      result.status === "added"
+        ? "sidebar.project.didAdd"
+        : result.status === "restored"
+          ? "sidebar.project.didRestore"
+          : "sidebar.project.alreadyListed";
+    setNotice(t(key, { name }));
   };
 
   const renderGroup = (key: string) => {
@@ -496,18 +556,42 @@ export function Sidebar(props: {
       );
     /** Directory roots the tally still knows that the list has not loaded. */
     const olderCount = () =>
-      (group().count ?? 0) - (group().loaded ?? group().total);
+      Math.max(0, (group().count ?? 0) - (group().loaded ?? group().total));
+    const dirLoading = () =>
+      group().dir !== undefined && (list().dirLoading?.(group().dir) ?? false);
+    const unloadedOlder = () =>
+      group().dir !== undefined && !list().dirLoaded(group().dir) ? olderCount() : 0;
+    const sessionFiltered = () => {
+      const l = list().lens();
+      if (l.status !== "all" || l.period !== "all" || l.type !== "") return true;
+      const q = l.query.trim().toLowerCase();
+      if (!q) return false;
+      const label = group().label.toLowerCase();
+      const path = (group().title ?? "").toLowerCase();
+      return !label.includes(q) && !path.includes(q);
+    };
+    const headerCount = () => {
+      if (group().dir === undefined) return group().rows.length;
+      if (group().rows.length === 0) return group().held;
+      return sessionFiltered() ? group().rows.length : group().rows.length + unloadedOlder();
+    };
+    const moreFooter = () => {
+      const hidden = expanded().has(key) ? 0 : Math.max(0, group().rows.length - PAGE);
+      const older = !sessionFiltered() ? unloadedOlder() : 0;
+      return hidden + older > 0 ? { hidden, older } : undefined;
+    };
+    const highlighted = () => highlightedDir() === key;
     return (
       <section
         data-group={key}
+        data-highlighted={highlighted() ? "" : undefined}
         data-open-project={group().dir !== undefined && open() && group().rows.length > 0 ? "" : undefined}
         class="group/section"
       >
         <SectionHeader
           label={group().label}
-          count={
-            group().rows.length > 0 || group().dir === undefined ? group().rows.length : group().held
-          }
+          count={headerCount()}
+          class={highlighted() ? "bg-accent ring-1 ring-inset ring-ring/50" : undefined}
           hint={wt() ? repoBase(wt()!.repo) : group().hint}
           title={
             wt()
@@ -651,7 +735,7 @@ export function Sidebar(props: {
                   <Button
                     variant="quiet"
                     size="icon-2xs"
-                    class={ghost()}
+                    class={ghost(highlighted() ? "opacity-100 text-foreground" : undefined)}
                     aria-label={t("action.newSession")}
                     onClick={() => props.onNewSession(group().dir)}
                   >
@@ -706,17 +790,22 @@ export function Sidebar(props: {
               );
             }}
           </For>
-          <Show when={(() => {
-            const hidden = expanded().has(key) ? 0 : Math.max(0, group().rows.length - PAGE);
-            const older =
-              group().dir !== undefined && !list().dirLoaded(group().dir) && olderCount() > 0
-                ? olderCount()
-                : 0;
-            return hidden + older > 0 ? { hidden, older } : undefined;
-          })()}>
+          <Show when={dirLoading()}>
+            <div
+              role="status"
+              aria-live="polite"
+              class="flex h-6 items-center gap-2 px-2 text-2xs text-faint-foreground"
+            >
+              <span class="flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
+                <Icon name="loading" class="size-3 motion-safe:animate-spin" />
+              </span>
+              <span class="truncate">{t("sidebar.group.loading")}</span>
+            </div>
+          </Show>
+          <Show when={!dirLoading() ? moreFooter() : undefined}>
             {(more) => (
               <RowButton
-                class="h-7 items-center px-2 text-2xs text-muted-foreground"
+                class="h-6 py-0 text-2xs text-faint-foreground hover:bg-secondary/50 hover:text-foreground"
                 onClick={() =>
                   void holdPlace(() => {
                     const older = more().older;
@@ -731,20 +820,46 @@ export function Sidebar(props: {
                   }, key)
                 }
               >
-                <Icon name="chevron" class="size-2.5 text-muted-foreground" />
-                {t("sidebar.group.more", { n: more().hidden + more().older })}
+                <span class="flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
+                  <Icon name="more" class="size-3 opacity-75" />
+                </span>
+                <span class="truncate">
+                  {t("sidebar.group.more", { n: more().hidden + more().older })}
+                </span>
               </RowButton>
             )}
           </Show>
+          <Show when={!dirLoading() && !moreFooter() && expanded().has(key) && group().rows.length > PAGE}>
+            <RowButton
+              class="h-6 py-0 text-2xs text-faint-foreground hover:bg-secondary/50 hover:text-foreground"
+              onClick={() =>
+                void holdPlace(() => {
+                  setExpanded((s) => {
+                    if (!s.has(key)) return s;
+                    const next = new Set(s);
+                    next.delete(key);
+                    return next;
+                  });
+                }, key)
+              }
+            >
+              <span class="flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
+                <Icon name="chevron" class="size-2.5 rotate-180 opacity-75" />
+              </span>
+              <span class="truncate">{t("sidebar.group.less")}</span>
+            </RowButton>
+          </Show>
           <Show
             when={
+              !dirLoading() &&
               group().dir !== undefined &&
               list().dirLoaded(group().dir) &&
               olderCount() > 0
             }
           >
-            <p class="px-2 py-1 text-2xs text-faint-foreground">
-              {t("sidebar.project.loadCapped")}
+            <p class="flex items-center gap-2 px-2 py-1 text-2xs text-faint-foreground">
+              <span class="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{t("sidebar.project.loadCapped")}</span>
             </p>
           </Show>
         </Collapsible>
@@ -1022,7 +1137,8 @@ export function Sidebar(props: {
                         e.preventDefault();
                         // Only a directory that was actually taken changes what
                         // the list is showing; an empty draft adds nothing.
-                        if (props.ws.addDir(props.ws.dirDraft())) afterOpeningDirectory();
+                        const result = props.ws.openDir(props.ws.dirDraft(), knownProjectDirs());
+                        if (result) afterOpeningDirectory(result);
                       }}
                       onPointerDown={(e) => e.stopPropagation()}
                     >
@@ -1051,10 +1167,10 @@ export function Sidebar(props: {
                   size="icon-2xs"
                   class="text-faint-foreground"
                   onClick={() => {
-                    void props.ws.pickDir().then((dir) => {
+                    void props.ws.pickDir(knownProjectDirs()).then((result) => {
                       // A cancelled picker resolves with nothing; switching the
                       // view for it would be the button acting on a no-op.
-                      if (dir !== undefined) afterOpeningDirectory();
+                      if (result) afterOpeningDirectory(result);
                     });
                   }}
                 >

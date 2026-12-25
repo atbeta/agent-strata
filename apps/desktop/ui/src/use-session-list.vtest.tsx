@@ -268,8 +268,59 @@ test("a failed directory read returns its button and a retry succeeds", async ()
 
   await ctl!.loadDirectory("/repo");
   expect(ctl!.dirLoaded("/repo")).toBe(false);
+  expect(ctl!.dirLoading("/repo")).toBe(false);
   offline = false;
   await ctl!.loadDirectory("/repo");
+  expect(ctl!.dirLoaded("/repo")).toBe(true);
+  expect(ctl!.dirLoading("/repo")).toBe(false);
+  expect(ctl!.groups()[0]!.rows).toHaveLength(2);
+});
+
+test("directory loading stays separate from loaded while in flight and deduplicates concurrent calls", async () => {
+  const older: SessionRow = {
+    ...row,
+    summary: { ...row.summary, session_id: "opencode:b", title: "B" },
+  };
+  let release!: (res: Response) => void;
+  let dirFetches = 0;
+  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+    if (String(input).includes("workspace=")) {
+      dirFetches += 1;
+      return new Promise<Response>((resolve) => {
+        release = resolve;
+      });
+    }
+    return Promise.resolve(
+      Response.json({
+        sessions: [row],
+        aggregate: { total: { cost_usd: 0, input: 0, output: 0 } },
+        more: false,
+      }),
+    );
+  });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  let ctl: SessionListCtl | undefined;
+  dispose = render(() => {
+    ctl = useSessionList({
+      extraDirs: () => [],
+      dirSessions: () => new Map([["/repo", 2]]),
+      clock: () => 0,
+      activeId: () => undefined,
+    });
+    return <></>;
+  }, host);
+  await vi.waitFor(() => expect(ctl!.groups()).toHaveLength(1));
+
+  const first = ctl!.loadDirectory("/repo");
+  const second = ctl!.loadDirectory("/repo");
+  expect(ctl!.dirLoading("/repo")).toBe(true);
+  expect(ctl!.dirLoaded("/repo")).toBe(false);
+  await vi.waitFor(() => expect(dirFetches).toBe(1));
+
+  release(Response.json({ sessions: [row, older], more: false }));
+  await Promise.all([first, second]);
+  expect(ctl!.dirLoading("/repo")).toBe(false);
   expect(ctl!.dirLoaded("/repo")).toBe(true);
   expect(ctl!.groups()[0]!.rows).toHaveLength(2);
 });
@@ -319,6 +370,55 @@ test("project pins lead in pin order without changing the ordinary activity orde
   expect(ctl!.groups()[0]).toMatchObject({ key: "/recent", pinned: true });
   setPins([]);
   expect(ctl!.groups()[0]).toMatchObject({ key: "/recent", pinned: false });
+});
+
+test("hand-opened empty directories lead unpinned projects below pins, newest first", async () => {
+  const active: SessionRow = {
+    ...row,
+    summary: { ...row.summary, session_id: "opencode:active", workspace: "/active", last_ts: "2026-02-01T00:00:00Z" },
+  };
+  const pinned: SessionRow = {
+    ...row,
+    summary: { ...row.summary, session_id: "opencode:pinned", workspace: "/pinned", last_ts: "2026-01-01T00:00:00Z" },
+  };
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(
+      Response.json({
+        sessions: [active, pinned],
+        aggregate: { total: { cost_usd: 0, input: 0, output: 0 } },
+      }),
+    ),
+  );
+  const [added, setAdded] = createSignal<string[]>(["/fresh-a"]);
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  let ctl: SessionListCtl | undefined;
+  dispose = render(() => {
+    ctl = useSessionList({
+      extraDirs: () => ["/off-page", ...added()],
+      bookmarkedDirs: added,
+      dirSessions: () => new Map([["/off-page", 6]]),
+      projectPins: () => ["/pinned"],
+      clock: () => 0,
+      activeId: () => undefined,
+    });
+    return <></>;
+  }, host);
+  await vi.waitFor(() => expect(ctl!.groups().map((g) => g.key)).toEqual([
+    "/pinned",
+    "/fresh-a",
+    "/active",
+    "/off-page",
+  ]));
+
+  setAdded(["/fresh-a", "/fresh-b"]);
+  expect(ctl!.groups().map((g) => g.key)).toEqual([
+    "/pinned",
+    "/fresh-b",
+    "/fresh-a",
+    "/active",
+    "/off-page",
+  ]);
 });
 
 test("a background session that finishes revalidates its cached view", async () => {

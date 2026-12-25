@@ -112,6 +112,7 @@ export function App() {
   const ws = useWorkspace();
   const list = useSessionList({
     extraDirs: () => ws.projectDirs(),
+    bookmarkedDirs: ws.addedDirs,
     projectPins: ws.projectPins,
     hiddenDirs: ws.hiddenDirs,
     dirSessions: () => ws.dirSessions(),

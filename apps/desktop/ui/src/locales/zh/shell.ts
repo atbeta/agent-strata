@@ -26,6 +26,9 @@ export default {
   "sidebar.recent.empty": "没有匹配的会话。",
   "sidebar.project.none": "无项目",
   "sidebar.project.openDirectory": "打开目录",
+  "sidebar.project.didAdd": "已添加目录「{name}」",
+  "sidebar.project.alreadyListed": "「{name}」已在列表中，已定位",
+  "sidebar.project.didRestore": "已重新显示「{name}」",
   "sidebar.project.removeFromList": "从列表移除，保留磁盘文件",
   "sidebar.project.actions": "项目操作",
   "sidebar.project.pin": "置顶项目",
@@ -111,7 +114,9 @@ export default {
   "sidebar.archived.confirm": "删除会话",
   "sidebar.archived.localConfirm": "仅删除本地记录",
   "sidebar.archived.restored": "已恢复。",
-  "sidebar.group.more": "还有 {n} 条",
+  "sidebar.group.more": "展开其余 {n} 个",
+  "sidebar.group.less": "收起",
+  "sidebar.group.loading": "正在加载…",
 
   // Sidebar empty state
   "sidebar.empty.none": "暂无会话。",

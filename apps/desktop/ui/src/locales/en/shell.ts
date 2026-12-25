@@ -25,6 +25,9 @@ export default {
   "sidebar.recent.empty": "No session matches.",
   "sidebar.project.none": "No project",
   "sidebar.project.openDirectory": "Open directory",
+  "sidebar.project.didAdd": "Added “{name}”",
+  "sidebar.project.alreadyListed": "“{name}” is already in the list",
+  "sidebar.project.didRestore": "Restored “{name}”",
   "sidebar.project.removeFromList": "Remove from list and keep files on disk",
   "sidebar.project.actions": "Project actions",
   "sidebar.project.pin": "Pin project",
@@ -110,7 +113,9 @@ export default {
   "sidebar.archived.confirm": "Delete session",
   "sidebar.archived.localConfirm": "Delete local record only",
   "sidebar.archived.restored": "Restored.",
-  "sidebar.group.more": "{n} more",
+  "sidebar.group.more": "Show {n} more",
+  "sidebar.group.less": "Show less",
+  "sidebar.group.loading": "Loading…",
 
   // Sidebar empty state
   "sidebar.empty.none": "No sessions yet.",

@@ -9,6 +9,19 @@ const LAST_DIR_KEY = "strata.lastDir";
 const ADDED_DIRS_KEY = "strata.projectDirs";
 const HIDDEN_DIRS_KEY = "strata.hiddenProjects.v1";
 
+export type OpenDirStatus = "added" | "exists" | "restored";
+export type OpenDirResult = { dir: string; status: OpenDirStatus };
+
+/** Strip trailing separators so `/repo/` and `/repo` resolve to the same entry. */
+export function normalizeDirPath(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed === "/" || trimmed === "\\" || /^[A-Za-z]:[/\\]$/.test(trimmed)) {
+    return trimmed;
+  }
+  return trimmed.replace(/[/\\]+$/, "");
+}
+
 function readDirs(): string[] {
   try {
     const v = JSON.parse(localStorage.getItem(ADDED_DIRS_KEY) ?? "[]");
@@ -136,17 +149,18 @@ export function useWorkspace() {
   };
 
   /**
-   * Add a directory the list should know about.
-   *
-   * Returns whether it became a place to work in, so a caller that reacts to
-   * that — switching which axis the list is cut by, for one — does not act on
-   * an empty or unchanged path.
+   * Open a directory in the sidebar and tell the caller what actually happened:
+   * newly added, unhidden from the hidden list, or already present.
    */
-  const addDir = (dir: string): boolean => {
-    const d = dir.trim();
-    if (!d) return false;
-    setProjectHidden(d, false);
-    if (!addedDirs().includes(d)) {
+  const openDir = (raw: string, knownDirs?: ReadonlySet<string>): OpenDirResult | undefined => {
+    const d = normalizeDirPath(raw);
+    if (!d) return undefined;
+    const wasHidden = hiddenDirs().has(d);
+    const wasDormant = dormantDirs().has(d);
+    const alreadyListed =
+      !wasHidden && !wasDormant && (projectDirs().includes(d) || knownDirs?.has(d) === true);
+    if (wasHidden) setProjectHidden(d, false);
+    if (!alreadyListed && !addedDirs().includes(d)) {
       const next = [...addedDirs(), d];
       setAddedDirs(next);
       writeStorageItem(ADDED_DIRS_KEY, JSON.stringify(next), "workspace:addDir");
@@ -154,8 +168,18 @@ export function useWorkspace() {
     rememberDir(d);
     setDirOpen(false);
     setDirDraft("");
-    return true;
+    const status: OpenDirStatus = wasHidden ? "restored" : alreadyListed ? "exists" : "added";
+    return { dir: d, status };
   };
+
+  /**
+   * Add a directory the list should know about.
+   *
+   * Returns whether it became a place to work in, so a caller that reacts to
+   * that — switching which axis the list is cut by, for one — does not act on
+   * an empty or unchanged path.
+   */
+  const addDir = (dir: string): boolean => openDir(dir) !== undefined;
 
   /** Whether a place is on the list only because someone opened it by hand —
       a session does not point there. Only then is "remove from list" honest:
@@ -188,13 +212,12 @@ export function useWorkspace() {
       Returns the directory when one was actually chosen: a cancelled picker
       resolves with nothing, and a caller that switches what the list shows has
       to know the difference. */
-  const pickDir = async (): Promise<string | undefined> => {
+  const pickDir = async (knownDirs?: ReadonlySet<string>): Promise<OpenDirResult | undefined> => {
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const dir = await open({ directory: true });
       if (typeof dir !== "string") return undefined;
-      addDir(dir);
-      return dir;
+      return openDir(dir, knownDirs);
     } catch (err) {
       recordError({ kind: "error", error: err, where: "workspace:pickDir" });
       return undefined;
@@ -206,6 +229,7 @@ export function useWorkspace() {
     refetchWs,
     lastDir,
     rememberDir,
+    addedDirs,
     projectDirs,
     projectPins,
     toggleProjectPin,
@@ -219,6 +243,7 @@ export function useWorkspace() {
     setDirOpen,
     dirDraft,
     setDirDraft,
+    openDir,
     addDir,
     isBookmark,
     removeDir,

@@ -128,6 +128,8 @@ export function uniqueSuffixes(paths: readonly string[]): Map<string, string> {
 export function useSessionList(opts: {
   /** Project directories with no sessions yet — they still get a group. */
   extraDirs: () => string[];
+  /** Hand-opened directories in insertion order; empty ones lead unpinned projects. */
+  bookmarkedDirs?: () => readonly string[];
   /** Complete workspace paths kept above ordinary projects by this window. */
   projectPins?: () => readonly string[];
   /** Manual exclusions from the sidebar, independent of the empty-project filter. */
@@ -217,7 +219,9 @@ export function useSessionList(opts: {
    * directory each time.
    */
   const [loadedDirs, setLoadedDirs] = createSignal<readonly string[]>([]);
+  const [loadingDirs, setLoadingDirs] = createSignal<readonly string[]>([]);
   const [heldRows, setHeldRows] = createSignal<SessionRow[]>([]);
+  const inFlightDirs = new Map<string, Promise<void>>();
   /**
    * Read one directory's roots and replace its slice of the held rows.
    *
@@ -247,16 +251,28 @@ export function useSessionList(opts: {
     Promise.all(loadedDirs().map((dir) => fetchHeld(dir))).then(() => {});
   const loadDirectory = (dir: string): Promise<void> => {
     if (!dir || loadedDirs().includes(dir)) return Promise.resolve();
-    setLoadedDirs((cur) => [...cur, dir]);
-    return fetchHeld(dir).then((ok) => {
-      if (ok) return;
-      // The directory the reader asked for failed: put its button back and
-      // drop the rows it had, so the next click reads again.
-      setLoadedDirs((cur) => cur.filter((entry) => entry !== dir));
-      setHeldRows((prev) => prev.filter((row) => (sessionWorkspace(row) ?? "") !== dir));
-    });
+    const existing = inFlightDirs.get(dir);
+    if (existing) return existing;
+    setLoadingDirs((cur) => (cur.includes(dir) ? cur : [...cur, dir]));
+    const task = fetchHeld(dir)
+      .then((ok) => {
+        if (ok) {
+          setLoadedDirs((cur) => (cur.includes(dir) ? cur : [...cur, dir]));
+          return;
+        }
+        // The directory the reader asked for failed: keep its button available
+        // and drop any partial slice, so the next click reads again.
+        setHeldRows((prev) => prev.filter((row) => (sessionWorkspace(row) ?? "") !== dir));
+      })
+      .finally(() => {
+        inFlightDirs.delete(dir);
+        setLoadingDirs((cur) => cur.filter((entry) => entry !== dir));
+      });
+    inFlightDirs.set(dir, task);
+    return task;
   };
   const dirLoaded = (dir: string | undefined) => dir !== undefined && loadedDirs().includes(dir);
+  const dirLoading = (dir: string | undefined) => dir !== undefined && loadingDirs().includes(dir);
 
   const waiting = () =>
     (settled(data)?.sessions ?? []).filter((s) => s.needs_input && !s.archived && !s.deleted).length;
@@ -507,11 +523,24 @@ export function useSessionList(opts: {
     const counts = opts.dirSessions?.();
     const dormant = opts.dormantDirs?.();
     const standing = opts.keepDir?.();
+    const bookmarked = opts.bookmarkedDirs?.() ?? [];
+    const bookmarkIndex = new Map(bookmarked.map((dir, i) => [dir, i]));
+    const freshEmpty: [string, SessionRow[]][] = [];
     for (const dir of opts.extraDirs()) {
       if (!dir || byWs.has(dir) || hiddenProject(dir)) continue;
       // The place a new session is aimed at stays, even when its old roots are all archived.
       if (dormant?.has(dir) && dir !== standing) continue;
-      sorted.push([dir, []]);
+      // Hand-opened empty directories lead unpinned projects (newest added first)
+      // so a freshly added folder is immediately visible instead of buried at the bottom.
+      if (bookmarkIndex.has(dir) && !((counts?.get(dir) ?? 0) > 0)) {
+        freshEmpty.push([dir, []]);
+      } else {
+        sorted.push([dir, []]);
+      }
+    }
+    if (freshEmpty.length > 0) {
+      freshEmpty.sort((a, b) => (bookmarkIndex.get(b[0]) ?? 0) - (bookmarkIndex.get(a[0]) ?? 0));
+      sorted.unshift(...freshEmpty);
     }
     // A hint exists to tell two same-named projects apart. Counting labels
     // first means a unique project shows its name alone, and only the
@@ -693,6 +722,7 @@ export function useSessionList(opts: {
     isDeleting: (id: string) => deleting().has(id),
     loadDirectory,
     dirLoaded,
+    dirLoading,
   };
 }
 

@@ -46,6 +46,7 @@ function mountSidebar() {
     setActionErr,
     scopeCapped: () => false,
     dirLoaded: () => false,
+    dirLoading: () => false,
   } as unknown as SessionListCtl;
   const ws = {
     worktreeOf: () => undefined,

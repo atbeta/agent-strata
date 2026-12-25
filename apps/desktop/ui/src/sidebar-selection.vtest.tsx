@@ -60,6 +60,8 @@ function mountSidebar(
   over: {
     count?: () => number | undefined;
     loaded?: () => boolean;
+    loading?: () => boolean;
+    lens?: () => typeof NO_LENS;
     onLoadDir?: (dir: string) => void;
     loadDirectory?: (dir: string) => Promise<void>;
     onPin?: (dir: string) => void;
@@ -70,12 +72,15 @@ function mountSidebar(
     onNewSession?: (dir?: string, worktree?: boolean) => void;
     onActionErr?: (message: string) => void;
     onDelete?: (id: string) => void;
+    openDir?: (dir: string, knownDirs?: ReadonlySet<string>) => { dir: string; status: "added" | "exists" | "restored" } | undefined;
     repoOf?: string;
     worktree?: boolean;
   } = {},
 ) {
   const [rows, setRows] = createSignal(initial);
   const [active, setActive] = createSignal<string | undefined>(undefined);
+  const [dirOpen, setDirOpen] = createSignal(false);
+  const [dirDraft, setDirDraft] = createSignal("");
   const opened: string[] = [];
   const groups = (): SidebarGroup[] => [
     {
@@ -97,12 +102,13 @@ function mountSidebar(
     archived: () => [],
     groups: over.groups ?? groups,
     pins: () => [],
-    lens: () => NO_LENS,
+    lens: over.lens ?? (() => NO_LENS),
     lensActive: () => false,
     actionErr: () => "",
     setActionErr: (message: string) => over.onActionErr?.(message),
     scopeCapped: () => false,
     dirLoaded: () => over.loaded?.() ?? false,
+    dirLoading: () => over.loading?.() ?? false,
     isDeleting: () => false,
     runAction: async () => {},
     runDelete: async (id: string, fn: () => Promise<void>) => {
@@ -124,8 +130,11 @@ function mountSidebar(
     hiddenDirs: over.hiddenDirs ?? (() => new Set<string>()),
     setProjectHidden: over.onHidden,
     isBookmark: () => false,
-    dirOpen: () => false,
-    dirDraft: () => "",
+    dirOpen,
+    setDirOpen,
+    dirDraft,
+    setDirDraft,
+    openDir: (raw: string, known?: ReadonlySet<string>) => over.openDir?.(raw, known),
   } as unknown as WorkspaceCtl;
   const connectionData = Object.assign(
     () => ({ connections: [], attempts: [] }),
@@ -352,6 +361,78 @@ test("a group with only hidden rows expands them from its one footer button", as
   await vi.waitFor(() => expect(rowEl("alpha 11")).toBeTruthy());
   expect(calls).toEqual([]);
   expect(host.textContent).not.toContain(label);
+  const less = t("sidebar.group.less");
+  await vi.waitFor(() => expect(host.textContent).toContain(less));
+  [...host.querySelectorAll<HTMLElement>("button")].find((el) => el.textContent?.includes(less))!.click();
+  await vi.waitFor(() => expect(rowEl("alpha 11")).toBeUndefined());
+  expect(host.textContent).toContain(label);
+});
+
+test("a project header counts unloaded older sessions when unfiltered and matches only visible rows when filtered", async () => {
+  const [loaded, setLoaded] = createSignal(false);
+  const [loading, setLoading] = createSignal(false);
+  const { host, setRows } = mountSidebar([session("ses_a", "alpha")], {
+    count: () => 4,
+    loaded,
+    loading,
+  });
+  const header = () => host.querySelector('section[data-group="/tmp/proj"] h2')!;
+  await vi.waitFor(() => expect(header().textContent).toContain("4"));
+  expect(host.textContent).toContain(t("sidebar.group.more", { n: 3 }));
+
+  // While the directory request is in flight, show loading and never flash the 2000-cap notice.
+  setLoading(true);
+  await vi.waitFor(() => expect(host.textContent).toContain(t("sidebar.group.loading")));
+  expect(host.textContent).not.toContain(t("sidebar.group.more", { n: 3 }));
+  expect(host.textContent).not.toContain(t("sidebar.project.loadCapped"));
+
+  setRows([
+    session("ses_a", "alpha"),
+    session("ses_b", "beta"),
+    session("ses_c", "gamma"),
+    session("ses_d", "delta"),
+  ]);
+  setLoaded(true);
+  setLoading(false);
+  await vi.waitFor(() => expect(host.textContent).not.toContain(t("sidebar.group.loading")));
+  expect(header().textContent).toContain("4");
+  expect(host.textContent).not.toContain(t("sidebar.project.loadCapped"));
+});
+
+test("a session filter keeps the header count on matched rows and hides unloaded older counts", async () => {
+  const { host } = mountSidebar([session("ses_a", "alpha")], {
+    count: () => 4,
+    lens: () => ({ ...NO_LENS, status: "busy" }),
+  });
+  const header = () => host.querySelector('section[data-group="/tmp/proj"] h2')!;
+  await vi.waitFor(() => expect(header().textContent).toContain("1"));
+  expect(header().textContent).not.toContain("4");
+  expect(host.textContent).not.toContain(t("sidebar.group.more", { n: 3 }));
+});
+
+test("opening an already listed directory spotlights it and reports that it is already in the list", async () => {
+  const { host } = mountSidebar([session("ses_a", "alpha")], {
+    openDir: (raw) => ({ dir: raw.trim(), status: "exists" }),
+  });
+  await vi.waitFor(() => expect(host.querySelector('section[data-group="/tmp/proj"]')).toBeTruthy());
+
+  // Open the typed-path popover (browser fallback in jsdom) and submit an existing directory.
+  const trigger = host.querySelector<HTMLButtonElement>(`[aria-label="${t("sidebar.project.openDirectory")}"]`)!;
+  trigger.focus();
+  trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(document.querySelector('input[placeholder="/path/to/project"]')).toBeTruthy());
+  const input = document.querySelector<HTMLInputElement>('input[placeholder="/path/to/project"]')!;
+  input.value = "/tmp/proj";
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+
+  await vi.waitFor(() =>
+    expect(host.textContent).toContain(t("sidebar.project.alreadyListed", { name: "proj" })),
+  );
+  const section = host.querySelector<HTMLElement>('section[data-group="/tmp/proj"]')!;
+  expect(section.hasAttribute("data-highlighted")).toBe(true);
+  const plus = section.querySelector<HTMLButtonElement>(`[aria-label="${t("action.newSession")}"]`)!;
+  expect(plus.className).toContain("opacity-100");
 });
 
 test("a project with only older sessions loads them from the same footer button", async () => {
