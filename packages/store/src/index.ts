@@ -171,6 +171,14 @@ export interface Store {
    * until one is recorded. Survives restarts, so a sync can tell "unchanged"
    * without fetching the transcript to find out.
    */
+  /**
+   * The latest `plan.updated` event stored for one session, if any.
+   *
+   * Lets a fresh adapter generation seed its plan dedup state from durable
+   * history so an unchanged table dedups and a returning plan advances past
+   * every prior counter instead of colliding with an older event id.
+   */
+  lastPlan(session_id: string): { id: string; entries: { content: string; status: string }[] } | null;
   sessionRevision(session_id: string): number | null;
   markRevision(session_id: string, rev: number): void;
   /**
@@ -1041,6 +1049,22 @@ export function openStore(path: string | ":memory:", opts?: { migrationBackupDir
         )
         .all(session_id, after_seq, limit) as { body: string }[];
       return rows.map((r) => parseEvent(JSON.parse(r.body)));
+    },
+
+    lastPlan(session_id) {
+      const row = db
+        .query(
+          "SELECT id, body FROM events WHERE session_id=? AND type='plan.updated' ORDER BY seq DESC LIMIT 1",
+        )
+        .get(session_id) as { id: string; body: string } | null;
+      if (!row) return null;
+      try {
+        const parsed = parseEvent(JSON.parse(row.body));
+        if (parsed.type !== "plan.updated") return null;
+        return { id: row.id, entries: parsed.data.entries };
+      } catch {
+        return null;
+      }
     },
 
     query(q) {

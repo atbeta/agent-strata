@@ -100,6 +100,56 @@ test("PlanStrip mounts and draws a cancelled step as struck", () => {
   expect(dropped?.querySelector(".line-through")).toBeTruthy();
 });
 
+test("PlanStrip dims in_progress when idle and only offers dismiss while idle", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const liveHost = document.body.appendChild(document.createElement("div"));
+  writePlanChoice("ses_idle_plan", true);
+  let dismissed = 0;
+  let disposeIdle: (() => void) | undefined;
+  let disposeLive: (() => void) | undefined;
+  try {
+    disposeIdle = render(
+      () => (
+        <PlanStrip
+          sessionId="ses_idle_plan"
+          generating={false}
+          plan={[{ content: "stale step", status: "in_progress" }]}
+          onDismiss={() => {
+            dismissed += 1;
+          }}
+        />
+      ),
+      host,
+    );
+    // Idle in_progress must NOT paint a bright live green dot.
+    expect(host.querySelector(".bg-status-active")).toBeNull();
+    const dismissBtn = host.querySelector<HTMLButtonElement>('button[aria-label="隐藏计划"], button[aria-label="Hide plan"]')!;
+    expect(dismissBtn).toBeTruthy();
+    dismissBtn.click();
+    expect(dismissed).toBe(1);
+
+    writePlanChoice("ses_live_plan", true);
+    disposeLive = render(
+      () => (
+        <PlanStrip
+          sessionId="ses_live_plan"
+          generating={true}
+          plan={[{ content: "active step", status: "in_progress" }]}
+          onDismiss={() => {}}
+        />
+      ),
+      liveHost,
+    );
+    expect(liveHost.querySelector(".bg-status-active")).toBeTruthy();
+    expect(liveHost.querySelector('button[aria-label="隐藏计划"], button[aria-label="Hide plan"]')).toBeNull();
+  } finally {
+    disposeIdle?.();
+    disposeLive?.();
+    host.remove();
+    liveHost.remove();
+  }
+});
+
 const edit: FileChangeView = {
   path: "src/alpha.ts",
   change: "modify",

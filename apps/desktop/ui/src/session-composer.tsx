@@ -32,7 +32,12 @@ import { Tip } from "./tip";
 import { DevRunningMark } from "./dev-mark";
 import { SchedulePill, type ScheduleSummary } from "./schedule-pill";
 import { TerminalPill, type TerminalSummary } from "./terminal-pill";
-import { planVisible } from "./plan-progress";
+import {
+  planFingerprint,
+  planVisible,
+  readPlanDismissed,
+  writePlanDismissed,
+} from "./plan-progress";
 import { PlanStrip } from "./plan-strip";
 import { GoalButton, GoalStrip, goalButtonShown, useGoal } from "./goal-bar";
 import { runInProgress, SEND_GRACE_MS } from "./live";
@@ -1677,7 +1682,23 @@ export function SessionComposer(props: {
   );
   const ro = createMemo(() => props.readOnly?.());
   const [dragging, setDragging] = createSignal(false);
-  createEffect(on(props.sessionId, () => setDragging(false), { defer: true }));
+  const [dismissedPlan, setDismissedPlan] = createSignal(readPlanDismissed(props.sessionId()));
+  createEffect(
+    on(
+      props.sessionId,
+      (id) => {
+        setDragging(false);
+        setDismissedPlan(readPlanDismissed(id));
+      },
+      { defer: true },
+    ),
+  );
+  const planShown = () => planVisible(props.plan, c().generating(), dismissedPlan());
+  const dismissPlan = () => {
+    const fp = planFingerprint(props.plan);
+    setDismissedPlan(fp);
+    writePlanDismissed(props.sessionId(), fp);
+  };
   const placeholder = () =>
     ro() ??
     (paneWorkspace().mode === "multiplex"
@@ -1855,18 +1876,19 @@ export function SessionComposer(props: {
           </div>
         </Show>
         <GoalStrip g={g} />
-        <Show when={planVisible(props.plan, c().generating())}>
+        <Show when={planShown()}>
           <PlanStrip
             sessionId={props.sessionId()}
             plan={props.plan!}
             generating={c().generating()}
             stacked={Boolean(g.shown())}
+            onDismiss={dismissPlan}
           />
         </Show>
         <Show when={c().queued().length > 0}>
           <div
             class={`border border-b-0 bg-secondary/70 px-3 pb-4 pt-2 ${
-              planVisible(props.plan, c().generating()) || g.shown()
+              planShown() || g.shown()
                 ? "border-input border-t-input/60"
                 : "rounded-t-2xl border-input"
             }`}
@@ -1936,7 +1958,7 @@ export function SessionComposer(props: {
         </Show>
         <div
           ref={(el) => (composerEl = el)}
-          class={`@container/composer surface-composer rounded-2xl bg-card ${dragging() ? "composer-dragover" : ""} ${c().queued().length > 0 || planVisible(props.plan, c().generating()) || g.shown() ? "-mt-2" : ""}`}
+          class={`@container/composer surface-composer rounded-2xl bg-card ${dragging() ? "composer-dragover" : ""} ${c().queued().length > 0 || planShown() || g.shown() ? "-mt-2" : ""}`}
           onDragOver={(e) => {
             if (!c().canAttach() || !e.dataTransfer?.types.includes("Files")) return;
             e.preventDefault();

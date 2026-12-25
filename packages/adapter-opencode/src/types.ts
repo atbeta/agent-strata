@@ -79,6 +79,11 @@ export interface Sink {
    * user turn the live bus held and the backend's record does not have yet.
    */
   readEvents?(sessionId: string): EventInput[];
+  /**
+   * The latest stored `plan.updated` event for a session, so a restarted
+   * mapper generation advances past prior plan counters instead of colliding.
+   */
+  lastPlan?(sessionId: string): { id: string; entries: { content: string; status: string }[] } | null;
 }
 
 /** What the caller knows about a session before this adapter re-reads it. */

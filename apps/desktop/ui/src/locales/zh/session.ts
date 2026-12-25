@@ -274,6 +274,7 @@ export default {
   "content.resize": "调整阅读区宽度（双击复位）",
   "rail.nothing": "尚无改动。",
   "plan.title": "计划",
+  "plan.dismiss": "隐藏计划",
   "plan.progress": "{done}/{total}",
   "plan.done": "全部完成",
   "plan.status.completed": "已完成",

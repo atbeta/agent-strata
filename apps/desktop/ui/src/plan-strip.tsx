@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import { Icon } from "./icons";
 import { t } from "./i18n";
+import { Tip } from "./tip";
 import {
   planOpensOnEntry,
   planProgress,
@@ -27,6 +28,8 @@ export function PlanStrip(props: {
   generating: boolean;
   /** another strip sits above this one — keep the seam, drop the rounding */
   stacked?: boolean;
+  /** hide a stale leftover plan while the session is idle; resets when the plan changes */
+  onDismiss?: () => void;
 }) {
   const progress = () => planProgress(props.plan);
   const segments = () => planSegments(props.plan);
@@ -47,7 +50,9 @@ export function PlanStrip(props: {
     status === "completed"
       ? "text-faint-foreground"
       : status === "in_progress"
-        ? "text-foreground font-medium"
+        ? props.generating
+          ? "text-foreground font-medium"
+          : "text-muted-foreground"
         : status === "cancelled"
           ? "text-faint-foreground line-through"
           : "text-muted-foreground";
@@ -65,25 +70,41 @@ export function PlanStrip(props: {
         props.stacked ? "border-input border-t-input/60" : "rounded-t-2xl border-input"
       }`}
     >
-      <Button
-        type="button"
-        variant="quiet"
-        class="h-auto w-full justify-start whitespace-normal px-0 text-left font-normal"
-        aria-expanded={open()}
-        onClick={toggle}
-      >
-        <span class="shrink-0 text-2xs font-medium text-muted-foreground">{t("plan.title")}</span>
-        <span class="shrink-0 text-2xs tabular-nums text-muted-foreground">
-          {t("plan.progress", { done: progress().done, total: progress().total })}
-        </span>
-        <span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          {open() ? "" : progress().allDone ? t("plan.done") : progress().current}
-        </span>
-        <Icon
-          name="chevron"
-          class={`h-3 w-3 shrink-0 text-muted-foreground transition-transform ${open() ? "rotate-180" : ""}`}
-        />
-      </Button>
+      <div class="flex items-center gap-1">
+        <Button
+          type="button"
+          variant="quiet"
+          class="h-auto min-w-0 flex-1 justify-start whitespace-normal px-0 text-left font-normal"
+          aria-expanded={open()}
+          onClick={toggle}
+        >
+          <span class="shrink-0 text-2xs font-medium text-muted-foreground">{t("plan.title")}</span>
+          <span class="shrink-0 text-2xs tabular-nums text-muted-foreground">
+            {t("plan.progress", { done: progress().done, total: progress().total })}
+          </span>
+          <span class="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {open() ? "" : progress().allDone ? t("plan.done") : progress().current}
+          </span>
+          <Icon
+            name="chevron"
+            class={`h-3 w-3 shrink-0 text-muted-foreground transition-transform ${open() ? "rotate-180" : ""}`}
+          />
+        </Button>
+        <Show when={!props.generating && props.onDismiss}>
+          <Tip label={t("plan.dismiss")}>
+            <Button
+              type="button"
+              variant="icon"
+              size="icon-2xs"
+              class="shrink-0 text-faint-foreground hover:text-foreground"
+              aria-label={t("plan.dismiss")}
+              onClick={() => props.onDismiss?.()}
+            >
+              <Icon name="x" class="size-3" />
+            </Button>
+          </Tip>
+        </Show>
+      </div>
       <Show when={open()}>
         {/* A segment per step while the list is short enough for each to be
             seen: the same total width as a ratio fill, but every mark sits
@@ -110,7 +131,9 @@ export function PlanStrip(props: {
                         part.status === "completed"
                           ? "bg-status-completed/45"
                           : part.status === "in_progress"
-                            ? "bg-status-active/45"
+                            ? props.generating
+                              ? "bg-status-active/45"
+                              : "bg-muted-foreground/30"
                             : part.status === "cancelled"
                               ? "bg-muted-foreground/25"
                               : "bg-foreground/10"
@@ -138,7 +161,11 @@ export function PlanStrip(props: {
                         it is filled only while the session is actually working,
                         or a dead session's plan reads as live work. */}
                     <span
-                      class="size-1.5 rounded-full bg-status-active"
+                      class={
+                        props.generating
+                          ? "size-1.5 rounded-full bg-status-active"
+                          : "size-1.5 rounded-full border border-muted-foreground/60"
+                      }
                     />
                   </Show>
                   <Show when={item.status === "cancelled"}>

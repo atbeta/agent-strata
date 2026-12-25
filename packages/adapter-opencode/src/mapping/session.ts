@@ -92,6 +92,7 @@ export interface SessionState {
    */
   planFingerprint?: string;
   planSeq?: number;
+  planLastId?: string;
 }
 
 export function makeSessionEvent(

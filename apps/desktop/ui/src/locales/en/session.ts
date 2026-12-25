@@ -272,6 +272,7 @@ export default {
   "content.resize": "Resize the reading column (double-click to reset)",
   "rail.nothing": "Nothing changed yet.",
   "plan.title": "Plan",
+  "plan.dismiss": "Hide plan",
   "plan.progress": "{done}/{total}",
   "plan.done": "All done",
   "plan.status.completed": "Done",

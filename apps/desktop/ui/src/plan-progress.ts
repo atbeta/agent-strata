@@ -59,9 +59,21 @@ export function planProgress(plan: readonly PlanItem[] | undefined): PlanProgres
  * no longer live at all. A finished list is history, and the transcript holding
  * it is directly above the strip.
  */
-export function planVisible(plan: readonly PlanItem[] | undefined, generating: boolean): boolean {
+export function planFingerprint(plan: readonly PlanItem[] | undefined): string {
+  return (plan ?? []).map((item) => `${item.status}:${item.content}`).join("\n");
+}
+
+export function planVisible(
+  plan: readonly PlanItem[] | undefined,
+  generating: boolean,
+  dismissedFingerprint?: string,
+): boolean {
   const p = planProgress(plan);
-  return p.total > 0 && (!p.allDone || generating);
+  if (p.total === 0 || (p.allDone && !generating)) return false;
+  if (!generating && dismissedFingerprint && dismissedFingerprint === planFingerprint(plan)) {
+    return false;
+  }
+  return true;
 }
 
 /**
@@ -123,5 +135,35 @@ export function writePlanChoice(
     storage.setItem(planKey(sessionId), open ? "open" : "closed");
   } catch {
     // Private mode can refuse storage; the default still gives a usable strip.
+  }
+}
+
+export const PLAN_DISMISSED_PREFIX = "strata.plan-dismissed:";
+
+export function planDismissedKey(sessionId: string): string {
+  return `${PLAN_DISMISSED_PREFIX}${sessionId}`;
+}
+
+/** Fingerprint of the stale plan the reader dismissed for this session. */
+export function readPlanDismissed(
+  sessionId: string,
+  storage: Pick<Storage, "getItem"> = localStorage,
+): string | undefined {
+  try {
+    return storage.getItem(planDismissedKey(sessionId)) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function writePlanDismissed(
+  sessionId: string,
+  fingerprint: string,
+  storage: Pick<Storage, "setItem"> = localStorage,
+): void {
+  try {
+    storage.setItem(planDismissedKey(sessionId), fingerprint);
+  } catch {
+    // Private mode can refuse storage; dismissal stays in memory for this mount.
   }
 }

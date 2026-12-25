@@ -9,6 +9,7 @@ import { createSessionImport, listRootSessions } from "./import";
 import { createIngestor } from "./ingest";
 import { singleFlight } from "./single-flight";
 import { OpencodeMapper } from "./map";
+import { normalizeTodoEntries } from "./mapping/model";
 import { OpencodeApiMismatch, runOpencodeStream, type OpencodeStreamError } from "./stream";
 import { checkHtmlOnJsonEndpoint, CompatObserver, type CompatSignal } from "./compat-observe";
 import type { OnAsk, OnQuestion, OpencodePromptPart, OpencodeSyncGuard, Sink } from "./types";
@@ -457,6 +458,7 @@ export async function connectOpencode(opts: {
     // dropped. The sink decides where; an adapter without one keeps the old
     // behaviour.
     spill: opts.sink.spillAttachment?.bind(opts.sink),
+    lastPlan: opts.sink.lastPlan?.bind(opts.sink),
   });
   const ingestor = createIngestor({
     mapper,
@@ -499,6 +501,13 @@ export async function connectOpencode(opts: {
    * settles it, which may be a slow sync several minutes later.
    */
   const carried = new Set<string>();
+  /**
+   * Fingerprints of todo tables cleared locally on abort. OpenCode's server
+   * does not clear its `TodoTable` on abort, so a later `importSession` would
+   * otherwise pull the same stale list right back onto the strip. Any live
+   * `todo.updated` or a changed table from the server clears this hold.
+   */
+  const abortedTodoFingerprint = new Map<string, string>();
   const sessionImport = createSessionImport({
     client: readClient,
     directory: opts.directory,
@@ -508,6 +517,14 @@ export async function connectOpencode(opts: {
       followed.has(sessionID) && opts.sink.sessionRunning?.(`opencode:${sessionID}`).running === true,
     carried: (sessionID) => carried.has(sessionID),
     settled: (sessionID) => carried.delete(sessionID),
+    acceptImportedTodos: (sessionID, todos) => {
+      const suppressed = abortedTodoFingerprint.get(sessionID);
+      if (suppressed === undefined) return true;
+      const fp = JSON.stringify(normalizeTodoEntries(todos));
+      if (fp === suppressed) return false;
+      abortedTodoFingerprint.delete(sessionID);
+      return true;
+    },
   });
   /**
    * When each session last said anything. The bus heartbeats keep the socket
@@ -574,6 +591,7 @@ export async function connectOpencode(opts: {
         lastEventAt.set(sid, Date.now());
         followed.add(sid);
         carried.add(sid);
+        if (evt.type === "todo.updated") abortedTodoFingerprint.delete(sid);
         if (opts.apiVersion === "v2" && evt.type === "session.idle") {
           // The frame does not reach the mapper — the rebuild owns the close,
           // because the v2 stream carries no tool frames and the ledger's
@@ -1120,7 +1138,11 @@ export async function connectOpencode(opts: {
       // The official client clears its synced todo store on stop: the queued
       // next steps belong to the run that just ended. Same move here — the
       // projector folds it into an empty plan and the strip goes away until
-      // the next real `todo.updated`.
+      // the next real `todo.updated`. Remember the pre-abort fingerprint so a
+      // later `importSession` reading OpenCode's un-cleared `TodoTable` does
+      // not resurrect the same dead plan.
+      const preAbort = mapper.currentPlanFingerprint(sessionID);
+      if (preAbort && preAbort !== "[]") abortedTodoFingerprint.set(sessionID, preAbort);
       ingestor.handle({
         id: `abort:${sessionID}:todos:${Date.now()}`,
         type: "todo.updated",

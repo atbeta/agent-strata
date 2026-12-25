@@ -328,6 +328,24 @@ export interface MsgState {
   inboxHeld?: boolean;
 }
 
+export type TodoPlanEntry = {
+  content: string;
+  status: "pending" | "in_progress" | "completed" | "cancelled";
+};
+
+const VALID_TODO_STATUSES = new Set(["pending", "in_progress", "completed", "cancelled"]);
+
+export function normalizeTodoEntries(
+  todos: readonly { content: string; status: string }[],
+): TodoPlanEntry[] {
+  return todos
+    .filter((t) => VALID_TODO_STATUSES.has(t.status))
+    .map((t) => ({
+      content: t.content,
+      status: t.status as TodoPlanEntry["status"],
+    }));
+}
+
 export interface MapperOptions {
   directory?: string;
   now?: () => number;
@@ -337,6 +355,12 @@ export interface MapperOptions {
    * without its bytes, and a picture the reader sent stays inline.
    */
   spill?: (mime: string, base64: string) => string | undefined;
+  /**
+   * The latest stored `plan.updated` for a session, so a restarted mapper
+   * generation dedups unchanged tables and advances past prior plan counters
+   * instead of colliding with an older event id.
+   */
+  lastPlan?: (casfId: string) => { id: string; entries: { content: string; status: string }[] } | null;
 }
 
 export type SessionEventFactory<T> = (

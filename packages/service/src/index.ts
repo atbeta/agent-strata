@@ -563,6 +563,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     messageTurn: (sessionId, messageId) => store.messageTurn(sessionId, messageId),
     sessionRunning: (sessionId) => store.sessionRunning(sessionId),
     runningSessions: () => store.runningSessions(),
+    lastPlan: (sessionId) => store.lastPlan(sessionId),
     readEvents: (sessionId) => {
       const all: EventInput[] = [];
       let after = 0;

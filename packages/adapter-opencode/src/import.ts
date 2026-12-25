@@ -272,6 +272,12 @@ export function createSessionImport(args: {
   carried?: (sessionID: string) => boolean;
   /** the session was just imported; what the stream carried is settled */
   settled?: (sessionID: string) => void;
+  /**
+   * Decide whether a fetched todo table should be recorded. Used to keep an
+   * aborted session's stale server-side todo table from resurrecting the plan
+   * strip on a later sync.
+   */
+  acceptImportedTodos?: (sessionID: string, todos: { content: string; status: string }[]) => boolean;
 }) {
   const { client, ingestor } = args;
   const opts = { directory: args.directory, sink: args.sink };
@@ -368,7 +374,7 @@ export function createSessionImport(args: {
       }
     }
     const events = snapshotEvents(sessionID, info, messages);
-    if (todos !== undefined) {
+    if (todos !== undefined && (args.acceptImportedTodos?.(sessionID, todos) ?? true)) {
       events.push({
         id: `import:${sessionID}:todos`,
         type: "todo.updated",

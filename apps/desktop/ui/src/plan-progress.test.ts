@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  planDismissedKey,
+  planFingerprint,
   planKey,
   planOpensOnEntry,
   planProgress,
@@ -7,7 +9,9 @@ import {
   planVisible,
   PLAN_SEGMENTS_MAX,
   readPlanChoice,
+  readPlanDismissed,
   writePlanChoice,
+  writePlanDismissed,
   type PlanItem,
 } from "./plan-progress";
 
@@ -79,6 +83,28 @@ describe("planVisible", () => {
   test("a finished plan hides when idle but shows while generating", () => {
     expect(planVisible(done, false)).toBe(false);
     expect(planVisible(done, true)).toBe(true);
+  });
+  test("a dismissed stale plan stays hidden while idle, and returns when generating or changed", () => {
+    const fp = planFingerprint(mixed);
+    expect(planVisible(mixed, false, fp)).toBe(false);
+    expect(planVisible(mixed, true, fp)).toBe(true);
+    const updated = [item("a", "completed"), item("b", "completed"), item("c", "pending")];
+    expect(planVisible(updated, false, fp)).toBe(true);
+  });
+  test("dismissed fingerprint round trips per session", () => {
+    const map = new Map<string, string>();
+    const s = {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        map.set(key, value);
+      },
+    };
+    expect(readPlanDismissed("s1", s)).toBeUndefined();
+    const fp = planFingerprint(mixed);
+    writePlanDismissed("s1", fp, s);
+    expect(map.get(planDismissedKey("s1"))).toBe(fp);
+    expect(readPlanDismissed("s1", s)).toBe(fp);
+    expect(readPlanDismissed("s2", s)).toBeUndefined();
   });
 });
 

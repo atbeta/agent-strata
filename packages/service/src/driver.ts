@@ -58,6 +58,8 @@ export interface BackendSink {
   spillAttachment?(mime: string, base64: string): string | undefined;
   /** Stored events for one session, so a rebuild can keep a held user turn. */
   readEvents?(sessionId: string): EventInput[];
+  /** Latest stored `plan.updated` for one session, so plan counters survive restarts. */
+  lastPlan?(sessionId: string): { id: string; entries: { content: string; status: string }[] } | null;
 }
 
 export interface ModelChoice {

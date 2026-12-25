@@ -813,6 +813,146 @@ describe("importSession revision", () => {
     }
   });
 
+  test("a restarted connection clears or updates a returning plan without colliding with prior event ids", async () => {
+    const { connectOpencode } = await import("../src/index");
+    const enc = new TextEncoder();
+    let todos: { content: string; status: string; priority: string }[] = [];
+    let updated = 5;
+    const info = () => ({
+      id: "ses_restart_plan",
+      title: "T",
+      directory: dir,
+      time: { created: 1, updated },
+    });
+    const fakeFetch = async (input: Request | URL | string) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes("/session/ses_restart_plan/todo")) return Response.json(todos);
+      if (url.includes("/session/ses_restart_plan/message")) return Response.json([]);
+      if (url.includes("/session/ses_restart_plan")) return Response.json(info());
+      if (url.includes("/event")) {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              ctrl.enqueue(enc.encode('data: {"type":"server.connected","properties":{}}\n\n'));
+            },
+          }),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    };
+    const store = openStore(":memory:");
+    const conn1 = await connectOpencode({
+      baseUrl: "http://fake",
+      sink: store,
+      fetch: fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+    });
+    try {
+      // Gen 1: initial empty table -> plan:1:<hash([])>, then active plan -> plan:2:<hash(step)>
+      expect(await conn1.importSession("ses_restart_plan", dir)).toBe(true);
+      todos = [{ content: "step one", status: "in_progress", priority: "high" }];
+      updated = 8;
+      expect(await conn1.importSession("ses_restart_plan", dir)).toBe(true);
+    } finally {
+      conn1.stop();
+    }
+
+    // Gen 2 (fresh mapper after restart): first check unchanged table dedups,
+    // then server clears table back to `[]` — must NOT collide with Gen 1's plan:1:<hash([])>.
+    const conn2 = await connectOpencode({
+      baseUrl: "http://fake",
+      sink: store,
+      fetch: fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+    });
+    try {
+      updated = 9;
+      expect(await conn2.importSession("ses_restart_plan", dir)).toBe(true);
+      expect(
+        store.read({ session_id: "opencode:ses_restart_plan" }).filter((e) => e.type === "plan.updated"),
+      ).toHaveLength(2);
+
+      todos = [];
+      updated = 10;
+      expect(await conn2.importSession("ses_restart_plan", dir)).toBe(true);
+      const plans = store
+        .read({ session_id: "opencode:ses_restart_plan" })
+        .filter((e) => e.type === "plan.updated");
+      expect(plans).toHaveLength(3);
+      expect((plans.at(-1)!.data as { entries: unknown[] }).entries).toEqual([]);
+    } finally {
+      conn2.stop();
+      store.close();
+    }
+  });
+
+  test("abort suppresses the stale server todo table on later imports until the table changes", async () => {
+    const { connectOpencode } = await import("../src/index");
+    const enc = new TextEncoder();
+    let todos = [
+      { content: "step one", status: "in_progress", priority: "high" },
+      { content: "step two", status: "pending", priority: "low" },
+    ];
+    let updated = 7;
+    const info = () => ({
+      id: "ses_abort_plan",
+      title: "T",
+      directory: dir,
+      time: { created: 1, updated },
+    });
+    const fakeFetch = async (input: Request | URL | string) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes("/session/ses_abort_plan/abort")) return Response.json(true);
+      if (url.includes("/session/status")) return Response.json({});
+      if (url.includes("/session/ses_abort_plan/todo")) return Response.json(todos);
+      if (url.includes("/session/ses_abort_plan/message")) return Response.json([]);
+      if (url.includes("/session/ses_abort_plan")) return Response.json(info());
+      if (url.includes("/event")) {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              ctrl.enqueue(enc.encode('data: {"type":"server.connected","properties":{}}\n\n'));
+            },
+          }),
+          { status: 200, headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    };
+    const store = openStore(":memory:");
+    const conn = await connectOpencode({
+      baseUrl: "http://fake",
+      sink: store,
+      fetch: fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+    });
+    try {
+      expect(await conn.importSession("ses_abort_plan", dir)).toBe(true);
+      expect(store.lastPlan("opencode:ses_abort_plan")?.entries).toHaveLength(2);
+
+      // User stops the run: local plan clears to [], even though server still holds old todos.
+      await conn.abort("ses_abort_plan", dir);
+      expect(store.lastPlan("opencode:ses_abort_plan")?.entries).toEqual([]);
+
+      // Later sync pulls the same stale pre-abort todo table -> must NOT resurrect it.
+      updated = 9;
+      expect(await conn.importSession("ses_abort_plan", dir)).toBe(true);
+      expect(store.lastPlan("opencode:ses_abort_plan")?.entries).toEqual([]);
+
+      // Once the server actually writes a new plan, imports accept it again.
+      todos = [{ content: "fresh task", status: "in_progress", priority: "high" }];
+      updated = 11;
+      expect(await conn.importSession("ses_abort_plan", dir)).toBe(true);
+      expect(store.lastPlan("opencode:ses_abort_plan")?.entries).toEqual([
+        { content: "fresh task", status: "in_progress" },
+      ]);
+    } finally {
+      conn.stop();
+      store.close();
+    }
+  });
+
 });
 
 describe("sync stays off the live path", () => {

@@ -1,6 +1,6 @@
 import type { Event } from "@opencode-ai/sdk/v2";
 import type { EventInput } from "@agent-strata/schema";
-import { abortedDiagnostic, sessionDiagnostic, sourceTime } from "./model";
+import { abortedDiagnostic, normalizeTodoEntries, sessionDiagnostic, sourceTime } from "./model";
 import { permissionRequest, questionRequest } from "./interactions";
 import { TurnsRuntime } from "./turns";
 import { reconcileIdleSessions } from "./run";
@@ -44,6 +44,14 @@ export class OpencodeMapper extends TurnsRuntime {
 
   sessionContext(sessionID: string): { casfId: string; workspace?: string } | undefined {
     return this.sessions.get(sessionID);
+  }
+
+  /** Canonical JSON fingerprint of the session's current known plan, if any. */
+  currentPlanFingerprint(sessionID: string): string | undefined {
+    const s = this.sessions.get(sessionID);
+    if (s?.planFingerprint !== undefined) return s.planFingerprint;
+    const prior = this.opts.lastPlan?.(`opencode:${sessionID}`);
+    return prior ? JSON.stringify(normalizeTodoEntries(prior.entries)) : undefined;
   }
 
   interactionEvent(
@@ -459,29 +467,31 @@ export class OpencodeMapper extends TurnsRuntime {
         if (!sessionID) return out;
         const { s, out: pre } = this.ensureSession(sessionID);
         out.push(...pre);
-        const entries = evt.properties.todos
-          .filter((t) => ["pending", "in_progress", "completed", "cancelled"].includes(t.status))
-          .map((t) => ({
-            content: t.content,
-            status: t.status as "pending" | "in_progress" | "completed" | "cancelled",
-          }));
-        // The id moves with the list, not with a hash of it — see
-        // `planFingerprint`. An unchanged list keeps its id and dedups; a
-        // changed one, even back to an earlier shape, gets a fresh id so the
-        // store records the return instead of dropping it.
+        const entries = normalizeTodoEntries(evt.properties.todos);
+        // Seed from the durable store on first sight in this generation so:
+        // 1) an unchanged table reuses the stored id and dedups cleanly, and
+        // 2) a changed table (even returning to an earlier shape like `[]`)
+        //    advances strictly past the stored counter and never collides with
+        //    an older event id after a restart.
+        if (s.planFingerprint === undefined) {
+          const prior = this.opts.lastPlan?.(s.casfId);
+          if (prior) {
+            s.planFingerprint = JSON.stringify(normalizeTodoEntries(prior.entries));
+            s.planLastId = prior.id;
+            const match = /:plan:(\d+):/.exec(prior.id);
+            s.planSeq = match ? Number(match[1]) : 1;
+          }
+        }
         const fingerprint = JSON.stringify(entries);
         if (s.planFingerprint !== fingerprint) {
           s.planFingerprint = fingerprint;
           s.planSeq = (s.planSeq ?? 0) + 1;
+          s.planLastId = `opencode:${sessionID}:plan:${s.planSeq}:${Bun.hash(fingerprint).toString(36)}`;
         }
-        out.push(
-          this.ev(
-            s,
-            "plan.updated",
-            { entries },
-            `opencode:${sessionID}:plan:${s.planSeq ?? 0}:${Bun.hash(fingerprint).toString(36)}`,
-          ),
-        );
+        const id =
+          s.planLastId ??
+          `opencode:${sessionID}:plan:${s.planSeq ?? 0}:${Bun.hash(fingerprint).toString(36)}`;
+        out.push(this.ev(s, "plan.updated", { entries }, id));
         return out;
       }
       default:

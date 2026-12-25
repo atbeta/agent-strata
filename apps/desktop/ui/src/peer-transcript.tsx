@@ -11,7 +11,12 @@ import {
 import { getJson, readHead, readViewTail, type SessionView, type Turn } from "./api";
 import { settled } from "./resource";
 import { createEntranceLedger } from "./entrance";
-import { planVisible } from "./plan-progress";
+import {
+  planFingerprint,
+  planVisible,
+  readPlanDismissed,
+  writePlanDismissed,
+} from "./plan-progress";
 import { PlanStrip } from "./plan-strip";
 import { TurnBlock } from "./transcript";
 import { TranscriptView, type TranscriptApi } from "./transcript-view";
@@ -65,6 +70,8 @@ export function PeerSessionTranscript(props: {
 }) {
   const opening = peekView(props.sessionId);
   const [booting, setBooting] = createSignal(!opening);
+  const [dismissedPlan, setDismissedPlan] = createSignal(readPlanDismissed(props.sessionId));
+  createEffect(on(() => props.sessionId, (id) => setDismissedPlan(readPlanDismissed(id)), { defer: true }));
   let filesKey: string | undefined = opening?.filesKey;
   let forceFull = false;
   let alive = true;
@@ -408,14 +415,24 @@ const turns = () => shown().turns;
     />
 
 
-      <Show when={settled(view)?.plan && planVisible(settled(view)!.plan, peerGenerating())}>
-        <div class="shrink-0 border-t border-border px-3 py-1.5">
-          <PlanStrip
-            sessionId={props.sessionId}
-            plan={settled(view)!.plan!}
-            generating={peerGenerating()}
-          />
-        </div>
+      <Show when={(() => {
+        const plan = settled(view)?.plan;
+        return plan && planVisible(plan, peerGenerating(), dismissedPlan()) ? plan : undefined;
+      })()}>
+        {(plan) => (
+          <div class="shrink-0 border-t border-border px-3 py-1.5">
+            <PlanStrip
+              sessionId={props.sessionId}
+              plan={plan()}
+              generating={peerGenerating()}
+              onDismiss={() => {
+                const fp = planFingerprint(plan());
+                setDismissedPlan(fp);
+                writePlanDismissed(props.sessionId, fp);
+              }}
+            />
+          </div>
+        )}
       </Show>
 
       <Show when={needsInput()}>
