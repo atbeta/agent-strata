@@ -557,6 +557,27 @@ describe("a goal continues the session when it goes idle", () => {
     run.stop();
   });
 
+  test("the same failed run is counted once even if its message changes", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "first report" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-fail", msg_id: "m-fail", content: [], error: "fetch failed" },
+      "2026-01-01T00:00:05Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:06Z");
+    await Bun.sleep(10);
+    expect(run.prompts()).toHaveLength(1);
+    await run.waitFor(2);
+    expect(run.prompts()).toHaveLength(2);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
   test("pausing a goal stops a waiting retry", async () => {
     const run = await boot();
     await run.goal("PUT", "ship the fix");

@@ -25,6 +25,8 @@ interface GoalRetry {
   reason: string;
   /** The turn and message this count already covers, so a repeated idle is not a new failure. */
   key?: string;
+  /** A new run started after this failure was counted. */
+  sawBusy?: boolean;
   timer?: ReturnType<typeof setTimeout>;
 }
 
@@ -55,6 +57,8 @@ export class GoalRunner {
     if (event.type === "session.status" && event.data.state === "busy") {
       this.goalKicked.delete(event.session_id);
       this.retryHeld.delete(event.session_id);
+      const retry = this.retries.get(event.session_id);
+      if (retry) retry.sawBusy = true;
     }
     // A session error proves the kicked run reached the backend; without this
     // a second idle would still be suppressed by the first continuation.
@@ -77,6 +81,8 @@ export class GoalRunner {
   unpause(sessionId: string): void {
     this.goalPaused.delete(sessionId);
     if (!this.retryPaused.delete(sessionId)) return;
+    // A reader send that is still in flight owns the hold until it succeeds or fails.
+    if (this.retryHeld.has(sessionId)) return;
     const retry = this.retries.get(sessionId);
     if (!retry || retry.timer) return;
     if (!this.retryStillWanted(sessionId)) {
@@ -156,9 +162,11 @@ export class GoalRunner {
   /** Stop a waiting retry without forgetting how many failures it already counted. */
   private holdRetry(sessionId: string): boolean {
     const retry = this.retries.get(sessionId);
-    if (!retry?.timer) return false;
-    clearTimeout(retry.timer);
-    retry.timer = undefined;
+    if (!retry) return false;
+    if (retry.timer) {
+      clearTimeout(retry.timer);
+      retry.timer = undefined;
+    }
     return true;
   }
 
@@ -231,7 +239,9 @@ export class GoalRunner {
   private retryLater(sessionId: string, goal: string, reason: string, view: SessionView): void {
     const current = this.retries.get(sessionId);
     const key = `${view.turns.at(-1)?.turn_id ?? ""}:${reason}`;
-    if (current?.timer && current.key === key) return;
+    // The same stalled run can be reported again with a different message.
+    // Count it once until a new run has actually started.
+    if (current?.timer && !current.sawBusy) return;
     if (current?.timer) {
       clearTimeout(current.timer);
       current.timer = undefined;
