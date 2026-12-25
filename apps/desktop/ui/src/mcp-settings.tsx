@@ -457,7 +457,7 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
     <Show
       when={opencodeConns().length > 0}
       fallback={
-        <Group label={t("settings.section.mcp")} hint={t("settings.mcp.hint")}>
+        <Group hint={t("settings.mcp.hint")}>
           <EmptyState
             icon="mcp"
             layout="inline"
@@ -469,11 +469,59 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
         </Group>
       }
     >
-      <Group
-        label={t("settings.section.mcp")}
-        hint={t("settings.mcp.hint")}
-        aside={
-          <div class="flex items-center gap-1">
+      <Group hint={t("settings.mcp.hint")}>
+        <div class="mb-3 flex flex-wrap items-center gap-2">
+          <Show when={opencodeConns().length > 1}>
+            <DropdownMenu>
+              <DropdownMenuTrigger class={`${pickerTrigger} w-auto max-w-56`} aria-label={t("settings.section.backends")}>
+                <span class="truncate">{currentConn() ? connectionName(currentConn()!) : "—"}</span>
+                <Icon name="chevron" class="size-3 shrink-0 text-muted-foreground" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <For each={opencodeConns()}>
+                  {(conn) => (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setSelectedConnId(conn.id);
+                        setSelectedWorkspace("");
+                        setDraft(undefined);
+                        setAuth(undefined);
+                        setAuthCode("");
+                      }}
+                    >
+                      {connectionName(conn)}
+                    </DropdownMenuItem>
+                  )}
+                </For>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </Show>
+
+          <Show when={(data()?.workspaces.length ?? 0) > 0}>
+            <DropdownMenu>
+              <DropdownMenuTrigger class={`${pickerTrigger} w-auto max-w-64`} aria-label={t("settings.mcp.workspace")}>
+                <Icon name="folder" class="size-3.5 shrink-0 text-faint-foreground" />
+                <span class="truncate">
+                  {selectedWorkspace() ? folderLabel(selectedWorkspace()) : t("settings.mcp.allGlobal")}
+                </span>
+                <Icon name="chevron" class="size-3 shrink-0 text-muted-foreground" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <DropdownMenuItem onSelect={() => setSelectedWorkspace("")}>
+                  {t("settings.mcp.allGlobal")}
+                </DropdownMenuItem>
+                <For each={data()?.workspaces ?? []}>
+                  {(ws) => (
+                    <DropdownMenuItem onSelect={() => setSelectedWorkspace(ws.directory)}>
+                      {ws.name || folderLabel(ws.directory)}
+                    </DropdownMenuItem>
+                  )}
+                </For>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </Show>
+
+          <div class="ml-auto flex items-center gap-1.5">
             <Tip label={t("settings.mcp.refresh")}>
               <Button
                 type="button"
@@ -491,6 +539,7 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
                 type="button"
                 size="sm"
                 variant="outline"
+                class="gap-1.5"
                 onClick={() => (draft() ? setDraft(undefined) : openCreate())}
               >
                 <Icon name={draft() ? "x" : "plus"} class="size-3.5" />
@@ -498,60 +547,7 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
               </Button>
             </Show>
           </div>
-        }
-      >
-        <Show when={opencodeConns().length > 1 || (data()?.workspaces.length ?? 0) > 0}>
-          <div class="mb-3 flex flex-wrap items-center gap-2">
-            <Show when={opencodeConns().length > 1}>
-              <DropdownMenu>
-                <DropdownMenuTrigger class={`${pickerTrigger} w-auto max-w-56`} aria-label={t("settings.section.backends")}>
-                  <span class="truncate">{currentConn() ? connectionName(currentConn()!) : "—"}</span>
-                  <Icon name="chevron" class="size-3 shrink-0 text-muted-foreground" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent>
-                  <For each={opencodeConns()}>
-                    {(conn) => (
-                      <DropdownMenuItem
-                        onSelect={() => {
-                          setSelectedConnId(conn.id);
-                          setSelectedWorkspace("");
-                          setDraft(undefined);
-                          setAuth(undefined);
-                          setAuthCode("");
-                        }}
-                      >
-                        {connectionName(conn)}
-                      </DropdownMenuItem>
-                    )}
-                  </For>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </Show>
-
-            <Show when={(data()?.workspaces.length ?? 0) > 0}>
-              <DropdownMenu>
-                <DropdownMenuTrigger class={`${pickerTrigger} w-auto max-w-64`} aria-label={t("settings.mcp.workspace")}>
-                  <span class="truncate">
-                    {selectedWorkspace() ? folderLabel(selectedWorkspace()) : t("settings.mcp.allGlobal")}
-                  </span>
-                  <Icon name="chevron" class="size-3 shrink-0 text-muted-foreground" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent>
-                  <DropdownMenuItem onSelect={() => setSelectedWorkspace("")}>
-                    {t("settings.mcp.allGlobal")}
-                  </DropdownMenuItem>
-                  <For each={data()?.workspaces ?? []}>
-                    {(ws) => (
-                      <DropdownMenuItem onSelect={() => setSelectedWorkspace(ws.directory)}>
-                        {ws.name || folderLabel(ws.directory)}
-                      </DropdownMenuItem>
-                    )}
-                  </For>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </Show>
-          </div>
-        </Show>
+        </div>
 
         <Show when={data() && !data()!.connection.local}>
           <p class="mb-2 flex items-start gap-1.5 text-2xs leading-4 text-muted-foreground">

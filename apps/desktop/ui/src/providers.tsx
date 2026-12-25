@@ -127,7 +127,7 @@ function ProviderDetail(props: {
   );
 
   return (
-    <div class="mt-1 ml-4 rounded-lg border border-border p-2">
+    <div class="mt-1.5 rounded-md bg-secondary/35 px-3.5 py-3">
       {/* The sign-in flow takes the whole panel: it is a sequence of steps, not
           a form you keep editing beside a list of alternatives. */}
       <Show
@@ -615,7 +615,7 @@ function ProviderList(props: { connectionId: string; serverName: string }) {
           <span class="tabular-nums text-faint-foreground">{list.length}</span>
         </div>
         <Card class="px-0">
-          <ul class="divide-y divide-border">
+          <ul class="divide-y divide-border/60">
             <For each={list}>
             {(row) => (
               <ProviderRow
@@ -683,14 +683,21 @@ function ProviderList(props: { connectionId: string; serverName: string }) {
           the two or three providers of a fresh install should not carry a
           search box for a list you can already read. */}
       <Show when={all().length > 6 || query()}>
-        <TextFieldInput
-          size="sm"
-          type="search"
-          placeholder={t("settings.provider.filter")}
-          aria-label={t("settings.provider.filter")}
-          value={query()}
-          onInput={(event) => setQuery(event.currentTarget.value)}
-        />
+        <div class="relative">
+          <Icon
+            name="search"
+            class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-faint-foreground"
+          />
+          <TextFieldInput
+            size="sm"
+            type="search"
+            class="pl-8"
+            placeholder={t("settings.provider.filter")}
+            aria-label={t("settings.provider.filter")}
+            value={query()}
+            onInput={(event) => setQuery(event.currentTarget.value)}
+          />
+        </div>
       </Show>
 
       {group(t("settings.provider.linked"), linked())}

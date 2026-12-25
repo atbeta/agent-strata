@@ -38,7 +38,7 @@ import { Icon } from "./icons";
 import { Tip } from "./tip";
 import type { ConnectionsCtl } from "./use-connections";
 import { connectionName } from "./connection-name";
-import { Card, Group, Row, Segmented, pickerTrigger } from "./settings-blocks";
+import { Card, Group, Segmented, pickerTrigger } from "./settings-blocks";
 import { SkillDetail } from "./skill-detail";
 import { SKILL_SOURCE_LABEL, skillStatusLabel } from "./skill-display";
 import { SkillEditor, validSkillId, type SkillEditorState } from "./skill-editor";
@@ -331,36 +331,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
 
   return (
     <>
-      <Group
-        label={t("settings.section.skills")}
-        hint={t("skills.hint")}
-        aside={
-          <div class="flex items-center gap-1">
-            <Tip label={t("skills.refresh")}>
-              <Button
-                type="button"
-                size="icon-sm"
-                variant="icon"
-                aria-label={t("skills.refresh")}
-                disabled={!connectionId() || targets.loading || listing.loading}
-                onClick={() => void refresh()}
-              >
-                <Icon name="refresh" class="size-3.5" />
-              </Button>
-            </Tip>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={!local() || !workspace()}
-              onClick={beginCreate}
-            >
-              <Icon name="plus" class="size-3.5" />
-              {t("skills.new")}
-            </Button>
-          </div>
-        }
-      >
+      <Group hint={t("skills.hint")}>
         <Show
           when={connections().length > 0}
           fallback={
@@ -372,55 +343,25 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
             />
           }
         >
-          <Card>
+          <div class="flex flex-wrap items-center gap-2">
             <Show when={connections().length > 1}>
-              <Row label={t("skills.connection")}>
-                <DropdownMenu>
-                  <DropdownMenuTrigger class={pickerTrigger} aria-label={t("skills.connection")}>
-                    <span class="truncate">{nameOf(connectionId())}</span>
-                    <Icon name="chevron" class="size-3 shrink-0 text-muted-foreground" />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent class="max-h-80 w-[var(--kb-popper-anchor-width)] min-w-0 overflow-y-auto">
-                    <For each={connections()}>
-                      {(item) => (
-                        <DropdownMenuItem
-                          onSelect={() => {
-                            if (item.id === connectionId()) return;
-                            setEditor(undefined);
-                            setConnectionChoice(item.id);
-                          }}
-                        >
-                          <span class="min-w-0 flex-1 truncate">{nameOf(item.id)}</span>
-                          <Show when={item.id === connectionId()}>
-                            <Icon name="check" class="size-3" />
-                          </Show>
-                        </DropdownMenuItem>
-                      )}
-                    </For>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </Row>
-            </Show>
-            <Row label={t("skills.workspace")} hint={t("skills.workspaceHint")}>
               <DropdownMenu>
-                <DropdownMenuTrigger class={pickerTrigger} aria-label={t("skills.workspace")} disabled={!workspace()}>
-                  <span class="truncate">
-                    {workspaceInfo()?.name || folderLabel(workspace()) || (targets.loading ? t("skills.loading") : t("skills.noWorkspace"))}
-                  </span>
+                <DropdownMenuTrigger class={`${pickerTrigger} w-auto max-w-56`} aria-label={t("skills.connection")}>
+                  <span class="truncate">{nameOf(connectionId())}</span>
                   <Icon name="chevron" class="size-3 shrink-0 text-muted-foreground" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent class="max-h-80 w-[var(--kb-popper-anchor-width)] min-w-0 overflow-y-auto">
-                  <For each={workspaces()}>
+                  <For each={connections()}>
                     {(item) => (
                       <DropdownMenuItem
                         onSelect={() => {
-                          if (item.directory === workspace()) return;
+                          if (item.id === connectionId()) return;
                           setEditor(undefined);
-                          setWorkspaceChoice(item.directory);
+                          setConnectionChoice(item.id);
                         }}
                       >
-                        <span class="min-w-0 flex-1 truncate">{item.name || folderLabel(item.directory)}</span>
-                        <Show when={item.directory === workspace()}>
+                        <span class="min-w-0 flex-1 truncate">{nameOf(item.id)}</span>
+                        <Show when={item.id === connectionId()}>
                           <Icon name="check" class="size-3" />
                         </Show>
                       </DropdownMenuItem>
@@ -428,8 +369,64 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
                   </For>
                 </DropdownMenuContent>
               </DropdownMenu>
-            </Row>
-          </Card>
+            </Show>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                class={`${pickerTrigger} w-auto max-w-64`}
+                aria-label={t("skills.workspace")}
+                disabled={!workspace()}
+              >
+                <Icon name="folder" class="size-3.5 shrink-0 text-faint-foreground" />
+                <span class="truncate">
+                  {workspaceInfo()?.name || folderLabel(workspace()) || (targets.loading ? t("skills.loading") : t("skills.noWorkspace"))}
+                </span>
+                <Icon name="chevron" class="size-3 shrink-0 text-muted-foreground" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent class="max-h-80 w-[var(--kb-popper-anchor-width)] min-w-0 overflow-y-auto">
+                <For each={workspaces()}>
+                  {(item) => (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        if (item.directory === workspace()) return;
+                        setEditor(undefined);
+                        setWorkspaceChoice(item.directory);
+                      }}
+                    >
+                      <span class="min-w-0 flex-1 truncate">{item.name || folderLabel(item.directory)}</span>
+                      <Show when={item.directory === workspace()}>
+                        <Icon name="check" class="size-3" />
+                      </Show>
+                    </DropdownMenuItem>
+                  )}
+                </For>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <div class="ml-auto flex items-center gap-1.5">
+              <Tip label={t("skills.refresh")}>
+                <Button
+                  type="button"
+                  size="icon-sm"
+                  variant="icon"
+                  aria-label={t("skills.refresh")}
+                  disabled={!connectionId() || targets.loading || listing.loading}
+                  onClick={() => void refresh()}
+                >
+                  <Icon name="refresh" class="size-3.5" />
+                </Button>
+              </Tip>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                class="gap-1.5"
+                disabled={!local() || !workspace()}
+                onClick={beginCreate}
+              >
+                <Icon name="plus" class="size-3.5" />
+                {t("skills.new")}
+              </Button>
+            </div>
+          </div>
           <Show when={targets.error}>
             <div role="alert" class="mt-2 flex flex-wrap items-center gap-2 text-2xs leading-4 text-destructive">
               <span>{explain(targets.error, "error.skillRead")}</span>
@@ -486,15 +483,21 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
               <div class="grid items-start gap-5 @min-[1100px]/main:grid-cols-[16rem_minmax(0,1fr)] @min-[1100px]/main:gap-6">
                 <div class={editor() || props.skillId ? "hidden @min-[1100px]/main:block" : ""}>
                   <div class="mb-2 flex flex-col gap-2">
-                    <TextFieldInput
-                      type="search"
-                      size="sm"
-                      value={query()}
-                      onInput={(event) => setQuery(event.currentTarget.value)}
-                      placeholder={t("skills.search")}
-                      aria-label={t("skills.search")}
-                      class="bg-card"
-                    />
+                    <div class="relative">
+                      <Icon
+                        name="search"
+                        class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-faint-foreground"
+                      />
+                      <TextFieldInput
+                        type="search"
+                        size="sm"
+                        value={query()}
+                        onInput={(event) => setQuery(event.currentTarget.value)}
+                        placeholder={t("skills.search")}
+                        aria-label={t("skills.search")}
+                        class="bg-card pl-8"
+                      />
+                    </div>
                     <Segmented
                       label={t("skills.filter.scope")}
                       value={scopeFilter()}
@@ -516,10 +519,10 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
                           type="button"
                           variant="quiet"
                           aria-current={selectedKey() === skill.key ? "true" : undefined}
-                          class={`h-auto min-h-14 w-full items-center justify-start gap-2.5 whitespace-normal rounded-lg border p-2.5 text-left ${
+                          class={`h-auto min-h-13 w-full items-center justify-start gap-2.5 whitespace-normal rounded-lg p-2.5 text-left ${
                             selectedKey() === skill.key
-                              ? "border-ring/30 bg-accent/60"
-                              : "border-transparent hover:bg-secondary/50"
+                              ? "bg-accent text-foreground hover:bg-accent"
+                              : "hover:bg-secondary/50"
                           }`}
                           onClick={() => selectSkill(skill.key)}
                         >

@@ -374,6 +374,12 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
     location.hash = id === SETTINGS_SECTIONS[0].id ? "/settings" : `/settings/${id}`;
   };
 
+  const activeMeta = () =>
+    SETTINGS_SECTIONS.find((item) => item.id === section()) ?? SETTINGS_SECTIONS[0];
+  const wideSection = () =>
+    section() === "plugins" || section() === "skills" || section() === "mcp";
+  const navDividerBefore = new Set(["backends", "permission"]);
+
   return (
     // Anchored to the left edge rather than centred: a settings page is a
     // document, and a fixed measure floating in the middle of a wide window
@@ -381,43 +387,53 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
     <div ref={page} class="flex w-full flex-col items-start gap-5 px-5 py-6 @min-[880px]/main:flex-row @min-[880px]/main:gap-8 @min-[880px]/main:p-8">
       {/* Pin the flex item itself. A sticky nav in a wrapper of the same
           height has no room to travel. Narrow windows keep wrapping tabs. */}
-      <div class="w-full shrink-0 @min-[880px]/main:sticky @min-[880px]/main:top-8 @min-[880px]/main:w-fit @min-[880px]/main:min-w-44">
+      <div class="w-full shrink-0 @min-[880px]/main:sticky @min-[880px]/main:top-8 @min-[880px]/main:w-44">
         <nav class="flex flex-wrap gap-1 @min-[880px]/main:flex-col @min-[880px]/main:gap-0.5" role="tablist" aria-label={t("settings.title")}>
           <For each={SETTINGS_SECTIONS}>
             {(item, index) => (
-              <RowButton
-                ref={(el) => (sectionItems[index()] = el)}
-                role="tab"
-                id={`settings-tab-${item.id}`}
-                aria-selected={section() === item.id}
-                aria-controls="settings-panel"
-                tabIndex={section() === item.id ? 0 : -1}
-                class={`w-auto shrink-0 whitespace-nowrap px-2.5 py-1.5 @min-[880px]/main:w-full ${
-                  section() === item.id
-                    ? "font-medium bg-accent text-foreground hover:bg-accent"
-                    : "font-normal text-muted-foreground hover:text-foreground"
-                }`}
-                active={section() === item.id}
-                onClick={() => selectSection(item.id)}
-                onKeyDown={(event) =>
-                  handleRovingKey(event, index(), SETTINGS_SECTIONS, selectSection, sectionItems)
-                }
-              >
-                <Icon
-                  name={item.icon}
-                  class={`size-3.5 shrink-0 ${section() === item.id ? "text-foreground" : "text-faint-foreground"}`}
-                />
-                {t(item.label)}
-              </RowButton>
+              <>
+                <Show when={navDividerBefore.has(item.id)}>
+                  <div
+                    aria-hidden="true"
+                    class="hidden @min-[880px]/main:my-2 @min-[880px]/main:block @min-[880px]/main:border-t @min-[880px]/main:border-border/55"
+                  />
+                </Show>
+                <RowButton
+                  ref={(el) => (sectionItems[index()] = el)}
+                  role="tab"
+                  id={`settings-tab-${item.id}`}
+                  aria-selected={section() === item.id}
+                  aria-controls="settings-panel"
+                  tabIndex={section() === item.id ? 0 : -1}
+                  class={`w-auto shrink-0 whitespace-nowrap px-2.5 py-1.5 @min-[880px]/main:w-full ${
+                    section() === item.id
+                      ? "font-medium bg-accent text-foreground hover:bg-accent"
+                      : "font-normal text-muted-foreground hover:text-foreground"
+                  }`}
+                  active={section() === item.id}
+                  onClick={() => selectSection(item.id)}
+                  onKeyDown={(event) =>
+                    handleRovingKey(event, index(), SETTINGS_SECTIONS, selectSection, sectionItems)
+                  }
+                >
+                  <Icon
+                    name={item.icon}
+                    class={`size-3.5 shrink-0 ${section() === item.id ? "text-foreground" : "text-faint-foreground"}`}
+                  />
+                  {t(item.label)}
+                </RowButton>
+              </>
             )}
           </For>
         </nav>
       </div>
 
-      <div class={`w-full min-w-0 flex-1 ${section() === "plugins" ? "max-w-5xl" : section() === "skills" || section() === "mcp" ? "max-w-4xl" : "max-w-2xl"}`}>
-        {/* The page's visible name is the caption bar's. This keeps the
-            document outline intact without a second one on screen. */}
-        <h1 class="sr-only">{t("settings.title")}</h1>
+      <div class={`w-full min-w-0 flex-1 ${wideSection() ? "max-w-5xl" : "max-w-3xl"}`}>
+        <header class="mb-6 border-b border-border/60 pb-3.5">
+          <h1 class="text-base font-semibold tracking-tight text-foreground">
+            {t(activeMeta().label)}
+          </h1>
+        </header>
 
       <div role="tabpanel" id="settings-panel" aria-labelledby={`settings-tab-${section()}`} class="[&>section:first-child]:mt-0">
       <Show when={section() === "interface"}>
@@ -434,7 +450,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
             />
           </Row>
 
-          <Row label={t("settings.theme")} hint={t("settings.theme.hint")} controlClass="w-48">
+          <Row label={t("settings.theme")} hint={t("settings.theme.hint")}>
             <ThemePicker
               label={t("settings.theme")}
               value={theme()}
@@ -499,11 +515,11 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
         <Card>
           {/* Size the label column to the current language. Keep both samples
               visible while the reader adjusts the controls below. */}
-          <div class="sticky top-0 z-10 grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2 bg-card py-4">
-            <span class="text-2xs text-muted-foreground">{t("settings.font.ui")}</span>
-            <span class="truncate text-sm">{t("settings.font.sample")}</span>
-            <span class="text-2xs text-muted-foreground">{t("settings.font.code")}</span>
-            <pre class="code-content overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre">{PREVIEW_CODE}</pre>
+          <div class="sticky top-0 z-10 grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2.5 bg-card py-4">
+            <span class="text-2xs text-faint-foreground">{t("settings.font.ui")}</span>
+            <span class="truncate text-sm text-foreground">{t("settings.font.sample")}</span>
+            <span class="text-2xs text-faint-foreground">{t("settings.font.code")}</span>
+            <pre class="code-content overflow-x-auto rounded-md bg-secondary/35 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre">{PREVIEW_CODE}</pre>
           </div>
 
           <Row label={t("settings.font.ui")}>
@@ -621,28 +637,25 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
           when the window draws its own title bar. This is the one surface that
           states the build outright — the first thing anyone checks before
           filing a bug — so the icon is worth showing at a readable size. */}
-      <Group label={t("settings.about.title")}>
-        <div class="flex items-center gap-4">
-          <img
-            src="/favicon.svg"
-            alt=""
-            draggable={false}
-            class="size-16 shrink-0 rounded-2xl"
-          />
-          <div class="min-w-0">
-            <div class="text-sm font-medium">{APP_NAME}</div>
-            <p class="mt-0.5 text-2xs leading-4 text-muted-foreground">
+      <Group>
+        <Card>
+          <div class="flex flex-col items-center py-7 text-center">
+            <img
+              src="/favicon.svg"
+              alt=""
+              draggable={false}
+              class="size-16 rounded-2xl shadow-sm ring-1 ring-foreground/10"
+            />
+            <div class="mt-3 flex items-center gap-2">
+              <span class="text-base font-semibold tracking-tight text-foreground">{APP_NAME}</span>
+              <span class="rounded-sm bg-secondary/70 px-1.5 py-0.5 font-mono text-2xs tabular-nums text-muted-foreground">
+                v{__APP_VERSION__}
+              </span>
+            </div>
+            <p class="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
               {t("settings.about.tagline")}
             </p>
           </div>
-        </div>
-
-        <Card class="mt-5">
-          {/* Sans tabular — a number read as a number; the link next row is
-              the one that truncates. */}
-          <Row label={t("settings.about.version")}>
-            <span class="text-sm tabular-nums text-foreground">v{__APP_VERSION__}</span>
-          </Row>
 
           <Row
             label={brandText(BRAND.sourceTitle) || t("settings.about.source")}

@@ -871,7 +871,7 @@ export default {
   "settings.thinking.title": "默认展开思考过程",
   "settings.thinking.hint": "可单独展开或收起每条记录。",
   "settings.runStatus.title": "运行状态提示",
-  "settings.runStatus.hint": "在输入框上方显示运行状态行，不占用对话高度；默认仅在断线、重试、待处理或长时间无新输出时出现，不重复思考或工具文字。选择「始终显示」可一直查看运行计时。",
+  "settings.runStatus.hint": "在输入框上方显示运行计时与状态；默认仅在异常、待处理或长时间无输出时出现。",
   "settings.runStatus.mode.off": "关闭",
   "settings.runStatus.mode.always": "始终显示",
   "settings.runStatus.mode.alerts": "异常、待办与长静默",

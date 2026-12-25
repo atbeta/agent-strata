@@ -15,7 +15,7 @@ export const pickerTrigger =
 
 /** The name of a group of settings, quieter than any row inside it. */
 export function Group(props: {
-  label: string;
+  label?: string;
   /** One quiet line under the label — what the group is for. */
   hint?: string;
   /** The right end of the label line — a count or a small action. */
@@ -23,18 +23,21 @@ export function Group(props: {
   children: JSX.Element;
 }) {
   return (
-    <section class="mt-8">
-      <div class="flex items-baseline justify-between gap-3">
-        {/* One step under a row label (14px, foreground) and one step over the
-            hint. At 12px the medium weight disappears in Chinese, so a title
-            and its description in the same size and colour read as one block. */}
-        <h2 class="text-xs font-medium text-foreground">{props.label}</h2>
-        {props.aside}
-      </div>
-      <Show when={props.hint}>
-        <p class="mt-1.5 text-2xs leading-5 text-muted-foreground">{props.hint}</p>
+    <section class="mt-6">
+      <Show when={props.label || props.aside}>
+        <div class="flex items-center justify-between gap-3">
+          <Show when={props.label} fallback={<span />}>
+            <h2 class="text-xs font-medium text-foreground">{props.label}</h2>
+          </Show>
+          {props.aside}
+        </div>
       </Show>
-      <div class="mt-2">{props.children}</div>
+      <Show when={props.hint}>
+        <p class="mt-1.5 text-2xs leading-5 text-muted-foreground">
+          {props.hint}
+        </p>
+      </Show>
+      <div class="mt-2.5">{props.children}</div>
     </section>
   );
 }

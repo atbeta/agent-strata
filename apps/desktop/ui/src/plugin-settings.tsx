@@ -45,9 +45,9 @@ const STATE_KEYS: Record<PluginSummary["state"], MessageKey> = {
 
 const STATE_TONES: Record<PluginSummary["state"], string> = {
   disabled: "bg-muted-foreground/40",
-  starting: "bg-amber-500",
-  running: "bg-emerald-500",
-  stopping: "bg-amber-500",
+  starting: "bg-status-cancelled",
+  running: "bg-status-active",
+  stopping: "bg-status-cancelled",
   failed: "bg-destructive",
 };
 
@@ -89,7 +89,8 @@ export function PluginSettings(props: {
   // neither belongs in Built-in Capabilities.
   const plugins = () =>
     pluginSummaries().filter((plugin) => plugin.id !== "schedule" && plugin.id !== "background");
-  const selected = () => plugins().find((plugin) => plugin.id === props.pluginId);
+  const activePluginId = () => props.pluginId ?? plugins()[0]?.id;
+  const selected = () => plugins().find((plugin) => plugin.id === activePluginId());
   const hasSettings = (plugin: PluginSummary) => Boolean(plugin.settings || plugin.ui?.settings?.component);
   const settingValue = (plugin: PluginSummary, key: string): unknown =>
     draft()[plugin.id]?.[key] ?? plugin.settings?.values[key];
@@ -267,7 +268,7 @@ export function PluginSettings(props: {
   );
 
   return (
-    <Group label={t("settings.section.plugins")} hint={t("settings.plugins.hint")}>
+    <Group hint={t("settings.plugins.hint")}>
       {/* Enabling a plugin here is not the same as the agent having it: the
           tools and guards travel through the shim inside each OpenCode, and
           a backend without it is the exception worth naming. */}
@@ -318,17 +319,17 @@ export function PluginSettings(props: {
                     return (
                       <div>
                         <div
-                          class={`flex items-center gap-2 rounded-lg border p-2.5 transition-colors ${
-                            props.pluginId === plugin.id
-                              ? "border-ring/30 bg-accent/60"
-                              : "border-transparent hover:bg-secondary/50"
+                          class={`flex items-center gap-2 rounded-lg p-2.5 transition-colors ${
+                            activePluginId() === plugin.id
+                              ? "bg-accent text-foreground"
+                              : "hover:bg-secondary/50"
                           }`}
                         >
                           <Button
                             type="button"
                             variant="quiet"
-                            aria-current={props.pluginId === plugin.id ? "true" : undefined}
-                            class="h-auto min-w-0 flex-1 items-center justify-start gap-3 whitespace-normal p-0 text-left"
+                            aria-current={activePluginId() === plugin.id ? "true" : undefined}
+                            class="h-auto min-w-0 flex-1 items-center justify-start gap-3 whitespace-normal p-0 text-left hover:bg-transparent"
                             onClick={() => openPlugin(plugin.id)}
                           >
                             <span class="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary/70 text-muted-foreground">
@@ -378,17 +379,9 @@ export function PluginSettings(props: {
                 </For>
               </nav>
 
+              <div class={props.pluginId ? "min-w-0" : "hidden min-w-0 @min-[1100px]/main:block"}>
               <Show
-                when={props.pluginId}
-                fallback={
-                  <div class="hidden min-h-64 items-center justify-center rounded-xl border border-dashed border-border @min-[1100px]/main:flex">
-                    <EmptyState
-                      icon="plug"
-                      title={t("settings.plugins.select")}
-                      description={t("settings.plugins.selectHint")}
-                    />
-                  </div>
-                }
+                when={activePluginId()}
               >
                 <Show
                   when={selected()?.id}
@@ -695,6 +688,7 @@ export function PluginSettings(props: {
                   }}
                 </Show>
               </Show>
+              </div>
             </div>
           </Show>
         </Show>

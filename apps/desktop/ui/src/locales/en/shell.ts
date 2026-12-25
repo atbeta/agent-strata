@@ -871,7 +871,7 @@ export default {
   "settings.thinking.title": "Expand reasoning by default",
   "settings.thinking.hint": "Individual entries can be expanded or collapsed.",
   "settings.runStatus.title": "Run status indicator",
-  "settings.runStatus.hint": "Show a status line above the composer without taking transcript space; by default it appears only for link or model trouble, pending input, or long silence. Choose Always to keep the run timer visible.",
+  "settings.runStatus.hint": "Show run status and elapsed time above the composer. By default, appears only for errors, pending input, or long pauses.",
   "settings.runStatus.mode.off": "Off",
   "settings.runStatus.mode.always": "Always",
   "settings.runStatus.mode.alerts": "Alerts, input & quiet",
