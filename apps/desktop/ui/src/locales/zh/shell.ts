@@ -1070,7 +1070,7 @@ export default {
   "diagnostics.corrupt.export": "导出诊断包",
   "settings.backends.schemaDrift": "当前 OpenCode 版本与协议适配存在差异。",
   "settings.about.title": "应用",
-  "settings.about.tagline": "集中管理多个智能体的会话，查看文件改动并处理授权请求。",
+  "settings.about.tagline": "面向多智能体的统一桌面工作台。",
   "settings.about.version": "版本",
   "settings.about.source": "源代码",
   "settings.about.sourceHint": "可在项目仓库提交问题或反馈。",

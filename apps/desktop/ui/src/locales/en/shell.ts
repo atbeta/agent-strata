@@ -1071,7 +1071,7 @@ export default {
   "diagnostics.corrupt.export": "Export diagnostic bundle",
   "settings.backends.schemaDrift": "OpenCode version differs from the expected adapter schema.",
   "settings.about.title": "Application",
-  "settings.about.tagline": "Manage sessions across agents, review file changes, and respond to permission requests.",
+  "settings.about.tagline": "A unified desktop workspace for coding agents.",
   "settings.about.version": "Version",
   "settings.about.source": "Source",
   "settings.about.sourceHint": "Report issues or share feedback in the project repository.",

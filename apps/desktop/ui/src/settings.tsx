@@ -644,7 +644,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
               src="/favicon.svg"
               alt=""
               draggable={false}
-              class="size-16 rounded-2xl shadow-sm ring-1 ring-foreground/10"
+              class="size-16 rounded-2xl"
             />
             <div class="mt-3 flex items-center gap-2">
               <span class="text-base font-semibold tracking-tight text-foreground">{APP_NAME}</span>
