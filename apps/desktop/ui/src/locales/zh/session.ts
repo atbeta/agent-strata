@@ -222,11 +222,8 @@ export default {
 
   // The session side panel, and the plan strip under the composer.
   "panel.show": "显示会话面板",
-  "panel.launcher": "选择面板",
-  "panel.builtin": "会话工具",
-  "panel.plugins": "插件",
+  "panel.more": "更多面板",
   "panel.switch": "切换面板",
-  "panel.back": "返回当前面板",
   // Not "隐藏侧栏" — the sidebar has its own toggle two buttons away, and a
   // tooltip that names the wrong control sends the user to close the wrong one.
   "panel.hide": "隐藏会话面板",
@@ -316,6 +313,7 @@ export default {
   "review.unified": "统一",
   "review.split": "并排",
   "review.layout": "排布方式",
+  "review.refresh": "刷新改动",
   "review.loading": "正在读取改动…",
   "review.failed": "无法读取改动。",
   "review.empty.git": "没有未提交的改动。",

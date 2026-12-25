@@ -26,20 +26,17 @@ describe("the session rail's responsive and keyboard behavior", () => {
     }
   });
 
-  test("panel tabs stay visible beside the all-panel launcher", () => {
+  test("panel tabs sit directly in the single h-9 header with overflow menu support", () => {
     const rail = read("session-rail.tsx");
     expect(rail).toContain("<MiniTabs");
     expect(rail).toContain('kind="tabs"');
+    expect(rail).toContain('variant="bar"');
     expect(rail).toContain('panelId="session-rail-panel"');
-    expect(rail).toContain("options={panelOptions()}");
-    expect(rail).toContain("<RailLauncher");
-    expect(rail).toContain("setLauncherOpen(false)");
-
-    const launcher = read("rail-launcher.tsx");
-    expect(launcher).toContain("item.running");
-    expect(launcher).toContain("item.count");
-    expect(launcher).toContain("min-h-10");
-    expect(launcher).toContain("size-6");
+    expect(rail).toContain("partitionRailTabs(");
+    expect(rail).toContain("<DropdownMenu");
+    expect(rail).toContain('aria-label={t("panel.more")}');
+    expect(rail).toContain("onDblClick={() => resizeRail(RAIL_DEFAULT, true)}");
+    expect(rail).not.toContain("RailLauncher");
   });
 
   test("closing returns focus and trace does not leave a false pressed state", () => {

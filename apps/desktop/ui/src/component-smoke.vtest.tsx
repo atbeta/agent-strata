@@ -179,7 +179,7 @@ test("SessionRail mounts for an OpenCode session on the default source", () => {
   expect(host.textContent).toContain("alpha.ts");
 });
 
-test("SessionRail keeps panel tabs visible and still offers the full launcher", async () => {
+test("SessionRail places panel tabs in the single header row and switches cleanly", async () => {
   const view = emptySessionView("opencode:launcher", "opencode");
   view.files_changed.push(edit);
   const [tab, setTab] = createSignal<string>("changes");
@@ -195,12 +195,12 @@ test("SessionRail keeps panel tabs visible and still offers the full launcher", 
   const tabList = () => host.querySelector('[role="tablist"][aria-label="切换面板"]');
   const tabButton = (label: string) =>
     [...(tabList()?.querySelectorAll("button") ?? [])].find((button) => button.textContent?.includes(label));
-  const switcher = () => host.querySelector('[aria-label="切换面板"]') as HTMLButtonElement | null;
 
   expect(tabList()?.textContent).toContain("改动");
   expect(tabList()?.textContent).toContain("文件");
   expect(tabList()?.textContent).toContain("后台");
   expect(tabButton("改动")?.textContent).toContain("1");
+  expect(host.textContent).not.toContain("选择面板");
   panelButton("alpha.ts")?.click();
   expect(panelButton("alpha.ts")?.getAttribute("aria-current")).toBe("true");
 
@@ -208,18 +208,13 @@ test("SessionRail keeps panel tabs visible and still offers the full launcher", 
   expect(tab()).toBe("background");
   expect(tabButton("后台")?.getAttribute("aria-selected")).toBe("true");
   expect(host.textContent).toContain("当前会话暂无后台进程");
-  expect(host.textContent).not.toContain("选择面板");
 
   setOpen(false);
   await new Promise((resolve) => setTimeout(resolve, 160));
   setOpen(true);
   expect(host.textContent).toContain("当前会话暂无后台进程");
-  expect(host.textContent).not.toContain("选择面板");
 
-  switcher()?.click();
-  expect(host.textContent).toContain("选择面板");
-  expect(panelButton("改动")?.textContent).toContain("1");
-  panelButton("改动")?.click();
+  tabButton("改动")?.click();
   expect(tab()).toBe("changes");
   expect(host.textContent).toContain("alpha.ts");
   expect(panelButton("alpha.ts")?.getAttribute("aria-current")).toBe("true");

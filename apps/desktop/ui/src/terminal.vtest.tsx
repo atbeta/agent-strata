@@ -133,6 +133,8 @@ test("opening the rail tab does not start a terminal", async () => {
     expect(host?.textContent).toContain("暂无终端");
   });
   expect(openTerminal).not.toHaveBeenCalled();
+  // No lonely top "+" bar while empty; creation lives in the empty state itself.
+  expect(host.querySelector('button[aria-label="新建终端"]')).toBeNull();
 });
 
 test("panel empty -> create -> close all -> create again mounts xterm on a connected container", async () => {
@@ -164,6 +166,11 @@ test("panel empty -> create -> close all -> create again mounts xterm on a conne
     expect(openedContainers).toHaveLength(1);
   });
   expect(openedContainers[0]!.isConnected).toBe(true);
+  // Once a terminal exists, the tab bar appears with "+" right after the last tab and clear at the right end.
+  const barButtons = Array.from(host.querySelectorAll("button"));
+  const labels = barButtons.map((b) => b.getAttribute("aria-label"));
+  expect(labels.indexOf("新建终端")).toBe(labels.indexOf("关闭终端") + 1);
+  expect(labels.at(-1)).toBe("清空屏幕");
 
   // Close the only tab -> returns to EmptyState and unmounts old host container
   const closeBtn = host.querySelector('button[aria-label="关闭终端"]') as HTMLButtonElement | null;
@@ -172,6 +179,7 @@ test("panel empty -> create -> close all -> create again mounts xterm on a conne
     expect(host?.textContent).toContain("暂无终端");
   });
   expect(openedContainers[0]!.isConnected).toBe(false);
+  expect(host.querySelector('button[aria-label="新建终端"]')).toBeNull();
 
   // Second creation must open on the newly mounted, connected DOM element
   const secondBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("新建终端"));

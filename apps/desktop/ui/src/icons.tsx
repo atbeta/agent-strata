@@ -30,6 +30,7 @@ export type Name =
   | "archive"
   | "compact"
   | "trash"
+  | "eraser"
 
   | "spark"
   | "scroll-text"
@@ -452,6 +453,15 @@ function glyphFor(name: Name, cls: string | undefined): JSX.Element {
         <path d="M10 12H8" />
         <path d="M16 12h-2" />
         <path d="M22 12h-2" />
+      </Glyph>
+    );
+  // Lucide `eraser` (24 grid, verbatim): clearing a terminal buffer without
+  // reading as deleting the terminal itself.
+  if (name === "eraser")
+    return (
+      <Glyph class={cls} box="0 0 24 24" weight="2.25">
+        <path d="M21 21H8a2 2 0 0 1-1.42-.587l-3.994-3.999a2 2 0 0 1 0-2.828l10-10a2 2 0 0 1 2.829 0l5.999 6a2 2 0 0 1 0 2.828L12.834 21" />
+        <path d="m5.082 11.09 8.828 8.828" />
       </Glyph>
     );
   if (name === "spark")

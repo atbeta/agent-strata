@@ -1,5 +1,5 @@
 import { explain } from "./errors";
-import { createEffect, createMemo, createResource, createSignal, ErrorBoundary, on, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, ErrorBoundary, For, on, onCleanup, Show } from "solid-js";
 import {
   readVcsDiff,
   realWorkspace,
@@ -14,15 +14,23 @@ import { t } from "./i18n";
 import { FileBrowser } from "./files";
 import { ReviewPane } from "./review";
 import { settled } from "./resource";
-import { clampRailWidth, railWidthLimit, readRailWidth, writeRailWidth, RAIL_MIN } from "./rail-width";
+import { clampRailWidth, railWidthLimit, readRailWidth, writeRailWidth, RAIL_DEFAULT, RAIL_MIN } from "./rail-width";
 import { inDesktopShell } from "./shell";
 import type { SidePanelTab } from "./right-pane";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Icon, type Name } from "./icons";
-import { MiniTabs } from "@/components/ui/mini-tabs";
-import { RailLauncher, type RailLauncherItem } from "./rail-launcher";
+import { MiniTabs, type MiniTab } from "@/components/ui/mini-tabs";
+import { partitionRailTabs, type RailTabItem } from "./rail-tabs";
 import { SessionChangesPanel } from "./session-changes-panel";
+import { Tip } from "./tip";
 
 export function SessionRail(props: {
   sessionId: () => string;
@@ -45,7 +53,6 @@ export function SessionRail(props: {
   /** live repo state, read once by the parent for its branch chip */
   vcs: () => VcsInfo | undefined;
 }) {
-  const [launcherOpen, setLauncherOpen] = createSignal(false);
   const [openFile, setOpenFile] = createSignal<string | null>(null);
   const [reviewSource, setReviewSource] = createSignal<"session" | "git" | "branch">("session");
   const defaultBranch = () => props.vcs()?.default_branch ?? undefined;
@@ -136,44 +143,36 @@ export function SessionRail(props: {
       ? t("review.empty.branch", { branch: defaultBranch() ?? "HEAD" })
       : t("review.empty.git");
 
-  const builtinItems = createMemo<RailLauncherItem[]>(() => [
-    { id: "changes", label: t("panel.changes"), icon: "branch", count: changeCount() },
-    { id: "files", label: t("panel.files"), icon: "files" },
-    { id: "background", label: t("panel.background"), icon: "terminal", running: props.dev.count() },
-  ]);
-  const pluginItems = createMemo<RailLauncherItem[]>(() =>
-    pluginPanelTabs().map((tab) => ({
+  const allTabs = createMemo<RailTabItem[]>(() => [
+    { id: "changes", label: t("panel.changes"), icon: "branch", group: "builtin", count: changeCount() },
+    { id: "files", label: t("panel.files"), icon: "files", group: "builtin" },
+    { id: "background", label: t("panel.background"), icon: "activity", group: "builtin", running: props.dev.count() },
+    ...pluginPanelTabs().map((tab) => ({
       id: tab.id,
       label: tab.label,
       icon: (tab.panel.icon ?? "plug") as Name,
+      group: "plugin" as const,
     })),
-  );
-  const currentItem = () => [...builtinItems(), ...pluginItems()].find((item) => item.id === effectiveTab());
-  const currentTitle = () => currentItem()?.label ?? t("panel.changes");
-  const currentIcon = () => currentItem()?.icon ?? "branch";
-  const currentCount = () => {
-    if (effectiveTab() === "changes") return changeCount();
-    if (effectiveTab() === "background") return props.dev.count();
-    return undefined;
-  };
-  const panelOptions = createMemo(() =>
-    [...builtinItems(), ...pluginItems()].map((item) => ({
+  ]);
+  const partitioned = createMemo(() => partitionRailTabs(allTabs(), effectiveTab(), railWidth()));
+  const visibleOptions = createMemo<MiniTab[]>(() =>
+    partitioned().visible.map((item) => ({
       id: item.id,
       label: item.label,
-      count: item.count ?? item.running,
+      icon: item.icon,
+      count: item.running ?? item.count,
+      live: (item.running ?? 0) > 0,
     })),
   );
+  const overflowBuiltin = createMemo(() => partitioned().overflow.filter((item) => item.group === "builtin"));
+  const overflowPlugins = createMemo(() => partitioned().overflow.filter((item) => item.group === "plugin"));
+  const overflowHasRunning = () => partitioned().overflow.some((item) => (item.running ?? 0) > 0);
+  const currentTitle = () => allTabs().find((item) => item.id === effectiveTab())?.label ?? t("panel.changes");
   const selectPanel = (id: string) => {
     props.onSelectTab(id);
-    setLauncherOpen(false);
   };
-  createEffect(on(props.tab, () => setLauncherOpen(false)));
   createEffect(on(props.sessionId, () => {
-    setLauncherOpen(false);
     setOpenFile(null);
-  }));
-  createEffect(on(props.open, (open) => {
-    if (open) setLauncherOpen(false);
   }));
 
   // The exit animation needs the aside to outlive the close: `present` holds
@@ -204,11 +203,30 @@ export function SessionRail(props: {
     if (exitTimer !== undefined) clearTimeout(exitTimer);
   });
 
+  const renderOverflowItem = (item: RailTabItem) => (
+    <DropdownMenuItem onSelect={() => selectPanel(item.id)}>
+      <Icon name={item.icon} class="size-3.5 shrink-0 text-muted-foreground" />
+      <span class="min-w-0 flex-1 truncate">{item.label}</span>
+      <Show when={(item.running ?? 0) > 0}>
+        <span class="flex shrink-0 items-center gap-1 text-2xs text-muted-foreground tabular-nums">
+          <span class="size-1.5 rounded-full bg-status-active" aria-hidden="true" />
+          {item.running}
+        </span>
+      </Show>
+      <Show when={(item.count ?? 0) > 0 && !(item.running ?? 0)}>
+        <span class="shrink-0 text-2xs text-muted-foreground tabular-nums">{item.count}</span>
+      </Show>
+      <Show when={effectiveTab() === item.id}>
+        <Icon name="check" class="size-3.5 shrink-0" />
+      </Show>
+    </DropdownMenuItem>
+  );
+
   return (
     <Show when={present()}>
       <aside
         ref={bindRail}
-        class={`relative flex shrink-0 flex-col border-l border-border ${leaving() ? "rail-out" : "rail-in"}`}
+        class={`relative flex shrink-0 flex-col border-l border-border bg-background ${leaving() ? "rail-out" : "rail-in"}`}
         style={{ width: `${railWidth()}px` }}
       >
         <div
@@ -221,6 +239,7 @@ export function SessionRail(props: {
           tabindex={0}
           class="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize outline-none focus-visible:bg-ring/40"
           onPointerDown={startRailDrag}
+          onDblClick={() => resizeRail(RAIL_DEFAULT, true)}
           onKeyDown={(e) => {
             const step = e.shiftKey ? 48 : 16;
             if (e.key === "ArrowLeft") resizeRail(railWidth() + step, true);
@@ -230,173 +249,202 @@ export function SessionRail(props: {
           }}
         />
         <div
-          class="flex h-9 shrink-0 items-center gap-1.5 border-b border-border px-2 select-none"
+          class="flex h-9 shrink-0 items-center gap-0.5 border-b border-border/50 pl-1 pr-1.5 select-none"
           data-tauri-drag-region={inDesktopShell() ? "" : undefined}
         >
-          <Show when={props.opencode()}>
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="icon"
-              aria-label={launcherOpen() ? t("panel.back") : t("panel.switch")}
-              onClick={() => setLauncherOpen(!launcherOpen())}
-            >
-              <Icon name={launcherOpen() ? "arrow-left" : "grid"} />
-            </Button>
-          </Show>
-          <div class="flex min-w-0 flex-1 items-center gap-2 px-1">
-            <Show when={!launcherOpen() || !props.opencode()} fallback={<span class="text-sm font-medium">{t("panel.launcher")}</span>}>
-              <Icon name={currentIcon()} class="size-3.5 shrink-0 text-muted-foreground" />
-              <span class="min-w-0 truncate text-sm font-medium">{currentTitle()}</span>
-              <Show when={(currentCount() ?? 0) > 0}>
-                <span class="shrink-0 text-2xs font-normal text-muted-foreground tabular-nums">{currentCount()}</span>
-              </Show>
-            </Show>
-          </div>
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="icon"
-            aria-label={t("panel.hide")}
-            onClick={props.onClose}
+          <Show
+            when={props.opencode()}
+            fallback={
+              <div class="flex min-w-0 flex-1 items-center gap-1.5 px-2">
+                <Icon name="branch" class="size-3.5 shrink-0 text-muted-foreground" />
+                <span class="min-w-0 truncate text-xs font-medium">{t("panel.changes")}</span>
+                <Show when={changeCount() > 0}>
+                  <span class="shrink-0 text-2xs font-normal text-muted-foreground tabular-nums">{changeCount()}</span>
+                </Show>
+              </div>
+            }
           >
-            <Icon name="x" />
-          </Button>
-        </div>
-        <Show when={props.opencode() && !launcherOpen()}>
-          <div class="flex shrink-0 border-b border-border px-2 py-1">
             <MiniTabs
               kind="tabs"
+              variant="bar"
               label={t("panel.switch")}
               panelId="session-rail-panel"
               value={effectiveTab()}
               onChange={selectPanel}
-              options={panelOptions()}
-              class="min-w-0 flex-1 overflow-x-auto"
+              options={visibleOptions()}
+              class="min-w-0 flex-1 overflow-hidden"
             />
-          </div>
-        </Show>
-        <Show
-          when={!launcherOpen() || !props.opencode()}
-          fallback={<RailLauncher builtin={builtinItems()} plugins={pluginItems()} onSelect={selectPanel} />}
-        >
-          <div
-            id="session-rail-panel"
-            role={props.opencode() ? "tabpanel" : "region"}
-            aria-label={currentTitle()}
-            class="flex min-h-0 flex-1 flex-col"
-          >
-            <Show when={props.sessionId()} keyed>
-              <Show when={effectiveTab() === "files"}>
-                <FileBrowser
-                  sessionId={props.sessionId()}
-                  workspace={() => realWorkspace(props.view().workspace)}
-                  focus={props.pathFocus}
-                />
-              </Show>
-              <Show when={effectiveTab().startsWith("plugin:") && !pluginsLoaded() && !pluginsReadFailed()}>
-                <EmptyState icon="plug" class="flex-1" title={t("panel.plugin.waiting")} />
-              </Show>
-              <ErrorBoundary
-                fallback={(err, reset) => (
-                  <EmptyState
-                    icon="alert"
-                    tone="danger"
-                    class="flex-1"
-                    title={t("panel.plugin.crashed")}
-                    description={explain(err, "error.plugin")}
-                    action={<Button variant="outline" size="sm" onClick={reset}>{t("panel.plugin.retry")}</Button>}
-                  />
-                )}
-              >
-                <Show when={panelForTab(effectiveTab())}>
-                  {(panel) => (
-                    <PluginPanel panel={panel()} sessionId={props.sessionId} />
-                  )}
-                </Show>
-              </ErrorBoundary>
-              <Show when={effectiveTab() === "background"}>
-                <BackgroundPanel
-                  processes={props.dev.processes}
-                  onStop={props.dev.stop}
-                  onDelete={props.dev.forget}
-                  onRetry={() => void props.dev.refetch()}
-                />
-              </Show>
-              <Show when={effectiveTab() === "changes"}>
-                <div class="flex min-h-0 flex-1 flex-col">
-                  <Show when={props.opencode()}>
-                    <div class="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1.5">
-                      <MiniTabs
-                        kind="radio"
-                        label={t("panel.changes")}
-                        value={effectiveSource()}
-                        onChange={(id) => setReviewSource(id as "session" | "git" | "branch")}
-                        options={[
-                          { id: "session", label: t("review.session") },
-                          { id: "git", label: t("review.git") },
-                          ...(defaultBranch()
-                            ? [{ id: "branch", label: t("review.branch", { branch: defaultBranch()! }) }]
-                            : []),
-                        ]}
-                        class="min-w-0 flex-1 overflow-x-auto"
-                      />
-                      <Show when={effectiveSource() !== "session"}>
-                        <MiniTabs
-                          kind="radio"
-                          label={t("review.layout")}
-                          value={reviewLayout()}
-                          onChange={(id) => setReviewLayout(id as "unified" | "split")}
-                          options={[
-                            { id: "unified", label: t("review.unified") },
-                            { id: "split", label: t("review.split") },
-                          ]}
-                          class="ml-2 shrink-0"
-                        />
-                      </Show>
-                    </div>
-                  </Show>
-                  <Show when={props.opencode() && effectiveSource() !== "session"}>
-                    <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-                      <Show
-                        when={!reviewDiff.loading && !reviewDiff.error}
-                        fallback={
-                          <Show
-                            when={reviewDiff.error}
-                            fallback={<EmptyState icon="branch" class="flex-1" title={t("review.loading")} />}
-                          >
-                            <EmptyState
-                              icon="alert"
-                              tone="danger"
-                              class="flex-1"
-                              title={explain(reviewDiff.error, "review.failed")}
-                              action={<Button variant="outline" size="sm" onClick={() => void refetchReview()}>{t("panel.plugin.retry")}</Button>}
-                            />
-                          </Show>
-                        }
-                      >
-                        <Show
-                          when={(settled(reviewDiff) ?? []).some((file) => file.file)}
-                          fallback={<EmptyState icon="branch" class="flex-1" title={emptyNote()} />}
-                        >
-                          <ReviewPane files={settled(reviewDiff) ?? []} layout={reviewLayout()} onComment={props.onCite} />
-                        </Show>
-                      </Show>
-                    </div>
-                  </Show>
-                  <Show when={!props.opencode() || effectiveSource() === "session"}>
-                    <SessionChangesPanel
-                      files={files}
-                      openFile={openFile}
-                      onOpenFile={setOpenFile}
-                      onJumpToTurn={props.onJumpToTurn}
+            <Show when={partitioned().overflow.length > 0}>
+              <DropdownMenu placement="bottom-end">
+                <DropdownMenuTrigger
+                  variant="icon"
+                  size="icon-sm"
+                  class="relative shrink-0"
+                  aria-label={t("panel.more")}
+                >
+                  <Icon name="more" class="size-4" />
+                  <Show when={overflowHasRunning()}>
+                    <span
+                      class="pointer-events-none absolute right-1 top-1 size-1.5 rounded-full bg-status-active"
+                      aria-hidden="true"
                     />
                   </Show>
-                </div>
-              </Show>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent class="min-w-44">
+                  <For each={overflowBuiltin()}>{renderOverflowItem}</For>
+                  <Show when={overflowBuiltin().length > 0 && overflowPlugins().length > 0}>
+                    <DropdownMenuSeparator />
+                  </Show>
+                  <For each={overflowPlugins()}>{renderOverflowItem}</For>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </Show>
-          </div>
-        </Show>
+          </Show>
+          <Tip label={t("panel.hide")}>
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="icon"
+              class="shrink-0"
+              aria-label={t("panel.hide")}
+              onClick={props.onClose}
+            >
+              <Icon name="x" />
+            </Button>
+          </Tip>
+        </div>
+        <div
+          id="session-rail-panel"
+          role={props.opencode() ? "tabpanel" : "region"}
+          aria-label={currentTitle()}
+          class="flex min-h-0 flex-1 flex-col"
+        >
+          <Show when={props.sessionId()} keyed>
+            <Show when={effectiveTab() === "files"}>
+              <FileBrowser
+                sessionId={props.sessionId()}
+                workspace={() => realWorkspace(props.view().workspace)}
+                focus={props.pathFocus}
+              />
+            </Show>
+            <Show when={effectiveTab().startsWith("plugin:") && !pluginsLoaded() && !pluginsReadFailed()}>
+              <EmptyState icon="plug" class="flex-1" title={t("panel.plugin.waiting")} />
+            </Show>
+            <ErrorBoundary
+              fallback={(err, reset) => (
+                <EmptyState
+                  icon="alert"
+                  tone="danger"
+                  class="flex-1"
+                  title={t("panel.plugin.crashed")}
+                  description={explain(err, "error.plugin")}
+                  action={<Button variant="outline" size="sm" onClick={reset}>{t("panel.plugin.retry")}</Button>}
+                />
+              )}
+            >
+              <Show when={panelForTab(effectiveTab())}>
+                {(panel) => (
+                  <PluginPanel panel={panel()} sessionId={props.sessionId} />
+                )}
+              </Show>
+            </ErrorBoundary>
+            <Show when={effectiveTab() === "background"}>
+              <BackgroundPanel
+                processes={props.dev.processes}
+                onStop={props.dev.stop}
+                onDelete={props.dev.forget}
+                onRetry={() => void props.dev.refetch()}
+              />
+            </Show>
+            <Show when={effectiveTab() === "changes"}>
+              <div class="flex min-h-0 flex-1 flex-col">
+                <Show when={props.opencode()}>
+                  <div class="flex shrink-0 items-center gap-1 border-b border-border/50 bg-muted/20 px-2 py-1">
+                    <MiniTabs
+                      kind="radio"
+                      label={t("panel.changes")}
+                      value={effectiveSource()}
+                      onChange={(id) => setReviewSource(id as "session" | "git" | "branch")}
+                      options={[
+                        { id: "session", label: t("review.session") },
+                        { id: "git", label: t("review.git") },
+                        ...(defaultBranch()
+                          ? [{ id: "branch", label: t("review.branch", { branch: defaultBranch()! }) }]
+                          : []),
+                      ]}
+                      class="min-w-0 flex-1 overflow-x-auto"
+                    />
+                    <Show when={effectiveSource() !== "session"}>
+                      <MiniTabs
+                        kind="radio"
+                        label={t("review.layout")}
+                        value={reviewLayout()}
+                        onChange={(id) => setReviewLayout(id as "unified" | "split")}
+                        options={[
+                          { id: "unified", label: t("review.unified") },
+                          { id: "split", label: t("review.split") },
+                        ]}
+                        class="ml-1 shrink-0"
+                      />
+                      <Tip label={t("review.refresh")}>
+                        <Button
+                          type="button"
+                          variant="icon"
+                          size="icon-xs"
+                          class="shrink-0"
+                          aria-label={t("review.refresh")}
+                          disabled={reviewDiff.loading}
+                          onClick={() => void refetchReview()}
+                        >
+                          <Icon
+                            name="refresh"
+                            class={`size-3.5 ${reviewDiff.loading ? "animate-spin" : ""}`}
+                          />
+                        </Button>
+                      </Tip>
+                    </Show>
+                  </div>
+                </Show>
+                <Show when={props.opencode() && effectiveSource() !== "session"}>
+                  <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+                    <Show
+                      when={!reviewDiff.loading && !reviewDiff.error}
+                      fallback={
+                        <Show
+                          when={reviewDiff.error}
+                          fallback={<EmptyState icon="branch" class="flex-1" title={t("review.loading")} />}
+                        >
+                          <EmptyState
+                            icon="alert"
+                            tone="danger"
+                            class="flex-1"
+                            title={explain(reviewDiff.error, "review.failed")}
+                            action={<Button variant="outline" size="sm" onClick={() => void refetchReview()}>{t("panel.plugin.retry")}</Button>}
+                          />
+                        </Show>
+                      }
+                    >
+                      <Show
+                        when={(settled(reviewDiff) ?? []).some((file) => file.file)}
+                        fallback={<EmptyState icon="branch" class="flex-1" title={emptyNote()} />}
+                      >
+                        <ReviewPane files={settled(reviewDiff) ?? []} layout={reviewLayout()} onComment={props.onCite} />
+                      </Show>
+                    </Show>
+                  </div>
+                </Show>
+                <Show when={!props.opencode() || effectiveSource() === "session"}>
+                  <SessionChangesPanel
+                    files={files}
+                    openFile={openFile}
+                    onOpenFile={setOpenFile}
+                    onJumpToTurn={props.onJumpToTurn}
+                  />
+                </Show>
+              </div>
+            </Show>
+          </Show>
+        </div>
       </aside>
     </Show>
   );

@@ -110,3 +110,51 @@ test("FileBrowser does not crash the main error boundary when listFiles throws F
   await vi.waitFor(() => expect(host.textContent).toContain("无法读取"));
   expect(host.textContent).not.toContain("这一块出错了");
 });
+
+test("SessionRail refreshes git diff on demand from the secondary bar", async () => {
+  setLocale("zh");
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  let calls = 0;
+  vi.stubGlobal("fetch", () => {
+    calls += 1;
+    return Promise.resolve(
+      Response.json([{ file: "src/app.ts", status: "modified", additions: calls, deletions: 0, patch: "+line" }]),
+    );
+  });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(
+    () => (
+      <SessionRail
+        sessionId={() => "opencode:s1"}
+        view={() => emptyView}
+        opencode={() => true}
+        open={() => true}
+        tab={() => "changes"}
+        onSelectTab={() => {}}
+        onClose={() => {}}
+        onJumpToTurn={() => {}}
+        onCite={() => {}}
+        vcs={() => ({ branch: "main" })}
+        dev={emptyDev}
+      />
+    ),
+    host,
+  );
+
+  const gitTab = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("未提交"));
+  gitTab!.click();
+  await vi.waitFor(() => expect(calls).toBe(1));
+  await vi.waitFor(() => expect(host.textContent).toContain("app.ts"));
+
+  const refresh = host.querySelector<HTMLButtonElement>('button[aria-label="刷新改动"]');
+  expect(refresh).toBeTruthy();
+  refresh!.click();
+  await vi.waitFor(() => expect(calls).toBe(2));
+});

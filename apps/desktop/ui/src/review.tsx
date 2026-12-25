@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, Show } from "solid-js";
 import type { ReviewDiff } from "./api";
-import { t } from "./i18n";
+import { num, t } from "./i18n";
 import { splitPatch, type SplitCell, type SplitRow } from "./split-patch";
 import { ChangeFileRow, type ChangeKind } from "./change-file-row";
 
@@ -69,10 +69,21 @@ export function ReviewPane(props: {
         </For>
       </ul>
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-        <Show when={current()?.file}>
-          {(path) => (
-            <div class="shrink-0 border-b border-border px-3 py-2 font-mono text-2xs break-words text-muted-foreground">
-              {path()}
+        <Show when={current()}>
+          {(file) => (
+            <div class="flex h-8 shrink-0 items-center gap-2 border-b border-border/50 bg-muted/15 px-3">
+              <span
+                class="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground"
+                title={file().file}
+              >
+                {file().file}
+              </span>
+              <Show when={file().additions > 0 || file().deletions > 0}>
+                <span class="shrink-0 font-mono text-2xs tabular-nums">
+                  <span class="text-diff-add-fg">+{num(file().additions)}</span>{" "}
+                  <span class="text-diff-del-fg">−{num(file().deletions)}</span>
+                </span>
+              </Show>
             </div>
           )}
         </Show>

@@ -31,8 +31,8 @@ export function SessionChangesPanel(props: {
         }`}
       >
         <div
-          class={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-3 ${
-            open() ? "px-2" : "px-3"
+          class={`min-h-0 flex-1 overflow-x-hidden overflow-y-auto py-2 ${
+            open() ? "px-1.5" : "px-2"
           }`}
           onScroll={(e) => setListScrolled(e.currentTarget.scrollTop > 2)}
         >
@@ -75,8 +75,11 @@ export function SessionChangesPanel(props: {
       <Show when={open()}>
         {(file) => (
           <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-            <div class="flex shrink-0 items-start gap-2 border-b border-border px-3 py-2">
-              <span class="min-w-0 flex-1 break-words font-mono text-2xs text-muted-foreground">
+            <div class="flex h-8 shrink-0 items-center gap-2 border-b border-border/50 bg-muted/15 px-3">
+              <span
+                class="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground"
+                title={file().path}
+              >
                 {file().path}
               </span>
               <Tip label={t("file.close")}>

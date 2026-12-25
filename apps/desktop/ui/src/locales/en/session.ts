@@ -222,11 +222,8 @@ export default {
 
   // The session side panel, and the plan strip under the composer.
   "panel.show": "Show session panel",
-  "panel.launcher": "Choose panel",
-  "panel.builtin": "Session tools",
-  "panel.plugins": "Plugins",
+  "panel.more": "More panels",
   "panel.switch": "Switch panel",
-  "panel.back": "Back to current panel",
   "panel.hide": "Hide session panel",
   "panel.changes": "Changes",
   "panel.files": "Files",
@@ -315,6 +312,7 @@ export default {
   "review.unified": "Unified",
   "review.split": "Side by side",
   "review.layout": "Diff layout",
+  "review.refresh": "Refresh diff",
   "review.loading": "Loading changes…",
   "review.failed": "Could not load changes.",
   "review.empty.git": "No uncommitted changes.",

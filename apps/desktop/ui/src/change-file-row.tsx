@@ -9,6 +9,12 @@ function fileName(path: string): string {
   return parts.at(-1) || path;
 }
 
+function parentPath(path: string): string | undefined {
+  const parts = path.split(/[/\\]/).filter(Boolean);
+  if (parts.length <= 1) return undefined;
+  return parts.slice(0, -1).join("/");
+}
+
 function changeWord(change: ChangeKind): string {
   if (change === "add") return t("file.added");
   if (change === "delete") return t("file.deleted");
@@ -27,6 +33,7 @@ export function ChangeFileRow(props: {
   onClick: () => void;
 }) {
   const status = () => (props.change ? changeWord(props.change) : undefined);
+  const dir = () => parentPath(props.path);
   return (
     <RowButton
       aria-expanded={props.expanded}
@@ -51,11 +58,20 @@ export function ChangeFileRow(props: {
         )}
       </Show>
       <span class="min-w-0 flex-1">
-        <span class="block truncate text-sm">{fileName(props.path)}</span>
-        <Show when={(props.changeCount ?? 0) > 1}>
-          <span class="block truncate text-2xs text-muted-foreground">
-            {tn("file.changes", props.changeCount!)}
-          </span>
+        <span class="flex min-w-0 items-baseline gap-1.5">
+          <span class="block truncate text-sm">{fileName(props.path)}</span>
+          <Show when={(props.changeCount ?? 0) > 1}>
+            <span class="shrink-0 text-2xs text-muted-foreground">
+              {tn("file.changes", props.changeCount!)}
+            </span>
+          </Show>
+        </span>
+        <Show when={dir()}>
+          {(folder) => (
+            <span class="block truncate font-mono text-2xs text-muted-foreground/80">
+              {folder()}
+            </span>
+          )}
         </Show>
       </span>
       <Show when={props.additions > 0 || props.deletions > 0}>

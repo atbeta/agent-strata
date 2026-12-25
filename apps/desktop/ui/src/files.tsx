@@ -288,7 +288,7 @@ export function FileBrowser(props: {
           >
             {(node) => (
               <>
-                <div class="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-3 py-2">
+                <div class="flex h-8 shrink-0 items-center gap-1.5 border-b border-border/50 bg-muted/15 px-3">
                   <span class="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground" title={node().absolute}>
                     {node().path}
                   </span>
@@ -308,7 +308,7 @@ export function FileBrowser(props: {
                     type="button"
                     variant="icon"
                     size="xs"
-                    class="px-1.5"
+                    class="shrink-0 px-1.5"
                     onClick={() => void openInVsCode()}
                   >
                     {t("files.vscode")}

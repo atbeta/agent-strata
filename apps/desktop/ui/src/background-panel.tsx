@@ -192,7 +192,7 @@ export function BackgroundPanel(props: {
         fallback={
           <Show
             when={props.processes.error}
-            fallback={<EmptyState icon="terminal" class="flex-1" title={t("dev.loading")} />}
+            fallback={<EmptyState icon="activity" class="flex-1" title={t("dev.loading")} />}
           >
             <EmptyState
               icon="alert"
@@ -214,7 +214,7 @@ export function BackgroundPanel(props: {
           when={(settled(props.processes) ?? []).length > 0}
           fallback={
             <EmptyState
-              icon="terminal"
+              icon="activity"
               class="flex-1"
               title={t("dev.empty")}
               description={t("dev.empty.hint")}

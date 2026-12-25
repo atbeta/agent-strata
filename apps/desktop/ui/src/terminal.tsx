@@ -448,117 +448,123 @@ export function TerminalPane(props: { sessionId: string; onEmpty?: () => void; l
           onPointerDown={startDockResize}
         />
       </Show>
-      <div class="flex h-8 shrink-0 items-center gap-1 border-b border-border px-2">
-        <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          <For each={tabs()}>
-            {(tab) => {
-              const exited = () => tab.status === "exited";
-              const exitLabel = () =>
-                tab.exit_code !== null && tab.exit_code !== undefined
-                  ? t("terminal.exitedCode", { code: tab.exit_code })
-                  : t("terminal.exited");
-              return (
-                <div
-                  data-terminal-status={tab.status}
-                  class={`flex max-w-44 shrink-0 items-center rounded-md ${
-                    active() === tab.id ? "bg-secondary text-foreground" : "text-muted-foreground"
-                  } ${exited() ? "opacity-65" : ""}`}
-                >
-                  <Tip label={t(tab.mode === "shared" ? "terminal.mode.sharedHint" : "terminal.mode.userHint")}>
-                    <Button
-                      type="button"
-                      variant="icon"
-                      size="icon-2xs"
-                      data-terminal-mode={tab.mode}
-                      aria-label={t(tab.mode === "shared" ? "terminal.mode.sharedHint" : "terminal.mode.userHint")}
-                      onClick={() => void toggleMode(tab.id, tab.mode)}
-                    >
-                      <Icon name={tab.mode === "shared" ? "bot" : "bot-off"} class="h-3.5 w-3.5" />
-                    </Button>
-                  </Tip>
-                  <Button
-                    type="button"
-                    variant="quiet"
-                    size="xs"
-                    class="min-w-0 flex-1 gap-1 px-1 text-xs"
-                    onClick={() => setActive(tab.id)}
+      <Show when={props.layout !== "panel" || tabs().length > 0}>
+        <div
+          class={`flex h-8 shrink-0 items-center gap-1 border-b px-2 ${
+            props.layout === "panel" ? "border-border/50 bg-muted/20" : "border-border"
+          }`}
+        >
+          <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+            <For each={tabs()}>
+              {(tab) => {
+                const exited = () => tab.status === "exited";
+                const exitLabel = () =>
+                  tab.exit_code !== null && tab.exit_code !== undefined
+                    ? t("terminal.exitedCode", { code: tab.exit_code })
+                    : t("terminal.exited");
+                return (
+                  <div
+                    data-terminal-status={tab.status}
+                    class={`flex max-w-44 shrink-0 items-center rounded-md ${
+                      active() === tab.id ? "bg-secondary text-foreground" : "text-muted-foreground"
+                    } ${exited() ? "opacity-65" : ""}`}
                   >
-                    <Show when={exited()}>
-                      <Tip label={exitLabel()}>
-                        <span
-                          aria-label={exitLabel()}
-                          class="size-1.5 shrink-0 rounded-full bg-muted-foreground/60"
-                        />
-                      </Tip>
-                    </Show>
-                    <TerminalTitle text={tab.title} />
-                  </Button>
-                  <Tip label={t("terminal.close")}>
+                    <Tip label={t(tab.mode === "shared" ? "terminal.mode.sharedHint" : "terminal.mode.userHint")}>
+                      <Button
+                        type="button"
+                        variant="icon"
+                        size="icon-2xs"
+                        data-terminal-mode={tab.mode}
+                        aria-label={t(tab.mode === "shared" ? "terminal.mode.sharedHint" : "terminal.mode.userHint")}
+                        onClick={() => void toggleMode(tab.id, tab.mode)}
+                      >
+                        <Icon name={tab.mode === "shared" ? "bot" : "bot-off"} class="h-3.5 w-3.5" />
+                      </Button>
+                    </Tip>
                     <Button
                       type="button"
-                      variant="icon"
-                      size="icon-xs"
-                      aria-label={t("terminal.close")}
-                      onClick={() => void close(tab.id)}
+                      variant="quiet"
+                      size="xs"
+                      class="min-w-0 flex-1 gap-1 px-1 text-xs"
+                      onClick={() => setActive(tab.id)}
                     >
-                      <Icon name="x" />
+                      <Show when={exited()}>
+                        <Tip label={exitLabel()}>
+                          <span
+                            aria-label={exitLabel()}
+                            class="size-1.5 shrink-0 rounded-full bg-muted-foreground/60"
+                          />
+                        </Tip>
+                      </Show>
+                      <TerminalTitle text={tab.title} />
                     </Button>
-                  </Tip>
-                </div>
-              );
-            }}
-          </For>
-          <DropdownMenu>
-            <Tip label={t("terminal.new")}>
-              <DropdownMenuTrigger
+                    <Tip label={t("terminal.close")}>
+                      <Button
+                        type="button"
+                        variant="icon"
+                        size="icon-xs"
+                        aria-label={t("terminal.close")}
+                        onClick={() => void close(tab.id)}
+                      >
+                        <Icon name="x" />
+                      </Button>
+                    </Tip>
+                  </div>
+                );
+              }}
+            </For>
+            <DropdownMenu>
+              <Tip label={t("terminal.new")}>
+                <DropdownMenuTrigger
+                  variant="icon"
+                  size="icon-xs"
+                  class="shrink-0"
+                  aria-label={t("terminal.new")}
+                >
+                  <Icon name="plus" />
+                </DropdownMenuTrigger>
+              </Tip>
+              <DropdownMenuContent>
+                <DropdownMenuItem onSelect={() => void create(defaultShell())}>
+                  {defaultShell()
+                    ? t("terminal.shellDefault", { name: defaultShell()! })
+                    : t("terminal.shellBackend")}
+                </DropdownMenuItem>
+                <Show when={shellChoices(shells()).length > 0}>
+                  <DropdownMenuSeparator />
+                  <For each={shellChoices(shells())}>
+                    {(shell) => (
+                      <DropdownMenuItem
+                        class="font-mono text-xs"
+                        onSelect={() => void create(shell.name)}
+                      >
+                        {shell.name}
+                      </DropdownMenuItem>
+                    )}
+                  </For>
+                </Show>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+          <Show when={err()}>
+            <p class="max-w-48 shrink-0 truncate px-1 text-2xs text-destructive">{err()}</p>
+          </Show>
+          <Show when={active()}>
+            <Tip label={t("terminal.clear")}>
+              <Button
+                type="button"
                 variant="icon"
                 size="icon-xs"
                 class="shrink-0"
-                aria-label={t("terminal.new")}
+                aria-label={t("terminal.clear")}
+                onClick={clearActive}
               >
-                <Icon name="plus" />
-              </DropdownMenuTrigger>
+                <Icon name="eraser" />
+              </Button>
             </Tip>
-            <DropdownMenuContent>
-              <DropdownMenuItem onSelect={() => void create(defaultShell())}>
-                {defaultShell()
-                  ? t("terminal.shellDefault", { name: defaultShell()! })
-                  : t("terminal.shellBackend")}
-              </DropdownMenuItem>
-              <Show when={shellChoices(shells()).length > 0}>
-                <DropdownMenuSeparator />
-                <For each={shellChoices(shells())}>
-                  {(shell) => (
-                    <DropdownMenuItem
-                      class="font-mono text-xs"
-                      onSelect={() => void create(shell.name)}
-                    >
-                      {shell.name}
-                    </DropdownMenuItem>
-                  )}
-                </For>
-              </Show>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          </Show>
         </div>
-        <Show when={err()}>
-          <p class="max-w-48 shrink-0 truncate px-1 text-2xs text-destructive">{err()}</p>
-        </Show>
-        <Show when={active()}>
-          <Tip label={t("terminal.clear")}>
-            <Button
-              type="button"
-              variant="icon"
-              size="icon-xs"
-              class="shrink-0"
-              aria-label={t("terminal.clear")}
-              onClick={clearActive}
-            >
-              <Icon name="trash" />
-            </Button>
-          </Tip>
-        </Show>
-      </div>
+      </Show>
       <Show when={notice()}>
         <div class="flex shrink-0 items-center gap-2 border-b border-border px-2 py-1">
           <p class="min-w-0 flex-1 truncate text-2xs text-muted-foreground">{notice()}</p>
@@ -584,10 +590,44 @@ export function TerminalPane(props: { sessionId: string; onEmpty?: () => void; l
           icon="terminal"
           class="flex-1"
           title={t("terminal.empty")}
+          description={err() || undefined}
+          tone={err() ? "danger" : undefined}
           action={
-            <Button type="button" variant="outline" size="sm" onClick={() => void create(defaultShell())}>
-              {t("terminal.new")}
-            </Button>
+            <div class="flex items-center gap-1">
+              <Button type="button" variant="outline" size="sm" onClick={() => void create(defaultShell())}>
+                <Icon name="plus" class="size-3.5" />
+                {t("terminal.new")}
+              </Button>
+              <Show when={shellChoices(shells()).length > 0}>
+                <DropdownMenu placement="bottom-end">
+                  <DropdownMenuTrigger
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label={t("terminal.new")}
+                  >
+                    <Icon name="chevron" class="size-3.5" />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent>
+                    <DropdownMenuItem onSelect={() => void create(defaultShell())}>
+                      {defaultShell()
+                        ? t("terminal.shellDefault", { name: defaultShell()! })
+                        : t("terminal.shellBackend")}
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <For each={shellChoices(shells())}>
+                      {(shell) => (
+                        <DropdownMenuItem
+                          class="font-mono text-xs"
+                          onSelect={() => void create(shell.name)}
+                        >
+                          {shell.name}
+                        </DropdownMenuItem>
+                      )}
+                    </For>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </Show>
+            </div>
           }
         />
       </Show>
