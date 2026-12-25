@@ -2,60 +2,33 @@
 
 ## Concept
 
-**重叠 / Overlap — Slate Metal.** Two brushed-metal frames on a slate tile,
-overlapping so the shared square glows green.
+**重叠 / Overlap — Slate Metal.** Two satin metal frames share a small jade
+square on a graphite tile.
 
-- Tile — a 896-unit squircle (corner radius 208) inset 64 on every side of the
-  1024 canvas, carrying its own diagonal slate gradient `#39414C` → `#151920`
-  with an 11% top sheen. The icon carries its own backing, so it stays legible
-  on both light and dark surfaces and at 16px — which is also why it does not
-  disappear into a dark taskbar.
-- Frames — two 176-unit squares at 50% offsets along the diagonal, scaled 1.12×
-  about the canvas centre, drawn as rounded-square outlines with
-  `fill-rule="evenodd"`. Both frames carry the same brushed `metal` sweep
-  (`#FFFFFF` → `#C2CBD5` → `#EEF2F6` → `#8E99A6`); the back one sits at 50%
-  opacity, the front one at full with a `dy="16" stdDeviation="18"` 50% drop
-  shadow so it sits above rather than beside.
-- Overlap — the 176-unit square they share, filled with a deeper jade gradient
-  `#8FEBC2` → `#2E9E71` and a top shine. The earlier soft radial glow behind
-  it is gone — the metal frames carry the depth on their own.
+- The 896-unit tile sits 64 units inside the 1024 canvas. Its corner radius
+  stays at 208. A radial gradient from `#4B5664` through `#242B35` to `#12161C`
+  lights the upper left, with a 3-unit rim around the tile.
+- Both frames use the same 320-unit square with a 192-unit opening. The outer
+  corners have a radius of 24 and the inner corners a radius of 10. The frames
+  sit 144 units apart on each axis. The entire mark scales 1.12× about the
+  centre, preserving the original margins and weight.
+- The silver front frame and steel back frame have separate gradients so the
+  back frame stays distinct against the darker tile. A 3-unit bevel reverses
+  direction at the inner edge. Both frames cast a short shadow (`dy="12"`,
+  `stdDeviation="13"`, 48% opacity).
+- The overlap spans 176 units on each axis. The front frame leaves 112 units
+  visible inside its opening. The jade extends under the front frame to avoid
+  seams and brightens toward its exposed lower-left corner.
 
-### Why these numbers
+### Small sizes
 
-An icon that looks fine at 512px can be mush at 24px, and the taskbar is where
-this one has to survive. The earlier **Jade strata** mark was four faceted slabs
-stacked on a tile; BRANDING.md at that revision recorded what had to be raised
-for it to read at taskbar size — facet steps to ≥ 0.11, no 6%-opacity hairline,
-a halved shadow. Two of those findings carry over and are worth keeping:
+Check the frames and the green overlap at 16px and 32px on light and dark
+surfaces. The broad faces of the two frames carry the contrast at those sizes.
+The bevel and tile rim can disappear at small sizes without affecting the mark.
 
-- **A 6%-opacity hairline is noise.** Invisible as detail, but at small sizes it
-  adds a stray light edge that reads as a rendering artefact.
-- **The same goes for a top sheen, and this one had to be learned the hard
-  way.** `sheen` was once at 11% white and was measured, on a real taskbar, at
-  R=78 on the tile's top row against a R=28 taskbar — a 2.8× step across a
-  single hard pixel, which read as a bright band ruled around the icon. The
-  Slate Metal artwork brings the sheen back to 11%, so that measurement no
-  longer describes what ships: if the taskbar reads a line around the tile
-  again, the fix is the same one — drop the stop to 4%, which put the top at
-  R=64.
-- **The rim is dropped at taskbar size, not faded out.** It is a 3-unit stroke
-  at 30% peaking, and it is measured at 3.5% alpha at 128px and **absent**
-  below that — the rasteriser discards a sub-pixel stroke rather than
-  distributing it. That is the outcome we want, but not the mechanism: nothing
-  about the gradient is doing the fading. Do not "restore" it at small sizes
-  without re-measuring, because the failure mode is the stroke snapping to a
-  full pixel and getting *more* visible, not less.
-- **A large drop shadow doubles every edge at 16px.** The frame carries
-  `dy="16" stdDeviation="18"` at 50% opacity. That is enough to separate the
-  front frame from the back one and not enough to read as blur.
-
-What changed is the silhouette, not the palette. Four slabs at a taskbar size
-were four thin parallelograms whose internal edges fell below what a pixel can
-carry. Two overlapping squares plus one lit square is three shapes with one
-strong relationship between them, and the relationship — that they *share*
-something — is the thing that survives reduction. Verified at 32px: both frames
-and the green overlap are individually readable, and the overlap still reads as
-an overlap rather than as two adjacent squares.
+Earlier taskbar tests found that a white sheen across the top of the tile can
+read as a bright horizontal line. The radial gradient supplies the light here.
+Keep shadows short too, since a wide shadow can double the edges at 16px.
 
 The earlier **Interlock** mark (pearl/ice/brand blue on a transparent field) and
 the **Jade strata** mark are both gone, and so is any single-colour
@@ -82,9 +55,7 @@ That missing 12.5% is the whole of "the icon looks a bit small".
 
 Windows therefore gets the same artwork scaled by `1024/896` about the canvas
 centre, so the plate bleeds to the edge while the composition inside it stays
-exactly as designed — the frames keep their size relative to the plate, and
-every measurement in "Why these numbers" still holds, because a uniform scale
-leaves the sheen, the rim and the shadow at the same ratio to the tile. The
+exactly as designed. The scale applies equally to the frames, rim and shadows. The
 corner radius lands at 23.2% of the side, next to Lector's 22.5%.
 
 `icon-source-windows.svg` is that scaled artwork. It is **generated, not
@@ -93,25 +64,23 @@ or the two will drift apart silently.
 
 ## Regenerating
 
-### Everything except the Windows icon
+### Full icon set
 
-The bundled icons were produced with the cross-platform Tauri CLI, which works
-from a clean checkout on any OS:
-
-```sh
-bunx @tauri-apps/cli icon apps/desktop/src-tauri/icons/icon-source.svg -v
-```
-
-That writes `icon-source.png`, `32x32.png`, `128x128.png`, `128x128@2x.png`,
-`icon.icns`, and the platform logo set. After it, copy the source to the UI
-and re-rasterise the favicon:
+From the repository root, generate the platform sets with the Tauri CLI.
+The macOS script then renders the 1024px master and bundled sizes, builds
+the ICNS and Windows ICO, and copies the SVG into the UI.
 
 ```sh
-cp apps/desktop/src-tauri/icons/icon-source.svg apps/desktop/ui/public/favicon.svg
+icons=apps/desktop/src-tauri/icons
+bunx @tauri-apps/cli icon "$icons/icon-source.svg" -o "$icons"
+bash scripts/generate-icons.sh
+rsvg-convert -w 512 -h 512 "$icons/icon-source.svg" -o apps/desktop/ui/public/favicon.png
 ```
 
-It also writes an `icon.ico`, which the next step replaces: the CLI renders one
-artwork for every platform, and the Windows one has to bleed.
+The last command preserves the 512px PNG fallback used by the UI. The shell
+script requires Bun, `rsvg-convert` and `iconutil`. On other platforms, copy
+`icon-source.svg` to `apps/desktop/ui/public/favicon.svg` and use the next
+command to replace the generic ICO written by the Tauri CLI.
 
 ### The Windows icon
 
@@ -130,10 +99,6 @@ The script also **measures** what it produced — it reports how much of each
 tile the artwork covers, and fails if the plate stops reaching the edge. "The
 icon looks small" is exactly the kind of complaint that a wrong assumption
 survives, so the one thing this script assumes is checked rather than trusted.
-
-`scripts/generate-icons.sh` does the same job from local `rsvg-convert`, `magick`
-and `iconutil` only — macOS and Linux, no network. It is not runnable on
-Windows.
 
 Whichever path runs, the five files named in `tauri.conf.json` → `bundle.icon`
 must exist afterwards.
