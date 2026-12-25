@@ -4,6 +4,7 @@ import { OPENCODE_REBUILT_TYPES } from "@agent-strata/adapter-opencode";
 import type { SessionView } from "@agent-strata/projector";
 import {
   goalContinuation,
+  goalFailureFatal,
   goalIsMet,
   hasUnansweredMessage,
   nextPlanStep,
@@ -49,6 +50,17 @@ describe("whether a goal should continue", () => {
     expect(goalContinuation("ship it", "write the test")).toContain("write the test");
     expect(goalContinuation("ship it")).not.toContain("Next plan item");
   });
+
+  test("only failures a retry cannot fix are fatal", () => {
+    expect(goalFailureFatal("provider returned 401")).toBe(true);
+    expect(goalFailureFatal("Unauthorized")).toBe(true);
+    expect(goalFailureFatal("invalid api key")).toBe(true);
+    expect(goalFailureFatal("model not found")).toBe(true);
+    expect(goalFailureFatal("context overflow")).toBe(true);
+    expect(goalFailureFatal("prompt failed: 500")).toBe(false);
+    expect(goalFailureFatal("rate limited")).toBe(false);
+    expect(goalFailureFatal("fetch failed")).toBe(false);
+  });
 });
 
 describe("a goal continues the session when it goes idle", () => {
@@ -61,7 +73,7 @@ describe("a goal continues the session when it goes idle", () => {
       ...routes,
     });
     const prompts = () => upstream.seen.filter((s) => s.path === "/session/ses_g/prompt_async");
-    const svc = startService({ db: ":memory:", port: 0 });
+    const svc = startService({ db: ":memory:", port: 0, goalRetryDelaysMs: [20, 20, 20] });
     const base = `http://127.0.0.1:${svc.port}`;
     const post = (path: string, body?: unknown) =>
       fetch(`${base}${path}`, {
@@ -473,19 +485,91 @@ describe("a goal continues the session when it goes idle", () => {
     run.stop();
   });
 
-  test("a continuation the backend refuses blocks the goal", async () => {
-    const run = await boot({
-      "/session/ses_g/prompt_async": () => new Response(null, { status: 500 }),
-    });
+  test("a transient session error retries the goal instead of blocking it", async () => {
+    const run = await boot();
     await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "provider returned 503" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    await Bun.sleep(10);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    expect(run.prompts()).toHaveLength(1);
+    await run.waitFor(2);
+    expect(run.prompts()).toHaveLength(2);
+    expect(run.prompts().at(-1)!.body).toContain("provider returned 503");
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
+  test("a transient failure blocks the goal only after the retries are spent", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      run.append("session.status", { state: "busy" }, `2026-01-01T00:00:${String(10 + attempt * 3).padStart(2, "0")}Z`);
+      run.append(
+        "session.error",
+        { error: { message: "fetch failed" } },
+        `2026-01-01T00:00:${String(11 + attempt * 3).padStart(2, "0")}Z`,
+      );
+      run.append("session.status", { state: "idle" }, `2026-01-01T00:00:${String(12 + attempt * 3).padStart(2, "0")}Z`);
+      if (attempt < 3) {
+        await run.waitFor(attempt + 2);
+        expect((await run.view()).goal_blocked).toBeUndefined();
+      }
+    }
     let view: Record<string, unknown> = {};
     for (let i = 0; i < 40 && !view.goal_blocked; i++) {
       await Bun.sleep(15);
       view = await run.view();
     }
     expect(view.goal_blocked).toBe(true);
+    expect(view.goal_blocked_reason).toBe("fetch failed");
+    expect(run.prompts()).toHaveLength(4);
+    run.stop();
+  });
+
+  test("a successful run clears the transient failure count", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    await run.waitFor(2);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:05Z");
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-ok", msg_id: "m-ok", content: [{ type: "text", text: "continued" }] },
+      "2026-01-01T00:00:06Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:07Z");
+    await run.waitFor(3);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:08Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:09Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:10Z");
+    await Bun.sleep(10);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    await run.waitFor(4);
+    expect(run.prompts()).toHaveLength(4);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
+  test("a continuation the backend refuses is retried, then blocks the goal", async () => {
+    const run = await boot({
+      "/session/ses_g/prompt_async": () => new Response(null, { status: 500 }),
+    });
+    await run.goal("PUT", "ship the fix");
+    let view: Record<string, unknown> = {};
+    for (let i = 0; i < 80 && !view.goal_blocked; i++) {
+      await Bun.sleep(15);
+      view = await run.view();
+    }
+    expect(view.goal_blocked).toBe(true);
     expect(typeof view.goal_blocked_reason).toBe("string");
-    expect(run.prompts()).toHaveLength(1);
+    expect(run.prompts().length).toBe(4);
     run.stop();
   });
 

@@ -212,6 +212,20 @@ export function abortFailure(text: string): boolean {
   return one === "aborted" || one === "the operation was aborted" || one === "the operation was aborted.";
 }
 
+/**
+ * A failure another attempt will not fix. Everything else is treated as
+ * transient: the goal retries a few times before it stops.
+ */
+export function goalFailureFatal(reason: string): boolean {
+  const text = reason.toLowerCase();
+  return (
+    /\b401\b|\b403\b/.test(text) ||
+    /unauthorized|forbidden|invalid api key|invalid_api_key|authentication failed|not logged in|no api key/.test(text) ||
+    /model not found|unknown model|no model|model does not exist/.test(text) ||
+    /context overflow|context length|context_length|maximum context|too many tokens/.test(text)
+  );
+}
+
 /** Failure text is a status the reader scans, not a stack trace. */
 export function goalFailureReason(text: string): string {
   const one = text.replace(/\s+/g, " ").trim();

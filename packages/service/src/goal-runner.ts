@@ -6,6 +6,7 @@ import {
   goalBlockedByReply,
   goalContinuation,
   goalEvent,
+  goalFailureFatal,
   goalFailureReason,
   goalMetByReply,
   hasUnansweredMessage,
@@ -16,9 +17,20 @@ import {
   shouldContinueGoal,
 } from "./goal";
 
+/** Waits before each retry of a transient goal failure. */
+const GOAL_RETRY_DELAYS_MS = [5_000, 15_000, 30_000];
+
+interface GoalRetry {
+  failures: number;
+  reason: string;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
 export class GoalRunner {
   private readonly goalKicked = new Set<string>();
   private readonly goalPaused = new Set<string>();
+  private readonly retries = new Map<string, GoalRetry>();
+  private readonly retryDelaysMs: readonly number[];
 
   constructor(
     private readonly deps: {
@@ -27,8 +39,11 @@ export class GoalRunner {
       driverFor(sessionId: string): BackendDriver | undefined;
       directoryOf(sessionId: string): string | undefined;
       hasPending(sessionId: string): boolean;
+      retryDelaysMs?: readonly number[];
     },
-  ) {}
+  ) {
+    this.retryDelaysMs = deps.retryDelaysMs ?? GOAL_RETRY_DELAYS_MS;
+  }
 
   handleEvent(event: EventInput): void {
     if (event.type === "session.status" && event.data.state === "busy") {
@@ -49,6 +64,7 @@ export class GoalRunner {
 
   pause(sessionId: string): void {
     this.goalPaused.add(sessionId);
+    this.clearRetry(sessionId);
   }
 
   unpause(sessionId: string): void {
@@ -90,6 +106,11 @@ export class GoalRunner {
   reset(sessionId: string): void {
     this.goalPaused.delete(sessionId);
     this.goalKicked.delete(sessionId);
+    this.clearRetry(sessionId);
+  }
+
+  stop(): void {
+    for (const sessionId of [...this.retries.keys()]) this.clearRetry(sessionId);
   }
 
   restart(sessionId: string): void {
@@ -98,12 +119,43 @@ export class GoalRunner {
   }
 
   private block(sessionId: string, goal: string, failure: string, view: SessionView): void {
+    this.clearRetry(sessionId);
     this.deps.store.append([
       goalEvent(sessionId, { text: goal, blocked: true, reason: goalFailureReason(failure) }, view),
     ]);
   }
 
-  consider(sessionId: string, atIdle = false): void {
+  private clearRetry(sessionId: string): void {
+    const retry = this.retries.get(sessionId);
+    if (retry?.timer) clearTimeout(retry.timer);
+    this.retries.delete(sessionId);
+  }
+
+  /**
+   * A transient failure waits and tries the goal again. The count survives
+   * until a run finishes without failing, so one bad minute does not stop
+   * an unattended goal, and a failure that keeps coming back still does.
+   */
+  private retryLater(sessionId: string, goal: string, reason: string, view: SessionView): void {
+    const current = this.retries.get(sessionId);
+    if (current?.timer) return;
+    const failures = (current?.failures ?? 0) + 1;
+    if (failures > this.retryDelaysMs.length) {
+      this.block(sessionId, goal, reason, view);
+      return;
+    }
+    const delay = this.retryDelaysMs[failures - 1] ?? 0;
+    const timer = setTimeout(() => {
+      const retry = this.retries.get(sessionId);
+      if (!retry) return;
+      retry.timer = undefined;
+      this.consider(sessionId, false, retry.reason);
+    }, delay);
+    timer.unref?.();
+    this.retries.set(sessionId, { failures, reason, timer });
+  }
+
+  consider(sessionId: string, atIdle = false, retryReason?: string): void {
     let view: SessionView;
     try {
       view = this.deps.sessionView(sessionId);
@@ -166,21 +218,28 @@ export class GoalRunner {
     // Only an otherwise-eligible run can be declared failed by an idle: a
     // failure that lands next to a pending ask or an unanswered reader message
     // must not write a hold the session is not entitled to act on.
-    if (goal && failure && continuationAllowed) {
+    if (goal && failure && continuationAllowed && retryReason === undefined) {
       if (failure.aborted) {
+        this.clearRetry(sessionId);
         this.deps.store.append([goalEvent(sessionId, { text: goal, paused: true, interrupted: true }, view)]);
-      } else {
+      } else if (goalFailureFatal(failure.reason)) {
         this.block(sessionId, goal, failure.reason, view);
+      } else {
+        this.retryLater(sessionId, goal, failure.reason, view);
       }
       return;
     }
     if (!continuationAllowed) {
       return;
     }
+    if (atIdle && !failure) this.clearRetry(sessionId);
     const conn = this.deps.driverFor(sessionId);
     const native = conn?.nativeId(sessionId);
     if (!conn || !native || !conn.capabilities.prompt || !view.goal) return;
-    const text = goalContinuation(view.goal, nextPlanStep(view.plan));
+    const continued = goalContinuation(view.goal, nextPlanStep(view.plan));
+    const text = retryReason
+      ? `${continued}\n\nThe previous step failed: ${goalFailureReason(retryReason)}. Inspect the current state and continue. Do not repeat work that already finished.`
+      : continued;
     const kickedSeq = view.goal_seq;
     this.goalKicked.add(sessionId);
     void conn.prompt(native, [{ type: "text", text }], {
@@ -195,7 +254,9 @@ export class GoalRunner {
         return;
       }
       if (!now.goal || now.goal_met || now.goal_paused || now.goal_blocked || now.goal_seq !== kickedSeq) return;
-      this.block(sessionId, now.goal, error instanceof Error ? error.message : String(error), now);
+      const reason = error instanceof Error ? error.message : String(error);
+      if (goalFailureFatal(reason)) this.block(sessionId, now.goal, reason, now);
+      else this.retryLater(sessionId, now.goal, reason, now);
     });
   }
 }
