@@ -139,6 +139,8 @@ export interface ServiceOpts {
   // how long an unattended session's question waits before the judgment
   // answer; default ten minutes, shorter in tests
   questionTimeoutMs?: number;
+  // waits before each retry of a transient goal failure; tests shorten them
+  goalRetryDelaysMs?: readonly number[];
   // the shell's resolved OpenCode config directory; global skills live below it
   opencodeConfigDir?: string;
   /**
@@ -364,6 +366,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     driverFor: (sessionId) => driverFor(sessionId),
     directoryOf: (sessionId) => directoryOf(sessionId),
     hasPending: (sessionId) => permissionRequests.hasPending(sessionId),
+    retryDelaysMs: opts.goalRetryDelaysMs,
   });
   const subscribers = new Set<(payload: unknown) => void>();
   const broadcast = (payload: unknown) => {
@@ -1624,6 +1627,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
       process.off("unhandledRejection", onUnhandledRejection);
       process.off("uncaughtException", onUncaughtException);
       housekeeping.stop();
+      goalRunner.stop();
       collector.flush();
       clearTimeout(reconcileTimer);
       clearInterval(reconcilePoll);

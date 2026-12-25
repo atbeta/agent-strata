@@ -4,6 +4,7 @@ import { OPENCODE_REBUILT_TYPES } from "@agent-strata/adapter-opencode";
 import type { SessionView } from "@agent-strata/projector";
 import {
   goalContinuation,
+  goalFailureFatal,
   goalIsMet,
   hasUnansweredMessage,
   nextPlanStep,
@@ -49,6 +50,19 @@ describe("whether a goal should continue", () => {
     expect(goalContinuation("ship it", "write the test")).toContain("write the test");
     expect(goalContinuation("ship it")).not.toContain("Next plan item");
   });
+
+  test("only failures a retry cannot fix are fatal", () => {
+    expect(goalFailureFatal("provider returned 401")).toBe(true);
+    expect(goalFailureFatal("Unauthorized")).toBe(true);
+    expect(goalFailureFatal("invalid api key")).toBe(true);
+    expect(goalFailureFatal("model not found")).toBe(true);
+    expect(goalFailureFatal("context overflow")).toBe(true);
+    expect(goalFailureFatal("prompt failed: 500")).toBe(false);
+    expect(goalFailureFatal("rate limited")).toBe(false);
+    expect(goalFailureFatal("fetch failed")).toBe(false);
+    expect(goalFailureFatal("bad key", { statusCode: 401, name: "ProviderAuthError" })).toBe(true);
+    expect(goalFailureFatal("bad key", { name: "ProviderAuthError" })).toBe(true);
+  });
 });
 
 describe("a goal continues the session when it goes idle", () => {
@@ -61,7 +75,7 @@ describe("a goal continues the session when it goes idle", () => {
       ...routes,
     });
     const prompts = () => upstream.seen.filter((s) => s.path === "/session/ses_g/prompt_async");
-    const svc = startService({ db: ":memory:", port: 0 });
+    const svc = startService({ db: ":memory:", port: 0, goalRetryDelaysMs: [20, 20, 20] });
     const base = `http://127.0.0.1:${svc.port}`;
     const post = (path: string, body?: unknown) =>
       fetch(`${base}${path}`, {
@@ -473,19 +487,347 @@ describe("a goal continues the session when it goes idle", () => {
     run.stop();
   });
 
-  test("a continuation the backend refuses blocks the goal", async () => {
+  test("an auth failure blocks even when the message does not say so", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append(
+      "session.error",
+      { error: { name: "ProviderAuthError", message: "bad key", statusCode: 401, isRetryable: false } },
+      "2026-01-01T00:00:03Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    await Bun.sleep(80);
+    const view = await run.view();
+    expect(view.goal_blocked).toBe(true);
+    expect(view.goal_blocked_reason).toBe("bad key");
+    expect(run.prompts()).toHaveLength(1);
+    run.stop();
+  });
+
+  test("a clean run clears the retry count even while a permission is pending", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    await run.waitFor(2);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:05Z");
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-ok", msg_id: "m-ok", content: [{ type: "text", text: "continued" }] },
+      "2026-01-01T00:00:06Z",
+    );
+    run.append(
+      "permission.requested",
+      { request_id: "perm_1", tool: "bash", input: {} },
+      "2026-01-01T00:00:07Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:08Z");
+    await Bun.sleep(40);
+    expect(run.prompts()).toHaveLength(2);
+    run.append("permission.resolved", { request_id: "perm_1", decision: "allow", by: "user" }, "2026-01-01T00:00:09Z");
+    await run.waitFor(3);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      run.append("session.status", { state: "busy" }, `2026-01-01T00:01:${String(10 + attempt * 3).padStart(2, "0")}Z`);
+      run.append("session.error", { error: { message: "fetch failed" } }, `2026-01-01T00:01:${String(11 + attempt * 3).padStart(2, "0")}Z`);
+      run.append("session.status", { state: "idle" }, `2026-01-01T00:01:${String(12 + attempt * 3).padStart(2, "0")}Z`);
+      await run.waitFor(4 + attempt);
+      expect((await run.view()).goal_blocked).toBeUndefined();
+    }
+    run.stop();
+  });
+
+  test("a failed abort puts a waiting retry back", async () => {
     const run = await boot({
-      "/session/ses_g/prompt_async": () => new Response(null, { status: 500 }),
+      "/session/ses_g/abort": () => new Response(null, { status: 500 }),
     });
     await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/abort`)).status).toBe(502);
+    expect((await run.view()).goal_paused).toBeUndefined();
+    await run.waitFor(2);
+    expect(run.prompts()).toHaveLength(2);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
+  test("a finished abort does not hide a later failure from the retry count", async () => {
+    let aborts = 0;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = await boot({
+      "/session/ses_g/abort": async () => {
+        aborts += 1;
+        if (aborts === 1) return new Response(null, { status: 200 });
+        await held;
+        return new Response(null, { status: 500 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/abort`)).status).toBe(200);
+    expect((await run.view()).goal_interrupted).toBe(true);
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "keep going" })).status).toBe(200);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:05Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:06Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:07Z");
+    await run.waitFor(3);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:08Z");
+    const aborting = run.post(`/sessions/${encodeURIComponent(sid)}/abort`);
+    await Bun.sleep(20);
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:09Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:10Z");
+    release();
+    expect((await aborting).status).toBe(502);
+    await run.waitFor(4);
+    expect(run.prompts()).toHaveLength(4);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:11Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:12Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:13Z");
     let view: Record<string, unknown> = {};
     for (let i = 0; i < 40 && !view.goal_blocked; i++) {
       await Bun.sleep(15);
       view = await run.view();
     }
     expect(view.goal_blocked).toBe(true);
-    expect(typeof view.goal_blocked_reason).toBe("string");
+    expect(run.prompts()).toHaveLength(4);
+    run.stop();
+  });
+
+  test("a refused abort recounts a failure that landed while it was outstanding", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = await boot({
+      "/session/ses_g/abort": async () => {
+        await held;
+        return new Response(null, { status: 500 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    await run.waitFor(2);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:05Z");
+    const aborting = run.post(`/sessions/${encodeURIComponent(sid)}/abort`);
+    await Bun.sleep(20);
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:06Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:07Z");
+    release();
+    expect((await aborting).status).toBe(502);
+    expect((await run.view()).goal_paused).toBeUndefined();
+    await run.waitFor(3);
+    expect(run.prompts()).toHaveLength(3);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
+  test("a refused abort during a retry keeps the failure count", async () => {
+    const run = await boot({
+      "/session/ses_g/abort": () => new Response(null, { status: 500 }),
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      run.append("session.status", { state: "busy" }, `2026-01-01T00:00:${String(10 + attempt * 3).padStart(2, "0")}Z`);
+      run.append("session.error", { error: { message: "fetch failed" } }, `2026-01-01T00:00:${String(11 + attempt * 3).padStart(2, "0")}Z`);
+      run.append("session.status", { state: "idle" }, `2026-01-01T00:00:${String(12 + attempt * 3).padStart(2, "0")}Z`);
+      await run.waitFor(attempt + 2);
+    }
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:30Z");
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/abort`)).status).toBe(502);
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:31Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:32Z");
+    let view: Record<string, unknown> = {};
+    for (let i = 0; i < 40 && !view.goal_blocked; i++) {
+      await Bun.sleep(15);
+      view = await run.view();
+    }
+    expect(view.goal_blocked).toBe(true);
+    expect(run.prompts()).toHaveLength(4);
+    run.stop();
+  });
+
+  test("a refused reader send does not disturb a retry that already started", async () => {
+    const run = await boot({
+      "/session/ses_g/prompt_async": async (_url, req) => {
+        const body = await req.text();
+        if (body.includes("try the other path")) return new Response(null, { status: 500 });
+        return new Response(null, { status: 204 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      run.append("session.status", { state: "busy" }, `2026-01-01T00:00:${String(10 + attempt * 3).padStart(2, "0")}Z`);
+      run.append("session.error", { error: { message: "fetch failed" } }, `2026-01-01T00:00:${String(11 + attempt * 3).padStart(2, "0")}Z`);
+      run.append("session.status", { state: "idle" }, `2026-01-01T00:00:${String(12 + attempt * 3).padStart(2, "0")}Z`);
+      await run.waitFor(attempt + 2);
+    }
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:30Z");
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "try the other path" })).status).toBe(502);
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:31Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:32Z");
+    let view: Record<string, unknown> = {};
+    for (let i = 0; i < 40 && !view.goal_blocked; i++) {
+      await Bun.sleep(15);
+      view = await run.view();
+    }
+    expect(view.goal_blocked).toBe(true);
+    expect(run.prompts().filter((prompt) => prompt.body.includes("previous step failed"))).toHaveLength(3);
+    run.stop();
+  });
+
+  test("the same failed run is counted once even if its message changes", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "first report" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-fail", msg_id: "m-fail", content: [], error: "fetch failed" },
+      "2026-01-01T00:00:05Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:06Z");
+    await Bun.sleep(10);
     expect(run.prompts()).toHaveLength(1);
+    await run.waitFor(2);
+    expect(run.prompts()).toHaveLength(2);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
+  test("pausing a goal stops a waiting retry", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    expect((await run.hold(true)).status).toBe(200);
+    await Bun.sleep(80);
+    expect(run.prompts()).toHaveLength(1);
+    expect((await run.view()).goal_paused).toBe(true);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
+  test("a reader message cancels a waiting retry", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "try the other path" })).status).toBe(200);
+    await Bun.sleep(80);
+    const bodies = run.prompts().map((prompt) => prompt.body);
+    expect(bodies.filter((body) => body.includes("previous step failed"))).toHaveLength(0);
+    expect(bodies.some((body) => body.includes("try the other path"))).toBe(true);
+    run.stop();
+  });
+
+  test("a transient session error retries the goal instead of blocking it", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "provider returned 503" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    await Bun.sleep(10);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    expect(run.prompts()).toHaveLength(1);
+    await run.waitFor(2);
+    expect(run.prompts()).toHaveLength(2);
+    expect(run.prompts().at(-1)!.body).toContain("provider returned 503");
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
+  test("a transient failure blocks the goal only after the retries are spent", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      run.append("session.status", { state: "busy" }, `2026-01-01T00:00:${String(10 + attempt * 3).padStart(2, "0")}Z`);
+      run.append(
+        "session.error",
+        { error: { message: "fetch failed" } },
+        `2026-01-01T00:00:${String(11 + attempt * 3).padStart(2, "0")}Z`,
+      );
+      run.append("session.status", { state: "idle" }, `2026-01-01T00:00:${String(12 + attempt * 3).padStart(2, "0")}Z`);
+      if (attempt < 3) {
+        await run.waitFor(attempt + 2);
+        expect((await run.view()).goal_blocked).toBeUndefined();
+      }
+    }
+    let view: Record<string, unknown> = {};
+    for (let i = 0; i < 40 && !view.goal_blocked; i++) {
+      await Bun.sleep(15);
+      view = await run.view();
+    }
+    expect(view.goal_blocked).toBe(true);
+    expect(view.goal_blocked_reason).toBe("fetch failed");
+    expect(run.prompts()).toHaveLength(4);
+    run.stop();
+  });
+
+  test("a successful run clears the transient failure count", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    await run.waitFor(2);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:05Z");
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-ok", msg_id: "m-ok", content: [{ type: "text", text: "continued" }] },
+      "2026-01-01T00:00:06Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:07Z");
+    await run.waitFor(3);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:08Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:09Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:10Z");
+    await Bun.sleep(10);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    await run.waitFor(4);
+    expect(run.prompts()).toHaveLength(4);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
+  test("a continuation the backend refuses is retried, then blocks the goal", async () => {
+    const run = await boot({
+      "/session/ses_g/prompt_async": () => new Response(null, { status: 500 }),
+    });
+    await run.goal("PUT", "ship the fix");
+    let view: Record<string, unknown> = {};
+    for (let i = 0; i < 80 && !view.goal_blocked; i++) {
+      await Bun.sleep(15);
+      view = await run.view();
+    }
+    expect(view.goal_blocked).toBe(true);
+    expect(typeof view.goal_blocked_reason).toBe("string");
+    expect(run.prompts().length).toBe(4);
     run.stop();
   });
 

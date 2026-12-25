@@ -195,10 +195,15 @@ export function goalEvent(
  */
 export function runFailure(
   view: Pick<SessionView, "session_error" | "turns">,
-): { reason: string; aborted: boolean } | undefined {
+): { reason: string; aborted: boolean; statusCode?: number; name?: string } | undefined {
   if (view.session_error) {
     const message = view.session_error.message;
-    return { reason: message, aborted: abortFailure(message) };
+    return {
+      reason: message,
+      aborted: abortFailure(message),
+      ...(view.session_error.statusCode !== undefined ? { statusCode: view.session_error.statusCode } : {}),
+      ...(view.session_error.name ? { name: view.session_error.name } : {}),
+    };
   }
   const last = view.turns.at(-1)?.assistant.at(-1);
   if (last?.error) return { reason: last.error, aborted: abortFailure(last.error) };
@@ -210,6 +215,25 @@ export function runFailure(
 export function abortFailure(text: string): boolean {
   const one = text.trim().toLowerCase();
   return one === "aborted" || one === "the operation was aborted" || one === "the operation was aborted.";
+}
+
+/**
+ * A failure another attempt will not fix. Everything else is treated as
+ * transient: the goal retries a few times before it stops.
+ */
+export function goalFailureFatal(
+  reason: string,
+  detail: { statusCode?: number; name?: string } = {},
+): boolean {
+  if (detail.statusCode === 401 || detail.statusCode === 403) return true;
+  if (detail.name === "ProviderAuthError") return true;
+  const text = reason.toLowerCase();
+  return (
+    /\b401\b|\b403\b/.test(text) ||
+    /unauthorized|forbidden|invalid api key|invalid_api_key|authentication failed|not logged in|no api key/.test(text) ||
+    /model not found|unknown model|no model|model does not exist/.test(text) ||
+    /context overflow|context length|context_length|maximum context|too many tokens/.test(text)
+  );
 }
 
 /** Failure text is a status the reader scans, not a stack trace. */

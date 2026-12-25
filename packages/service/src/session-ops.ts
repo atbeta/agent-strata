@@ -61,6 +61,7 @@ export async function sendPrompt(
   deps.touched.add(sessionId);
   try {
     await conn.prompt(native, parts, { ...opts, directory: deps.directoryOf(sessionId) });
+    deps.goalRunner.noteSendAccepted(sessionId);
   } catch (error) {
     // A send the backend refused is not a used session, and it did not earn
     // the interrupted hold it was about to lift either.
@@ -68,6 +69,8 @@ export async function sendPrompt(
     if (lifted) {
       deps.goalRunner.pause(sessionId);
       deps.goalRunner.interrupt(sessionId);
+    } else {
+      deps.goalRunner.resumeRetry(sessionId);
     }
     throw error;
   }

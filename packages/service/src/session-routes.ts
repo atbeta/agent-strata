@@ -418,12 +418,15 @@ export async function sessionRoute(
           variant: body.variant,
           directory,
         });
+        deps.goalRunner.noteSendAccepted(sessionId);
         return Response.json({ ok: true });
       } catch (error) {
         deps.touched.delete(sessionId);
         if (lifted) {
           deps.goalRunner.pause(sessionId);
           deps.goalRunner.interrupt(sessionId);
+        } else {
+          deps.goalRunner.resumeRetry(sessionId);
         }
         return Response.json(
           { error: error instanceof Error ? error.message : String(error) },
@@ -460,12 +463,15 @@ export async function sessionRoute(
           agent: body.agent,
           directory,
         });
+        deps.goalRunner.noteSendAccepted(sessionId);
         return Response.json({ ok: true });
       } catch (error) {
         deps.touched.delete(sessionId);
         if (lifted) {
           deps.goalRunner.pause(sessionId);
           deps.goalRunner.interrupt(sessionId);
+        } else {
+          deps.goalRunner.resumeRetry(sessionId);
         }
         return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 502 });
       }
