@@ -29,10 +29,15 @@ export function useGoal(
   // view agrees.
   const [heldPause, setHeldPause] = createSignal<boolean | null>(null);
   const [heldBlocked, setHeldBlocked] = createSignal<boolean | null>(null);
+  const [heldMet, setHeldMet] = createSignal<boolean | null>(null);
   const shown = () => (held() === null ? goal() : held() || undefined);
   // A save rearms the goal before the view catches up. While that text is
   // held, the strip stays the active one.
-  const metShown = () => held() === null && met() === true;
+  const metShown = () => {
+    if (held() !== null) return false;
+    if (heldMet() !== null) return heldMet() === true;
+    return met() === true;
+  };
   const pausedShown = () => {
     if (metShown()) return false;
     if (heldPause() !== null) return heldPause() === true;
@@ -53,6 +58,10 @@ export function useGoal(
   });
 
   createEffect(() => {
+    if (heldMet() === (met() === true)) setHeldMet(null);
+  });
+
+  createEffect(() => {
     const incoming = goal() ?? "";
     if (held() === incoming || (held() === "" && !goal())) setHeld(null);
   });
@@ -66,6 +75,7 @@ export function useGoal(
         setHeld(null);
         setHeldPause(null);
         setHeldBlocked(null);
+        setHeldMet(null);
         setErr("");
         setOpen(false);
         setDraft("");
@@ -90,6 +100,7 @@ export function useGoal(
       setHeld(goal);
       setHeldPause(false);
       setHeldBlocked(false);
+      setHeldMet(false);
       setOpen(false);
     } catch (e) {
       setErr(explain(e, "goal.err"));
@@ -108,6 +119,7 @@ export function useGoal(
       setHeld("");
       setHeldPause(null);
       setHeldBlocked(null);
+      setHeldMet(null);
       setOpen(false);
     } catch (e) {
       setErr(explain(e, "goal.err"));

@@ -186,3 +186,31 @@ test("a quick goal starts once with its exact text and closes the popover", asyn
     expect(document.querySelector(`button[aria-label="${t("goal.label")}"]`)?.getAttribute("aria-expanded")).toBe("false"),
   );
 });
+
+test("restarting a met goal with the same text clears the met badge before the view updates", async () => {
+  setLocale("zh");
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+    writes.push(JSON.parse(String(init?.body ?? "null")));
+    return Promise.resolve(Response.json({ ok: true }));
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  let ctl!: ReturnType<typeof useGoal>;
+  dispose = render(() => {
+    ctl = useGoal(
+      () => "opencode:s1",
+      () => "ship it",
+      () => true,
+      () => false,
+      () => false,
+      () => undefined,
+    );
+    return <GoalStrip g={ctl} />;
+  }, host);
+  expect(document.body.textContent).toContain(t("goal.met"));
+  await ctl.start("ship it");
+  await vi.waitFor(() => {
+    expect(writes).toEqual([{ text: "ship it" }]);
+    expect(document.body.textContent).not.toContain(t("goal.met"));
+  });
+});

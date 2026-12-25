@@ -831,6 +831,251 @@ describe("a goal continues the session when it goes idle", () => {
     run.stop();
   });
 
+  test("a refused continuation does not block or retry after a reader message took over", async () => {
+    let releaseKick!: () => void;
+    const kickHeld = new Promise<void>((resolve) => {
+      releaseKick = resolve;
+    });
+    const run = await boot({
+      "/session/ses_g/prompt_async": async (_url, req) => {
+        const body = await req.text();
+        if (body.includes("ship the fix")) {
+          await kickHeld;
+          return new Response("provider returned 401", { status: 401 });
+        }
+        return new Response(null, { status: 204 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append(
+      "turn.user",
+      { turn_id: "t-reader", content: [{ type: "text", text: "handle this first" }] },
+      "2026-01-01T00:00:02Z",
+    );
+    releaseKick();
+    await Bun.sleep(60);
+    const view = await run.view();
+    expect(view.goal_blocked).toBeUndefined();
+    expect(run.prompts()).toHaveLength(1);
+    run.stop();
+  });
+
+  test("a refused continuation during an in-flight abort lets the abort win", async () => {
+    let releaseKick!: () => void;
+    let releaseAbort!: () => void;
+    const kickHeld = new Promise<void>((resolve) => {
+      releaseKick = resolve;
+    });
+    const abortHeld = new Promise<void>((resolve) => {
+      releaseAbort = resolve;
+    });
+    const run = await boot({
+      "/session/ses_g/prompt_async": async () => {
+        await kickHeld;
+        return new Response("provider returned 401", { status: 401 });
+      },
+      "/session/ses_g/abort": async () => {
+        await abortHeld;
+        return new Response(null, { status: 200 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    const aborting = run.post(`/sessions/${encodeURIComponent(sid)}/abort`);
+    await Bun.sleep(15);
+    releaseKick();
+    await Bun.sleep(30);
+    releaseAbort();
+    expect((await aborting).status).toBe(200);
+    await Bun.sleep(40);
+    const view = await run.view();
+    expect(view.goal_blocked).toBeUndefined();
+    expect(view.goal_paused).toBe(true);
+    expect(view.goal_interrupted).toBe(true);
+    run.stop();
+  });
+
+  test("a refused abort during a normal run replays the idle it suppressed", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = await boot({
+      "/session/ses_g/abort": async () => {
+        await held;
+        return new Response(null, { status: 500 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    const aborting = run.post(`/sessions/${encodeURIComponent(sid)}/abort`);
+    await Bun.sleep(20);
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-ok", msg_id: "m-ok", content: [{ type: "text", text: "step 1 done" }] },
+      "2026-01-01T00:00:03Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    await Bun.sleep(20);
+    expect(run.prompts()).toHaveLength(1);
+    release();
+    expect((await aborting).status).toBe(502);
+    await run.waitFor(2);
+    expect(run.prompts()).toHaveLength(2);
+    expect((await run.view()).goal_paused).toBeUndefined();
+    run.stop();
+  });
+
+  test("a refused abort while a retry finishes cleanly clears retries and continues", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = await boot({
+      "/session/ses_g/abort": async () => {
+        await held;
+        return new Response(null, { status: 500 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    await run.waitFor(2);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:05Z");
+    const aborting = run.post(`/sessions/${encodeURIComponent(sid)}/abort`);
+    await Bun.sleep(20);
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-ok", msg_id: "m-ok", content: [{ type: "text", text: "recovered" }] },
+      "2026-01-01T00:00:06Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:07Z");
+    await Bun.sleep(20);
+    expect(run.prompts()).toHaveLength(2);
+    release();
+    expect((await aborting).status).toBe(502);
+    await run.waitFor(3);
+    expect(run.prompts()).toHaveLength(3);
+    expect(run.prompts().at(-1)!.body).not.toContain("previous step failed");
+    run.stop();
+  });
+
+  test("a stray idle after a reader prompt cancelled a retry does not recount the old failure", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "take over" })).status).toBe(200);
+    // Stray idle before the backend emits turn.user or busy; the old session_error is still projected.
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:05Z");
+    await Bun.sleep(80);
+    const bodies = run.prompts().map((prompt) => prompt.body);
+    expect(bodies.filter((body) => body.includes("previous step failed"))).toHaveLength(0);
+    expect(bodies.some((body) => body.includes("take over"))).toBe(true);
+    run.stop();
+  });
+
+  test("ProviderAuthError still blocks immediately after turn.assistant clears session_error", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append(
+      "session.error",
+      { error: { name: "ProviderAuthError", message: "bad key", statusCode: 401, isRetryable: false } },
+      "2026-01-01T00:00:03Z",
+    );
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-fail", msg_id: "m-fail", content: [], error: "bad key" },
+      "2026-01-01T00:00:04Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:05Z");
+    await Bun.sleep(80);
+    const view = await run.view();
+    expect(view.session_error).toBeUndefined();
+    expect(view.goal_blocked).toBe(true);
+    expect(view.goal_blocked_reason).toBe("bad key");
+    expect(run.prompts()).toHaveLength(1);
+    run.stop();
+  });
+
+  test("overlapping reader sends keep the retry held until the last send finishes", async () => {
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const secondHeld = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    const run = await boot({
+      "/session/ses_g/prompt_async": async (_url, req) => {
+        const body = await req.text();
+        if (body.includes("first try")) {
+          await firstHeld;
+          return new Response(null, { status: 500 });
+        }
+        if (body.includes("second try")) {
+          await secondHeld;
+          return new Response(null, { status: 204 });
+        }
+        return new Response(null, { status: 204 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    const first = run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "first try" });
+    const second = run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "second try" });
+    await Bun.sleep(15);
+    releaseFirst();
+    expect((await first).status).toBe(502);
+    // The second send is still in flight; the retry must not wake while waiting on it.
+    await Bun.sleep(60);
+    expect(run.prompts().filter((prompt) => prompt.body.includes("previous step failed"))).toHaveLength(0);
+    releaseSecond();
+    expect((await second).status).toBe(200);
+    await Bun.sleep(60);
+    expect(run.prompts().filter((prompt) => prompt.body.includes("previous step failed"))).toHaveLength(0);
+    run.stop();
+  });
+
+  test("a reader send overlapping an in-flight abort does not leave stale abort flags", async () => {
+    let releaseAbort!: () => void;
+    const abortHeld = new Promise<void>((resolve) => {
+      releaseAbort = resolve;
+    });
+    const run = await boot({
+      "/session/ses_g/abort": async () => {
+        await abortHeld;
+        return new Response(null, { status: 200 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    const aborting = run.post(`/sessions/${encodeURIComponent(sid)}/abort`);
+    await Bun.sleep(15);
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "keep going" })).status).toBe(200);
+    releaseAbort();
+    expect((await aborting).status).toBe(200);
+    const view = await run.view();
+    expect(view.goal_paused).toBeUndefined();
+    expect(view.goal_interrupted).toBeUndefined();
+    run.stop();
+  });
+
   test("an abort holds the goal until the user sends their own prompt", async () => {
     const run = await boot();
     await run.goal("PUT", "ship the fix");

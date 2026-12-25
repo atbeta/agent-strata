@@ -425,9 +425,8 @@ export async function sessionRoute(
         if (lifted) {
           deps.goalRunner.pause(sessionId);
           deps.goalRunner.interrupt(sessionId);
-        } else {
-          deps.goalRunner.resumeRetry(sessionId);
         }
+        deps.goalRunner.resumeRetry(sessionId);
         return Response.json(
           { error: error instanceof Error ? error.message : String(error) },
           { status: error instanceof UnknownCommandError ? 400 : 502 },
@@ -470,9 +469,8 @@ export async function sessionRoute(
         if (lifted) {
           deps.goalRunner.pause(sessionId);
           deps.goalRunner.interrupt(sessionId);
-        } else {
-          deps.goalRunner.resumeRetry(sessionId);
         }
+        deps.goalRunner.resumeRetry(sessionId);
         return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 502 });
       }
     }
@@ -885,6 +883,7 @@ export async function sessionRoute(
           if (!view.goal_paused || view.goal_interrupted) {
             store.append([goalEvent(sessionId, { text: view.goal, paused: true }, view)]);
           }
+          deps.goalRunner.reset(sessionId);
           return Response.json({ ok: true, text: view.goal, paused: true, session_id: sessionId });
         }
         if (view.goal_paused || view.goal_blocked) {
