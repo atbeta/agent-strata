@@ -310,18 +310,19 @@ export function PageShell(props: {
 }) {
   return (
     <div class="flex h-full min-h-0 flex-col">
-      <DragBar>
+      <DragBar class="gap-2.5">
         <Show when={props.back}>
           <Button
             type="button"
             variant="quiet"
-            size="sm"
-            class="h-auto shrink-0 gap-1.5 px-0 py-0 text-sm"
+            size="xs"
+            class="-ml-1.5 shrink-0 gap-1 px-1.5 text-xs text-muted-foreground hover:bg-secondary/70 hover:text-foreground"
             onClick={() => (location.hash = props.back!.href)}
           >
-            <Icon name="arrow-left" class="size-3.5 shrink-0" />
+            <Icon name="arrow-left" class="size-3 shrink-0" />
             <span>{props.back!.label}</span>
           </Button>
+          <span class="h-3.5 w-px shrink-0 bg-border/80" aria-hidden="true" />
         </Show>
         <span class="min-w-0 truncate text-sm font-medium text-foreground">{props.title}</span>
         <Show when={props.meta}>

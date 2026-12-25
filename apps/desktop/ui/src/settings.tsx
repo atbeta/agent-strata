@@ -254,10 +254,16 @@ export function ThemePicker(props: {
                     navigate(id);
                   }}
                 >
-                  <span class="flex-1">{t(`settings.theme.${id}`)}</span>
-                  <Show when={THEME_GROUPS[id].includes(current())}>
-                    <Icon name="check" class="size-3 shrink-0" />
-                  </Show>
+                  <span class="flex min-w-0 flex-1 items-center gap-1.5">
+                    <span class="truncate">{t(`settings.theme.${id}`)}</span>
+                    <Show when={THEME_GROUPS[id].includes(current())}>
+                      <span
+                        data-active-theme-group=""
+                        aria-hidden="true"
+                        class="size-1.5 shrink-0 rounded-full bg-primary"
+                      />
+                    </Show>
+                  </span>
                   <Icon name="chevron-right" class="size-3 shrink-0 text-faint-foreground" />
                 </DropdownMenuItem>
               )}

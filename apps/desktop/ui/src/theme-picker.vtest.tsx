@@ -38,3 +38,30 @@ test("theme groups replace the list in place, restore focus on back and commit o
     host.remove();
   }
 });
+
+test("an active theme inside a subgroup marks that group with a dot rather than a second trailing icon", async () => {
+  setLocale("zh");
+  const host = document.body.appendChild(document.createElement("div"));
+  const scroll = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  const dispose = render(
+    () => <ThemePicker label="Theme" value="palenight-vivid" scheme="dark" onChange={() => {}} />,
+    host,
+  );
+  try {
+    host.querySelector("button")!.focus();
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await vi.waitFor(() => expect(document.querySelector('[data-theme-group="vivid"]')).toBeTruthy());
+    const vivid = document.querySelector<HTMLElement>('[data-theme-group="vivid"]')!;
+    const classic = document.querySelector<HTMLElement>('[data-theme-group="classic"]')!;
+    expect(vivid.querySelector("[data-active-theme-group]")).toBeTruthy();
+    expect(classic.querySelector("[data-active-theme-group]")).toBeNull();
+    // Only the chevron-right sits on the trailing edge (no competing checkmark).
+    expect(vivid.querySelectorAll("svg")).toHaveLength(1);
+  } finally {
+    dispose();
+    scroll.mockRestore();
+    host.remove();
+  }
+});
