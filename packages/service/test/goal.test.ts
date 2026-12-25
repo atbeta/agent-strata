@@ -557,6 +557,62 @@ describe("a goal continues the session when it goes idle", () => {
     run.stop();
   });
 
+  test("a refused abort during a retry keeps the failure count", async () => {
+    const run = await boot({
+      "/session/ses_g/abort": () => new Response(null, { status: 500 }),
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      run.append("session.status", { state: "busy" }, `2026-01-01T00:00:${String(10 + attempt * 3).padStart(2, "0")}Z`);
+      run.append("session.error", { error: { message: "fetch failed" } }, `2026-01-01T00:00:${String(11 + attempt * 3).padStart(2, "0")}Z`);
+      run.append("session.status", { state: "idle" }, `2026-01-01T00:00:${String(12 + attempt * 3).padStart(2, "0")}Z`);
+      await run.waitFor(attempt + 2);
+    }
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:30Z");
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/abort`)).status).toBe(502);
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:31Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:32Z");
+    let view: Record<string, unknown> = {};
+    for (let i = 0; i < 40 && !view.goal_blocked; i++) {
+      await Bun.sleep(15);
+      view = await run.view();
+    }
+    expect(view.goal_blocked).toBe(true);
+    expect(run.prompts()).toHaveLength(4);
+    run.stop();
+  });
+
+  test("a refused reader send does not disturb a retry that already started", async () => {
+    const run = await boot({
+      "/session/ses_g/prompt_async": async (_url, req) => {
+        const body = await req.text();
+        if (body.includes("try the other path")) return new Response(null, { status: 500 });
+        return new Response(null, { status: 204 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      run.append("session.status", { state: "busy" }, `2026-01-01T00:00:${String(10 + attempt * 3).padStart(2, "0")}Z`);
+      run.append("session.error", { error: { message: "fetch failed" } }, `2026-01-01T00:00:${String(11 + attempt * 3).padStart(2, "0")}Z`);
+      run.append("session.status", { state: "idle" }, `2026-01-01T00:00:${String(12 + attempt * 3).padStart(2, "0")}Z`);
+      await run.waitFor(attempt + 2);
+    }
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:30Z");
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "try the other path" })).status).toBe(502);
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:31Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:32Z");
+    let view: Record<string, unknown> = {};
+    for (let i = 0; i < 40 && !view.goal_blocked; i++) {
+      await Bun.sleep(15);
+      view = await run.view();
+    }
+    expect(view.goal_blocked).toBe(true);
+    expect(run.prompts().filter((prompt) => prompt.body.includes("previous step failed"))).toHaveLength(3);
+    run.stop();
+  });
+
   test("the same failed run is counted once even if its message changes", async () => {
     const run = await boot();
     await run.goal("PUT", "ship the fix");

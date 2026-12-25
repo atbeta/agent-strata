@@ -86,7 +86,7 @@ export class GoalRunner {
     const retry = this.retries.get(sessionId);
     if (!retry || retry.timer) return;
     if (!this.retryStillWanted(sessionId)) {
-      this.clearRetry(sessionId);
+      this.dropRetryIfStopped(sessionId);
       return;
     }
     this.armRetry(sessionId, retry);
@@ -166,8 +166,10 @@ export class GoalRunner {
     if (retry.timer) {
       clearTimeout(retry.timer);
       retry.timer = undefined;
+      return true;
     }
-    return true;
+    // The timer already fired. Only an overlapping hold still owns this retry.
+    return this.retryHeld.has(sessionId) || this.retryPaused.has(sessionId);
   }
 
   /** The reader send that held the retry was accepted, so a later failure must not restart it. */
@@ -181,10 +183,23 @@ export class GoalRunner {
     const retry = this.retries.get(sessionId);
     if (!retry || retry.timer || this.goalPaused.has(sessionId)) return;
     if (!this.retryStillWanted(sessionId)) {
-      this.clearRetry(sessionId);
+      this.dropRetryIfStopped(sessionId);
       return;
     }
     this.armRetry(sessionId, retry);
+  }
+
+  /** Forget the count only when the goal itself can no longer continue. */
+  private dropRetryIfStopped(sessionId: string): void {
+    let view: SessionView;
+    try {
+      view = this.deps.sessionView(sessionId);
+    } catch {
+      return;
+    }
+    if (!view.goal || view.goal_met || view.goal_paused || view.goal_blocked || view.deleted || view.archived) {
+      this.clearRetry(sessionId);
+    }
   }
 
   /** A retry should wake again only while the goal is still allowed to continue. */
