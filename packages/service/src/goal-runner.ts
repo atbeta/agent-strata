@@ -64,11 +64,12 @@ export class GoalRunner {
 
   pause(sessionId: string): void {
     this.goalPaused.add(sessionId);
-    this.clearRetry(sessionId);
+    this.holdRetry(sessionId);
   }
 
   unpause(sessionId: string): void {
     this.goalPaused.delete(sessionId);
+    this.resumeRetry(sessionId);
   }
 
   /** Make an abort visible without making it an explicit pause. */
@@ -92,6 +93,9 @@ export class GoalRunner {
    */
   allow(sessionId: string): boolean {
     this.goalPaused.delete(sessionId);
+    // The reader's message is the next turn. A waiting retry must not land
+    // beside it and become the last thing the agent answers.
+    this.holdRetry(sessionId);
     let view: SessionView;
     try {
       view = this.deps.sessionView(sessionId);
@@ -131,6 +135,38 @@ export class GoalRunner {
     this.retries.delete(sessionId);
   }
 
+  /** Stop a waiting retry without forgetting how many failures it already counted. */
+  private holdRetry(sessionId: string): void {
+    const retry = this.retries.get(sessionId);
+    if (!retry?.timer) return;
+    clearTimeout(retry.timer);
+    retry.timer = undefined;
+  }
+
+  /** Put back a retry that pause or a reader message held, without counting it again. */
+  resumeRetry(sessionId: string): void {
+    const retry = this.retries.get(sessionId);
+    if (!retry || retry.timer || this.goalPaused.has(sessionId)) return;
+    this.armRetry(sessionId, retry);
+  }
+
+  private armRetry(sessionId: string, retry: GoalRetry): void {
+    const delay = this.retryDelaysMs[Math.max(0, retry.failures - 1)] ?? 0;
+    const timer = setTimeout(() => {
+      const current = this.retries.get(sessionId);
+      if (!current) return;
+      current.timer = undefined;
+      this.consider(sessionId, false, current.reason);
+      const again = this.retries.get(sessionId);
+      if (again && !again.timer && !this.goalKicked.has(sessionId) && !this.goalPaused.has(sessionId)) {
+        this.armRetry(sessionId, again);
+      }
+    }, delay);
+    timer.unref?.();
+    retry.timer = timer;
+    this.retries.set(sessionId, retry);
+  }
+
   /**
    * A transient failure waits and tries the goal again. The count survives
    * until a run finishes without failing, so one bad minute does not stop
@@ -144,15 +180,7 @@ export class GoalRunner {
       this.block(sessionId, goal, reason, view);
       return;
     }
-    const delay = this.retryDelaysMs[failures - 1] ?? 0;
-    const timer = setTimeout(() => {
-      const retry = this.retries.get(sessionId);
-      if (!retry) return;
-      retry.timer = undefined;
-      this.consider(sessionId, false, retry.reason);
-    }, delay);
-    timer.unref?.();
-    this.retries.set(sessionId, { failures, reason, timer });
+    this.armRetry(sessionId, { failures, reason });
   }
 
   consider(sessionId: string, atIdle = false, retryReason?: string): void {
@@ -215,6 +243,9 @@ export class GoalRunner {
       unanswered: hasUnansweredMessage(view),
     });
     const failure = atIdle ? runFailure(view) : undefined;
+    // A run that finished cleanly spends no more of the retry budget, even
+    // when a pending ask or the reader's own message holds the next step.
+    if (atIdle && !failure) this.clearRetry(sessionId);
     // Only an otherwise-eligible run can be declared failed by an idle: a
     // failure that lands next to a pending ask or an unanswered reader message
     // must not write a hold the session is not entitled to act on.
@@ -222,7 +253,7 @@ export class GoalRunner {
       if (failure.aborted) {
         this.clearRetry(sessionId);
         this.deps.store.append([goalEvent(sessionId, { text: goal, paused: true, interrupted: true }, view)]);
-      } else if (goalFailureFatal(failure.reason)) {
+      } else if (goalFailureFatal(failure.reason, failure)) {
         this.block(sessionId, goal, failure.reason, view);
       } else {
         this.retryLater(sessionId, goal, failure.reason, view);
@@ -232,7 +263,6 @@ export class GoalRunner {
     if (!continuationAllowed) {
       return;
     }
-    if (atIdle && !failure) this.clearRetry(sessionId);
     const conn = this.deps.driverFor(sessionId);
     const native = conn?.nativeId(sessionId);
     if (!conn || !native || !conn.capabilities.prompt || !view.goal) return;

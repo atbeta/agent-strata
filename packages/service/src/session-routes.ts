@@ -424,6 +424,8 @@ export async function sessionRoute(
         if (lifted) {
           deps.goalRunner.pause(sessionId);
           deps.goalRunner.interrupt(sessionId);
+        } else {
+          deps.goalRunner.resumeRetry(sessionId);
         }
         return Response.json(
           { error: error instanceof Error ? error.message : String(error) },
@@ -466,6 +468,8 @@ export async function sessionRoute(
         if (lifted) {
           deps.goalRunner.pause(sessionId);
           deps.goalRunner.interrupt(sessionId);
+        } else {
+          deps.goalRunner.resumeRetry(sessionId);
         }
         return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 502 });
       }

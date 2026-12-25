@@ -60,6 +60,8 @@ describe("whether a goal should continue", () => {
     expect(goalFailureFatal("prompt failed: 500")).toBe(false);
     expect(goalFailureFatal("rate limited")).toBe(false);
     expect(goalFailureFatal("fetch failed")).toBe(false);
+    expect(goalFailureFatal("bad key", { statusCode: 401, name: "ProviderAuthError" })).toBe(true);
+    expect(goalFailureFatal("bad key", { name: "ProviderAuthError" })).toBe(true);
   });
 });
 
@@ -482,6 +484,91 @@ describe("a goal continues the session when it goes idle", () => {
     const view = await run.view();
     expect(view.goal_blocked).toBeUndefined();
     expect(run.prompts()).toHaveLength(1);
+    run.stop();
+  });
+
+  test("an auth failure blocks even when the message does not say so", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append(
+      "session.error",
+      { error: { name: "ProviderAuthError", message: "bad key", statusCode: 401, isRetryable: false } },
+      "2026-01-01T00:00:03Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    await Bun.sleep(80);
+    const view = await run.view();
+    expect(view.goal_blocked).toBe(true);
+    expect(view.goal_blocked_reason).toBe("bad key");
+    expect(run.prompts()).toHaveLength(1);
+    run.stop();
+  });
+
+  test("a clean run clears the retry count even while a permission is pending", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    await run.waitFor(2);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:05Z");
+    run.append(
+      "turn.assistant",
+      { turn_id: "t-ok", msg_id: "m-ok", content: [{ type: "text", text: "continued" }] },
+      "2026-01-01T00:00:06Z",
+    );
+    run.append(
+      "permission.requested",
+      { request_id: "perm_1", tool: "bash", input: {} },
+      "2026-01-01T00:00:07Z",
+    );
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:08Z");
+    await Bun.sleep(40);
+    expect(run.prompts()).toHaveLength(2);
+    run.append("permission.resolved", { request_id: "perm_1", decision: "allow", by: "user" }, "2026-01-01T00:00:09Z");
+    await run.waitFor(3);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      run.append("session.status", { state: "busy" }, `2026-01-01T00:01:${String(10 + attempt * 3).padStart(2, "0")}Z`);
+      run.append("session.error", { error: { message: "fetch failed" } }, `2026-01-01T00:01:${String(11 + attempt * 3).padStart(2, "0")}Z`);
+      run.append("session.status", { state: "idle" }, `2026-01-01T00:01:${String(12 + attempt * 3).padStart(2, "0")}Z`);
+      await run.waitFor(4 + attempt);
+      expect((await run.view()).goal_blocked).toBeUndefined();
+    }
+    run.stop();
+  });
+
+  test("a failed abort puts a waiting retry back", async () => {
+    const run = await boot({
+      "/session/ses_g/abort": () => new Response(null, { status: 500 }),
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/abort`)).status).toBe(502);
+    expect((await run.view()).goal_paused).toBeUndefined();
+    await run.waitFor(2);
+    expect(run.prompts()).toHaveLength(2);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
+  test("a reader message cancels a waiting retry", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    expect((await run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "try the other path" })).status).toBe(200);
+    await Bun.sleep(80);
+    const bodies = run.prompts().map((prompt) => prompt.body);
+    expect(bodies.filter((body) => body.includes("previous step failed"))).toHaveLength(0);
+    expect(bodies.some((body) => body.includes("try the other path"))).toBe(true);
     run.stop();
   });
 
