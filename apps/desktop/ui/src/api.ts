@@ -1864,6 +1864,13 @@ export async function deleteDevProcess(processId: string): Promise<void> {
   if (!res.ok) await throwOnError(res);
 }
 
+/** Restart a background process with its original command, directory, and port. */
+export async function restartDevProcess(processId: string): Promise<DevProcess> {
+  const res = await apiFetch(`/plugins/dev/processes/${encodeURIComponent(processId)}/restart`, { method: "POST" });
+  if (!res.ok) await throwOnError(res);
+  return (await res.json()) as DevProcess;
+}
+
 export async function stopDevProcess(processId: string): Promise<DevStopResult> {
   const res = await apiFetch(`/plugins/dev/processes/${encodeURIComponent(processId)}/stop`, { method: "POST" });
   if (!res.ok) await throwOnError(res);

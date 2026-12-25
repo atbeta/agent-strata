@@ -13,8 +13,9 @@ export const GUIDANCE = `
 
 Use the regular shell for one-shot, non-interactive commands.
 
-Use \`dev_start\` for long-running, non-interactive servers and watchers. Use
-\`dev_logs\` with its process_id, \`dev_restart\` for the same id, and \`dev_stop\`.
+Use \`dev_start\` for long-running, non-interactive servers, watchers, or slow jobs
+you may need to inspect or stop mid-run. Use \`dev_logs\` with its process_id,
+\`dev_restart\` for the same id, and \`dev_stop\`.
 
 Use \`terminal_create\` only for TTY or interactive stdin (REPL, SSH, prompts). Use
 \`terminal_write\` for input and new output, \`terminal_read\` with its terminal_id and

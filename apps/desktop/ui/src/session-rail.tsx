@@ -352,6 +352,7 @@ export function SessionRail(props: {
               <BackgroundPanel
                 processes={props.dev.processes}
                 onStop={props.dev.stop}
+                onRestart={props.dev.restart}
                 onDelete={props.dev.forget}
                 onRetry={() => void props.dev.refetch()}
               />

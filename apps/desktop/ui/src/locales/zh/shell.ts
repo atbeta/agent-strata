@@ -421,6 +421,7 @@ export default {
   "error.mcpUpdate": "无法更改 MCP 连接状态。",
   "error.terminal": "终端操作失败，请检查连接。",
   "error.devStop": "无法停止后台进程。",
+  "error.devRestart": "无法重启后台进程。",
   "error.devForget": "无法删除进程记录。",
   "crash.title": "界面加载失败",
   "crash.body.app": "界面更新失败，请重新加载窗口。",

@@ -1,10 +1,10 @@
 import { createEffect, createResource, createSignal, For, onCleanup, Show } from "solid-js";
-import { listAllDevProcesses, readDevLogs, stopDevProcess, type DevLogLine, type DevProcess, type SessionRow } from "./api";
+import { listAllDevProcesses, restartDevProcess, stopDevProcess, type DevProcess, type SessionRow } from "./api";
 import { t } from "./i18n";
 import { explain, fadeSignal } from "./errors";
 import { displayTitle } from "./session-title";
-import { DevRow, DevRowDetail } from "./background-panel";
-import { devLogLineClass, devRunning, stableDevRows } from "./dev-state";
+import { DevRow, DevRowDetail, ProcessLogs } from "./background-panel";
+import { devRunning, stableDevRows } from "./dev-state";
 import { Tip } from "./tip";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -33,7 +33,7 @@ export function FleetDevSection(props: {
 }) {
   const [now, setNow] = createSignal(Date.now());
   const [openId, setOpenId] = createSignal<string | null>(null);
-  const [busy, setBusy] = createSignal<string | null>(null);
+  const [busy, setBusy] = createSignal<{ id: string; kind: "stop" | "restart" } | null>(null);
   const [err, setErr] = fadeSignal("");
   const [lastProcesses, setLastProcesses] = createSignal<DevProcess[]>([]);
 
@@ -77,12 +77,25 @@ export function FleetDevSection(props: {
 
   const stop = async (id: string) => {
     setErr("");
-    setBusy(id);
+    setBusy({ id, kind: "stop" });
     try {
       await stopDevProcess(id);
       void refetch();
     } catch (e) {
       setErr(explain(e, "error.devStop"));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const restart = async (id: string) => {
+    setErr("");
+    setBusy({ id, kind: "restart" });
+    try {
+      await restartDevProcess(id);
+      void refetch();
+    } catch (e) {
+      setErr(explain(e, "error.devRestart"));
     } finally {
       setBusy(null);
     }
@@ -132,8 +145,10 @@ export function FleetDevSection(props: {
                     now={now()}
                     open={openId() === row.id}
                     onToggle={() => setOpenId(openId() === row.id ? null : row.id)}
-                    busy={busy() === row.id}
+                    busy={busy()?.id === row.id}
+                    restarting={busy()?.id === row.id && busy()?.kind === "restart"}
                     onStop={() => void stop(row.id)}
+                    onRestart={() => void restart(row.id)}
                     extra={
                       /* Outside the row, not inside it: a button nested in a
                           button is invalid markup and swallows the outer row's
@@ -161,7 +176,7 @@ export function FleetDevSection(props: {
                   />
                   <Show when={openId() === row.id}>
                     <DevRowDetail process={row.process()} />
-                    <FleetDevLogs processId={row.id} />
+                    <ProcessLogs processId={row.id} running={devRunning(row.process())} />
                   </Show>
                 </li>
               )}
@@ -170,52 +185,5 @@ export function FleetDevSection(props: {
         </Show>
       </section>
     </Show>
-  );
-}
-
-/** The tail of one process's output, read on a slow tick while it is open. */
-function FleetDevLogs(props: { processId: string }) {
-  const [lines, setLines] = createSignal<DevLogLine[]>([]);
-  const [failed, setFailed] = createSignal(false);
-
-  createEffect(() => {
-    const id = props.processId;
-    let alive = true;
-    const read = async () => {
-      try {
-        const result = await readDevLogs(id, 200);
-        if (!alive) return;
-        setLines(result.lines);
-        setFailed(false);
-      } catch {
-        if (alive) setFailed(true);
-      }
-    };
-    void read();
-    const timer = setInterval(() => void read(), TICK_MS * 2);
-    onCleanup(() => {
-      alive = false;
-      clearInterval(timer);
-    });
-  });
-
-  return (
-    <div class="max-h-56 overflow-auto border-t border-border/60 bg-muted/30 px-3 py-1.5">
-      <Show when={failed()}>
-        <p class="text-2xs text-destructive">{t("dev.logs.failed")}</p>
-      </Show>
-      <Show when={!failed() && lines().length === 0}>
-        <p class="text-2xs text-muted-foreground">{t("dev.logs.empty")}</p>
-      </Show>
-      <For each={lines()}>
-        {(line) => (
-          <div
-            class={`whitespace-pre-wrap break-all font-mono text-2xs ${devLogLineClass(line.stream)}`}
-          >
-            {line.text}
-          </div>
-        )}
-      </For>
-    </div>
   );
 }

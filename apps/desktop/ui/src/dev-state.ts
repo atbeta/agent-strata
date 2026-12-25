@@ -56,6 +56,32 @@ export function stateLabel(process: DevProcess): string {
   return t("dev.exited", { code: process.exit_code ?? 0 });
 }
 
+/**
+ * Compact status word for a collapsed list row so a verbose lost-port
+ * explanation never crowds the command name off the line. The full sentence
+ * stays in `stateLabel` for tooltips and the expanded detail well.
+ */
+export function shortStateLabel(process: DevProcess): string {
+  if (process.state === "lost") return t("dev.lost");
+  return stateLabel(process);
+}
+
+/** Running processes stay at the top (newest first), followed by finished ones (newest first). */
+export function sortDevProcesses(processes: readonly DevProcess[]): DevProcess[] {
+  return [...processes].sort((a, b) => {
+    const aRun = devRunning(a) ? 0 : 1;
+    const bRun = devRunning(b) ? 0 : 1;
+    if (aRun !== bRun) return aRun - bRun;
+    return (b.started_at ?? 0) - (a.started_at ?? 0);
+  });
+}
+
+/** Local URL for a declared server port, when valid. */
+export function devPortUrl(port: number | undefined): string | undefined {
+  if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535) return undefined;
+  return `http://localhost:${port}`;
+}
+
 export function stateClass(process: DevProcess): string {
   if (process.state === "lost" || process.state === "orphaned") return "text-muted-foreground";
   if (process.error && process.exit_code !== 0) return "text-destructive";

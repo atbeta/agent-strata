@@ -1,7 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { t } from "./i18n";
 import type { DevProcess } from "./api";
-import { createDevRowCache, devLogLineClass, devRunning, stateClass, stateLabel } from "./dev-state";
+import {
+  createDevRowCache,
+  devLogLineClass,
+  devPortUrl,
+  devRunning,
+  shortStateLabel,
+  sortDevProcesses,
+  stateClass,
+  stateLabel,
+} from "./dev-state";
 
 /**
  * The four states a background command can be in.
@@ -116,5 +125,38 @@ describe("stable background command rows", () => {
     expect(refreshed[1]!.process().last_line).toBe("ready");
 
     expect(update([{ ...b }])).toEqual([initial[1]]);
+  });
+});
+
+describe("row presentation helpers", () => {
+  test("shortStateLabel keeps lost rows concise while stateLabel keeps the full detail", () => {
+    const held = process({
+      state: "lost",
+      exit_code: 1,
+      port: 3000,
+      lost: { process: "gone", port_held: true, port_holders: [4242] },
+    });
+    expect(shortStateLabel(held)).toBe(t("dev.lost"));
+    expect(stateLabel(held)).toContain("3000");
+  });
+
+  test("sortDevProcesses puts running processes first and newest first within each group", () => {
+    const oldStopped = process({ id: "old-stop", state: "stopped", stopped: true, exit_code: 0, started_at: 100 });
+    const oldRun = process({ id: "old-run", state: "running", started_at: 200 });
+    const newStopped = process({ id: "new-stop", state: "stopped", stopped: true, exit_code: 0, started_at: 400 });
+    const newRun = process({ id: "new-run", state: "running", started_at: 300 });
+    expect(sortDevProcesses([oldStopped, oldRun, newStopped, newRun]).map((p) => p.id)).toEqual([
+      "new-run",
+      "old-run",
+      "new-stop",
+      "old-stop",
+    ]);
+  });
+
+  test("devPortUrl validates port numbers", () => {
+    expect(devPortUrl(5173)).toBe("http://localhost:5173");
+    expect(devPortUrl(0)).toBeUndefined();
+    expect(devPortUrl(70_000)).toBeUndefined();
+    expect(devPortUrl(undefined)).toBeUndefined();
   });
 });

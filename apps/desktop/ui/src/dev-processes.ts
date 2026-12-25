@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createResource, onCleanup } from "solid-js";
-import { deleteDevProcess, listDevProcesses, stopDevProcess } from "./api";
+import { deleteDevProcess, listDevProcesses, restartDevProcess, stopDevProcess } from "./api";
 import { devRunning } from "./dev-state";
 import { settled } from "./resource";
 
@@ -32,6 +32,10 @@ export function useDevProcesses(sessionId: () => string, enabled: () => boolean 
     await stopDevProcess(id);
     void refetch();
   };
+  const restart = async (id: string) => {
+    await restartDevProcess(id);
+    void refetch();
+  };
   const forget = async (id: string) => {
     await deleteDevProcess(id);
     void refetch();
@@ -57,5 +61,5 @@ export function useDevProcesses(sessionId: () => string, enabled: () => boolean 
       clearInterval(tick);
     });
   });
-  return { processes, running, count, commands, stop, forget, refetch };
+  return { processes, running, count, commands, stop, restart, forget, refetch };
 }

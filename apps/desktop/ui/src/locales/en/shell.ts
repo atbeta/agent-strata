@@ -421,6 +421,7 @@ export default {
   "error.mcpUpdate": "Could not change the MCP connection.",
   "error.terminal": "Terminal action failed. Check the connection.",
   "error.devStop": "Could not stop the background process.",
+  "error.devRestart": "Could not restart the background process.",
   "error.devForget": "Could not delete the process record.",
   "crash.title": "Interface error",
   "crash.body.app": "The interface failed to update. Reload the window to try again.",
