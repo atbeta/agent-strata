@@ -156,6 +156,31 @@ const GUIDE_SPECS: Record<
       ],
     },
   ],
+  memory: [
+    {
+      icon: "brain",
+      title: "plugin.memory.guide.whenTitle",
+      body: "plugin.memory.guide.whenBody",
+      items: [
+        "plugin.memory.guide.whenKeepItem",
+        "plugin.memory.guide.whenSkipItem",
+      ],
+    },
+    {
+      icon: "folder",
+      title: "plugin.memory.guide.scopeTitle",
+      body: "plugin.memory.guide.scopeBody",
+      items: [
+        "plugin.memory.guide.scopeGlobalItem",
+        "plugin.memory.guide.scopeWorkspaceItem",
+      ],
+    },
+    {
+      icon: "shield",
+      title: "plugin.memory.guide.controlTitle",
+      body: "plugin.memory.guide.controlBody",
+    },
+  ],
   worktree: [
     {
       icon: "branch",

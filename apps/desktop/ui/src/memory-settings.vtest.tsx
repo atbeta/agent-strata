@@ -162,7 +162,7 @@ test("a fact the reader adds is saved and shows up on the page", async () => {
   expect(add).toBeTruthy();
   add!.click();
 
-  const input = host.querySelector<HTMLInputElement>("input[placeholder]");
+  const input = host.querySelector<HTMLTextAreaElement>("textarea[aria-label='添加记忆']");
   expect(input).toBeTruthy();
   input!.value = "A new fact.";
   input!.dispatchEvent(new InputEvent("input", { bubbles: true }));
@@ -184,7 +184,7 @@ test("forgetting one asks first", async () => {
   dispose = render(() => <MemorySettings />, host);
 
   await vi.waitFor(() => expect(host.textContent).toContain("Traditional Chinese"));
-  const forget = [...host.querySelectorAll("button")].find((b) => b.textContent === "删除");
+  const forget = host.querySelector<HTMLButtonElement>("button[aria-label='删除']");
   expect(forget).toBeTruthy();
   forget!.click();
 
@@ -422,7 +422,7 @@ test("switching scopes waits for the workspace read, retries a failure, and only
   await vi.waitFor(() => expect(host.textContent).toContain("正在读取记忆"));
   expect(host.textContent).not.toContain("Traditional Chinese");
   expect(host.textContent).not.toContain("此范围内暂无记忆");
-  expect([...host.querySelectorAll("button")].some((button) => button.textContent === "删除")).toBe(false);
+  expect(host.querySelector("button[aria-label='删除']")).toBeNull();
   expect([...host.querySelectorAll("button")].some((button) => button.textContent === "全部删除")).toBe(false);
 
   releaseFirst!(Response.json({ error: "private memory failure" }, { status: 500 }));
@@ -434,7 +434,7 @@ test("switching scopes waits for the workspace read, retries a failure, and only
 
   const beforeDelete = seen.filter((line) => line.startsWith("DELETE"));
   expect(beforeDelete).toHaveLength(0);
-  const forget = [...host.querySelectorAll("button")].find((button) => button.textContent === "删除");
+  const forget = host.querySelector<HTMLButtonElement>("button[aria-label='删除']");
   forget!.click();
   const dialog = await vi.waitFor(() => {
     const value = document.body.querySelector(`[aria-label='删除此条记忆？']`);
@@ -504,7 +504,7 @@ test("a stale workspace write cannot land after disabling resets the scope", asy
   await vi.waitFor(() => expect(host.textContent).toContain("此范围内暂无记忆"));
   const add = [...host.querySelectorAll("button")].find((button) => button.textContent === "添加记忆");
   add!.click();
-  const input = host.querySelector<HTMLInputElement>("input[placeholder]")!;
+  const input = host.querySelector<HTMLTextAreaElement>("textarea[aria-label='添加记忆']")!;
   input.value = workspaceMemory.text;
   input.dispatchEvent(new InputEvent("input", { bubbles: true }));
   const save = [...host.querySelectorAll("button")].find((button) => button.textContent === "保存");
@@ -528,4 +528,86 @@ test("a stale workspace write cannot land after disabling resets the scope", asy
   releasePost!(Response.json({ memory: workspaceMemory }));
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(host.textContent).not.toContain(workspaceMemory.text);
+});
+
+test("search filters entries by text or key, and metadata shows source and count", async () => {
+  setLocale("zh");
+  stubApi();
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(() => <MemorySettings />, host);
+
+  await vi.waitFor(() => expect(host.textContent).toContain("Traditional Chinese"));
+  expect(host.textContent).toContain("智能体");
+  expect(host.textContent).toContain("已启用 1 / 2 条");
+
+  const search = host.querySelector<HTMLInputElement>("input[type='search']");
+  expect(search).toBeTruthy();
+  search!.value = "deploy";
+  search!.dispatchEvent(new InputEvent("input", { bubbles: true }));
+
+  await vi.waitFor(() => expect(host.textContent).not.toContain("Traditional Chinese"));
+  expect(host.textContent).toContain("make deploy");
+  expect(host.textContent).toContain("显示 1 / 2 条");
+
+  search!.value = "nonexistent";
+  search!.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  await vi.waitFor(() => expect(host.textContent).toContain("没有匹配「nonexistent」的记忆"));
+});
+
+test("inline edit supports updating text and key via Enter and cancelling via Escape", async () => {
+  setLocale("zh");
+  const bodies: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (url.includes("/plugins/memory/workspaces")) {
+      return Promise.resolve(Response.json({ version: 1, workspaces: [] }));
+    }
+    if (url.includes("/plugins/memory/memories") && method === "GET") {
+      return Promise.resolve(Response.json({ scope: "global", memories }));
+    }
+    if (method === "PATCH") {
+      const payload = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      bodies.push(payload);
+      return Promise.resolve(
+        Response.json({
+          memory: {
+            ...memories[1]!,
+            text: String(payload.text ?? memories[1]!.text),
+            key: typeof payload.key === "string" ? payload.key || undefined : memories[1]!.key,
+            source: "user",
+          },
+        }),
+      );
+    }
+    return Promise.reject(new Error(`unexpected ${method} ${url}`));
+  });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(() => <MemorySettings />, host);
+
+  await vi.waitFor(() => expect(host.textContent).toContain("make deploy"));
+  const editButtons = host.querySelectorAll<HTMLButtonElement>("button[aria-label='编辑']");
+  expect(editButtons.length).toBe(2);
+  editButtons[0]!.click();
+
+  const textarea = host.querySelector<HTMLTextAreaElement>("textarea[aria-label='编辑']");
+  expect(textarea).toBeTruthy();
+  textarea!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await vi.waitFor(() => expect(host.querySelector("textarea[aria-label='编辑']")).toBeNull());
+
+  host.querySelector<HTMLButtonElement>("button[aria-label='编辑']")!.click();
+  const editBox = host.querySelector<HTMLTextAreaElement>("textarea[aria-label='编辑']")!;
+  editBox.value = "Updated deploy command.";
+  editBox.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  const keyInput = host.querySelector<HTMLInputElement>("input[aria-label='键名']")!;
+  keyInput.value = "deploy.prod";
+  keyInput.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  editBox.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+  await vi.waitFor(() => expect(bodies.length).toBe(1));
+  expect(bodies[0]).toEqual({ text: "Updated deploy command.", key: "deploy.prod" });
+  expect(host.textContent).toContain("Updated deploy command.");
+  expect(host.textContent).toContain("deploy.prod");
 });

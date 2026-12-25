@@ -32,12 +32,12 @@ import type {
 import { DEFAULT_PROMPT_BUDGET, renderPrompt } from "./render";
 import { MemoryStore, MemoryStoreError } from "./store";
 import type { MemoryEntry, MemoryScope } from "./types";
-import { workspaceKey } from "./workspace";
+import { canonicalWorkspacePath, workspaceKey } from "./workspace";
 
 export const manifest: PluginManifest = {
   id: "memory",
   name: "Durable memory",
-  version: "1.0.0",
+  version: "1.1.0",
   description:
     "Notes that carry across sessions: the reader's preferences and this workspace's conventions.",
   summary: "Keep preferences and conventions across sessions",
@@ -102,15 +102,21 @@ export const manifest: PluginManifest = {
     {
       name: "list",
       description: [
-        "List the memories in one scope, oldest first.",
+        "List saved memories, oldest first.",
         "",
-        "Use it to see what is already remembered before saving something new, and to",
-        "find the id a later `memory_update` or `memory_remove` needs.",
+        "Omit `scope` (or pass `all`) to list both the current workspace and global",
+        "memories, each tagged with its scope. Pass `workspace` or `global` to read",
+        "just one scope. Use this to see what is already remembered and to find ids",
+        "for `memory_update` or `memory_remove`.",
       ].join("\n"),
       input: {
         type: "object",
         properties: {
-          scope: { type: "string", enum: ["global", "workspace"] },
+          scope: {
+            type: "string",
+            enum: ["all", "global", "workspace"],
+            description: "Which scope to list. Defaults to all scopes visible to this session.",
+          },
           enabled_only: { type: "boolean", description: "Only the entries that are injected." },
         },
       },
@@ -118,12 +124,17 @@ export const manifest: PluginManifest = {
     },
     {
       name: "search",
-      description: "Search the memories for a word or phrase. Matches the text and the key.",
+      description:
+        "Search saved memories by keyword or multi-word phrase across text and keys. Searches both workspace and global scopes by default.",
       input: {
         type: "object",
         properties: {
           query: { type: "string", description: "The word or phrase to look for." },
-          scope: { type: "string", enum: ["global", "workspace"] },
+          scope: {
+            type: "string",
+            enum: ["all", "global", "workspace"],
+            description: "Which scope to search. Defaults to all scopes visible to this session.",
+          },
         },
         required: ["query"],
       },
@@ -143,6 +154,7 @@ export const manifest: PluginManifest = {
         properties: {
           id: { type: "string", description: "The id from a memory list or search." },
           text: { type: "string", description: "The new text." },
+          key: { type: "string", description: "A stable slug for the fact; pass an empty string to clear it." },
           enabled: { type: "boolean", description: "False keeps it without injecting it." },
         },
         required: ["id"],
@@ -250,7 +262,7 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
    */
   const safeEntries = (scope: MemoryScope, key?: string): MemoryEntry[] => {
     try {
-      return [...entriesOf(scope, key)].reverse();
+      return sortNewestFirst(entriesOf(scope, key));
     } catch (error) {
       context?.logger.warn(`memory could not be read for the ${scope} scope`, error);
       return [];
@@ -295,6 +307,7 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
     text: string | undefined,
     enabled: boolean | undefined,
     source: "agent" | "user",
+    key?: string,
   ): MemoryEntry | undefined => {
     // A lookup that finds nothing must not rewrite the file: the other scope
     // may hold the entry, and a file rewritten for nothing is a file that
@@ -306,6 +319,18 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
     memory().mutate(target.scope, target.key, (file) => {
       const entry = file.memories.find((row) => row.id === id);
       if (!entry) return;
+      if (key !== undefined) {
+        const cleaned = key.trim();
+        if (cleaned) {
+          const conflict = file.memories.find((row) => row.id !== id && row.key === cleaned);
+          if (conflict) {
+            throw new MemoryStoreError(`another memory already uses the key "${cleaned}"`, 409);
+          }
+          entry.key = cleaned;
+        } else {
+          delete entry.key;
+        }
+      }
       if (text !== undefined) {
         entry.text = text;
         entry.source = source;
@@ -374,7 +399,7 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
       : [{ scope: "global" }];
   };
 
-  /** Save one fact, replacing the entry with the same key when there is one. */
+  /** Save one fact, replacing the entry with the same key (or identical text) when there is one. */
   const save = (
     target: Target,
     text: string,
@@ -398,6 +423,21 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
           existing.source = source;
           existing.updated_at = now();
           saved = existing;
+          return;
+        }
+      } else {
+        // Even without a key, saving the exact same text twice should not pile
+        // up duplicate lines in the same scope.
+        const duplicate = file.memories.find((entry) => entry.text.trim() === text);
+        if (duplicate) {
+          if (source === "user") {
+            duplicate.enabled = true;
+            duplicate.source = "user";
+            duplicate.updated_at = now();
+          } else if (duplicate.enabled) {
+            duplicate.updated_at = now();
+          }
+          saved = duplicate;
           return;
         }
       }
@@ -454,9 +494,11 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
       if (path) {
         // Recording the workspace is a side effect, not a requirement: if it
         // fails, the settings page loses a tab — but the session still gets
-        // its memories.
+        // its memories. Worktrees map back to their main repo path so the
+        // workspace list stays clean and shares one memory file.
         try {
-          memory().touchWorkspace(workspaceKey(path), path, now());
+          const canonical = canonicalWorkspacePath(path);
+          memory().touchWorkspace(workspaceKey(canonical), canonical, now());
         } catch (error) {
           context?.logger.warn("memory could not record the workspace", error);
         }
@@ -498,25 +540,47 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
         }
 
         if (req.tool === "list") {
-          const scope = resolveScope(input.scope, where);
-          const target = targetFor(scope, where);
           const enabledOnly = input.enabled_only === true;
-          const memories = entriesOf(target.scope, target.key).filter(
-            (entry) => !enabledOnly || entry.enabled,
-          );
+          const requested = readScopeQuery(input.scope);
+          if (requested === "all" && where.scope === "workspace") {
+            const memories = [
+              ...entriesOf("workspace", where.key)
+                .filter((entry) => !enabledOnly || entry.enabled)
+                .map((entry) => ({ ...entry, scope: "workspace" as const })),
+              ...entriesOf("global")
+                .filter((entry) => !enabledOnly || entry.enabled)
+                .map((entry) => ({ ...entry, scope: "global" as const })),
+            ];
+            return { output: JSON.stringify({ scope: "all", memories }) };
+          }
+          const scope: MemoryScope = requested === "all" ? "global" : requested;
+          const target = targetFor(scope, where);
+          const memories = entriesOf(target.scope, target.key)
+            .filter((entry) => !enabledOnly || entry.enabled)
+            .map((entry) => ({ ...entry, scope: target.scope }));
           return { output: JSON.stringify({ scope: target.scope, memories }) };
         }
 
         if (req.tool === "search") {
           const query = typeof input.query === "string" ? input.query.trim().toLowerCase() : "";
           if (!query) throw new Error("query is required");
-          const scope = resolveScope(input.scope, where);
+          const requested = readScopeQuery(input.scope);
+          if (requested === "all" && where.scope === "workspace") {
+            const hits = [
+              ...entriesOf("workspace", where.key)
+                .filter((entry) => matchesQuery(entry, query))
+                .map((entry) => ({ ...entry, scope: "workspace" as const })),
+              ...entriesOf("global")
+                .filter((entry) => matchesQuery(entry, query))
+                .map((entry) => ({ ...entry, scope: "global" as const })),
+            ];
+            return { output: JSON.stringify({ scope: "all", query, memories: hits }) };
+          }
+          const scope: MemoryScope = requested === "all" ? "global" : requested;
           const target = targetFor(scope, where);
-          const hits = entriesOf(target.scope, target.key).filter(
-            (entry) =>
-              entry.text.toLowerCase().includes(query) ||
-              (entry.key ?? "").toLowerCase().includes(query),
-          );
+          const hits = entriesOf(target.scope, target.key)
+            .filter((entry) => matchesQuery(entry, query))
+            .map((entry) => ({ ...entry, scope: target.scope }));
           return { output: JSON.stringify({ scope: target.scope, query, memories: hits }) };
         }
 
@@ -529,10 +593,11 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
             if (!text) throw new Error("text may not be empty");
             if (text.length > limit) throw new Error(`a memory may be at most ${limit} characters`);
           }
+          const key = typeof input.key === "string" ? input.key : undefined;
           const enabled = typeof input.enabled === "boolean" ? input.enabled : undefined;
           let updated: MemoryEntry | undefined;
           for (const target of targetsOf(req.sessionId)) {
-            updated = updateIn(target, id, text, enabled, "agent");
+            updated = updateIn(target, id, text, enabled, "agent", key);
             if (updated) break;
           }
           if (!updated) throw new Error(`there is no memory called ${id}`);
@@ -616,8 +681,9 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
                 return Response.json({ error: `a memory may be at most ${limit} characters` }, { status: 400 });
               }
             }
+            const key = typeof body.key === "string" ? body.key : undefined;
             const enabled = typeof body.enabled === "boolean" ? body.enabled : undefined;
-            const updated = updateIn(target, id, text, enabled, "user");
+            const updated = updateIn(target, id, text, enabled, "user", key);
             if (!updated) return Response.json({ error: "not found" }, { status: 404 });
             return Response.json({ memory: updated });
           }
@@ -654,6 +720,30 @@ function resolveScope(given: unknown, fallback: Target): MemoryScope {
   return fallback.scope;
 }
 
+function readScopeQuery(given: unknown): "all" | MemoryScope {
+  if (given === "global") return "global";
+  if (given === "workspace") return "workspace";
+  return "all";
+}
+
+function sortNewestFirst(entries: MemoryEntry[]): MemoryEntry[] {
+  return entries
+    .map((entry, index) => ({
+      entry,
+      index,
+      ts: Number.isFinite(Date.parse(entry.updated_at)) ? Date.parse(entry.updated_at) : 0,
+    }))
+    .sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : b.index - a.index))
+    .map((item) => item.entry);
+}
+
+function matchesQuery(entry: MemoryEntry, query: string): boolean {
+  const haystack = `${entry.text}\n${entry.key ?? ""}`.toLowerCase();
+  if (haystack.includes(query)) return true;
+  const tokens = query.split(/\s+/).filter(Boolean);
+  return tokens.length > 1 && tokens.every((token) => haystack.includes(token));
+}
+
 /**
  * The file a scope names. A session without a workspace can only keep global
  * memories, and saying that is more use to the model than a file key.
@@ -680,5 +770,5 @@ function targetFromQuery(params: URLSearchParams): Target | undefined {
 export { MemoryStore, MemoryStoreError } from "./store";
 export { MEMORY_PROTOCOL, DEFAULT_PROMPT_BUDGET, renderPrompt } from "./render";
 export type { MemoryEntry, MemoryFile, MemoryScope, WorkspaceEntry, WorkspaceIndex } from "./types";
-export { workspaceKey } from "./workspace";
+export { canonicalWorkspacePath, workspaceKey } from "./workspace";
 export default createMemoryPlugin;

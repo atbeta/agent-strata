@@ -113,7 +113,7 @@ export async function updateMemory(
   scope: MemoryScope,
   workspace: string | undefined,
   id: string,
-  change: { text?: string; enabled?: boolean },
+  change: { text?: string; enabled?: boolean; key?: string },
 ): Promise<MemoryEntry> {
   const res = await apiFetch(
     `/plugins/${PLUGIN}/memories/${encodeURIComponent(id)}?${query(scope, workspace)}`,

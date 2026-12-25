@@ -1,4 +1,3 @@
-import { explain } from "./errors";
 // The reader's side of the memory store.
 //
 // The agent writes these; the reader decides which of them are still true.
@@ -8,7 +7,7 @@ import { explain } from "./errors";
 // The point of the page is trust: a memory the reader cannot see is a memory
 // they cannot correct, and a stale one is worse than none.
 
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
@@ -18,11 +17,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { fieldVariants } from "@/components/ui/field";
 import { MiniTabs } from "@/components/ui/mini-tabs";
 import { Switch } from "@/components/ui/switch";
 import { TextFieldInput } from "@/components/ui/text-field";
+import { cn } from "@/lib/utils";
+import { explain } from "./errors";
 import { t } from "./i18n";
-import { Tip } from "./tip";
+import { Icon } from "./icons";
 import {
   createMemory,
   deleteMemory,
@@ -35,6 +37,9 @@ import {
   type MemoryWorkspace,
 } from "./memory-api";
 import { registryVersion } from "./plugin-registry";
+import { relativeTimeText } from "./schedule-format";
+import { Card } from "./settings-blocks";
+import { Tip } from "./tip";
 
 const GLOBAL = "global";
 /**
@@ -44,10 +49,34 @@ const GLOBAL = "global";
  */
 const SCOPES_ON_A_ROW = 4;
 
+/** Approximate characters one enabled entry contributes to the prompt. */
+function renderedChars(entry: MemoryEntry): number {
+  const keyPart = entry.key ? ` (${entry.key})` : "";
+  return `- [${entry.id}]${keyPart} ${entry.text}`.length;
+}
+
+function updatedLabel(iso: string): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "";
+  return relativeTimeText(ts);
+}
+
+function sortNewestFirst(rows: MemoryEntry[]): MemoryEntry[] {
+  return rows
+    .map((entry, index) => ({
+      entry,
+      index,
+      ts: Number.isFinite(Date.parse(entry.updated_at)) ? Date.parse(entry.updated_at) : 0,
+    }))
+    .sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : b.index - a.index))
+    .map((item) => item.entry);
+}
+
 export function MemorySettings(props: { disabled?: boolean; onEnable?: () => void }) {
   const [workspaces, setWorkspaces] = createSignal<MemoryWorkspace[]>([]);
   const [scope, setScope] = createSignal<string>(GLOBAL);
   const [entries, setEntries] = createSignal<MemoryEntry[]>([]);
+  const [query, setQuery] = createSignal("");
   const [error, setError] = createSignal("");
   const [loading, setLoading] = createSignal(true);
   const [loadError, setLoadError] = createSignal("");
@@ -55,8 +84,10 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
   const [busy, setBusy] = createSignal("");
   const [editing, setEditing] = createSignal("");
   const [draft, setDraft] = createSignal("");
+  const [draftKey, setDraftKey] = createSignal("");
   const [adding, setAdding] = createSignal(false);
   const [newText, setNewText] = createSignal("");
+  const [newKey, setNewKey] = createSignal("");
   const [forgetting, setForgetting] = createSignal<MemoryEntry | undefined>();
   /** Whether the reader asked to forget every entry in the scope on screen. */
   const [clearing, setClearing] = createSignal<"" | MemoryScope>("");
@@ -94,15 +125,42 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
     })),
   ];
 
+  const ordered = createMemo(() => sortNewestFirst(entries()));
+  const filtered = createMemo(() => {
+    const q = query().trim().toLowerCase();
+    if (!q) return ordered();
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return ordered().filter((entry) => {
+      const haystack = `${entry.text}\n${entry.key ?? ""}`.toLowerCase();
+      if (haystack.includes(q)) return true;
+      return tokens.length > 1 && tokens.every((token) => haystack.includes(token));
+    });
+  });
+
+  const stats = createMemo(() => {
+    const rows = entries();
+    let enabled = 0;
+    let chars = 0;
+    for (const entry of rows) {
+      if (!entry.enabled) continue;
+      enabled += 1;
+      chars += renderedChars(entry);
+    }
+    return { total: rows.length, enabled, chars };
+  });
+
   const resetForScope = () => {
     generation += 1;
     setEntries([]);
+    setQuery("");
     setError("");
     setLoadError("");
     setEditing("");
     setDraft("");
+    setDraftKey("");
     setAdding(false);
     setNewText("");
+    setNewKey("");
     setForgetting(undefined);
     setClearing("");
   };
@@ -187,8 +245,11 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
     void load();
   });
 
-  const replace = (entry: MemoryEntry) =>
-    setEntries((rows) => rows.map((row) => (row.id === entry.id ? entry : row)));
+  const upsertLocal = (entry: MemoryEntry) =>
+    setEntries((rows) => {
+      const exists = rows.some((row) => row.id === entry.id);
+      return exists ? rows.map((row) => (row.id === entry.id ? entry : row)) : [...rows, entry];
+    });
 
   const toggle = async (entry: MemoryEntry, enabled: boolean) => {
     if (busy() || !ready()) return;
@@ -199,7 +260,7 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
     try {
       const updated = await updateMemory(where.scope, where.workspace, entry.id, { enabled });
       if (started !== generation) return;
-      replace(updated);
+      upsertLocal(updated);
     } catch (reason) {
       if (started !== generation) return;
       setError(explain(reason, "error.memorySave"));
@@ -209,8 +270,17 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
   };
 
   const startEdit = (entry: MemoryEntry) => {
+    setAdding(false);
     setEditing(entry.id);
     setDraft(entry.text);
+    setDraftKey(entry.key ?? "");
+    setError("");
+  };
+
+  const cancelEdit = () => {
+    setEditing("");
+    setDraft("");
+    setDraftKey("");
   };
 
   const save = async (entry: MemoryEntry) => {
@@ -219,14 +289,18 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
     const where = target();
     const text = draft().trim();
     if (!text) return;
+    const key = draftKey().trim();
+    const keyChanged = key !== (entry.key ?? "");
     setBusy(entry.id);
     setError("");
     try {
-      const updated = await updateMemory(where.scope, where.workspace, entry.id, { text });
+      const updated = await updateMemory(where.scope, where.workspace, entry.id, {
+        text,
+        ...(keyChanged ? { key } : {}),
+      });
       if (started !== generation) return;
-      replace(updated);
-      setEditing("");
-      setDraft("");
+      upsertLocal(updated);
+      cancelEdit();
     } catch (reason) {
       if (started !== generation) return;
       setError(explain(reason, "error.memorySave"));
@@ -235,20 +309,32 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
     }
   };
 
+  const startAdd = () => {
+    cancelEdit();
+    setAdding(true);
+    setError("");
+  };
+
+  const cancelAdd = () => {
+    setAdding(false);
+    setNewText("");
+    setNewKey("");
+  };
+
   const add = async () => {
     if (busy() || !ready()) return;
     const started = generation;
     const where = target();
     const text = newText().trim();
     if (!text) return;
+    const key = newKey().trim();
     setBusy("add");
     setError("");
     try {
-      const entry = await createMemory(where.scope, where.workspace, text);
+      const entry = await createMemory(where.scope, where.workspace, text, key || undefined);
       if (started !== generation) return;
-      setEntries((rows) => [...rows, entry]);
-      setNewText("");
-      setAdding(false);
+      upsertLocal(entry);
+      cancelAdd();
     } catch (reason) {
       if (started !== generation) return;
       setError(explain(reason, "error.memorySave"));
@@ -267,6 +353,7 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
       await deleteMemory(where.scope, where.workspace, entry.id);
       if (started !== generation) return;
       setEntries((rows) => rows.filter((row) => row.id !== entry.id));
+      if (editing() === entry.id) cancelEdit();
       setForgetting(undefined);
     } catch (reason) {
       if (started !== generation) return;
@@ -293,6 +380,8 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
       await forgetMemories(which, which === "workspace" ? where.workspace : undefined);
       if (started !== generation) return;
       setEntries([]);
+      setQuery("");
+      cancelEdit();
       setClearing("");
     } catch (reason) {
       if (started !== generation) return;
@@ -303,221 +392,369 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
     }
   };
 
+  const handleTextareaKey = (event: KeyboardEvent, onSubmit: () => void, onCancel: () => void) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onCancel();
+      return;
+    }
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      onSubmit();
+    }
+  };
+
+  const handleKeyFieldKey = (event: KeyboardEvent, onSubmit: () => void, onCancel: () => void) => {
+    if (event.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onCancel();
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      onSubmit();
+    }
+  };
+
   return (
-    <div class="rounded-lg border border-border bg-muted/20 p-4">
-      <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-        <p class="text-muted-foreground">{t("plugin.memory.title")}</p>
-        <div class="min-w-0 max-w-full" inert={!!busy()}>
-          <Show
-            when={options().length > SCOPES_ON_A_ROW}
-            fallback={
-              <MiniTabs
-                value={scope()}
-                options={options().map((option) => ({ ...option, title: option.detail }))}
-                onChange={selectScope}
-                label={t("plugin.memory.scope.label")}
-                class="max-w-full flex-wrap"
-              />
-            }
-          >
-            <ScopeMenu value={scope()} options={options()} onChange={selectScope} />
+    <section>
+      <div class="mb-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div class="flex min-w-0 items-baseline gap-2">
+          <h4 class="text-xs font-medium text-foreground">{t("plugin.memory.title")}</h4>
+          <Show when={ready() && stats().total > 0}>
+            <span class="text-2xs tabular-nums text-muted-foreground">
+              {stats().enabled}/{stats().total}
+            </span>
           </Show>
         </div>
-      </div>
 
-      {/* A disabled plugin answers no route. Saying so is better than a list
-          that fails to load, and better than silence: the reader has to know
-          that the memories are still there and still theirs. */}
-      <Show when={props.disabled}>
-        <p class="mt-2 text-2xs leading-4 text-muted-foreground">{t("plugin.memory.disabled")}</p>
-        <Show when={props.onEnable}>
-          <Button
-            type="button"
-            size="xs"
-            variant="outline"
-            class="mt-2"
-            onClick={() => props.onEnable?.()}
-          >
-            {t("plugin.memory.enableAgain")}
-          </Button>
-        </Show>
-      </Show>
-      <Show when={!props.disabled && loading()}>
-        <p role="status" class="mt-2 text-2xs leading-4 text-muted-foreground">{t("plugin.memory.loading")}</p>
-      </Show>
-      <Show when={!props.disabled && loadError()}>
-        {(message) => (
-          <div role="alert" class="mt-2 flex flex-wrap items-center gap-2 text-2xs leading-4 text-destructive">
-            <span>{message()}</span>
-            <Button type="button" size="xs" variant="outline" onClick={() => void load()}>
-              {t("common.retry")}
-            </Button>
-          </div>
-        )}
-      </Show>
-      <Show when={!props.disabled && workspaceError()}>
-        {(message) => (
-          <div role="alert" class="mt-2 flex flex-wrap items-center gap-2 text-2xs leading-4 text-destructive">
-            <span>{message()}</span>
-            <Button type="button" size="xs" variant="outline" onClick={() => void loadWorkspaces()}>
-              {t("common.retry")}
-            </Button>
-          </div>
-        )}
-      </Show>
-      <Show when={ready() && entries().length > 0} fallback={
-        <Show when={ready()}>
-          <p class="mt-2 text-2xs leading-4 text-muted-foreground">{t("plugin.memory.empty")}</p>
-        </Show>
-      }>
-        <ul class="mt-2 space-y-1">
-          <For each={entries()}>
-            {(entry) => (
-              <li class="flex items-start gap-2 rounded-md bg-background/60 px-2 py-1.5">
-                <Switch
-                  checked={entry.enabled}
-                  disabled={!!busy()}
-                  aria-label={t("plugin.memory.enabled")}
-                  onChange={(next) => void toggle(entry, next)}
+        <div class="flex max-w-full flex-wrap items-center gap-2">
+          <div class="min-w-0 max-w-full" inert={!!busy()}>
+            <Show
+              when={options().length > SCOPES_ON_A_ROW}
+              fallback={
+                <MiniTabs
+                  value={scope()}
+                  options={options().map((option) => ({ ...option, title: option.detail }))}
+                  onChange={selectScope}
+                  label={t("plugin.memory.scope.label")}
+                  class="max-w-full flex-wrap"
                 />
-                <Show
-                  when={editing() === entry.id}
-                  fallback={
-                    <p
-                      class={`min-w-0 flex-1 text-xs leading-5 ${
-                        entry.enabled ? "text-foreground/90" : "text-muted-foreground line-through"
-                      }`}
-                    >
-                      {entry.text}
-                      <Show when={entry.key}>
-                        <span class="ml-1 font-mono text-2xs text-muted-foreground">{entry.key}</span>
-                      </Show>
-                    </p>
-                  }
-                >
-                  <TextFieldInput
-                    value={draft()}
-                    aria-label={t("plugin.memory.edit")}
-                    onInput={(event) => setDraft(event.currentTarget.value)}
-                  />
-                </Show>
-                <div class="flex shrink-0 items-center gap-1">
-                  <Show
-                    when={editing() === entry.id}
-                    fallback={
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="quiet"
-                        disabled={!!busy()}
-                        onClick={() => startEdit(entry)}
-                      >
-                        {t("plugin.memory.edit")}
-                      </Button>
-                    }
-                  >
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      disabled={!!busy() || !draft().trim()}
-                      onClick={() => void save(entry)}
-                    >
-                      {t("plugin.memory.save")}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="quiet"
-                      onClick={() => {
-                        setEditing("");
-                        setDraft("");
-                      }}
-                    >
-                      {t("plugin.memory.cancel")}
-                    </Button>
-                  </Show>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="quiet"
-                    aria-label={t("plugin.memory.forget")}
-                    disabled={!!busy()}
-                    onClick={() => setForgetting(entry)}
-                  >
-                    {t("plugin.memory.forget")}
-                  </Button>
-                </div>
-              </li>
-            )}
-          </For>
-        </ul>
-      </Show>
-
-      <Show when={ready()}>
-        <Show when={adding()}>
-          <div class="mt-2 flex items-center gap-2">
-            <TextFieldInput
-              value={newText()}
-              placeholder={t("plugin.memory.placeholder")}
-              aria-label={t("plugin.memory.add")}
-              onInput={(event) => setNewText(event.currentTarget.value)}
-            />
+              }
+            >
+              <ScopeMenu value={scope()} options={options()} onChange={selectScope} />
+            </Show>
+          </div>
+          <Show when={ready() && !adding()}>
             <Button
               type="button"
               size="xs"
               variant="outline"
-              disabled={!!busy() || !newText().trim()}
-              onClick={() => void add()}
+              disabled={!!busy()}
+              onClick={startAdd}
             >
-              {t("plugin.memory.save")}
+              <Icon name="plus" class="size-3" />
+              {t("plugin.memory.add")}
             </Button>
+          </Show>
+        </div>
+      </div>
+
+      <Card class="overflow-hidden px-0">
+        {/* A disabled plugin answers no route. Saying so is better than a list
+            that fails to load, and better than silence: the reader has to know
+            that the memories are still there and still theirs. */}
+        <Show when={props.disabled}>
+          <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+            <p class="text-xs leading-5 text-muted-foreground">{t("plugin.memory.disabled")}</p>
+            <Show when={props.onEnable}>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => props.onEnable?.()}
+              >
+                {t("plugin.memory.enableAgain")}
+              </Button>
+            </Show>
+          </div>
+        </Show>
+
+        <Show when={!props.disabled && loading()}>
+          <p role="status" class="px-4 py-3.5 text-xs text-muted-foreground">
+            {t("plugin.memory.loading")}
+          </p>
+        </Show>
+
+        <Show when={!props.disabled && loadError()}>
+          {(message) => (
+            <div role="alert" class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-destructive">
+              <span>{message()}</span>
+              <Button type="button" size="xs" variant="outline" onClick={() => void load()}>
+                {t("common.retry")}
+              </Button>
+            </div>
+          )}
+        </Show>
+
+        <Show when={!props.disabled && workspaceError()}>
+          {(message) => (
+            <div role="alert" class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-2xs text-destructive">
+              <span>{message()}</span>
+              <Button type="button" size="xs" variant="outline" onClick={() => void loadWorkspaces()}>
+                {t("common.retry")}
+              </Button>
+            </div>
+          )}
+        </Show>
+
+        <Show when={ready() && adding()}>
+          <div class="bg-secondary/25 px-4 py-3">
+            <textarea
+              rows={2}
+              value={newText()}
+              placeholder={t("plugin.memory.placeholder")}
+              aria-label={t("plugin.memory.add")}
+              class={cn(
+                fieldVariants({ size: "sm" }),
+                "h-auto min-h-[3.5rem] resize-y py-1.5 text-xs leading-5",
+              )}
+              onInput={(event) => setNewText(event.currentTarget.value)}
+              onKeyDown={(event) => handleTextareaKey(event, () => void add(), cancelAdd)}
+            />
+            <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <TextFieldInput
+                size="sm"
+                mono
+                value={newKey()}
+                placeholder={t("plugin.memory.keyPlaceholder")}
+                aria-label={t("plugin.memory.keyLabel")}
+                class="h-7 w-52 max-w-full text-2xs"
+                onInput={(event) => setNewKey(event.currentTarget.value)}
+                onKeyDown={(event) => handleKeyFieldKey(event, () => void add(), cancelAdd)}
+              />
+              <div class="flex items-center gap-1.5">
+                <Button type="button" size="xs" variant="quiet" onClick={cancelAdd}>
+                  {t("plugin.memory.cancel")}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  disabled={!!busy() || !newText().trim()}
+                  onClick={() => void add()}
+                >
+                  {t("plugin.memory.save")}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </Show>
+
+        <Show when={ready() && entries().length > 0}>
+          <div class="px-4 py-2">
+            <div class="relative">
+              <Icon
+                name="search"
+                class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+              />
+              <TextFieldInput
+                type="search"
+                size="sm"
+                value={query()}
+                placeholder={t("plugin.memory.searchPlaceholder")}
+                aria-label={t("plugin.memory.searchPlaceholder")}
+                class="h-7 pl-8 text-xs"
+                onInput={(event) => setQuery(event.currentTarget.value)}
+              />
+            </div>
+          </div>
+        </Show>
+
+        <Show
+          when={ready() && entries().length > 0}
+          fallback={
+            <Show when={ready() && !adding()}>
+              <p class="px-4 py-5 text-xs leading-5 text-muted-foreground">
+                {t("plugin.memory.empty")}
+              </p>
+            </Show>
+          }
+        >
+          <Show
+            when={filtered().length > 0}
+            fallback={
+              <p class="px-4 py-5 text-xs text-muted-foreground">
+                {t("plugin.memory.noMatches", { query: query().trim() })}
+              </p>
+            }
+          >
+            <ul class="divide-y divide-border/55">
+              <For each={filtered()}>
+                {(entry) => {
+                  const when = () => updatedLabel(entry.updated_at);
+                  const isEditing = () => editing() === entry.id;
+                  return (
+                    <li class="group px-4 py-3 transition-colors hover:bg-secondary/30">
+                      <Show
+                        when={isEditing()}
+                        fallback={
+                          <div class="flex items-start gap-3">
+                            <div class="min-w-0 flex-1">
+                              <p
+                                class={`whitespace-pre-wrap break-words text-xs leading-5 ${
+                                  entry.enabled
+                                    ? "text-foreground/90"
+                                    : "text-muted-foreground line-through"
+                                }`}
+                              >
+                                {entry.text}
+                              </p>
+                              <div class="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
+                                <Show when={entry.key}>
+                                  <span class="rounded bg-secondary/80 px-1.5 py-0.5 font-mono text-2xs text-foreground/80">
+                                    {entry.key}
+                                  </span>
+                                </Show>
+                                <span>
+                                  {entry.source === "user"
+                                    ? t("plugin.memory.source.user")
+                                    : t("plugin.memory.source.agent")}
+                                </span>
+                                <Show when={when()}>
+                                  <span aria-hidden="true">·</span>
+                                  <span title={entry.updated_at}>{when()}</span>
+                                </Show>
+                              </div>
+                            </div>
+
+                            <div class="flex shrink-0 items-center gap-1 pt-0.5">
+                              <div class="flex items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                                <Tip label={t("plugin.memory.edit")}>
+                                  <Button
+                                    type="button"
+                                    size="icon-xs"
+                                    variant="quiet"
+                                    aria-label={t("plugin.memory.edit")}
+                                    disabled={!!busy()}
+                                    onClick={() => startEdit(entry)}
+                                  >
+                                    <Icon name="pencil" class="size-3.5" />
+                                  </Button>
+                                </Tip>
+                                <Tip label={t("plugin.memory.forget")}>
+                                  <Button
+                                    type="button"
+                                    size="icon-xs"
+                                    variant="quiet"
+                                    class="hover:text-destructive"
+                                    aria-label={t("plugin.memory.forget")}
+                                    disabled={!!busy()}
+                                    onClick={() => setForgetting(entry)}
+                                  >
+                                    <Icon name="trash" class="size-3.5" />
+                                  </Button>
+                                </Tip>
+                              </div>
+                              <div class="ml-1">
+                                <Switch
+                                  checked={entry.enabled}
+                                  disabled={!!busy()}
+                                  aria-label={t("plugin.memory.enabled")}
+                                  onChange={(next) => void toggle(entry, next)}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        }
+                      >
+                        <div>
+                          <textarea
+                            rows={2}
+                            value={draft()}
+                            aria-label={t("plugin.memory.edit")}
+                            class={cn(
+                              fieldVariants({ size: "sm" }),
+                              "h-auto min-h-[3.5rem] resize-y py-1.5 text-xs leading-5",
+                            )}
+                            onInput={(event) => setDraft(event.currentTarget.value)}
+                            onKeyDown={(event) =>
+                              handleTextareaKey(event, () => void save(entry), cancelEdit)
+                            }
+                          />
+                          <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+                            <TextFieldInput
+                              size="sm"
+                              mono
+                              value={draftKey()}
+                              placeholder={t("plugin.memory.keyPlaceholder")}
+                              aria-label={t("plugin.memory.keyLabel")}
+                              class="h-7 w-52 max-w-full text-2xs"
+                              onInput={(event) => setDraftKey(event.currentTarget.value)}
+                              onKeyDown={(event) =>
+                                handleKeyFieldKey(event, () => void save(entry), cancelEdit)
+                              }
+                            />
+                            <div class="flex items-center gap-1.5">
+                              <Button type="button" size="xs" variant="quiet" onClick={cancelEdit}>
+                                {t("plugin.memory.cancel")}
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                disabled={!!busy() || !draft().trim()}
+                                onClick={() => void save(entry)}
+                              >
+                                {t("plugin.memory.save")}
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      </Show>
+                    </li>
+                  );
+                }}
+              </For>
+            </ul>
+          </Show>
+        </Show>
+
+        {/* Forgetting everything is not the same as disabling the plugin, and it
+            is not the same as forgetting one entry. It gets its own button, and
+            its own confirmation, because it cannot be undone. */}
+        <Show when={ready() && entries().length > 0}>
+          <div class="flex flex-wrap items-center justify-between gap-2 bg-secondary/15 px-4 py-2 text-2xs text-muted-foreground">
+            <span class="tabular-nums">
+              {query().trim()
+                ? t("plugin.memory.filteredStats", {
+                    shown: String(filtered().length),
+                    total: String(stats().total),
+                  })
+                : t("plugin.memory.summaryStats", {
+                    enabled: String(stats().enabled),
+                    total: String(stats().total),
+                    chars: stats().chars.toLocaleString(),
+                  })}
+            </span>
             <Button
               type="button"
               size="xs"
               variant="quiet"
-              onClick={() => {
-                setAdding(false);
-                setNewText("");
-              }}
+              class="text-muted-foreground hover:text-destructive"
+              disabled={!!busy()}
+              onClick={() => setClearing(scope() === GLOBAL ? GLOBAL : "workspace")}
             >
-              {t("plugin.memory.cancel")}
+              {t("plugin.memory.forgetAll")}
             </Button>
           </div>
         </Show>
-
-        <Show when={!adding()}>
-          <Button
-            type="button"
-            size="xs"
-            variant="quiet"
-            class="mt-2"
-            disabled={!!busy()}
-            onClick={() => setAdding(true)}
-          >
-            {t("plugin.memory.add")}
-          </Button>
-        </Show>
-      </Show>
-
-      {/* Forgetting everything is not the same as disabling the plugin, and it
-          is not the same as forgetting one entry. It gets its own button, and
-          its own confirmation, because it cannot be undone. */}
-      <Show when={ready() && entries().length > 0}>
-        <Button
-          type="button"
-          size="xs"
-          variant="quiet"
-          class="mt-2"
-          disabled={!!busy()}
-          onClick={() => setClearing(scope() === GLOBAL ? GLOBAL : "workspace")}
-        >
-          {t("plugin.memory.forgetAll")}
-        </Button>
-      </Show>
+      </Card>
 
       <Show when={error()}>
-        <p class="mt-2 break-words text-2xs text-destructive" role="alert">{error()}</p>
+        <p class="mt-2 break-words text-2xs text-destructive" role="alert">
+          {error()}
+        </p>
       </Show>
 
       <ConfirmDialog
@@ -544,7 +781,7 @@ export function MemorySettings(props: { disabled?: boolean; onEnable?: () => voi
         onConfirm={() => void clear(clearing())}
         onCancel={() => setClearing("")}
       />
-    </div>
+    </section>
   );
 }
 

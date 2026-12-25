@@ -124,4 +124,24 @@ describe("memory prompt", () => {
     expect(rendered.text).not.toContain("xxx");
     expect(rendered.omitted).toBe(1);
   });
+
+  test("entries include their key and are grouped under Workspace and Global headings", () => {
+    const ws = [{ ...entry("m_w1", "Deploys with make deploy."), key: "deploy.prod" }];
+    const gl = [entry("m_g1", "User prefers concise replies.")];
+    const rendered = renderPrompt({ workspace: ws, global: gl });
+    expect(rendered.text).toContain("### Workspace\n- [m_w1] (deploy.prod) Deploys with make deploy.");
+    expect(rendered.text).toContain("### Global\n- [m_g1] User prefers concise replies.");
+  });
+
+  test("workspace memories use the full budget when global is empty", () => {
+    const workspace = Array.from({ length: 30 }, (_, i) =>
+      entry(`m_w${i}`, `workspace convention ${i}: ${"x".repeat(120)}`),
+    );
+    const budget = 3_000;
+    const rendered = renderPrompt({ workspace, global: [], budget });
+    const room = budget - MEMORY_PROTOCOL.length - 2;
+    // Previously workspace was hard-capped at 60% of room even when global was empty.
+    expect(rendered.text.length).toBeGreaterThan(MEMORY_PROTOCOL.length + Math.floor(room * 0.8));
+    expect(rendered.text.length).toBeLessThanOrEqual(budget);
+  });
 });

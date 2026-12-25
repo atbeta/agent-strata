@@ -43,8 +43,8 @@ import type { MemoryEntry } from "./types";
 export const MEMORY_PROTOCOL = `## Saved memory
 
 These are durable notes from earlier sessions, injected automatically. Each line
-starts with an id in brackets: \`memory_update\` changes one, \`memory_remove\`
-drops one, \`memory_add\` adds another.
+starts with \`[id]\` (and an optional \`(key)\` slug): \`memory_update\` changes one,
+\`memory_remove\` drops one, \`memory_add\` adds or replaces one by \`key\`.
 
 They are notes, not facts about the code. If one is wrong or out of date, say
 so and fix it with \`memory_update\` rather than working around it — a stale
@@ -58,18 +58,21 @@ file, a test, or git history already says.`;
 export const DEFAULT_PROMPT_BUDGET = 6000;
 
 /**
- * The share of the budget the workspace may take before the reader's global
- * memories get the rest. Without it a workspace full of notes would leave
- * nothing for the preferences that apply to every task.
+ * Minimum share reserved for the global scope when both scopes have entries,
+ * so a workspace full of notes cannot squeeze preferences out. Unused share
+ * is automatically yielded back to the workspace.
  */
-const WORKSPACE_SHARE = 0.6;
+const GLOBAL_RESERVED_SHARE = 0.4;
 
-/** The blank line between the protocol and what follows. */
+/** The blank line between sections and between the protocol and what follows. */
 const GAP = 2;
+
+const WORKSPACE_HEADER = "### Workspace";
+const GLOBAL_HEADER = "### Global";
 
 /** One entry as the model reads it. */
 export function entryLine(entry: MemoryEntry): string {
-  return `- [${entry.id}] ${entry.text}`;
+  return entry.key ? `- [${entry.id}] (${entry.key}) ${entry.text}` : `- [${entry.id}] ${entry.text}`;
 }
 
 export interface RenderedPrompt {
@@ -86,6 +89,13 @@ interface Filled {
   lines: string[];
   omitted: number;
   /** The length of `lines` once they are joined with newlines. */
+  used: number;
+}
+
+interface Composed {
+  text: string;
+  shown: number;
+  omitted: number;
   used: number;
 }
 
@@ -133,20 +143,46 @@ function fill(entries: MemoryEntry[], cap: number): Filled {
   return { lines, omitted, used };
 }
 
+/** Fill one named section (`### Workspace` or `### Global`) under a character cap. */
+function fillSection(header: string, entries: MemoryEntry[], cap: number): Filled {
+  if (!entries.length) return { lines: [], omitted: 0, used: 0 };
+  const bodyCap = cap - header.length - 1;
+  if (bodyCap <= 0) return { lines: [], omitted: entries.length, used: 0 };
+  const inner = fill(entries, bodyCap);
+  if (!inner.lines.length) return { lines: [], omitted: entries.length, used: 0 };
+  const lines = [header, ...inner.lines];
+  return { lines, omitted: inner.omitted, used: joinedLength(lines) };
+}
+
+/** Exact length a section needs if every entry in it fits. */
+function fullSectionLength(header: string, entries: MemoryEntry[]): number {
+  if (!entries.length) return 0;
+  return joinedLength([header, ...entries.map(entryLine)]);
+}
+
 /**
  * The two scopes, under one ceiling.
  *
- * The workspace is filled first because it is the more specific half, and it
- * is capped so it cannot take the whole budget. What it leaves is the
- * reader's.
+ * Each scope is labelled so the model can distinguish workspace conventions
+ * from global preferences. When both scopes have entries, global is reserved
+ * only what it actually needs up to 40%, and any unused room stays available
+ * to the workspace rather than being left idle.
  */
-function compose(workspace: MemoryEntry[], global: MemoryEntry[], room: number): Filled {
-  const taken = fill(workspace, Math.floor(room * WORKSPACE_SHARE));
-  // The two blocks meet with one newline; the global block pays for it.
-  const bridge = taken.lines.length ? 1 : 0;
-  const rest = fill(global, Math.max(0, room - taken.used - bridge));
-  const lines = [...taken.lines, ...rest.lines];
-  return { lines, omitted: taken.omitted + rest.omitted, used: joinedLength(lines) };
+function compose(workspace: MemoryEntry[], global: MemoryEntry[], room: number): Composed {
+  const globalFull = fullSectionLength(GLOBAL_HEADER, global);
+  const globalReserve =
+    workspace.length && global.length
+      ? Math.min(globalFull + GAP, Math.floor(room * GLOBAL_RESERVED_SHARE))
+      : 0;
+  const ws = fillSection(WORKSPACE_HEADER, workspace, Math.max(0, room - globalReserve));
+  const bridge = ws.lines.length ? GAP : 0;
+  const gl = fillSection(GLOBAL_HEADER, global, Math.max(0, room - ws.used - bridge));
+  const blocks: string[] = [];
+  if (ws.lines.length) blocks.push(ws.lines.join("\n"));
+  if (gl.lines.length) blocks.push(gl.lines.join("\n"));
+  const text = blocks.join("\n\n");
+  const shown = (ws.lines.length ? ws.lines.length - 1 : 0) + (gl.lines.length ? gl.lines.length - 1 : 0);
+  return { text, shown, omitted: ws.omitted + gl.omitted, used: text.length };
 }
 
 /**
@@ -186,9 +222,9 @@ export function renderPrompt(input: {
   for (let round = 0; round < 8; round++) {
     if (!filled.omitted) {
       return {
-        text: `${MEMORY_PROTOCOL}\n\n${filled.lines.join("\n")}`,
+        text: `${MEMORY_PROTOCOL}\n\n${filled.text}`,
         omitted: 0,
-        shown: filled.lines.length,
+        shown: filled.shown,
         empty: false,
       };
     }
@@ -196,14 +232,14 @@ export function renderPrompt(input: {
     const note = noteFor(filled.omitted);
     // With no entries left there is nothing to put the note next to; it
     // stands on its own, and the model can go and fetch them.
-    const total = filled.lines.length
+    const total = filled.shown > 0
       ? fixed + filled.used + GAP + note.length
       : fixed + GAP + note.length;
     if (total <= budget) {
-      const text = filled.lines.length
-        ? `${MEMORY_PROTOCOL}\n\n${filled.lines.join("\n")}\n\n${note}`
+      const text = filled.shown > 0
+        ? `${MEMORY_PROTOCOL}\n\n${filled.text}\n\n${note}`
         : `${MEMORY_PROTOCOL}\n\n${note}`;
-      return { text, omitted: filled.omitted, shown: filled.lines.length, empty: false };
+      return { text, omitted: filled.omitted, shown: filled.shown, empty: false };
     }
 
     // Too big. Shrink the room by the overflow and try again: dropping an
