@@ -460,10 +460,8 @@ export function Sidebar(props: {
   const firstOtherProject = createMemo(() =>
     hasProjectPins() ? sectionGroups().find((group) => !group.pinned)?.key : undefined,
   );
-  const sectionLabel = () => {
-    if (list().lens().groupBy === "day") return t("sidebar.recent");
-    return hasProjectPins() ? t("sidebar.projects.pinned") : t("sidebar.projects");
-  };
+  const sectionLabel = () =>
+    list().lens().groupBy === "day" ? t("sidebar.recent") : t("sidebar.projects");
 
   /**
    * A directory is a place, so opening one brings the places back into view.
@@ -581,6 +579,12 @@ export function Sidebar(props: {
       return hidden + older > 0 ? { hidden, older } : undefined;
     };
     const highlighted = () => highlightedDir() === key;
+    const removableBookmark = () =>
+      !wt() &&
+      group().total === 0 &&
+      !group().held &&
+      group().dir !== undefined &&
+      props.ws.isBookmark(group().dir!);
     return (
       <section
         data-group={key}
@@ -653,29 +657,9 @@ export function Sidebar(props: {
                   </Tip>
                 </Show>
                 {/* A hand-opened place with no sessions is a bookmark, not a
-                    project: taking it off the list touches nothing on disk, and
-                    a session turning up there later brings the group back. */}
-                <Show
-                  when={
-                    !wt() &&
-                    group().total === 0 &&
-                    !group().held &&
-                    group().dir !== undefined &&
-                    props.ws.isBookmark(group().dir!)
-                  }
-                >
-                  <Tip label={t("sidebar.project.removeFromList")}>
-                    <Button
-                      variant="quiet"
-                      size="icon-2xs"
-                      class={ghost()}
-                      aria-label={t("sidebar.project.removeFromList")}
-                      onClick={() => props.ws.removeDir(group().dir!)}
-                    >
-                      <Icon name="x" class="size-2.5" />
-                    </Button>
-                  </Tip>
-                </Show>
+                    project: taking it off the list lives in the project menu
+                    beside every other low-frequency project action, keeping
+                    every project row to the same two hover controls (`···` and `+`). */}
                 <Show when={!wt()}>
                   <DropdownMenu placement="bottom-end" open={menuOpen()} onOpenChange={setMenuOpen}>
                     <DropdownMenuTrigger
@@ -721,13 +705,23 @@ export function Sidebar(props: {
                         </DropdownMenuItem>
                       </Show>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem onSelect={() => {
-                        setJustHidden(key);
-                        props.ws.setProjectHidden(key, true);
-                      }}>
-                        <Icon name="eye-off" class="size-3.5" />
-                        {t("sidebar.project.hide")}
-                      </DropdownMenuItem>
+                      <Show
+                        when={removableBookmark()}
+                        fallback={
+                          <DropdownMenuItem onSelect={() => {
+                            setJustHidden(key);
+                            props.ws.setProjectHidden(key, true);
+                          }}>
+                            <Icon name="eye-off" class="size-3.5" />
+                            {t("sidebar.project.hide")}
+                          </DropdownMenuItem>
+                        }
+                      >
+                        <DropdownMenuItem onSelect={() => props.ws.removeDir(group().dir!)}>
+                          <Icon name="x" class="size-3.5" />
+                          {t("sidebar.project.removeFromList")}
+                        </DropdownMenuItem>
+                      </Show>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </Show>
@@ -1063,6 +1057,9 @@ export function Sidebar(props: {
           }}
         >
         <For each={metaKeys()}>{renderGroup}</For>
+        <Show when={metaKeys().length > 0}>
+          <div data-lane-divider="" aria-hidden="true" class="mx-2 mt-2 border-t border-border/70" />
+        </Show>
         {/* The label of the list below, and the tools that decide what the
             list shows. They stay in sight: a control that hides until it is
             hunted for is a control the reader has to find, and a filter that
@@ -1260,9 +1257,11 @@ export function Sidebar(props: {
             {(key) => (
               <>
                 <Show when={key === firstOtherProject()}>
-                  <div class="mx-2 mt-2 border-t border-border pb-1 pt-2 text-xs font-medium text-muted-foreground">
-                    {t("sidebar.projects.other")}
-                  </div>
+                  <div
+                    data-pin-divider=""
+                    aria-hidden="true"
+                    class="mx-2 my-1.5 border-t border-border/60"
+                  />
                 </Show>
                 {renderGroup(key)}
               </>

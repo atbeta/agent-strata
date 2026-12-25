@@ -64,11 +64,18 @@ export function SectionHeader(props: {
     <>
       <Show when={props.icon}>
         {(name) => (
-          <span class="relative flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
+          <span
+            data-pinned={props.pinnedLabel ? "" : undefined}
+            class={cn(
+              "relative flex size-3.5 shrink-0 items-center justify-center",
+              props.pinnedLabel ? "text-primary" : "text-muted-foreground",
+            )}
+          >
             <Icon
               name={name()}
               class={cn(
                 "size-3.5",
+                props.pinnedLabel && name() === "folder" && "fill-primary/18",
                 foldsOnIcon() &&
                   "sidebar-folder-icon transition-opacity group-hover/hdr:opacity-0 group-focus-visible/hdr:opacity-0",
               )}

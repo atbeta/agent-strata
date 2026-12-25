@@ -16,8 +16,6 @@ export default {
   // Projects
   "project.root": "Root",
   "sidebar.projects": "Projects",
-  "sidebar.projects.pinned": "Pinned projects",
-  "sidebar.projects.other": "Other projects",
   "sidebar.project.pinned": "Pinned",
   "sidebar.toggle": "Show or hide the session list",
   "sidebar.resize": "Resize the session list",
@@ -28,7 +26,7 @@ export default {
   "sidebar.project.didAdd": "Added “{name}”",
   "sidebar.project.alreadyListed": "“{name}” is already in the list",
   "sidebar.project.didRestore": "Restored “{name}”",
-  "sidebar.project.removeFromList": "Remove from list and keep files on disk",
+  "sidebar.project.removeFromList": "Remove from list",
   "sidebar.project.actions": "Project actions",
   "sidebar.project.pin": "Pin project",
   "sidebar.project.unpin": "Unpin project",

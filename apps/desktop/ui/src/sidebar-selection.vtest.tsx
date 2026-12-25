@@ -73,6 +73,8 @@ function mountSidebar(
     onActionErr?: (message: string) => void;
     onDelete?: (id: string) => void;
     openDir?: (dir: string, knownDirs?: ReadonlySet<string>) => { dir: string; status: "added" | "exists" | "restored" } | undefined;
+    isBookmark?: (dir: string) => boolean;
+    onRemoveDir?: (dir: string) => void;
     repoOf?: string;
     worktree?: boolean;
   } = {},
@@ -129,7 +131,8 @@ function mountSidebar(
     toggleProjectPin: (dir: string) => over.onPin?.(dir),
     hiddenDirs: over.hiddenDirs ?? (() => new Set<string>()),
     setProjectHidden: over.onHidden,
-    isBookmark: () => false,
+    isBookmark: (dir: string) => over.isBookmark?.(dir) ?? false,
+    removeDir: (dir: string) => over.onRemoveDir?.(dir),
     dirOpen,
     setDirOpen,
     dirDraft,
@@ -435,6 +438,38 @@ test("opening an already listed directory spotlights it and reports that it is a
   expect(plus.className).toContain("opacity-100");
 });
 
+test("empty bookmarked directories keep the two-button header and put remove-from-list inside the project menu", async () => {
+  const removed: string[] = [];
+  const { host } = mountSidebar([], {
+    isBookmark: (dir) => dir === "/tmp/proj",
+    onRemoveDir: (dir) => removed.push(dir),
+  });
+  await vi.waitFor(() => expect(host.querySelector('section[data-group="/tmp/proj"]')).toBeTruthy());
+
+  // No stray inline "×" button next to `···` and `+`.
+  expect(host.querySelector(`[aria-label="${t("sidebar.project.removeFromList")}"]`)).toBeNull();
+
+  const trigger = host.querySelector<HTMLButtonElement>(
+    `section[data-group="/tmp/proj"] [aria-label="${t("sidebar.project.actions")}"]`,
+  )!;
+  trigger.focus();
+  trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+
+  await vi.waitFor(() =>
+    expect(
+      [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
+        el.textContent?.includes(t("sidebar.project.removeFromList")),
+      ),
+    ).toBeTruthy(),
+  );
+  const removeItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
+    el.textContent?.includes(t("sidebar.project.removeFromList")),
+  )!;
+  removeItem.focus();
+  removeItem.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(removed).toEqual(["/tmp/proj"]));
+});
+
 test("a project with only older sessions loads them from the same footer button", async () => {
   const [loaded, setLoaded] = createSignal(false);
   const calls: string[] = [];
@@ -574,25 +609,29 @@ test("pinning preserves the row and announces its state without adding an icon",
     await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).not.toBe("true"));
   };
 
-  expect(host.textContent).not.toContain("其他项目");
+  expect(host.querySelector("[data-pin-divider]")).toBeNull();
   await toggle("置顶项目");
   expect(host.querySelector("[data-group]")).toBe(section);
   expect(rowEl("alpha")).toBe(original);
-  expect(section.previousElementSibling?.textContent).toContain("置顶项目");
-  expect(section.nextElementSibling?.textContent).toBe("其他项目");
+  expect(section.previousElementSibling?.textContent).toContain("项目");
+  expect(section.previousElementSibling?.textContent).not.toContain("置顶项目");
+  expect(section.nextElementSibling?.hasAttribute("data-pin-divider")).toBe(true);
   expect(header.querySelectorAll("svg")).toHaveLength(iconCount);
+  expect(header.querySelector("[data-pinned]")?.className).toContain("text-primary");
   expect(header.querySelector(".sr-only")?.textContent).toBe("已置顶");
   header.click();
   expect(header.getAttribute("aria-expanded")).toBe("false");
   expect(header.querySelectorAll("svg")).toHaveLength(iconCount);
+  expect(header.querySelector("[data-pinned] svg")?.getAttribute("class")).toContain("fill-primary/18");
   expect(header.querySelector(".sr-only")?.textContent).toBe("已置顶");
 
   await toggle("取消置顶项目");
   expect(host.querySelector("[data-group]")?.getAttribute("data-group")).toBe("/tmp/other");
   expect(header.isConnected).toBe(true);
   expect(header.getAttribute("aria-expanded")).toBe("false");
+  expect(header.querySelector("[data-pinned]")).toBeNull();
   expect(header.textContent).not.toContain("已置顶");
-  expect(host.textContent).not.toContain("其他项目");
+  expect(host.querySelector("[data-pin-divider]")).toBeNull();
 });
 
 test.each(["locked", "dirty"] as const)("only explicit confirmation forces a %s worktree removal", async (reason) => {

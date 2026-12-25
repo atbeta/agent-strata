@@ -17,8 +17,6 @@ export default {
   // Projects
   "project.root": "根目录",
   "sidebar.projects": "项目",
-  "sidebar.projects.pinned": "置顶项目",
-  "sidebar.projects.other": "其他项目",
   "sidebar.project.pinned": "已置顶",
   "sidebar.toggle": "显示或隐藏会话列表",
   "sidebar.resize": "调整会话列表宽度",
@@ -29,7 +27,7 @@ export default {
   "sidebar.project.didAdd": "已添加目录「{name}」",
   "sidebar.project.alreadyListed": "「{name}」已在列表中，已定位",
   "sidebar.project.didRestore": "已重新显示「{name}」",
-  "sidebar.project.removeFromList": "从列表移除，保留磁盘文件",
+  "sidebar.project.removeFromList": "从列表移除",
   "sidebar.project.actions": "项目操作",
   "sidebar.project.pin": "置顶项目",
   "sidebar.project.unpin": "取消置顶项目",
