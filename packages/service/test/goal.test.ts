@@ -557,6 +557,37 @@ describe("a goal continues the session when it goes idle", () => {
     run.stop();
   });
 
+  test("a refused abort recounts a failure that landed while it was outstanding", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = await boot({
+      "/session/ses_g/abort": async () => {
+        await held;
+        return new Response(null, { status: 500 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    await run.waitFor(2);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:05Z");
+    const aborting = run.post(`/sessions/${encodeURIComponent(sid)}/abort`);
+    await Bun.sleep(20);
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:06Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:07Z");
+    release();
+    expect((await aborting).status).toBe(502);
+    expect((await run.view()).goal_paused).toBeUndefined();
+    await run.waitFor(3);
+    expect(run.prompts()).toHaveLength(3);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
   test("a refused abort during a retry keeps the failure count", async () => {
     const run = await boot({
       "/session/ses_g/abort": () => new Response(null, { status: 500 }),

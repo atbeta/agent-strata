@@ -38,6 +38,8 @@ export class GoalRunner {
   private readonly retryHeld = new Set<string>();
   /** Retries held because an abort asked the backend to stop. */
   private readonly retryPaused = new Set<string>();
+  /** Aborts that stopped a retry timer, as opposed to overlapping a retry that already fired. */
+  private readonly retryTimerHeld = new Set<string>();
   private readonly retryDelaysMs: readonly number[];
 
   constructor(
@@ -75,21 +77,45 @@ export class GoalRunner {
 
   pause(sessionId: string): void {
     this.goalPaused.add(sessionId);
-    if (this.holdRetry(sessionId)) this.retryPaused.add(sessionId);
+    if (this.holdRetry(sessionId)) {
+      this.retryPaused.add(sessionId);
+      this.retryTimerHeld.add(sessionId);
+      return;
+    }
+    // The retry already fired. An idle that lands while this abort is in
+    // flight is ignored, so a refused abort has to look at that idle again.
+    if (this.retries.has(sessionId)) this.retryPaused.add(sessionId);
   }
 
   unpause(sessionId: string): void {
     this.goalPaused.delete(sessionId);
+    const timerHeld = this.retryTimerHeld.delete(sessionId);
     if (!this.retryPaused.delete(sessionId)) return;
     // A reader send that is still in flight owns the hold until it succeeds or fails.
     if (this.retryHeld.has(sessionId)) return;
     const retry = this.retries.get(sessionId);
     if (!retry || retry.timer) return;
+    if (!timerHeld && this.sessionIdle(sessionId)) {
+      // The abort covered an idle the runner ignored. Count that failure now.
+      this.consider(sessionId, true);
+      const again = this.retries.get(sessionId);
+      if (again && !again.timer && this.retryStillWanted(sessionId)) this.armRetry(sessionId, again);
+      else if (again && !again.timer) this.dropRetryIfStopped(sessionId);
+      return;
+    }
     if (!this.retryStillWanted(sessionId)) {
       this.dropRetryIfStopped(sessionId);
       return;
     }
     this.armRetry(sessionId, retry);
+  }
+
+  private sessionIdle(sessionId: string): boolean {
+    try {
+      return !this.deps.sessionView(sessionId).busy;
+    } catch {
+      return false;
+    }
   }
 
   /** Make an abort visible without making it an explicit pause. */
@@ -132,6 +158,7 @@ export class GoalRunner {
     this.goalKicked.delete(sessionId);
     this.retryHeld.delete(sessionId);
     this.retryPaused.delete(sessionId);
+    this.retryTimerHeld.delete(sessionId);
     this.clearRetry(sessionId);
   }
 
@@ -157,6 +184,7 @@ export class GoalRunner {
     this.retries.delete(sessionId);
     this.retryHeld.delete(sessionId);
     this.retryPaused.delete(sessionId);
+    this.retryTimerHeld.delete(sessionId);
   }
 
   /** Stop a waiting retry without forgetting how many failures it already counted. */
