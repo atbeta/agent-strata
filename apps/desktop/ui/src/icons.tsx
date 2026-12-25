@@ -31,6 +31,7 @@ export type Name =
   | "compact"
   | "trash"
   | "eraser"
+  | "wrap-text"
 
   | "spark"
   | "scroll-text"
@@ -462,6 +463,16 @@ function glyphFor(name: Name, cls: string | undefined): JSX.Element {
       <Glyph class={cls} box="0 0 24 24" weight="2.25">
         <path d="M21 21H8a2 2 0 0 1-1.42-.587l-3.994-3.999a2 2 0 0 1 0-2.828l10-10a2 2 0 0 1 2.829 0l5.999 6a2 2 0 0 1 0 2.828L12.834 21" />
         <path d="m5.082 11.09 8.828 8.828" />
+      </Glyph>
+    );
+  // Lucide `wrap-text` (24 grid, verbatim): toggling soft line wrapping in a diff.
+  if (name === "wrap-text")
+    return (
+      <Glyph class={cls} box="0 0 24 24" weight="2.25">
+        <path d="m16 16-3 3 3 3" />
+        <path d="M3 12h14.5a1 1 0 0 1 0 7H13" />
+        <path d="M3 19h6" />
+        <path d="M3 5h18" />
       </Glyph>
     );
   if (name === "spark")

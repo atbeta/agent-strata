@@ -29,6 +29,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Icon, type Name } from "./icons";
 import { MiniTabs, type MiniTab } from "@/components/ui/mini-tabs";
 import { partitionRailTabs, type RailTabItem } from "./rail-tabs";
+import { ChangeScopeMenu, type ChangeScope } from "./diff";
 import { SessionChangesPanel } from "./session-changes-panel";
 import { Tip } from "./tip";
 
@@ -54,11 +55,45 @@ export function SessionRail(props: {
   vcs: () => VcsInfo | undefined;
 }) {
   const [openFile, setOpenFile] = createSignal<string | null>(null);
-  const [reviewSource, setReviewSource] = createSignal<"session" | "git" | "branch">("session");
+  const [pickedSource, setPickedSource] = createSignal<ChangeScope | null>(null);
   const defaultBranch = () => props.vcs()?.default_branch ?? undefined;
-  /** "branch" presumes a default branch exists; absent one it answers as "git". */
-  const effectiveSource = () => (reviewSource() === "branch" && !defaultBranch() ? "git" : reviewSource());
+  const hasGit = () => Boolean(props.opencode() && props.vcs()?.branch);
+  /**
+   * Default to live working-tree git diff whenever the session sits in a git
+   * repo, falling back to session tool-edit records outside git or on non-OpenCode
+   * backends. An explicit pick from the scope menu sticks until changed.
+   */
+  const effectiveSource = (): ChangeScope => {
+    if (!props.opencode()) return "session";
+    const picked = pickedSource();
+    if (picked === "branch" && !defaultBranch()) return "git";
+    if (picked !== null) return picked;
+    return hasGit() ? "git" : "session";
+  };
   const [reviewLayout, setReviewLayout] = createSignal<"unified" | "split">("unified");
+  const [diffWrap, setDiffWrap] = createSignal(false);
+  const toggleLayout = () => setReviewLayout((v) => (v === "split" ? "unified" : "split"));
+  const toggleWrap = () => setDiffWrap((v) => !v);
+  const [localPathFocus, setLocalPathFocus] = createSignal<{ path: string; n: number }>();
+  const effectivePathFocus = () => {
+    const ext = props.pathFocus?.();
+    const loc = localPathFocus();
+    if (!ext) return loc;
+    if (!loc) return ext;
+    return loc.n >= ext.n ? loc : ext;
+  };
+  const openInFiles = (path: string) => {
+    setLocalPathFocus({ path, n: Date.now() });
+    props.onSelectTab("files");
+  };
+  const renderScopeMenu = () =>
+    props.opencode() ? (
+      <ChangeScopeMenu
+        value={effectiveSource()}
+        defaultBranch={defaultBranch()}
+        onChange={setPickedSource}
+      />
+    ) : undefined;
 
   /**
    * The rail's width belongs to the reader, not to the panel.
@@ -324,7 +359,7 @@ export function SessionRail(props: {
               <FileBrowser
                 sessionId={props.sessionId()}
                 workspace={() => realWorkspace(props.view().workspace)}
-                focus={props.pathFocus}
+                focus={effectivePathFocus}
               />
             </Show>
             <Show when={effectiveTab().startsWith("plugin:") && !pluginsLoaded() && !pluginsReadFailed()}>
@@ -359,78 +394,65 @@ export function SessionRail(props: {
             </Show>
             <Show when={effectiveTab() === "changes"}>
               <div class="flex min-h-0 flex-1 flex-col">
-                <Show when={props.opencode()}>
-                  <div class="flex shrink-0 items-center gap-1 border-b border-border/50 bg-muted/20 px-2 py-1">
-                    <MiniTabs
-                      kind="radio"
-                      label={t("panel.changes")}
-                      value={effectiveSource()}
-                      onChange={(id) => setReviewSource(id as "session" | "git" | "branch")}
-                      options={[
-                        { id: "session", label: t("review.session") },
-                        { id: "git", label: t("review.git") },
-                        ...(defaultBranch()
-                          ? [{ id: "branch", label: t("review.branch", { branch: defaultBranch()! }) }]
-                          : []),
-                      ]}
-                      class="min-w-0 flex-1 overflow-x-auto"
-                    />
-                    <Show when={effectiveSource() !== "session"}>
-                      <MiniTabs
-                        kind="radio"
-                        label={t("review.layout")}
-                        value={reviewLayout()}
-                        onChange={(id) => setReviewLayout(id as "unified" | "split")}
-                        options={[
-                          { id: "unified", label: t("review.unified") },
-                          { id: "split", label: t("review.split") },
-                        ]}
-                        class="ml-1 shrink-0"
-                      />
-                      <Tip label={t("review.refresh")}>
-                        <Button
-                          type="button"
-                          variant="icon"
-                          size="icon-xs"
-                          class="shrink-0"
-                          aria-label={t("review.refresh")}
-                          disabled={reviewDiff.loading}
-                          onClick={() => void refetchReview()}
-                        >
-                          <Icon
-                            name="refresh"
-                            class={`size-3.5 ${reviewDiff.loading ? "animate-spin" : ""}`}
-                          />
-                        </Button>
-                      </Tip>
-                    </Show>
-                  </div>
-                </Show>
                 <Show when={props.opencode() && effectiveSource() !== "session"}>
                   <div class="flex min-h-0 min-w-0 flex-1 flex-col">
                     <Show
-                      when={!reviewDiff.loading && !reviewDiff.error}
+                      when={!reviewDiff.loading && !reviewDiff.error && (settled(reviewDiff) ?? []).some((file) => file.file)}
                       fallback={
-                        <Show
-                          when={reviewDiff.error}
-                          fallback={<EmptyState icon="branch" class="flex-1" title={t("review.loading")} />}
-                        >
-                          <EmptyState
-                            icon="alert"
-                            tone="danger"
-                            class="flex-1"
-                            title={explain(reviewDiff.error, "review.failed")}
-                            action={<Button variant="outline" size="sm" onClick={() => void refetchReview()}>{t("panel.plugin.retry")}</Button>}
-                          />
-                        </Show>
+                        <>
+                          <div class="flex shrink-0 items-center gap-1.5 border-b border-border/50 bg-muted/15 px-2 py-1">
+                            <div class="min-w-0 flex-1">{renderScopeMenu()}</div>
+                            <Tip label={t("review.refresh")}>
+                              <Button
+                                type="button"
+                                variant="icon"
+                                size="icon-2xs"
+                                class="shrink-0"
+                                aria-label={t("review.refresh")}
+                                disabled={reviewDiff.loading}
+                                onClick={() => void refetchReview()}
+                              >
+                                <Icon
+                                  name="refresh"
+                                  class={`size-3 ${reviewDiff.loading ? "animate-spin" : ""}`}
+                                />
+                              </Button>
+                            </Tip>
+                          </div>
+                          <Show
+                            when={reviewDiff.error}
+                            fallback={
+                              <EmptyState
+                                icon="branch"
+                                class="flex-1"
+                                title={reviewDiff.loading ? t("review.loading") : emptyNote()}
+                              />
+                            }
+                          >
+                            <EmptyState
+                              icon="alert"
+                              tone="danger"
+                              class="flex-1"
+                              title={explain(reviewDiff.error, "review.failed")}
+                              action={<Button variant="outline" size="sm" onClick={() => void refetchReview()}>{t("panel.plugin.retry")}</Button>}
+                            />
+                          </Show>
+                        </>
                       }
                     >
-                      <Show
-                        when={(settled(reviewDiff) ?? []).some((file) => file.file)}
-                        fallback={<EmptyState icon="branch" class="flex-1" title={emptyNote()} />}
-                      >
-                        <ReviewPane files={settled(reviewDiff) ?? []} layout={reviewLayout()} onComment={props.onCite} />
-                      </Show>
+                      <ReviewPane
+                        files={settled(reviewDiff) ?? []}
+                        layout={reviewLayout()}
+                        onToggleLayout={toggleLayout}
+                        wrap={diffWrap()}
+                        onToggleWrap={toggleWrap}
+                        workspace={realWorkspace(props.view().workspace)}
+                        scope={renderScopeMenu()}
+                        onRefresh={() => void refetchReview()}
+                        refreshing={reviewDiff.loading}
+                        onOpenInFiles={openInFiles}
+                        onComment={props.onCite}
+                      />
                     </Show>
                   </div>
                 </Show>
@@ -440,6 +462,12 @@ export function SessionRail(props: {
                     openFile={openFile}
                     onOpenFile={setOpenFile}
                     onJumpToTurn={props.onJumpToTurn}
+                    onCite={props.onCite}
+                    onOpenInFiles={props.opencode() ? openInFiles : undefined}
+                    scope={renderScopeMenu()}
+                    workspace={realWorkspace(props.view().workspace)}
+                    wrap={diffWrap()}
+                    onToggleWrap={toggleWrap}
                   />
                 </Show>
               </div>

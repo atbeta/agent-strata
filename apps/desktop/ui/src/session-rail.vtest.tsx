@@ -84,11 +84,7 @@ test("SessionRail does not crash the main error boundary when readVcsDiff throws
     host,
   );
 
-  // Switch review source to git so readVcsDiff runs and rejects with TypeError: Failed to fetch
-  const gitTab = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("未提交"));
-  expect(gitTab).toBeDefined();
-  gitTab!.click();
-
+  // With a git branch present, SessionRail defaults to uncommitted git diff and handles fetch failure cleanly.
   await vi.waitFor(() => expect(host.textContent).toContain("重试"));
   expect(host.textContent).not.toContain("这一块出错了");
 });
@@ -148,8 +144,6 @@ test("SessionRail refreshes git diff on demand from the secondary bar", async ()
     host,
   );
 
-  const gitTab = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("未提交"));
-  gitTab!.click();
   await vi.waitFor(() => expect(calls).toBe(1));
   await vi.waitFor(() => expect(host.textContent).toContain("app.ts"));
 
