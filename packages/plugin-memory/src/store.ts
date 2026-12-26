@@ -34,8 +34,9 @@ export class MemoryStoreError extends Error {
   constructor(
     message: string,
     readonly status: 400 | 404 | 409 = 400,
+    options?: { cause?: unknown },
   ) {
-    super(message);
+    super(message, options);
   }
 }
 
@@ -116,11 +117,14 @@ export class MemoryStore {
   readIndex(): WorkspaceIndex {
     const path = this.indexPath();
     if (!existsSync(path)) return { version: 1, workspaces: [] };
+    const raw = this.readText(path, "the workspace index could not be read");
     let parsed: unknown;
     try {
-      parsed = JSON.parse(readFileSync(path, "utf8"));
-    } catch {
-      throw new MemoryStoreError("the workspace index is not valid JSON; fix or delete it by hand");
+      parsed = JSON.parse(raw);
+    } catch (error) {
+      throw new MemoryStoreError("the workspace index is not valid JSON; fix or delete it by hand", 400, {
+        cause: error,
+      });
     }
     const rows = (parsed as { workspaces?: unknown })?.workspaces;
     if (!Array.isArray(rows)) return { version: 1, workspaces: [] };
@@ -177,17 +181,30 @@ export class MemoryStore {
     const stamp = this.stamp(path);
     const cached = this.cache.get(path);
     if (cached && cached.stamp === stamp) return cached;
+    const raw = this.readText(path, "could not be read");
     let parsed: unknown;
     try {
-      parsed = JSON.parse(readFileSync(path, "utf8"));
-    } catch {
-      throw new MemoryStoreError(
-        `${path} is not valid JSON — fix it by hand or delete it; nothing has been overwritten`,
-      );
+      parsed = JSON.parse(raw);
+    } catch (error) {
+      // The path stays out of the message. This text is handed to the model
+      // as a tool result, and a path there is nothing it can act on; the
+      // plugin names the scope instead.
+      throw new MemoryStoreError("not valid JSON — fix it by hand or delete it; nothing has been overwritten", 400, {
+        cause: error,
+      });
     }
     const loaded: Loaded = { file: normalize(parsed), stamp };
     this.cache.set(path, loaded);
     return loaded;
+  }
+
+  /** Read a file, and say what failed without saying which file it was. */
+  private readText(path: string, failure: string): string {
+    try {
+      return readFileSync(path, "utf8");
+    } catch (error) {
+      throw new MemoryStoreError(failure, 400, { cause: error });
+    }
   }
 
   /** `size:mtime` of the bytes on disk. */
@@ -208,16 +225,16 @@ export class MemoryStore {
   private assertUnchanged(path: string, stamp: string): void {
     if (this.stamp(path) !== stamp) {
       throw new MemoryStoreError(
-        "the memory file changed while this edit was being prepared; nothing was written — try again",
+        "changed while this edit was being prepared; nothing was written — try again",
         409,
       );
     }
   }
 
   private writeFile(path: string, file: MemoryFile | WorkspaceIndex): void {
-    mkdirSync(dirname(path), { recursive: true });
     const tmp = `${path}.tmp-${process.pid}-${Date.now()}`;
     try {
+      mkdirSync(dirname(path), { recursive: true });
       writeFileSync(tmp, `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 });
       chmodSync(tmp, 0o600);
       renameSync(tmp, path);
@@ -227,7 +244,9 @@ export class MemoryStore {
       } catch {
         // The temporary file was never created.
       }
-      throw error;
+      // The failure itself is kept as the cause for the app's own log; the
+      // message a tool returns names no file.
+      throw new MemoryStoreError("could not be written", 400, { cause: error });
     }
     this.cache.delete(path);
   }
@@ -240,15 +259,15 @@ export class MemoryStore {
  */
 function normalize(parsed: unknown): MemoryFile {
   if (!parsed || typeof parsed !== "object") {
-    throw new MemoryStoreError("the memory file is not an object; fix or delete it by hand");
+    throw new MemoryStoreError("not an object; fix or delete it by hand");
   }
   const row = parsed as Record<string, unknown>;
   if (row.version !== 1) {
-    throw new MemoryStoreError("the memory file has an unknown version; fix or delete it by hand");
+    throw new MemoryStoreError("an unknown version; fix or delete it by hand");
   }
   const rows = row.memories;
   if (!Array.isArray(rows)) {
-    throw new MemoryStoreError("the memory file has no `memories` array; fix or delete it by hand");
+    throw new MemoryStoreError("no `memories` array; fix or delete it by hand");
   }
   const now = new Date().toISOString();
   const memories: MemoryEntry[] = [];

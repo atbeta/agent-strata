@@ -70,9 +70,35 @@ const GAP = 2;
 const WORKSPACE_HEADER = "### Workspace";
 const GLOBAL_HEADER = "### Global";
 
+/**
+ * The characters that would break the one-entry-per-line protocol: a line
+ * break or a control character inside a key could forge a `### Global`
+ * heading or an `[id]` line in the middle of another entry's line.
+ */
+const LINE_BREAKING = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+/** The same set, as runs, for flattening a body that has to stay on one line. */
+const LINE_BREAKING_RUN = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
+
+/** Whether a key could break the protocol if it were rendered as it stands. */
+export function breaksLineProtocol(key: string): boolean {
+  return LINE_BREAKING.test(key);
+}
+
 /** One entry as the model reads it. */
 export function entryLine(entry: MemoryEntry): string {
-  return entry.key ? `- [${entry.id}] (${entry.key}) ${entry.text}` : `- [${entry.id}] ${entry.text}`;
+  // A key that reached the file by hand can still carry a line break, and a
+  // line break in a key is a heading the model would believe. Such a key is
+  // left out rather than escaped: the protocol already says the key is
+  // optional, so the entry stays readable and stays one line.
+  const key = entry.key && !breaksLineProtocol(entry.key) ? entry.key : undefined;
+  // The body may legitimately hold line breaks — the editor invites them, and
+  // they are kept on disk and in the settings list. The protocol is still one
+  // entry per line, and a break in the body is a `### Global` heading the model
+  // would believe, so the rendered line flattens them. `fill` measures the line
+  // it renders, so the budget stays exact.
+  const text = entry.text.replace(LINE_BREAKING_RUN, " ");
+  return key ? `- [${entry.id}] (${key}) ${text}` : `- [${entry.id}] ${text}`;
 }
 
 export interface RenderedPrompt {

@@ -29,10 +29,10 @@ import type {
   ToolCallRequest,
   ToolCallResult,
 } from "@agent-strata/plugin-sdk";
-import { DEFAULT_PROMPT_BUDGET, renderPrompt } from "./render";
+import { breaksLineProtocol, DEFAULT_PROMPT_BUDGET, renderPrompt } from "./render";
 import { MemoryStore, MemoryStoreError } from "./store";
 import type { MemoryEntry, MemoryScope } from "./types";
-import { canonicalWorkspacePath, workspaceKey } from "./workspace";
+import { workspaceKey } from "./workspace";
 
 export const manifest: PluginManifest = {
   id: "memory",
@@ -73,7 +73,8 @@ export const manifest: PluginManifest = {
         "",
         "`key` names the fact so a later write replaces it instead of piling up beside",
         "it: use a stable slug such as `deploy.prod`. Without a key, every call adds a",
-        "new entry.",
+        "new entry. A key is one line: at most 120 characters, with no line break and",
+        "no control character.",
         "",
         "The reader sees every entry in Settings → Plugins → Durable memory, where it can be edited,",
         "disabled or deleted.",
@@ -108,6 +109,12 @@ export const manifest: PluginManifest = {
         "memories, each tagged with its scope. Pass `workspace` or `global` to read",
         "just one scope. Use this to see what is already remembered and to find ids",
         "for `memory_update` or `memory_remove`.",
+        "",
+        "The answer is one page of at most `limit` entries (100 by default, 500 at",
+        "most) starting at `offset`. `total` is how many there were before the page",
+        "was cut, so read on by raising `offset` by `limit` until `memories` comes",
+        "back empty. `warnings` names a scope that could not be read while the other",
+        "one still could.",
       ].join("\n"),
       input: {
         type: "object",
@@ -118,14 +125,35 @@ export const manifest: PluginManifest = {
             description: "Which scope to list. Defaults to all scopes visible to this session.",
           },
           enabled_only: { type: "boolean", description: "Only the entries that are injected." },
+          limit: {
+            type: "number",
+            minimum: 1,
+            maximum: 500,
+            default: 100,
+            description: "How many entries this page holds. Defaults to 100, at most 500.",
+          },
+          offset: {
+            type: "number",
+            minimum: 0,
+            default: 0,
+            description: "How many entries to skip before this page. Defaults to 0.",
+          },
         },
       },
       policy: { default: "allow", risk: "read" },
     },
     {
       name: "search",
-      description:
-        "Search saved memories by keyword or multi-word phrase across text and keys. Searches both workspace and global scopes by default.",
+      description: [
+        "Search saved memories by keyword or multi-word phrase across text and keys.",
+        "Searches both workspace and global scopes by default.",
+        "",
+        "The answer is one page of at most `limit` entries (100 by default, 500 at",
+        "most) starting at `offset`, and `total` is how many matched before the page",
+        "was cut. Read on by raising `offset` by `limit` until `memories` comes back",
+        "empty. `warnings` names a scope that could not be searched while the other",
+        "one still could.",
+      ].join("\n"),
       input: {
         type: "object",
         properties: {
@@ -134,6 +162,19 @@ export const manifest: PluginManifest = {
             type: "string",
             enum: ["all", "global", "workspace"],
             description: "Which scope to search. Defaults to all scopes visible to this session.",
+          },
+          limit: {
+            type: "number",
+            minimum: 1,
+            maximum: 500,
+            default: 100,
+            description: "How many hits this page holds. Defaults to 100, at most 500.",
+          },
+          offset: {
+            type: "number",
+            minimum: 0,
+            default: 0,
+            description: "How many hits to skip before this page. Defaults to 0.",
           },
         },
         required: ["query"],
@@ -154,7 +195,10 @@ export const manifest: PluginManifest = {
         properties: {
           id: { type: "string", description: "The id from a memory list or search." },
           text: { type: "string", description: "The new text." },
-          key: { type: "string", description: "A stable slug for the fact; pass an empty string to clear it." },
+          key: {
+            type: "string",
+            description: "A stable slug for the fact, one line and at most 120 characters; pass an empty string to clear it.",
+          },
           enabled: { type: "boolean", description: "False keeps it without injecting it." },
         },
         required: ["id"],
@@ -250,6 +294,21 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
 
   const entriesOf = (scope: MemoryScope, key?: string): MemoryEntry[] =>
     memory().read(scope, key).memories;
+
+  /**
+   * One scope's store call, with a failure named by scope instead of by file.
+   *
+   * The store's own messages name no path, but a failure from anywhere else
+   * can, and a tool result is read by the model: a path there is a path in a
+   * transcript, and nothing the model can act on.
+   */
+  const inScope = <T>(scope: MemoryScope, run: () => T): T => {
+    try {
+      return run();
+    } catch (error) {
+      throw new Error(scopeFailure(scope, error));
+    }
+  };
 
   /**
    * Read one scope for the prompt, and treat an unreadable file as an empty
@@ -399,6 +458,41 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
       : [{ scope: "global" }];
   };
 
+  /**
+   * The entries a `list` or `search` returns, one scope at a time.
+   *
+   * `all` reads both files, and a file that cannot be read costs only its own
+   * scope: the other one still comes back, with a short warning beside it. A
+   * single scope that cannot be read fails the call — there would be nothing
+   * left to return.
+   */
+  const collect = (
+    requested: "all" | MemoryScope,
+    where: Target,
+    keep: (entry: MemoryEntry) => boolean,
+  ): { scope: "all" | MemoryScope; rows: TaggedEntry[]; warnings: string[] } => {
+    const rowsOf = (target: Target): TaggedEntry[] =>
+      entriesOf(target.scope, target.key)
+        .filter(keep)
+        .map((entry) => ({ ...entry, scope: target.scope }));
+
+    if (requested === "all" && where.scope === "workspace") {
+      const rows: TaggedEntry[] = [];
+      const warnings: string[] = [];
+      const targets: Target[] = [{ scope: "workspace", key: where.key }, { scope: "global" }];
+      for (const target of targets) {
+        try {
+          rows.push(...rowsOf(target));
+        } catch {
+          warnings.push(`the ${target.scope} scope could not be read`);
+        }
+      }
+      return { scope: "all", rows, warnings };
+    }
+    const target = targetFor(requested === "all" ? "global" : requested, where);
+    return { scope: target.scope, rows: inScope(target.scope, () => rowsOf(target)), warnings: [] };
+  };
+
   /** Save one fact, replacing the entry with the same key (or identical text) when there is one. */
   const save = (
     target: Target,
@@ -494,11 +588,9 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
       if (path) {
         // Recording the workspace is a side effect, not a requirement: if it
         // fails, the settings page loses a tab — but the session still gets
-        // its memories. Worktrees map back to their main repo path so the
-        // workspace list stays clean and shares one memory file.
+        // its memories.
         try {
-          const canonical = canonicalWorkspacePath(path);
-          memory().touchWorkspace(workspaceKey(canonical), canonical, now());
+          memory().touchWorkspace(workspaceKey(path), path, now());
         } catch (error) {
           context?.logger.warn("memory could not record the workspace", error);
         }
@@ -531,57 +623,51 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
           if (text.length > limit) throw new Error(`a memory may be at most ${limit} characters`);
           const scope = resolveScope(input.scope, where);
           const key = typeof input.key === "string" ? input.key.trim() : "";
+          checkKey(key);
           if (scope === "workspace" && !where.key) {
             throw new Error("this session has no workspace, so its memory can only be global");
           }
           const target: Target = scope === "workspace" ? { scope, key: where.key } : { scope };
-          const saved = save(target, text, key, "agent");
+          const saved = inScope(target.scope, () => save(target, text, key, "agent"));
           return { output: JSON.stringify({ memory: saved }) };
         }
 
         if (req.tool === "list") {
           const enabledOnly = input.enabled_only === true;
-          const requested = readScopeQuery(input.scope);
-          if (requested === "all" && where.scope === "workspace") {
-            const memories = [
-              ...entriesOf("workspace", where.key)
-                .filter((entry) => !enabledOnly || entry.enabled)
-                .map((entry) => ({ ...entry, scope: "workspace" as const })),
-              ...entriesOf("global")
-                .filter((entry) => !enabledOnly || entry.enabled)
-                .map((entry) => ({ ...entry, scope: "global" as const })),
-            ];
-            return { output: JSON.stringify({ scope: "all", memories }) };
-          }
-          const scope: MemoryScope = requested === "all" ? "global" : requested;
-          const target = targetFor(scope, where);
-          const memories = entriesOf(target.scope, target.key)
-            .filter((entry) => !enabledOnly || entry.enabled)
-            .map((entry) => ({ ...entry, scope: target.scope }));
-          return { output: JSON.stringify({ scope: target.scope, memories }) };
+          const { limit, offset } = readPage(input);
+          const { scope, rows, warnings } = collect(readScopeQuery(input.scope), where, (entry) =>
+            !enabledOnly || entry.enabled,
+          );
+          return {
+            output: JSON.stringify({
+              scope,
+              memories: rows.slice(offset, offset + limit),
+              total: rows.length,
+              offset,
+              limit,
+              warnings,
+            }),
+          };
         }
 
         if (req.tool === "search") {
           const query = typeof input.query === "string" ? input.query.trim().toLowerCase() : "";
           if (!query) throw new Error("query is required");
-          const requested = readScopeQuery(input.scope);
-          if (requested === "all" && where.scope === "workspace") {
-            const hits = [
-              ...entriesOf("workspace", where.key)
-                .filter((entry) => matchesQuery(entry, query))
-                .map((entry) => ({ ...entry, scope: "workspace" as const })),
-              ...entriesOf("global")
-                .filter((entry) => matchesQuery(entry, query))
-                .map((entry) => ({ ...entry, scope: "global" as const })),
-            ];
-            return { output: JSON.stringify({ scope: "all", query, memories: hits }) };
-          }
-          const scope: MemoryScope = requested === "all" ? "global" : requested;
-          const target = targetFor(scope, where);
-          const hits = entriesOf(target.scope, target.key)
-            .filter((entry) => matchesQuery(entry, query))
-            .map((entry) => ({ ...entry, scope: target.scope }));
-          return { output: JSON.stringify({ scope: target.scope, query, memories: hits }) };
+          const { limit, offset } = readPage(input);
+          const { scope, rows, warnings } = collect(readScopeQuery(input.scope), where, (entry) =>
+            matchesQuery(entry, query),
+          );
+          return {
+            output: JSON.stringify({
+              scope,
+              query,
+              memories: rows.slice(offset, offset + limit),
+              total: rows.length,
+              offset,
+              limit,
+              warnings,
+            }),
+          };
         }
 
         if (req.tool === "update") {
@@ -593,11 +679,15 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
             if (!text) throw new Error("text may not be empty");
             if (text.length > limit) throw new Error(`a memory may be at most ${limit} characters`);
           }
-          const key = typeof input.key === "string" ? input.key : undefined;
+          // Validated and stored as the same string: a key trimmed only for the
+          // check would let a trailing line break through to the file. An empty
+          // key clears it, and that is the one key that is not a slug.
+          const key = typeof input.key === "string" ? input.key.trim() : undefined;
+          if (key !== undefined) checkKey(key);
           const enabled = typeof input.enabled === "boolean" ? input.enabled : undefined;
           let updated: MemoryEntry | undefined;
           for (const target of targetsOf(req.sessionId)) {
-            updated = updateIn(target, id, text, enabled, "agent", key);
+            updated = inScope(target.scope, () => updateIn(target, id, text, enabled, "agent", key));
             if (updated) break;
           }
           if (!updated) throw new Error(`there is no memory called ${id}`);
@@ -609,7 +699,7 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
           if (!id) throw new Error("id is required");
           let removed: MemoryEntry | undefined;
           for (const target of targetsOf(req.sessionId)) {
-            removed = removeIn(target, id);
+            removed = inScope(target.scope, () => removeIn(target, id));
             if (removed) break;
           }
           if (!removed) throw new Error(`there is no memory called ${id}`);
@@ -618,7 +708,10 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
 
         throw new Error(`unknown tool ${req.tool}`);
       } catch (error) {
-        return { output: error instanceof Error ? error.message : String(error), isError: true };
+        // The last line of defence: nothing a tool returns may carry a file
+        // path, whatever raised it.
+        const message = error instanceof Error ? error.message : String(error);
+        return { output: withoutPaths(message), isError: true };
       }
     },
 
@@ -645,6 +738,7 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
           const url = new URL(req.url);
           const target = targetFromQuery(url.searchParams) ?? { scope: "global" as const };
           const key = typeof body.key === "string" ? body.key.trim() : "";
+          checkKey(key);
           const saved = save(target, text, key, "user");
           return Response.json({ memory: saved });
         }
@@ -682,6 +776,7 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
               }
             }
             const key = typeof body.key === "string" ? body.key : undefined;
+            if (key !== undefined) checkKey(key.trim());
             const enabled = typeof body.enabled === "boolean" ? body.enabled : undefined;
             const updated = updateIn(target, id, text, enabled, "user", key);
             if (!updated) return Response.json({ error: "not found" }, { status: 404 });
@@ -724,6 +819,83 @@ function readScopeQuery(given: unknown): "all" | MemoryScope {
   if (given === "global") return "global";
   if (given === "workspace") return "workspace";
   return "all";
+}
+
+/** How many entries one `list` or `search` returns, and the most it may ask for. */
+const DEFAULT_PAGE = 100;
+const MAX_PAGE = 500;
+
+/** The longest a key may be: a key names a fact, it does not carry it. */
+const MAX_KEY_CHARS = 120;
+
+/** An entry tagged with the scope it was read from, as a tool returns it. */
+type TaggedEntry = MemoryEntry & { scope: MemoryScope };
+
+/**
+ * The page a tool call asks for.
+ *
+ * A scope holds up to `maxEntries` memories of up to `maxEntryChars`
+ * characters, so an unbounded list is two whole files in the model's context.
+ * A value that is not a usable number falls back to the default rather than
+ * failing the call, and the page size is capped rather than trusted.
+ */
+function readPage(input: Record<string, unknown>): { limit: number; offset: number } {
+  const limit = readCount(input.limit);
+  const offset = readCount(input.offset);
+  return {
+    limit: limit !== undefined && limit > 0 ? Math.min(Math.floor(limit), MAX_PAGE) : DEFAULT_PAGE,
+    offset: offset !== undefined && offset > 0 ? Math.floor(offset) : 0,
+  };
+}
+
+function readCount(value: unknown): number | undefined {
+  const parsed = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN;
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/**
+ * Refuse a key that cannot be one line of the prompt.
+ *
+ * A key is rendered beside its entry in the system prompt, so a key carrying
+ * a line break could forge a `### Global` heading or an `[id]` line that the
+ * model would read as another memory. The message is short and names no
+ * file: a tool error is read by the model.
+ */
+function checkKey(key: string): void {
+  if (!key) return;
+  if (breaksLineProtocol(key)) {
+    throw new Error("a key may not contain a line break or a control character");
+  }
+  if (key.length > MAX_KEY_CHARS) {
+    throw new Error(`a key may be at most ${MAX_KEY_CHARS} characters`);
+  }
+}
+
+/** A Node file-system failure, whose own message names the file it happened to. */
+function isFileError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as { code?: unknown; syscall?: unknown };
+  return typeof candidate.code === "string" && typeof candidate.syscall === "string";
+}
+
+/** Drop anything that looks like an absolute file path from a message. */
+function withoutPaths(message: string): string {
+  return message.replace(/(?:[A-Za-z]:[\\/]|\/)[^\s"',;)]*[\\/][^\s"',;)]*/g, "a memory file");
+}
+
+/**
+ * What a tool says when one scope fails: the scope, and no path.
+ *
+ * The store's own messages name no file, but a failure raised anywhere else
+ * can, and a tool result is read by the model — a path there is a path in a
+ * transcript, and nothing the model can act on.
+ */
+function scopeFailure(scope: MemoryScope, error: unknown): string {
+  const where = `the ${scope} memory`;
+  if (error instanceof MemoryStoreError) return `${where}: ${error.message}`;
+  if (isFileError(error)) return `${where} could not be read or written`;
+  const message = error instanceof Error ? error.message : String(error);
+  return withoutPaths(`${where}: ${message}`);
 }
 
 function sortNewestFirst(entries: MemoryEntry[]): MemoryEntry[] {
@@ -770,5 +942,5 @@ function targetFromQuery(params: URLSearchParams): Target | undefined {
 export { MemoryStore, MemoryStoreError } from "./store";
 export { MEMORY_PROTOCOL, DEFAULT_PROMPT_BUDGET, renderPrompt } from "./render";
 export type { MemoryEntry, MemoryFile, MemoryScope, WorkspaceEntry, WorkspaceIndex } from "./types";
-export { canonicalWorkspacePath, workspaceKey } from "./workspace";
+export { workspaceKey } from "./workspace";
 export default createMemoryPlugin;
