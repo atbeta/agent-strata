@@ -45,6 +45,28 @@ describe("store and diagnostics summary", () => {
     svc.stop();
   });
 
+  test("archive summaries page through roots without projecting transcripts", async () => {
+    await withFileStore(async ({ base, svc }) => {
+      for (const id of ["a", "b"]) {
+        svc.store.append([
+          ev(id, "session.started", { title: id, workspace: "/repo" }, "2026-01-01T00:00:00Z"),
+          ev(id, "session.updated", { archived: true }, "2026-01-01T00:00:01Z"),
+        ]);
+      }
+      const url = `${base}/sessions?roots=1&archived=1&limit=1`;
+      const first = await fetch(url + "&summary=1").then((r) => r.json());
+      expect(first.sessions[0]).toMatchObject({ summary: { session_id: "b", title: "b" }, archived: true });
+      expect(first.sessions[0]).not.toHaveProperty("totals");
+      expect(first.nextOffset).toBe(1);
+      const next = await fetch(url + "&summary=1&offset=1").then((r) => r.json());
+      expect(next.sessions[0].summary.session_id).toBe("a");
+      expect(next.more).toBe(false);
+      expect(next.nextOffset).toBeUndefined();
+      const full = await fetch(url).then((r) => r.json());
+      expect(full.sessions[0]).toHaveProperty("totals");
+    });
+  });
+
   test("a directory keeps its count when its sessions fall off the page", async () => {
     const dir = mkdtempSync(join(tmpdir(), "strata-dirs-"));
     const svc = startService({ db: ":memory:", port: 0, desktopDir: dir });

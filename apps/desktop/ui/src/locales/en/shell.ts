@@ -103,6 +103,7 @@ export default {
   // window allowed to do".
   "sidebar.permission.policy": "Permission policy",
   "sidebar.archived": "Archived {n}",
+  "sidebar.archived.more": "Load older sessions",
   "sidebar.archived.restore": "Restore",
   "sidebar.archived.delete": "Delete",
   "sidebar.archived.warning.noLocal": "This deletes the session on the backend and its local record. This cannot be undone.",

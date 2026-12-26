@@ -567,6 +567,29 @@ describe("store", () => {
     s.close();
   });
 
+  test("archive pages keep partial updates, skip hidden origins and children, and break timestamp ties", () => {
+    const s = openStore(":memory:");
+    const at = "2026-01-01T00:00:00Z";
+    for (const id of ["older", "newer", "hidden", "child"]) {
+      s.append([
+        mk(id, "session.started", { workspace: "/repo", parent_session_id: id === "child" ? "newer" : undefined }, at),
+        mk(id, "session.updated", { archived: true }, at),
+        mk(id, "session.updated", { title: id }, at),
+      ], { origin: id === "hidden" ? "hidden" : "visible" });
+    }
+    const page = (offset: number) => s.listSessions({
+      rootsOnly: true, archivedOnly: true, exceptOrigins: ["hidden"], limit: 1, offset,
+    }).map((row) => row.session_id);
+    expect(page(0)).toEqual(["newer"]);
+    expect(page(1)).toEqual(["older"]);
+    expect(page(2)).toEqual([]);
+    s.append([mk("newer", "session.deleted", {}, at)]);
+    expect(page(0)).toEqual(["older"]);
+    s.append([mk("newer", "session.updated", { title: "back" }, at)]);
+    expect(page(0)).toEqual(["newer"]);
+    s.close();
+  });
+
   test("listSessions filters by workspace in SQL before the limit applies", () => {
     const s = openStore(":memory:");
     s.append([

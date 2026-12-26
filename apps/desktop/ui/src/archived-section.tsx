@@ -1,6 +1,6 @@
 import { createSignal, For, Show } from "solid-js";
-import { folderLabel, type SessionRow } from "./api";
-import type { SessionListCtl } from "./use-session-list";
+import { folderLabel } from "./api";
+import type { ArchiveRow, SessionListCtl } from "./use-session-list";
 import { deleteSession, readSessionData, unarchiveSession, type SessionData } from "./session-data-api";
 import { displayTitle } from "./session-title";
 import { relTime } from "./fleet";
@@ -40,11 +40,15 @@ export function ArchivedSection(props: {
   const [busy, setBusy] = createSignal("");
   const [note, setNote] = fadeSignal<{ id: string; text: string } | undefined>(undefined);
   const [error, setError] = fadeSignal("");
-  const [confirm, setConfirm] = createSignal<{ row: SessionRow; data: SessionData }>();
+  const [confirm, setConfirm] = createSignal<{ row: ArchiveRow; data: SessionData }>();
 
   const rows = () => props.list.archived();
+  const count = () => {
+    if (props.list.archiveFailed() && !rows().length) return "–";
+    return props.list.archiveHasMore() ? `${rows().length}+` : rows().length;
+  };
   const noteText = () => visibleArchiveNote(note(), rows().map((row) => row.summary.session_id));
-  const askDelete = async (row: SessionRow) => {
+  const askDelete = async (row: ArchiveRow) => {
     const id = row.summary.session_id;
     setBusy(id);
     setError("");
@@ -57,7 +61,7 @@ export function ArchivedSection(props: {
       setBusy("");
     }
   };
-  const restore = async (row: SessionRow) => {
+  const restore = async (row: ArchiveRow) => {
     const id = row.summary.session_id;
     setBusy(id);
     setError("");
@@ -72,7 +76,7 @@ export function ArchivedSection(props: {
       setBusy("");
     }
   };
-  const remove = (row: SessionRow, data: SessionData) => {
+  const remove = (row: ArchiveRow, data: SessionData) => {
     const id = row.summary.session_id;
     setConfirm(undefined);
     setError("");
@@ -90,7 +94,7 @@ export function ArchivedSection(props: {
         onClick={() => setOpen((on) => !on)}
       >
         <Icon name="archive" class="size-3.5 shrink-0 text-muted-foreground" />
-        <span class="truncate">{t("sidebar.archived", { n: rows().length })}</span>
+        <span class="truncate">{t("sidebar.archived", { n: count() })}</span>
         <Icon
           name="chevron"
           class={`ml-auto size-3 shrink-0 text-faint-foreground transition-transform ${
@@ -169,7 +173,23 @@ export function ArchivedSection(props: {
               );
             }}
           </For>
+          <Show when={props.list.archiveHasMore()}>
+            <li>
+              <RowButton
+                class="px-1 py-1 text-2xs text-muted-foreground"
+                disabled={props.list.archiveLoading()}
+                onClick={props.list.loadMoreArchived}
+              >
+                {t(props.list.archiveLoading() ? "sidebar.group.loading" : "sidebar.archived.more")}
+              </RowButton>
+            </li>
+          </Show>
         </ul>
+        <Show when={props.list.archiveFailed()}>
+          <RowButton class="px-1 py-1 text-2xs text-destructive" onClick={() => props.list.refetch()}>
+            {t("error.sessionList")} {t("common.retry")}
+          </RowButton>
+        </Show>
         <Show when={noteText()}>
           <p class="px-1 pt-1 text-2xs text-muted-foreground">{noteText()}</p>
         </Show>

@@ -3,6 +3,8 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { emptySessionView, type Turn } from "@agent-strata/projector";
 import type { SessionRow } from "./api";
+import { ArchivedSection } from "./archived-section";
+import { t } from "./i18n";
 import { useSessionList, type SessionListCtl } from "./use-session-list";
 import { filesKeyOf, peekView, rememberView } from "./view-cache";
 
@@ -174,6 +176,60 @@ test("archived roots come from their own read, not the sidebar page", async () =
   expect(ctl!.archived()[0]!.summary.session_id).toBe("opencode:z");
   expect(ctl!.archived()[0]!.summary.workspace).toBe("/elsewhere");
   expect(urls.some((url) => url.includes("archived=1") && url.includes("roots=1"))).toBe(true);
+});
+
+test("the archive loads older summaries on demand and skips activity refreshes", async () => {
+  const offsets: number[] = [];
+  let pageReads = 0;
+  let restored = false;
+  let offline = false;
+  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+    const query = new URL(String(input), "http://localhost").searchParams;
+    if (query.get("archived") !== "1") {
+      pageReads++;
+      return Promise.resolve(Response.json({ sessions: [row] }));
+    }
+    const offset = Number(query.get("offset"));
+    offsets.push(offset);
+    if (offline) return Promise.resolve(new Response(null, { status: 503 }));
+    const more = !restored && offset === 0;
+    const title = more ? "Recent archive" : "Older archive";
+    return Promise.resolve(Response.json({
+      sessions: [{ summary: { ...row.summary, title, session_id: title }, archived: true }],
+      nextOffset: more ? 1 : undefined,
+    }));
+  });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  let ctl: SessionListCtl;
+  dispose = render(() => {
+    ctl = useSessionList({ extraDirs: () => [], clock: () => 0, activeId: () => undefined });
+    return <ArchivedSection list={ctl} now={() => 0} onOpen={() => {}} />;
+  }, host);
+  await vi.waitFor(() => expect(host.textContent).toContain("1+"));
+  host.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click();
+  expect(host.textContent).toContain("Recent archive");
+  const more = [...host.querySelectorAll("button")].find((b) => b.textContent === t("sidebar.archived.more"));
+  more!.click();
+  await vi.waitFor(() => expect(host.textContent).toContain("Older archive"));
+  expect(host.textContent).toContain("Recent archive");
+  expect(host.textContent).not.toContain(t("sidebar.archived.more"));
+  ctl!.refetch({ activityOnly: true });
+  await vi.waitFor(() => expect(pageReads).toBe(2));
+  expect(offsets).toEqual([0, 1]);
+  // A failed refresh keeps the last good rows. Retrying after a restore
+  // replaces the loaded range, including the row that moved up a page.
+  offline = true;
+  ctl!.refetch();
+  await vi.waitFor(() => expect(host.textContent).toContain(t("error.sessionList")));
+  expect(host.textContent).toContain("Older archive");
+  offline = false;
+  restored = true;
+  const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t("common.retry")));
+  retry!.click();
+  await vi.waitFor(() => expect(host.textContent).not.toContain("Recent archive"));
+  expect(host.textContent).toContain("Older archive");
+  expect(offsets).toEqual([0, 1, 0, 0]);
 });
 
 test("a project's older sessions load on demand and fill its group", async () => {

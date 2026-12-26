@@ -54,6 +54,12 @@ const ALL_SESSIONS_LIMIT = 2000;
 /** The archived band is its own read; this is the same ceiling as the wide page. */
 const ARCHIVED_SESSIONS_LIMIT = 2000;
 
+export type ArchiveRow = Pick<SessionRow, "summary" | "archived" | "deleted" | "parent" | "title" | "workspace">;
+interface ArchivePage {
+  sessions: ArchiveRow[];
+  nextOffset?: number;
+}
+
 export type SidebarGroup = {
   key: string;
   label: string;
@@ -205,26 +211,36 @@ export function useSessionList(opts: {
       return res;
     });
   });
-  /**
-   * Every archived root, read on its own.
-   *
-   * The band used to filter the one sidebar page: archived rows older than the
-   * newest page never appeared (so one busy directory could be the only
-   * archive visible), and its count described that slice alone. This query
-   * filters by the stored archive flag before the limit.
-   */
-  let archivedOpened = false;
-  const [archivedData, { refetch: refetchArchived, mutate: mutateArchived }] = createResource(async () => {
-    const path = `/sessions?limit=${ARCHIVED_SESSIONS_LIMIT}&roots=1&archived=1`;
-    const load = archivedOpened ? getJson<SessionsResponse>(path) : getJsonWhenUp<SessionsResponse>(path);
-    archivedOpened = true;
-    return load;
-  });
 
-  /** Refreshing the list refreshes the archive with it: one store, two reads. */
-  const refetch = () => {
+  // Read the archive independently of the working page. Loading more
+  // appends a page. A structural refresh rechecks the whole visible range
+  // because a restore or deletion can shift the page boundaries.
+  let archivedOpened = false;
+  const [archivedData, { refetch: refetchArchived, mutate: mutateArchived }] = createResource<ArchivePage, "more">(
+    async (_, { value, refetching }) => {
+      const append = refetching === "more" ? value : undefined;
+      const rows = new Map((append?.sessions ?? []).map((row) => [row.summary.session_id, row]));
+      let offset = append?.nextOffset ?? 0;
+      const target = value?.sessions.length ?? 0;
+      do {
+        const path = `/sessions?limit=${ARCHIVED_SESSIONS_LIMIT}&roots=1&archived=1&summary=1&offset=${offset}`;
+        const load = archivedOpened ? getJson<ArchivePage>(path) : getJsonWhenUp<ArchivePage>(path);
+        archivedOpened = true;
+        const page = await load;
+        for (const row of page.sessions) rows.set(row.summary.session_id, row);
+        if (page.nextOffset === undefined || page.nextOffset <= offset) return { sessions: [...rows.values()] };
+        offset = page.nextOffset;
+      } while (!append && offset < target);
+      return { sessions: [...rows.values()], nextOffset: offset };
+    },
+  );
+  const archiveHasMore = () => settled(archivedData)?.nextOffset !== undefined;
+  const loadMoreArchived = () => {
+    if (!archivedData.loading && archiveHasMore()) void refetchArchived("more");
+  };
+  const refetch = (options?: { activityOnly?: boolean }) => {
     void refetchPage();
-    void refetchArchived();
+    if (!options?.activityOnly || archivedData.error) void refetchArchived();
   };
 
   /** The wide request reached the server's ceiling and there are still more. */
@@ -331,7 +347,7 @@ export function useSessionList(opts: {
   const busySince = new Map<string, string>();
 
   /** Archived roots from their own read, held the same way: the sidebar shows them in their own fold. */
-  const archived = createMemo((prev: SessionRow[] | undefined) =>
+  const archived = createMemo((prev: ArchiveRow[] | undefined) =>
     holdRows(
       (settled(archivedData)?.sessions ?? []).filter((s) => !s.parent && s.archived === true && !s.deleted),
       prev,
@@ -704,11 +720,13 @@ export function useSessionList(opts: {
           ? { ...current, sessions: current.sessions.filter((row) => row.summary.session_id !== id) }
           : current,
       );
+      const refreshArchive = archivedData.loading || archiveHasMore();
       mutateArchived((current) =>
         current
           ? { ...current, sessions: current.sessions.filter((row) => row.summary.session_id !== id) }
           : current,
       );
+      if (refreshArchive) void refetchArchived();
       pullHeld();
     } catch (e) {
       // The row was never removed optimistically, so clearing `deleting` is
@@ -732,6 +750,10 @@ export function useSessionList(opts: {
     sessions,
     sidebarSessions,
     archived,
+    archiveHasMore,
+    archiveLoading: () => archivedData.loading,
+    archiveFailed: () => !!archivedData.error,
+    loadMoreArchived,
     pins,
     togglePinned,
     lens,

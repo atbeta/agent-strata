@@ -160,6 +160,8 @@ export interface Store {
     workspace?: string;
     /** Only sessions whose latest archive flag is set (and that are not deleted), filtered before the limit. */
     archivedOnly?: boolean;
+    /** Skip this many matching sessions when reading a limited page. */
+    offset?: number;
     /** every descendant of this session (all depths), for a session's child board/prompts */
     descendantsOf?: string;
     /** left out before the limit applies, like `rootsOnly`; no-origin sessions stay */
@@ -1136,7 +1138,7 @@ export function openStore(path: string | ":memory:", opts?: { migrationBackupDir
       return rows.map((r) => parseEvent(JSON.parse(r.body)));
     },
 
-    listSessions({ sessionId, limit, backend, rootsOnly, workspace, archivedOnly, descendantsOf, exceptOrigins } = {}) {
+    listSessions({ sessionId, limit, offset, backend, rootsOnly, workspace, archivedOnly, descendantsOf, exceptOrigins } = {}) {
       let sql =
         "SELECT session_id,backend,workspace,title,started_at,last_seq,last_ts,mapper,parent_session_id,origin FROM sessions";
       const where: string[] = [];
@@ -1168,45 +1170,29 @@ export function openStore(path: string | ":memory:", opts?: { migrationBackupDir
         where.push(`(origin IS NULL OR origin NOT IN (${exceptOrigins.map(() => "?").join(",")}))`);
         params.push(...exceptOrigins);
       }
+      if (archivedOnly) {
+        // Two backward seeks on events_session_flags. A title-only update
+        // clears a deletion but leaves the latest explicit archive flag alone.
+        // Apply both before paging, without copying every event into JS.
+        const flags = `FROM events WHERE events.session_id=sessions.session_id
+          AND type IN ('session.updated', 'session.deleted')`;
+        where.push(`(SELECT json_extract(body, '$.data.archived') ${flags}
+          AND json_extract(body, '$.data.archived') IS NOT NULL ORDER BY seq DESC LIMIT 1) = 1`);
+        where.push(`(SELECT type ${flags} ORDER BY seq DESC LIMIT 1) = 'session.updated'`);
+      }
       if (where.length > 0) sql += ` WHERE ${where.join(" AND ")}`;
       // Ties are real: an import without clocks gives many sessions the same
       // stamp, and SQLite does not promise an order for tied keys — which
       // makes the page boundary move, so a session can show up on two pages
       // or on none. The insertion order breaks the tie the same way every time.
       sql += " ORDER BY last_ts DESC, rowid DESC";
-      if (archivedOnly === true) {
-        // Archive flags live in `session.updated` events, not on the row. Read
-        // the newest flag per root from the partial index (only these two
-        // event types), filter the already-ordered candidates, and only then
-        // apply the limit — so an archive older than the page still shows.
-        const candidates = db.query(`${withClause}${sql}`).all(...params) as SessionSummary[];
-        if (candidates.length === 0) return candidates;
-        const wanted = new Set(candidates.map((row) => row.session_id));
-        const flags = db
-          .query(
-            `SELECT session_id, type, json_extract(body,'$.data.archived') AS archived
-             FROM events WHERE type IN ('session.updated', 'session.deleted')
-             ORDER BY session_id, seq`,
-          )
-          .all() as { session_id: string; type: string; archived: number | null }[];
-        const archived = new Set<string>();
-        const deleted = new Set<string>();
-        for (const flag of flags) {
-          if (!wanted.has(flag.session_id)) continue;
-          if (flag.type === "session.deleted") {
-            deleted.add(flag.session_id);
-            continue;
-          }
-          deleted.delete(flag.session_id);
-          if (flag.archived === 1) archived.add(flag.session_id);
-          else if (flag.archived === 0) archived.delete(flag.session_id);
-        }
-        const archivedRows = candidates.filter((row) => archived.has(row.session_id) && !deleted.has(row.session_id));
-        return limit !== undefined ? archivedRows.slice(0, limit) : archivedRows;
-      }
       if (limit !== undefined) {
         sql += " LIMIT ?";
         params.push(limit);
+        if (offset !== undefined && offset > 0) {
+          sql += " OFFSET ?";
+          params.push(offset);
+        }
       }
       return db.query(`${withClause}${sql}`).all(...params) as SessionSummary[];
     },

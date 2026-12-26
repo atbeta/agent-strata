@@ -606,7 +606,12 @@ export function App() {
             return;
           }
           announceSound(evt);
-          if (evt.type === "session.started" || evt.type === "session.updated" || evt.type === "session.deleted") wsStale = true;
+          if (
+            evt.type === "session.started" ||
+            evt.type === "session.updated" ||
+            evt.type === "session.deleted" ||
+            evt.type === "session.rebuilt"
+          ) wsStale = true;
           // A finished turn is when the usage buckets move. They were read
           // again after every sync, and a sync is no longer every few seconds.
           if (
@@ -669,7 +674,8 @@ export function App() {
       clearTimeout(timer);
       timer = setTimeout(
         () => {
-          list.refetch();
+          // Only structural changes can alter archive membership or titles.
+          list.refetch({ activityOnly: !wsStale });
           if (connectionsStale) {
             connectionsStale = false;
             conns.refetchConns();

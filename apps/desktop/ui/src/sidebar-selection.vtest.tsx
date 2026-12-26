@@ -102,6 +102,8 @@ function mountSidebar(
     sidebarSessions: () => rows(),
     types: () => [],
     archived: () => [],
+    archiveHasMore: () => false,
+    archiveFailed: () => false,
     groups: over.groups ?? groups,
     pins: () => [],
     lens: over.lens ?? (() => NO_LENS),

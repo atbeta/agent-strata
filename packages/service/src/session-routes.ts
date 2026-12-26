@@ -110,19 +110,31 @@ export async function sessionRoute(
     // `workspace` is one directory's roots, for a sidebar group the page did
     // not reach. The limit still applies, and it counts that directory only.
     const workspace = url.searchParams.get("workspace") || undefined;
-    // `archived=1` reads the whole archive, not the archived rows that happen
-    // to sit inside the working list's page.
+    // Filter the archive before applying the page size.
     const archivedOnly = url.searchParams.get("archived") === "1";
+    const archiveSummary = archivedOnly && url.searchParams.get("summary") === "1";
+    const offset = archiveSummary ? Number(url.searchParams.get("offset")) : 0;
+    if (!Number.isSafeInteger(offset) || offset < 0) return Response.json({ error: "invalid offset" }, { status: 400 });
     const fetched = store.listSessions({
       backend: url.searchParams.get("backend") ?? undefined,
       rootsOnly,
       workspace,
       archivedOnly,
+      offset,
       exceptOrigins: deps.hiddenOrigins(),
       limit: requested + 1,
     });
     const more = fetched.length > requested;
     const summaries = more ? fetched.slice(0, requested) : fetched;
+    if (archiveSummary) {
+      // The folded archive needs only identity, title, directory and time.
+      // Reading usage or run state here would project every cold transcript.
+      return Response.json({
+        sessions: summaries.map((summary) => ({ summary, archived: true })),
+        more,
+        nextOffset: more ? offset + summaries.length : undefined,
+      });
+    }
     return Response.json({ ...sessionRows(summaries), more });
   }
 

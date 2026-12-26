@@ -104,6 +104,7 @@ export default {
   // window allowed to do".
   "sidebar.permission.policy": "权限策略",
   "sidebar.archived": "已归档 {n}",
+  "sidebar.archived.more": "加载更早的会话",
   "sidebar.archived.restore": "恢复",
   "sidebar.archived.delete": "删除",
   "sidebar.archived.warning.noLocal": "将同时删除后端会话和本地记录。此操作无法撤销。",

@@ -38,6 +38,8 @@ function mountSidebar() {
     sessions: () => [],
     sidebarSessions: () => [],
     archived: () => [],
+    archiveHasMore: () => false,
+    archiveFailed: () => false,
     groups: () => [],
     pins: () => [],
     lens: () => NO_LENS,
