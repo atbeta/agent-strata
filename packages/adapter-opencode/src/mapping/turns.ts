@@ -299,8 +299,13 @@ export class TurnsRuntime {
     return adoptSession(this.sessions, sessionID);
   }
 
-  protected syncMeta(s: SessionState, info: SessionInfo, source: "created" | "updated"): EventInput | undefined {
-    return syncSessionMeta(s, info, source);
+  protected syncMeta(
+    s: SessionState,
+    info: SessionInfo,
+    source: "created" | "updated",
+    discriminator?: string,
+  ): EventInput | undefined {
+    return syncSessionMeta(s, info, source, discriminator);
   }
 
   protected ensureMsg(s: SessionState, messageID: string): MsgState {

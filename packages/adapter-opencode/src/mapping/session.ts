@@ -202,6 +202,8 @@ export function syncSessionMeta(
   s: SessionState,
   info: SessionInfo,
   source: "created" | "updated",
+  /** Identity of the frame that reported this state — see the id note below. */
+  discriminator?: string,
 ): EventInput | undefined {
   const title = info.title;
   const workspace = info.directory;
@@ -237,8 +239,13 @@ export function syncSessionMeta(
   }
   // A clear must not hash like a session that never had a revert: the store
   // keeps the first body for a given id, so a colliding clear would be dropped.
+  // The archive timestamp is part of the state: OpenCode's archive write does
+  // not bump time.updated, so without it a restore and a second archive hash
+  // like the first archive and the store drops the event as a duplicate.
+  // The frame identity separates repeated changes that return to an earlier
+  // shape (archive -> restore -> archive) when the server reuses no clock.
   const hash = Bun.hash(
-    `${title ?? ""}\0${workspace ?? ""}\0${archived ? 1 : 0}${info.parentID ? `\0${info.parentID}` : ""}${revertID ? `\0${revertID}` : revert === null ? "\0" : ""}`,
+    `${title ?? ""}\0${workspace ?? ""}\0${archived ? 1 : 0}${archived && (info.time?.archived ?? 0) > 0 ? `\0@${info.time!.archived}` : ""}${info.parentID ? `\0${info.parentID}` : ""}${revertID ? `\0${revertID}` : revert === null ? "\0" : ""}${discriminator ? `\0!${discriminator}` : ""}`,
   ).toString(36);
   return makeSessionEvent(
     s,

@@ -42,6 +42,18 @@ export class OpencodeMapper extends TurnsRuntime {
   /** frames already applied, by `type:id` — see the dedup in `handle` */
   private seenIds = new Set<string>();
 
+  /**
+   * The frame that carried a metadata change, when it proves which write it
+   * was. Live events and the local write ingests ("write:…") have an id of
+   * their own; the crawl/index/snapshot frames are stable per content and
+   * must keep deriving their event id from the session state alone, or every
+   * reconnect would append the same metadata again under a fresh id.
+   */
+  private frameDiscriminator(id: unknown): string | undefined {
+    if (typeof id !== "string" || !id) return undefined;
+    return /^(?:import|sync|index|restore|reconcile):/.test(id) ? undefined : id;
+  }
+
   sessionContext(sessionID: string): { casfId: string; workspace?: string } | undefined {
     return this.sessions.get(sessionID);
   }
@@ -128,6 +140,7 @@ export class OpencodeMapper extends TurnsRuntime {
         ...(messageID ? { revert: { messageID } } : {}),
       },
       "updated",
+      this.frameDiscriminator(evt.id),
     );
     if (meta) out.push(meta);
     return out;
@@ -282,7 +295,7 @@ export class OpencodeMapper extends TurnsRuntime {
           else out.push(started);
         }
         this.syncCompacting(s, out, p.info);
-        const meta = this.syncMeta(s, p.info, already ? "updated" : "created");
+        const meta = this.syncMeta(s, p.info, already ? "updated" : "created", this.frameDiscriminator(evt.id));
         if (meta) out.push(meta);
         return out;
       }
@@ -299,7 +312,7 @@ export class OpencodeMapper extends TurnsRuntime {
         );
         out.push(...pre);
         this.syncCompacting(s, out, p.info);
-        const meta = this.syncMeta(s, p.info, "updated");
+        const meta = this.syncMeta(s, p.info, "updated", this.frameDiscriminator(evt.id));
         if (meta) out.push(meta);
         return out;
       }

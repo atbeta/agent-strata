@@ -74,8 +74,15 @@ describe("v1 session update", () => {
       // The second write of one session has to land as well.
       expect(latest()).toMatchObject({ archived: false });
 
+      // Archive again: OpenCode does not bump time.updated for an archive
+      // write, so this event must still be distinct from the first archive.
+      await conn.updateSession(sid, { archived: true });
+      expect(latest()).toMatchObject({ archived: true });
+      await conn.updateSession(sid, { archived: false });
+      expect(latest()).toMatchObject({ archived: false });
+
       await conn.updateSession(sid, { title: "renamed" });
-      expect(bodies[2]).toEqual({ title: "renamed" });
+      expect(bodies.at(-1)).toEqual({ title: "renamed" });
       expect(latest()).toMatchObject({ title: "renamed" });
 
       refuse = true;

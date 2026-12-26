@@ -70,6 +70,35 @@ describe("OpencodeMapper", () => {
     });
   });
 
+  test("an archive, restore, and archive again each produce a distinct session.updated id", () => {
+    const m = new OpencodeMapper();
+    const created = Date.parse("2026-10-01T08:00:00.000Z");
+    const first = Date.parse("2026-10-05T09:00:00.000Z");
+    const second = Date.parse("2026-10-05T10:00:00.000Z");
+    const frame = (archived?: number) =>
+      m
+        .handle({
+          type: "session.updated",
+          properties: {
+            sessionID: sid,
+            info: {
+              id: sid,
+              directory: "/repo",
+              title: "T",
+              time: { created, updated: 1, ...(archived !== undefined ? { archived } : {}) },
+            },
+          },
+        } as unknown as Event)
+        .filter((e) => e.type === "session.updated");
+    const archived = frame(first);
+    const restored = frame(0);
+    const archivedAgain = frame(second);
+    expect(archived).toHaveLength(1);
+    expect(restored).toHaveLength(1);
+    expect(archivedAgain).toHaveLength(1);
+    expect(new Set([archived[0]!.id, restored[0]!.id, archivedAgain[0]!.id]).size).toBe(3);
+  });
+
   test("session.updated emits only when title, directory, or archive changes", () => {
     const m = new OpencodeMapper();
     const created = Date.parse("2026-10-01T08:00:00.000Z");
