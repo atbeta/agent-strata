@@ -1,6 +1,6 @@
 import type { FilePartInput, TextPartInput } from "@opencode-ai/sdk/v2";
 import type { EventInput, EventType } from "@agent-strata/schema";
-import type { AppendOptions } from "@agent-strata/store";
+import type { Store, AppendOptions } from "@agent-strata/store";
 
 export interface Sink {
   append(events: EventInput[], opts?: AppendOptions): unknown;
@@ -79,6 +79,7 @@ export interface Sink {
    * user turn the live bus held and the backend's record does not have yet.
    */
   readEvents?(sessionId: string): EventInput[];
+  lastSessionUpdate?: Store["lastSessionUpdate"];
   /**
    * The latest stored `plan.updated` event for a session, so a restarted
    * mapper generation advances past prior plan counters instead of colliding.

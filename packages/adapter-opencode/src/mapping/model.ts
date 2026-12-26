@@ -1,3 +1,4 @@
+import type { Sink } from "../types";
 import type { Part } from "@opencode-ai/sdk/v2";
 import {
   REBUILDABLE_EVENT_TYPES,
@@ -355,6 +356,7 @@ export interface MapperOptions {
    * without its bytes, and a picture the reader sent stays inline.
    */
   spill?: (mime: string, base64: string) => string | undefined;
+  lastSessionUpdate?: Sink["lastSessionUpdate"];
   /**
    * The latest stored `plan.updated` for a session, so a restarted mapper
    * generation dedups unchanged tables and advances past prior plan counters

@@ -458,6 +458,7 @@ export async function connectOpencode(opts: {
     // dropped. The sink decides where; an adapter without one keeps the old
     // behaviour.
     spill: opts.sink.spillAttachment?.bind(opts.sink),
+    lastSessionUpdate: opts.sink.lastSessionUpdate?.bind(opts.sink),
     lastPlan: opts.sink.lastPlan?.bind(opts.sink),
   });
   const ingestor = createIngestor({
@@ -827,16 +828,6 @@ export async function connectOpencode(opts: {
       { timeout: false } as RequestInit,
     );
   };
-
-  /**
-   * Writes this connection has ingested.
-   *
-   * The mapper drops a frame it has already seen under the same `type:id`, so
-   * a write's ingest id has to be new for every write. A fixed one made the
-   * second update of a session vanish: an archive landed, and the restore that
-   * followed was taken for a frame already handled.
-   */
-  let writeSeq = 0;
 
   const api = {
     stop() {
@@ -1400,7 +1391,9 @@ export async function connectOpencode(opts: {
       if (r.error) throw new Error(errorMessage(r.error));
       if (r.data) {
         ingestor.handle({
-          id: `write:${sessionID}:updated:${++writeSeq}`,
+          // Also part of the durable event id. A per-connection counter
+          // would collide with an earlier restore after reconnecting.
+          id: `write:${sessionID}:updated:${crypto.randomUUID()}`,
           type: "session.updated",
           properties: { sessionID, info: r.data },
         } as Event);

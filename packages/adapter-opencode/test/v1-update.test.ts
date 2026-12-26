@@ -5,7 +5,7 @@ import { connectOpencode } from "../src/index";
 const sid = "ses_v1";
 
 describe("v1 session update", () => {
-  test("an archive keeps the v1 body, both writes reach the store, and a refusal throws", async () => {
+  test("archive changes survive repeated writes, sync and reconnect with a fixed transcript clock", async () => {
     const enc = new TextEncoder();
     const server: { title: string; archived?: number } = { title: "v1 smoke" };
     const bodies: Record<string, unknown>[] = [];
@@ -43,12 +43,12 @@ describe("v1 session update", () => {
         return Response.json(session());
       }
       if (url.pathname === `/session/${sid}`) return Response.json(session());
-      if (url.pathname === "/session") return Response.json([session()]);
+      if (url.pathname === "/session" || url.pathname === "/experimental/session") return Response.json([session()]);
       return Response.json([]);
     };
 
     const store = openStore(":memory:");
-    const conn = await connectOpencode({
+    const connect = () => connectOpencode({
       baseUrl: "http://fake",
       apiVersion: "v1",
       directory: "/repo",
@@ -56,6 +56,7 @@ describe("v1 session update", () => {
       fetch: fakeFetch as typeof fetch,
       connectTimeoutMs: 5_000,
     });
+    let conn = await connect();
     const latest = () =>
       store
         .read({ session_id: `opencode:${sid}` })
@@ -81,9 +82,42 @@ describe("v1 session update", () => {
       await conn.updateSession(sid, { archived: false });
       expect(latest()).toMatchObject({ archived: false });
 
+      // A per-connection counter would start at one again and the second
+      // write would collide with the earlier restore.
+      conn.stop();
+      conn = await connect();
+      await conn.updateSession(sid, { archived: true });
+      expect(latest()).toMatchObject({ archived: true });
+      await conn.updateSession(sid, { archived: false });
+      expect(latest()).toMatchObject({ archived: false });
+
       await conn.updateSession(sid, { title: "renamed" });
       expect(bodies.at(-1)).toEqual({ title: "renamed" });
       expect(latest()).toMatchObject({ title: "renamed" });
+
+      // External changes can also arrive solely via the metadata crawl.
+      // Neither the transcript clock nor the sync frame id changes.
+      await conn.refreshSessions();
+      server.archived = 123;
+      await conn.refreshSessions();
+      expect(latest()).toMatchObject({ archived: true });
+      server.archived = undefined;
+      await conn.refreshSessions();
+      expect(latest()).toMatchObject({ archived: false });
+
+      server.archived = 456;
+      await conn.refreshSessions();
+      expect(latest()).toMatchObject({ archived: true });
+      conn.stop();
+      server.archived = undefined;
+      conn = await connect();
+      await conn.refreshSessions();
+      expect(latest()).toMatchObject({ archived: false });
+      const count = store.read({ session_id: `opencode:${sid}` }).length;
+      conn.stop();
+      conn = await connect();
+      await conn.refreshSessions();
+      expect(store.read({ session_id: `opencode:${sid}` })).toHaveLength(count);
 
       refuse = true;
       await expect(conn.updateSession(sid, { archived: true })).rejects.toThrow();

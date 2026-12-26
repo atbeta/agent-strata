@@ -3,7 +3,7 @@
 // A later backend implements the subset it can, and the UI hides the rest.
 
 import type { EventInput } from "@agent-strata/schema";
-import type { AppendOptions, ReplaceOptions } from "@agent-strata/store";
+import type { Store, AppendOptions, ReplaceOptions } from "@agent-strata/store";
 import type { ProviderApi } from "./provider-auth";
 import type { TerminalApi } from "./terminal";
 
@@ -58,6 +58,7 @@ export interface BackendSink {
   spillAttachment?(mime: string, base64: string): string | undefined;
   /** Stored events for one session, so a rebuild can keep a held user turn. */
   readEvents?(sessionId: string): EventInput[];
+  lastSessionUpdate?: Store["lastSessionUpdate"];
   /** Latest stored `plan.updated` for one session, so plan counters survive restarts. */
   lastPlan?(sessionId: string): { id: string; entries: { content: string; status: string }[] } | null;
 }

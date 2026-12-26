@@ -64,6 +64,7 @@ export interface SessionState {
   awaiting?: Set<string>;
   /** last title / directory / archive we emitted, so cost-only session.updated stays quiet */
   metaSeen?: boolean;
+  lastMetaId?: string;
   title?: string;
   workspace?: string;
   archived?: boolean;
@@ -226,7 +227,7 @@ export function syncSessionMeta(
   s.archived = archived;
   if (info.parentID) s.parent = parent;
   if (!changed) return;
-  if (source === "created" && !archived && !revertID) return;
+  if (source === "created" && !s.lastMetaId && !archived && !revertID) return;
   const stamp = info.time?.updated ?? info.time?.archived ?? 0;
   // { turn_id } while set; null only on the clear; omit if this session never had one.
   let revert: { turn_id: string } | null | undefined;
@@ -237,16 +238,20 @@ export function syncSessionMeta(
     revert = null;
     s.revertMessageID = undefined;
   }
-  // A clear must not hash like a session that never had a revert: the store
-  // keeps the first body for a given id, so a colliding clear would be dropped.
-  // The archive timestamp is part of the state: OpenCode's archive write does
-  // not bump time.updated, so without it a restore and a second archive hash
-  // like the first archive and the store drops the event as a duplicate.
-  // The frame identity separates repeated changes that return to an earlier
-  // shape (archive -> restore -> archive) when the server reuses no clock.
+  // A restore can have the exact clock and content of an earlier restore.
+  // A live frame identifies the change. For snapshots, chain it to the
+  // preceding update so A -> B -> A survives both dedup and reconnects.
+  const identity = discriminator ?? (s.lastMetaId ? `after:${s.lastMetaId}` : undefined);
+  // Preserve existing live frame ids on replay, including the distinction
+  // between an explicit revert clear and a session that never had one.
   const hash = Bun.hash(
-    `${title ?? ""}\0${workspace ?? ""}\0${archived ? 1 : 0}${archived && (info.time?.archived ?? 0) > 0 ? `\0@${info.time!.archived}` : ""}${info.parentID ? `\0${info.parentID}` : ""}${revertID ? `\0${revertID}` : revert === null ? "\0" : ""}${discriminator ? `\0!${discriminator}` : ""}`,
+    `${title ?? ""}\0${workspace ?? ""}\0${archived ? 1 : 0}` +
+      (archived ? `\0@${info.time?.archived}` : "") +
+      (info.parentID ? `\0${info.parentID}` : "") +
+      (revertID ? `\0${revertID}` : revert === null ? "\0" : "") +
+      (identity ? `\0!${identity}` : ""),
   ).toString(36);
+  s.lastMetaId = `opencode:${s.sessionID}:session.updated:${stamp}:${hash}`;
   return makeSessionEvent(
     s,
     "session.updated",
@@ -257,7 +262,7 @@ export function syncSessionMeta(
       ...(parent ? { parent_session_id: parent } : {}),
       ...(revert !== undefined ? { revert } : {}),
     },
-    `opencode:${s.sessionID}:session.updated:${stamp}:${hash}`,
+    s.lastMetaId,
     sourceTime(info.time?.updated ?? info.time?.archived),
   );
 }

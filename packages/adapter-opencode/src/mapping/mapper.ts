@@ -45,9 +45,8 @@ export class OpencodeMapper extends TurnsRuntime {
   /**
    * The frame that carried a metadata change, when it proves which write it
    * was. Live events and the local write ingests ("write:…") have an id of
-   * their own; the crawl/index/snapshot frames are stable per content and
-   * must keep deriving their event id from the session state alone, or every
-   * reconnect would append the same metadata again under a fresh id.
+   * their own. Crawl and snapshot ids can repeat across distinct changes,
+   * so those rely on the last observed metadata instead.
    */
   private frameDiscriminator(id: unknown): string | undefined {
     if (typeof id !== "string" || !id) return undefined;
@@ -241,7 +240,10 @@ export class OpencodeMapper extends TurnsRuntime {
      * reuses an envelope id for its `sync` marker; `import:` frames are
      * exempt because a re-import means the data changed.
      */
-    if (evt.id && !evt.id.startsWith("import:")) {
+    // The index and sync ids describe a session or transcript revision,
+    // both of which can stay fixed while the archive flag changes.
+    const crawl = evt.type === "session.updated" && /^(?:index|sync):/.test(evt.id);
+    if (evt.id && !evt.id.startsWith("import:") && !crawl) {
       const key = `${evt.type}:${evt.id}`;
       if (this.seenIds.has(key)) return out;
       this.seenIds.add(key);

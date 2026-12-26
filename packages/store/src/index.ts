@@ -168,6 +168,8 @@ export interface Store {
   sessionMapper(session_id: string): string | null;
   /** record the mapping behind a session that has none yet; a recorded one is kept */
   markMapper(session_id: string, mapper: string): void;
+  /** Last metadata update, unless the session was subsequently deleted. */
+  lastSessionUpdate(sessionId: string): Extract<Event, { type: "session.updated" }> | null;
   /**
    * The backend revision a session's transcript was last imported at, absent
    * until one is recorded. Survives restarts, so a sync can tell "unchanged"
@@ -1051,6 +1053,16 @@ export function openStore(path: string | ":memory:", opts?: { migrationBackupDir
         )
         .all(session_id, after_seq, limit) as { body: string }[];
       return rows.map((r) => parseEvent(JSON.parse(r.body)));
+    },
+
+    lastSessionUpdate(sessionId) {
+      const row = db.query(
+        `SELECT body FROM events WHERE session_id=? AND type IN ('session.updated', 'session.deleted')
+         ORDER BY seq DESC LIMIT 1`,
+      ).get(sessionId) as { body: string } | null;
+      if (!row) return null;
+      const event = parseEvent(JSON.parse(row.body));
+      return event.type === "session.updated" ? event : null;
     },
 
     lastPlan(session_id) {

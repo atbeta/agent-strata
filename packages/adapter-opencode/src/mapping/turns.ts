@@ -305,6 +305,20 @@ export class TurnsRuntime {
     source: "created" | "updated",
     discriminator?: string,
   ): EventInput | undefined {
+    // Seed a cold crawl from the latest durable update. An unchanged
+    // snapshot stays quiet, even when the last update was a live write.
+    if (!s.metaSeen && !discriminator) {
+      const prior = this.opts.lastSessionUpdate?.(s.casfId);
+      if (prior) {
+        s.metaSeen = true;
+        s.lastMetaId = prior.id;
+        s.title = prior.data.title;
+        s.workspace = prior.data.workspace;
+        s.archived = prior.data.archived;
+        s.parent = prior.data.parent_session_id;
+        s.revertMessageID = prior.data.revert?.turn_id;
+      }
+    }
     return syncSessionMeta(s, info, source, discriminator);
   }
 
