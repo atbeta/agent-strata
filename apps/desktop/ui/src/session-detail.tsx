@@ -12,7 +12,6 @@ import {
   type JSX,
 } from "solid-js";
 import {
-  abortSession,
   getJson,
   importSession,
   readCapabilities,
@@ -893,10 +892,9 @@ export function SessionDetail(props: {
     const turn = turns.find((item) => item.turn_id === turnId);
     const text = turn?.user ? userMessageText(turn.user) : "";
     void (async () => {
-      // A busy session refuses the stage. Stop it first, the same way /undo does,
-      // then hand the withdrawn prompt back so the reader can send it again.
-      if (composer.generating()) await abortSession(props.id);
-      await revertSession(props.id, turnId);
+      // The service stops any active run before staging the revert; passing
+      // `abortIfBusy` also covers the handover window before the store marks busy.
+      await revertSession(props.id, turnId, { abortIfBusy: composer.generating() });
       if (text.trim()) {
         composer.setDraft(text);
         queueMicrotask(() => composer.autogrow());

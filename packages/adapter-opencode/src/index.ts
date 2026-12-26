@@ -1225,7 +1225,9 @@ export async function connectOpencode(opts: {
       // POST /session/:id/revert. Any other status is the revert itself.
       const staged = await client.v2.session.revert.stage({ sessionID, messageID });
       if (!staged.error) return;
-      if (staged.response.status !== 404) throw new Error(errorMessage(staged.error));
+      if (staged.response.status !== 404 || typeof client.session.revert !== "function") {
+        throw new Error(errorMessage(staged.error));
+      }
       const legacy = await client.session.revert({
         sessionID,
         messageID,
@@ -1320,7 +1322,7 @@ export async function connectOpencode(opts: {
         }),
       );
       if (deleted.ok) return;
-      if (deleted.status !== 404) {
+      if (deleted.status !== 404 || typeof client.session.unrevert !== "function") {
         const text = (await deleted.text()).trim();
         throw new Error(text && text.length <= 300 ? text : "revert clear failed");
       }

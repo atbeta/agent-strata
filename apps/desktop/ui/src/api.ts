@@ -1164,12 +1164,19 @@ export async function abortSession(id: string): Promise<void> {
   await throwOnError(res);
 }
 
-export async function revertSession(id: string, messageId: string): Promise<void> {
+export async function revertSession(
+  id: string,
+  messageId: string,
+  opts?: { abortIfBusy?: boolean },
+): Promise<void> {
   await throwOnError(
     await apiFetch(`/sessions/${encodeURIComponent(id)}/revert`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ message_id: messageId }),
+      body: JSON.stringify({
+        message_id: messageId,
+        ...(opts?.abortIfBusy ? { abort_if_busy: true } : {}),
+      }),
     }),
   );
 }

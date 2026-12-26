@@ -758,10 +758,9 @@ export function useSessionComposer(args: {
       request: async () => {
         if (out.revertTurnId) {
           try {
-            // A busy session refuses revert on OpenCode. Stop it first, the
-            // same way revertTurn and /undo do, before staging the boundary.
-            if (wasBusy && args.caps()?.abort !== false) await abortSession(target);
-            await revertSession(target, out.revertTurnId);
+            // The service stops any active run before staging the revert;
+            // passing `abortIfBusy` also covers the local handover window.
+            await revertSession(target, out.revertTurnId, { abortIfBusy: wasBusy });
           } catch (err) {
             revertFailed = true;
             throw err;

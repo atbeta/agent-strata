@@ -278,4 +278,51 @@ describe("opencode extension", () => {
       opencodeExtension({ baseUrl: "http://fake", apiVersion: "v2", fetch: mockFetch(500) }).reloadPlugins?.(),
     ).rejects.toThrow(/reload failed \(500\)/);
   });
+
+  test("v1 vcs, mcp, and skill responses pass through verbatim", async () => {
+    const ext = opencodeExtension({
+      baseUrl: "http://fake",
+      apiVersion: "v1",
+      fetch: (async (input: Request | URL | string) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.pathname === "/vcs") return Response.json({ branch: "main", default_branch: "main" });
+        if (url.pathname === "/mcp") return Response.json({ gateway: { status: "connected" } });
+        if (url.pathname === "/skill") {
+          return Response.json([{ name: "OpenCode", location: "/repo/.opencode/skill/SKILL.md" }]);
+        }
+        return new Response("no", { status: 404 });
+      }) as typeof fetch,
+    });
+    expect(await (await ext.get("/vcs", new URLSearchParams(), "/repo")).json()).toEqual({
+      branch: "main",
+      default_branch: "main",
+    });
+    expect(await (await ext.get("/mcp", new URLSearchParams(), "/repo")).json()).toEqual({
+      gateway: { status: "connected" },
+    });
+    expect(await (await ext.get("/skill", new URLSearchParams(), "/repo")).json()).toEqual([
+      { name: "OpenCode", location: "/repo/.opencode/skill/SKILL.md" },
+    ]);
+  });
+
+  test("v2 reshaped JSON responses do not forward stale content-length or content-encoding headers", async () => {
+    const ext = opencodeExtension({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      fetch: (async () =>
+        new Response(JSON.stringify({ location: { directory: "/repo" }, data: [{ name: "init" }] }), {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "content-length": "9999",
+            "content-encoding": "gzip",
+          },
+        })) as unknown as typeof fetch,
+    });
+    const res = await ext.get("/command", new URLSearchParams());
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-encoding")).toBeNull();
+    expect(res.headers.get("content-length")).toBeNull();
+    expect(await res.json()).toEqual([{ name: "init" }]);
+  });
 });

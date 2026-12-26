@@ -41,14 +41,17 @@ function makeView(busy: boolean): SessionView {
   } as unknown as SessionView;
 }
 
-test("editing a message while busy aborts before reverting and resending", async () => {
+test("editing a message while busy requests abort_if_busy on revert before resending", async () => {
   setLocale("zh");
-  const calls: string[] = [];
+  const calls: { path: string; body?: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
     const path = new URL(url, "http://localhost").pathname;
-    calls.push(`${method} ${path}`);
+    calls.push({
+      path: `${method} ${path}`,
+      body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined,
+    });
     return Promise.resolve(Response.json({ ok: true }));
   });
 
@@ -83,24 +86,27 @@ test("editing a message while busy aborts before reverting and resending", async
   composer.setDraft("edited follow-up");
   composer.send();
 
-  await vi.waitFor(() => expect(calls).toHaveLength(3));
-  expect(calls).toEqual([
-    "POST /api/sessions/opencode%3Ases_edit/abort",
-    "POST /api/sessions/opencode%3Ases_edit/revert",
-    "POST /api/sessions/opencode%3Ases_edit/prompt",
-  ]);
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  expect(calls[0]).toEqual({
+    path: "POST /api/sessions/opencode%3Ases_edit/revert",
+    body: { message_id: "u2", abort_if_busy: true },
+  });
+  expect(calls[1]!.path).toBe("POST /api/sessions/opencode%3Ases_edit/prompt");
   expect(composer.editingTurn()).toBe(false);
 });
 
-test("editing a message while idle reverts without aborting, and cancelEditTurn exits stuck edit state", async () => {
+test("editing a message while idle omits abort_if_busy, and cancelEditTurn exits stuck edit state", async () => {
   setLocale("zh");
-  const calls: string[] = [];
+  const calls: { path: string; body?: Record<string, unknown> }[] = [];
   let failRevert = true;
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
     const path = new URL(url, "http://localhost").pathname;
-    calls.push(`${method} ${path}`);
+    calls.push({
+      path: `${method} ${path}`,
+      body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined,
+    });
     if (path.endsWith("/revert") && failRevert) {
       return Promise.resolve(Response.json({ error: "cannot revert" }, { status: 502 }));
     }
@@ -138,9 +144,16 @@ test("editing a message while idle reverts without aborting, and cancelEditTurn 
   composer.setDraft("revised");
   composer.send();
 
-  // Idle edit must not call abort; failed revert re-arms editingTurn so the
-  // reader can see and cancel it instead of getting stuck silently.
-  await vi.waitFor(() => expect(calls).toEqual(["POST /api/sessions/opencode%3Ases_edit/revert"]));
+  // Idle edit must not set abort_if_busy; failed revert re-arms editingTurn so
+  // the reader can see and cancel it instead of getting stuck silently.
+  await vi.waitFor(() =>
+    expect(calls).toEqual([
+      {
+        path: "POST /api/sessions/opencode%3Ases_edit/revert",
+        body: { message_id: "u2" },
+      },
+    ]),
+  );
   await vi.waitFor(() => expect(composer.editingTurn()).toBe(true));
 
   composer.cancelEditTurn();
@@ -149,7 +162,7 @@ test("editing a message while idle reverts without aborting, and cancelEditTurn 
   composer.send();
 
   await vi.waitFor(() => expect(calls).toHaveLength(2));
-  expect(calls[1]).toBe("POST /api/sessions/opencode%3Ases_edit/prompt");
+  expect(calls[1]!.path).toBe("POST /api/sessions/opencode%3Ases_edit/prompt");
 });
 
 test("editQueuedTurn clears any stale editTurnId before restoring the withdrawn draft", async () => {

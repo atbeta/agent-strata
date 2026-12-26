@@ -46,6 +46,32 @@ export async function sessionRoute(
   const url = new URL(req.url);
   const { store, connections } = deps;
 
+  const abortRunning = async (
+    sessionId: string,
+    conn: BackendDriver,
+    native: string,
+    directory: string | undefined,
+  ) => {
+    deps.goalRunner.pause(sessionId);
+    try {
+      await conn.abort(native, directory);
+    } catch (error) {
+      // A refused abort never happened, so it must not lift a hold either.
+      deps.goalRunner.unpause(sessionId);
+      throw error;
+    }
+    deps.goalRunner.interrupt(sessionId);
+  };
+
+  const isSessionBusy = (sessionId: string): boolean => {
+    if (store.sessionRunning(sessionId).running) return true;
+    try {
+      return deps.sessionView(sessionId).busy === true;
+    } catch {
+      return false;
+    }
+  };
+
   const sessionRows = (summaries: SessionSummary[]) => {
     const rows = summaries.map((summary) => ({ summary, view: listRowOf(summary.session_id, deps) }));
     const waiting = new Set<string>([
@@ -328,15 +354,11 @@ export async function sessionRoute(
     }
     if (command === "abort" && req.method === "POST") {
       if (!conn.capabilities.abort) return Response.json({ error: "backend cannot abort" }, { status: 400 });
-      deps.goalRunner.pause(sessionId);
       try {
-        await conn.abort(native, directory);
+        await abortRunning(sessionId, conn, native, directory);
       } catch (error) {
-        // A refused abort never happened, so it must not lift a hold either.
-        deps.goalRunner.unpause(sessionId);
         return Response.json({ error: String(error) }, { status: 502 });
       }
-      deps.goalRunner.interrupt(sessionId);
       return Response.json({ ok: true });
     }
     if ((command === "rename" || command === "archive" || command === "unarchive") && req.method === "POST") {
@@ -590,11 +612,31 @@ export async function sessionRoute(
     if (!conn.capabilities.revert || !conn.revert) {
       return Response.json({ error: "backend cannot revert" }, { status: 400 });
     }
-    const body = (await req.json().catch(() => null)) as { message_id?: unknown } | null;
+    const body = (await req.json().catch(() => null)) as { message_id?: unknown; abort_if_busy?: unknown } | null;
     const messageId = typeof body?.message_id === "string" ? body.message_id : "";
     if (!messageId) return Response.json({ error: "message_id required" }, { status: 400 });
+    const directory = deps.directoryOf(sessionId);
+    // OpenCode refuses to stage a revert on a busy session. Stop any active
+    // run here (including pausing/interrupting goals) so every caller — UI
+    // revert, edit-resend, /undo, or API — shares one safe path.
+    const shouldAbort =
+      conn.capabilities.abort && (body?.abort_if_busy === true || isSessionBusy(sessionId));
     try {
-      await conn.revert(native, messageId, deps.directoryOf(sessionId));
+      if (shouldAbort) await abortRunning(sessionId, conn, native, directory);
+      const delays = shouldAbort ? [100, 200, 400] : [];
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await conn.revert(native, messageId, directory);
+          break;
+        } catch (error) {
+          const wait = delays[attempt];
+          const busy = /\b(busy|running|in progress)\b/i.test(
+            error instanceof Error ? error.message : String(error),
+          );
+          if (wait === undefined || !busy) throw error;
+          await Bun.sleep(wait);
+        }
+      }
       return Response.json({ ok: true });
     } catch (error) {
       return Response.json({ error: String(error) }, { status: 502 });

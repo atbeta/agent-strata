@@ -242,6 +242,68 @@ describe("session read and action routes", () => {
     svc3.stop();
   });
 
+  test("revert aborts first when the session is running or abort_if_busy is set", async () => {
+    let failAbort = false;
+    let busyReverts = 1;
+    const oc = fakeOpencode({
+      "/session/ses_x/abort": () =>
+        failAbort ? Response.json({ message: "abort refused" }, { status: 500 }) : Response.json(true),
+      "/api/session/ses_x/revert/stage": () => {
+        if (busyReverts > 0) {
+          busyReverts -= 1;
+          return Response.json({ message: "session is busy" }, { status: 409 });
+        }
+        return Response.json({ data: { messageID: "msg_1" } });
+      },
+    });
+    const svc = startService({ db: ":memory:", port: 0 });
+    const base = `http://127.0.0.1:${svc.port}`;
+    try {
+      await fetch(`${base}/connect`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ baseUrl: oc.baseUrl, directory: "/repo" }),
+      });
+      svc.store.append([
+        ev("opencode:ses_x", "session.started", { title: "x", workspace: "/repo" }, "2026-01-01T00:00:00Z"),
+        ev("opencode:ses_x", "session.status", { state: "busy" }, "2026-01-01T00:00:01Z"),
+      ]);
+      const sid = encodeURIComponent("opencode:ses_x");
+
+      // Busy in store: plain /revert aborts first, and retries a transient busy
+      // refusal while the backend finishes settling into idle.
+      const res = await fetch(`${base}/sessions/${sid}/revert`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message_id: "msg_1" }),
+      });
+      expect(res.status).toBe(200);
+      const seq = oc.seen
+        .filter((s) => s.path === "/session/ses_x/abort" || s.path === "/api/session/ses_x/revert/stage")
+        .map((s) => s.path);
+      expect(seq).toEqual([
+        "/session/ses_x/abort",
+        "/api/session/ses_x/revert/stage",
+        "/api/session/ses_x/revert/stage",
+      ]);
+
+      // Idle in store + explicit abort_if_busy: also aborts first; if abort fails, revert is skipped.
+      svc.store.append([ev("opencode:ses_x", "session.status", { state: "idle" }, "2026-01-01T00:00:02Z")]);
+      const before = oc.seen.length;
+      failAbort = true;
+      const refused = await fetch(`${base}/sessions/${sid}/revert`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message_id: "msg_1", abort_if_busy: true }),
+      });
+      expect(refused.status).toBe(502);
+      expect(oc.seen.slice(before).map((s) => s.path)).toEqual(["/session/ses_x/abort"]);
+    } finally {
+      oc.stop();
+      svc.stop();
+    }
+  });
+
   test("DELETE ?if_empty=1 reaps a pristine session and keeps one with content", async () => {
     const oc = fakeOpencode({
       "/session": (_url, req) =>

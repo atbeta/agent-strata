@@ -1,7 +1,6 @@
 import { DisplayError } from "./errors";
 import { createMemo, type Resource } from "solid-js";
 import {
-  abortSession,
   backendLabel,
   downloadExport,
   forkSession,
@@ -143,8 +142,7 @@ export function useSlashCommands(
           composer.cancelQueuedTurn(last.turn_id);
           return;
         }
-        if (composer.generating()) await abortSession(props.id);
-        await revertSession(props.id, last.turn_id);
+        await revertSession(props.id, last.turn_id, { abortIfBusy: composer.generating() });
         composer.setDraft(userMessageText(last.user ?? []));
         queueMicrotask(() => composer.autogrow());
         return;
