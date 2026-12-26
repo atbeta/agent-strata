@@ -714,6 +714,11 @@ export function useSessionComposer(args: {
       applyHold(target, null);
       return;
     }
+    // Capture run state before `openHandover()` arms the send grace window,
+    // otherwise an idle edit would look busy and needlessly abort first.
+    const wasBusy =
+      (onScreen() && (generating() || args.view()?.busy === true)) ||
+      args.sessionActivity().some((row) => row.id === target && row.busy);
     inflightSessions.add(target);
     // A confirmation about the run that just ended says nothing about the one
     // starting, and two of them stacked read as a session stopped twice.
@@ -753,6 +758,9 @@ export function useSessionComposer(args: {
       request: async () => {
         if (out.revertTurnId) {
           try {
+            // A busy session refuses revert on OpenCode. Stop it first, the
+            // same way revertTurn and /undo do, before staging the boundary.
+            if (wasBusy && args.caps()?.abort !== false) await abortSession(target);
             await revertSession(target, out.revertTurnId);
           } catch (err) {
             revertFailed = true;
@@ -1142,6 +1150,9 @@ export function useSessionComposer(args: {
       draftEl?.focus();
     });
   };
+  const cancelEditTurn = () => {
+    setEditTurnId(undefined);
+  };
 
   /**
    * Take a message back out of the backend's own queue.
@@ -1191,6 +1202,7 @@ export function useSessionComposer(args: {
         out ?? { text, picked: [], attachments: [] },
         { text: draft(), picked: picked(), attachments: attachments() },
       );
+      setEditTurnId(undefined);
       setDraft(back.draft.text);
       setPicked(back.draft.picked);
       setAttachments(back.draft.attachments);
@@ -1402,6 +1414,12 @@ export function useSessionComposer(args: {
         return;
       }
     }
+    if (e.key === "Escape" && editTurnId() !== undefined) {
+      e.preventDefault();
+      e.stopPropagation();
+      setEditTurnId(undefined);
+      return;
+    }
     if (e.key === "Tab" && opencode() && !e.ctrlKey && !e.altKey && !e.metaKey) {
       const names = (args.options()?.agents ?? []).map((a) => a.name);
       const next = stepAgent(names, agentSel(), e.shiftKey ? -1 : 1);
@@ -1544,6 +1562,8 @@ export function useSessionComposer(args: {
     startInput,
     runQuickCommand,
     editTurn,
+    editingTurn: () => editTurnId() !== undefined,
+    cancelEditTurn,
     editQueued,
     editQueuedTurn,
     cancelQueuedTurn,
@@ -1975,6 +1995,28 @@ export function SessionComposer(props: {
             void c().addFiles(e.dataTransfer.files);
           }}
         >
+          <Show when={c().editingTurn()}>
+            <div
+              data-composer-editing
+              class="flex items-center justify-between gap-2 rounded-t-2xl border-b border-border/60 bg-secondary/40 px-3.5 py-1.5 text-2xs text-muted-foreground"
+            >
+              <span class="flex min-w-0 items-center gap-1.5 truncate">
+                <Icon name="pencil" class="size-3 shrink-0" />
+                <span class="truncate">
+                  {c().generating() ? t("composer.editing_busy") : t("composer.editing")}
+                </span>
+              </span>
+              <Button
+                type="button"
+                variant="quiet"
+                size="xs"
+                class="h-auto shrink-0 px-1 py-0 text-2xs"
+                onClick={c().cancelEditTurn}
+              >
+                {t("composer.editing_cancel")}
+              </Button>
+            </div>
+          </Show>
           <Show when={c().attachments().length}>
             <AttachmentStrip items={c().attachments()} onRemove={c().removeAttachment} />
           </Show>
