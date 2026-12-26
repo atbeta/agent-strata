@@ -128,8 +128,9 @@ export function uniqueSuffixes(paths: readonly string[]): Map<string, string> {
 export function useSessionList(opts: {
   /** Project directories with no sessions yet — they still get a group. */
   extraDirs: () => string[];
-  /** Hand-opened directories in insertion order; empty ones lead unpinned projects. */
-  bookmarkedDirs?: () => readonly string[];
+  /** Directories this window opened by hand, oldest first; empty ones lead the
+      projects so a freshly pointed-at folder is visible at once. */
+  freshDirs?: () => readonly string[];
   /** Complete workspace paths kept above ordinary projects by this window. */
   projectPins?: () => readonly string[];
   /** Manual exclusions from the sidebar, independent of the empty-project filter. */
@@ -523,23 +524,26 @@ export function useSessionList(opts: {
     const counts = opts.dirSessions?.();
     const dormant = opts.dormantDirs?.();
     const standing = opts.keepDir?.();
-    const bookmarked = opts.bookmarkedDirs?.() ?? [];
-    const bookmarkIndex = new Map(bookmarked.map((dir, i) => [dir, i]));
+    const fresh = opts.freshDirs?.() ?? [];
+    const freshIndex = new Map(fresh.map((dir, i) => [dir, i]));
     const freshEmpty: [string, SessionRow[]][] = [];
     for (const dir of opts.extraDirs()) {
       if (!dir || byWs.has(dir) || hiddenProject(dir)) continue;
       // The place a new session is aimed at stays, even when its old roots are all archived.
       if (dormant?.has(dir) && dir !== standing) continue;
-      // Hand-opened empty directories lead unpinned projects (newest added first)
-      // so a freshly added folder is immediately visible instead of buried at the bottom.
-      if (bookmarkIndex.has(dir) && !((counts?.get(dir) ?? 0) > 0)) {
+      // A directory this window just opened leads the unpinned projects (newest
+      // first) while it still has no sessions, so it is visible at once instead
+      // of buried at the bottom. Bookmarks from earlier windows keep their
+      // ordinary place: lifting every empty bookmark would park old entries
+      // above live work for the rest of the window's life.
+      if (freshIndex.has(dir) && !((counts?.get(dir) ?? 0) > 0)) {
         freshEmpty.push([dir, []]);
       } else {
         sorted.push([dir, []]);
       }
     }
     if (freshEmpty.length > 0) {
-      freshEmpty.sort((a, b) => (bookmarkIndex.get(b[0]) ?? 0) - (bookmarkIndex.get(a[0]) ?? 0));
+      freshEmpty.sort((a, b) => (freshIndex.get(b[0]) ?? 0) - (freshIndex.get(a[0]) ?? 0));
       sorted.unshift(...freshEmpty);
     }
     // A hint exists to tell two same-named projects apart. Counting labels

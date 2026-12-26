@@ -1,4 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import type { SessionView } from "./api";
 import type { DevProcesses } from "./dev-processes";
@@ -151,4 +152,49 @@ test("SessionRail refreshes git diff on demand from the secondary bar", async ()
   expect(refresh).toBeTruthy();
   refresh!.click();
   await vi.waitFor(() => expect(calls).toBe(2));
+});
+
+test("SessionRail reads no working-tree diff while the panel is closed", async () => {
+  setLocale("zh");
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  let calls = 0;
+  vi.stubGlobal("fetch", () => {
+    calls += 1;
+    return Promise.resolve(Response.json([]));
+  });
+  const [open, setOpen] = createSignal(false);
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(
+    () => (
+      <SessionRail
+        sessionId={() => "opencode:s1"}
+        view={() => emptyView}
+        opencode={() => true}
+        open={open}
+        tab={() => "changes"}
+        onSelectTab={() => {}}
+        onClose={() => {}}
+        onJumpToTurn={() => {}}
+        onCite={() => {}}
+        vcs={() => ({ branch: "main" })}
+        dev={emptyDev}
+      />
+    ),
+    host,
+  );
+
+  // The rail mounts with the session whether or not the reader asked for it;
+  // the read waits for the panel.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(calls).toBe(0);
+
+  setOpen(true);
+  await vi.waitFor(() => expect(calls).toBe(1));
 });

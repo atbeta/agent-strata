@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { render } from "solid-js/web";
 import type { ReviewDiff } from "./api";
+import { DiffBlock } from "./diff";
 import { ReviewPane } from "./review";
 import { setLocale } from "./i18n";
 
@@ -134,4 +135,124 @@ test("ReviewPane folds long unchanged context stretches and omits zero-side diff
   expect(expander).toBeDefined();
   expander!.click();
   await vi.waitFor(() => expect(host.textContent).toContain("untouched line 5"));
+});
+
+test("DiffBlock grows its bordered shell with the content instead of clipping a long line", () => {
+  setLocale("zh");
+  const patch = `@@ -1,1 +1,1 @@\n+${"x".repeat(400)}`;
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => <DiffBlock patch={patch} file="src/wide.ts" />, host);
+
+  // The bordered box is what used to clip: it cannot, or the ancestor
+  // `overflow-x-auto` never sees the overflow a long line creates.
+  const shell = host.firstElementChild as HTMLElement;
+  expect(shell.className).toContain("border-border/50");
+  expect(shell.className).toContain("w-max");
+  expect(shell.className).toContain("min-w-full");
+  expect(shell.className).not.toContain("overflow-hidden");
+  expect(host.querySelector(".code-content")?.className).toContain("whitespace-pre");
+
+  // Wrapping on, nothing may ask for more width than the panel has.
+  const wrapHost = document.body.appendChild(document.createElement("div"));
+  const disposeWrap = render(() => <DiffBlock patch={patch} file="src/wide.ts" wrap />, wrapHost);
+  const wrapShell = wrapHost.firstElementChild as HTMLElement;
+  expect(wrapShell.className).toContain("w-full");
+  expect(wrapShell.className).not.toContain("w-max");
+  expect(wrapHost.querySelector(".code-content")?.className).toContain("whitespace-pre-wrap");
+  disposeWrap();
+});
+
+test("a folded run reveals a bounded chunk per press and keeps its control in place", async () => {
+  setLocale("zh");
+  const patch = [
+    "@@ -1,600 +1,601 @@",
+    ...Array.from({ length: 600 }, (_, i) => ` ctx line ${i + 1}`),
+    "+added",
+  ].join("\n");
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(
+    () => (
+      <ReviewPane
+        files={[{ file: "src/big.ts", status: "modified", additions: 1, deletions: 0, patch }]}
+        layout="unified"
+        onComment={() => {}}
+      />
+    ),
+    host,
+  );
+
+  // 597 hidden lines: the whole run must not land in the DOM on one press.
+  expect(host.textContent).not.toContain("ctx line 1");
+  const expander = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("展开 597 行未改动内容"))!;
+  expect(expander).toBeDefined();
+  expander.focus();
+  expander.click();
+  await vi.waitFor(() => expect(host.textContent).toContain("ctx line 200"));
+  expect(host.textContent).not.toContain("ctx line 201");
+  expect(expander.textContent).toContain("展开 397 行未改动内容");
+
+  expander.click();
+  await vi.waitFor(() => expect(host.textContent).toContain("ctx line 400"));
+  expect(host.textContent).not.toContain("ctx line 401");
+  expect(expander.textContent).toContain("展开 197 行未改动内容");
+
+  expander.click();
+  await vi.waitFor(() => expect(host.textContent).toContain("ctx line 597"));
+  // Fully revealed, the control is still the same element — a keyboard reader
+  // keeps their focus instead of falling back to <body>.
+  expect(expander.isConnected).toBe(true);
+  expect(document.activeElement).toBe(expander);
+  expect(expander.textContent).toContain("收起未改动内容");
+
+  expander.click();
+  await vi.waitFor(() => expect(host.textContent).not.toContain("ctx line 1"));
+  expect(expander.textContent).toContain("展开 597 行未改动内容");
+});
+
+test("an oversized patch says so instead of rendering every row", () => {
+  setLocale("zh");
+  const patch = [
+    "@@ -0,0 +1,20001 @@",
+    ...Array.from({ length: 20001 }, (_, i) => `+generated line ${i + 1}`),
+  ].join("\n");
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(
+    () => (
+      <ReviewPane
+        files={[{ file: "src/generated.ts", status: "added", additions: 20001, deletions: 0, patch }]}
+        layout="unified"
+        onComment={() => {}}
+      />
+    ),
+    host,
+  );
+
+  expect(host.textContent).toContain("src/generated.ts");
+  expect(host.textContent).toContain("过大");
+  expect(host.querySelectorAll(".code-content")).toHaveLength(0);
+  // The header's own actions — copy diff, open in Files — are still there.
+  expect(host.querySelector('button[aria-label="更多操作"]')).toBeTruthy();
+});
+
+test("a file row keeps the root and the path's own separator in its folder line", () => {
+  setLocale("zh");
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(
+    () => (
+      <ReviewPane
+        files={[
+          { file: "/repo/src/app.ts", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n-a\n+b" },
+          { file: "C:\\repo\\src\\win.ts", status: "modified", additions: 1, deletions: 0, patch: "@@ -1 +1 @@\n-a\n+b" },
+        ]}
+        layout="unified"
+        onComment={() => {}}
+      />
+    ),
+    host,
+  );
+
+  const rows = [...host.querySelectorAll("li")];
+  expect(rows[0]!.textContent).toContain("/repo/src");
+  expect(rows[1]!.textContent).toContain("C:\\repo\\src");
+  expect(rows[1]!.textContent).not.toContain("C:/repo");
 });

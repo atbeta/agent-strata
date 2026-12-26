@@ -33,6 +33,11 @@ import { ChangeScopeMenu, type ChangeScope } from "./diff";
 import { SessionChangesPanel } from "./session-changes-panel";
 import { Tip } from "./tip";
 
+/** Slack for a font that measures wider than `estimateRailTabWidth` assumes. */
+const TAB_SAFETY_PX = 8;
+/** The live dot needs about 18px (6px dot + its gaps) where the estimate gives 14. */
+const TAB_RUNNING_SHORTFALL_PX = 4;
+
 export function SessionRail(props: {
   sessionId: () => string;
   /** the settled view; the rail only renders once the transcript exists */
@@ -149,6 +154,10 @@ export function SessionRail(props: {
 
   /** Only repo sources need a backend read; session changes live in the view. */
   const reviewKey = () => {
+    // The rail mounts as soon as the session shows, open or not, and the whole
+    // working-tree diff is a read the reader never asked for while the panel is
+    // closed. `false` keeps the resource idle; opening the panel is what starts it.
+    if (!props.open()) return false as const;
     const source = effectiveSource();
     if (!props.opencode() || source === "session") return false as const;
     return { id: props.sessionId(), source };
@@ -189,7 +198,16 @@ export function SessionRail(props: {
       group: "plugin" as const,
     })),
   ]);
-  const partitioned = createMemo(() => partitionRailTabs(allTabs(), effectiveTab(), railWidth()));
+  /**
+   * The width estimate is a guess, so the bar partitions against a slightly
+   * narrower rail: a running tab's dot needs about 18px where the formula
+   * allows 14, and a font that runs wider than the estimate would otherwise
+   * clip the last tab's count with no margin left to absorb it.
+   */
+  const tabBudget = createMemo(
+    () => railWidth() - TAB_SAFETY_PX - TAB_RUNNING_SHORTFALL_PX * allTabs().filter((item) => (item.running ?? 0) > 0).length,
+  );
+  const partitioned = createMemo(() => partitionRailTabs(allTabs(), effectiveTab(), tabBudget()));
   const visibleOptions = createMemo<MiniTab[]>(() =>
     partitioned().visible.map((item) => ({
       id: item.id,
@@ -197,6 +215,8 @@ export function SessionRail(props: {
       icon: item.icon,
       count: item.running ?? item.count,
       live: (item.running ?? 0) > 0,
+      // A tab the bar had to clip is still readable on hover.
+      title: item.label,
     })),
   );
   const overflowBuiltin = createMemo(() => partitioned().overflow.filter((item) => item.group === "builtin"));

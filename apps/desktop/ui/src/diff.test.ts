@@ -73,4 +73,22 @@ describe("parsePatch", () => {
     expect(rows.filter((r) => r.kind === "del").map((r) => r.text)).toEqual(["a"]);
     expect(rows.filter((r) => r.kind === "add").map((r) => r.text)).toEqual(["b"]);
   });
+
+  test("a blank line inside a hunk is context, not a line to drop", () => {
+    // A producer that strips trailing whitespace turns a blank context line into
+    // "". Dropping it shifted every later line number down by one, so a cited
+    // line pointed at the wrong line of the file.
+    const rows = parsePatch(["--- x", "+++ x", "@@ -10,4 +10,5 @@", " a", "", "-b", "+B", " c"].join("\n"));
+    expect(rows.map((r) => r.kind)).toEqual(["hunk", "ctx", "ctx", "del", "add", "ctx"]);
+    expect(rows.filter((r) => r.kind === "ctx").map((r) => r.text)).toEqual(["a", "", "c"]);
+  });
+
+  test("a hunk that has spent its lines does not read a separator as context", () => {
+    // Two patches joined together leave a blank line between them, and the
+    // split leaves one for the patch's own final newline. Neither is a line of
+    // the file, and the hunk header's counts are what say so.
+    const rows = parsePatch(["@@ -1,1 +1,1 @@", " a", "", "@@ -5,1 +5,1 @@", " b", ""].join("\n"));
+    expect(rows.map((r) => r.kind)).toEqual(["hunk", "ctx", "hunk", "ctx"]);
+    expect(rows.some((r) => r.kind === "ctx" && r.text === "")).toBe(false);
+  });
 });

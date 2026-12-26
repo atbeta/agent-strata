@@ -1,7 +1,7 @@
 import { createEffect, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { listAllDevProcesses, restartDevProcess, stopDevProcess, type DevProcess, type SessionRow } from "./api";
 import { t } from "./i18n";
-import { explain, fadeSignal } from "./errors";
+import { explain, fadeKeyed } from "./errors";
 import { displayTitle } from "./session-title";
 import { DevRow, DevRowDetail, ProcessLogs } from "./background-panel";
 import { devRunning, stableDevRows } from "./dev-state";
@@ -13,6 +13,9 @@ import { PageSectionHeader } from "@/components/ui/section-header";
 
 /** How often the running time and an open log refresh. */
 const TICK_MS = 1_000;
+
+/** The action one row is waiting on, if any. */
+type RowAction = "stop" | "restart";
 
 /**
  * Every command left running, across every session.
@@ -33,8 +36,16 @@ export function FleetDevSection(props: {
 }) {
   const [now, setNow] = createSignal(Date.now());
   const [openId, setOpenId] = createSignal<string | null>(null);
-  const [busy, setBusy] = createSignal<{ id: string; kind: "stop" | "restart" } | null>(null);
-  const [err, setErr] = fadeSignal("");
+  /**
+   * One pending action per row, not one slot for the whole section.
+   *
+   * A restart can run as long as the service waits for the port (~30s), so a
+   * single slot let a second row's stop overwrite the first row's pending
+   * state: its spinner vanished, its buttons came back, and pressing them
+   * started a second stop-and-spawn on a process that was already restarting.
+   */
+  const [actions, setActions] = createSignal<ReadonlyMap<string, RowAction>>(new Map());
+  const [rowErrs, setRowErr] = fadeKeyed();
   const [lastProcesses, setLastProcesses] = createSignal<DevProcess[]>([]);
 
   const [processes, { refetch }] = createResource(
@@ -75,29 +86,43 @@ export function FleetDevSection(props: {
   const live = () => lastProcesses().filter(devRunning);
   const rows = stableDevRows(live);
 
+  const begin = (id: string, kind: RowAction) => {
+    setRowErr(id, "");
+    setActions((prev) => new Map(prev).set(id, kind));
+  };
+
+  const end = (id: string, kind: RowAction) => {
+    // A newer action on the same row owns the slot; an older one's `finally`
+    // must not take it away from the newer one.
+    setActions((prev) => {
+      if (prev.get(id) !== kind) return prev;
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
+  };
+
   const stop = async (id: string) => {
-    setErr("");
-    setBusy({ id, kind: "stop" });
+    begin(id, "stop");
     try {
       await stopDevProcess(id);
       void refetch();
     } catch (e) {
-      setErr(explain(e, "error.devStop"));
+      setRowErr(id, explain(e, "error.devStop"));
     } finally {
-      setBusy(null);
+      end(id, "stop");
     }
   };
 
   const restart = async (id: string) => {
-    setErr("");
-    setBusy({ id, kind: "restart" });
+    begin(id, "restart");
     try {
       await restartDevProcess(id);
       void refetch();
     } catch (e) {
-      setErr(explain(e, "error.devRestart"));
+      setRowErr(id, explain(e, "error.devRestart"));
     } finally {
-      setBusy(null);
+      end(id, "restart");
     }
   };
 
@@ -105,9 +130,6 @@ export function FleetDevSection(props: {
     <Show when={live().length > 0 || processes.error}>
       <section>
         <PageSectionHeader label={t("fleet.dev")} count={live().length} />
-        <Show when={err()}>
-          <p class="mt-1.5 text-xs text-destructive">{err()}</p>
-        </Show>
         <Show when={processes.error}>
           <Show
             when={live().length > 0}
@@ -145,8 +167,8 @@ export function FleetDevSection(props: {
                     now={now()}
                     open={openId() === row.id}
                     onToggle={() => setOpenId(openId() === row.id ? null : row.id)}
-                    busy={busy()?.id === row.id}
-                    restarting={busy()?.id === row.id && busy()?.kind === "restart"}
+                    busy={actions().has(row.id)}
+                    restarting={actions().get(row.id) === "restart"}
                     onStop={() => void stop(row.id)}
                     onRestart={() => void restart(row.id)}
                     extra={
@@ -174,6 +196,9 @@ export function FleetDevSection(props: {
                       </Tip>
                     }
                   />
+                  <Show when={rowErrs()[row.id]}>
+                    {(text) => <p class="px-3 pb-1 text-2xs text-destructive">{text()}</p>}
+                  </Show>
                   <Show when={openId() === row.id}>
                     <DevRowDetail process={row.process()} />
                     <ProcessLogs processId={row.id} running={devRunning(row.process())} />

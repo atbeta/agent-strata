@@ -39,6 +39,22 @@ describe("the session rail's responsive and keyboard behavior", () => {
     expect(rail).not.toContain("RailLauncher");
   });
 
+  test("a clipped tab still says what it is, and the bar partitions with slack", () => {
+    const rail = read("session-rail.tsx");
+    // The bar clips what it cannot fit, so every tab carries its own label.
+    expect(rail).toContain("title: item.label");
+    // The width estimate is a guess; a running dot needs more than it allows.
+    expect(rail).toContain("TAB_SAFETY_PX");
+    expect(rail).toContain("TAB_RUNNING_SHORTFALL_PX");
+    expect(rail).toContain("partitionRailTabs(allTabs(), effectiveTab(), tabBudget())");
+  });
+
+  test("the working-tree diff read waits for the panel, and git stays the default", () => {
+    const rail = read("session-rail.tsx");
+    expect(rail).toContain("if (!props.open()) return false as const;");
+    expect(rail).toContain('return hasGit() ? "git" : "session";');
+  });
+
   test("closing returns focus and trace does not leave a false pressed state", () => {
     const detail = read("session-detail.tsx");
     expect(detail).toContain("panelTriggerEl?.focus()");

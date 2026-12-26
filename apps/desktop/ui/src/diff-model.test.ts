@@ -3,11 +3,14 @@ import {
   buildSplitRows,
   buildUnifiedRows,
   diffWords,
+  DIFF_MAX_BYTES,
+  DIFF_MAX_LINES,
   filterChangeFiles,
   foldSplitRows,
   foldUnifiedRows,
   highlightDiffLine,
   joinWorkspacePath,
+  measurePatch,
   parseHunkHeader,
   summarizeChanges,
 } from "./diff-model";
@@ -25,6 +28,48 @@ describe("diff model", () => {
       newStart: 1,
       range: "@@ -1 +1 @@",
     });
+  });
+
+  test("a CRLF hunk header still parses its line starts and function context", () => {
+    // `.` does not match `\r`, so an anchored pattern failed the whole header
+    // and the row fell back to line 0 — every line number in the hunk was wrong.
+    expect(parseHunkHeader("@@ -42,6 +45,8 @@ export function run() {\r")).toEqual({
+      oldStart: 42,
+      newStart: 45,
+      range: "@@ -42,6 +45,8 @@",
+      context: "export function run() {",
+    });
+    expect(parseHunkHeader("@@ -1,2 +1,2 @@\r")).toEqual({
+      oldStart: 1,
+      newStart: 1,
+      range: "@@ -1,2 +1,2 @@",
+    });
+    // Both layouts read the same header, so they have to agree on it.
+    expect(buildSplitRows("@@ -3,2 +3,2 @@ fn()\r\n a\r\n-b\r\n+c\r\n")[0]).toMatchObject({
+      kind: "hunk",
+      range: "@@ -3,2 +3,2 @@",
+      context: "fn()",
+    });
+  });
+
+  test("a blank context line keeps the line numbers of everything after it", () => {
+    const rows = buildUnifiedRows(["@@ -10,4 +10,5 @@", " a", "", "-b", "+B", " c"].join("\n"));
+    expect(rows.map((row) => row.kind)).toEqual(["hunk", "ctx", "ctx", "del", "add", "ctx"]);
+    expect(rows[1]).toMatchObject({ kind: "ctx", oldLine: 10, newLine: 10 });
+    // The blank line itself is line 11 — without it, `b` would claim line 11.
+    expect(rows[2]).toMatchObject({ kind: "ctx", oldLine: 11, newLine: 11 });
+    expect(rows[3]).toMatchObject({ kind: "del", oldLine: 12 });
+    expect(rows[4]).toMatchObject({ kind: "add", newLine: 12 });
+    expect(rows[5]).toMatchObject({ kind: "ctx", oldLine: 13, newLine: 13 });
+  });
+
+  test("measurePatch sizes a patch without building rows", () => {
+    expect(measurePatch("a\nb\nc")).toEqual({ lines: 3, bytes: 5, oversized: false });
+    const manyLines = Array.from({ length: DIFF_MAX_LINES + 1 }, () => " line").join("\n");
+    expect(measurePatch(manyLines).lines).toBe(DIFF_MAX_LINES + 1);
+    expect(measurePatch(manyLines).oversized).toBe(true);
+    expect(measurePatch("x".repeat(DIFF_MAX_BYTES + 1)).oversized).toBe(true);
+    expect(measurePatch("x".repeat(1000)).oversized).toBe(false);
   });
 
   test("diffWords highlights changed identifiers cleanly and skips unrelated rewrites", () => {

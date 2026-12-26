@@ -39,8 +39,31 @@ export type SplitDisplayRow =
   | SplitDiffRow
   | { kind: "fold"; id: string; count: number; rows: Extract<SplitDiffRow, { kind: "pair" }>[] };
 
-const HUNK_RE = /^(@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@)(?:\s+(.*))?$/;
+// No `$`: a CRLF patch leaves a `\r` on the header, `.` does not match it, and
+// an anchored pattern then fails the whole header and falls back to line 0.
+// `split-patch.ts` reads the same header without an anchor for that reason.
+const HUNK_RE = /^(@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@)(?:\s+(.*))?/;
 const WORD_BOUNDARY = /[\s()[\]{}.,;:=+\-*/<>!&|?"'`]/;
+
+/** Ceilings for one file's patch before the viewer stops rendering rows. */
+export const DIFF_MAX_LINES = 20_000;
+export const DIFF_MAX_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Size of a patch, measured without building a single row.
+ *
+ * Every row the model builds ends up as DOM, so a generated file rewritten
+ * whole would spend the reader's whole frame budget on nodes nobody scrolls
+ * to. Counting first is what lets the viewer say so instead.
+ */
+export function measurePatch(patch: string): { lines: number; bytes: number; oversized: boolean } {
+  let lines = 1;
+  for (let i = patch.indexOf("\n"); i !== -1; i = patch.indexOf("\n", i + 1)) lines += 1;
+  // UTF-8 never exceeds 3 bytes per UTF-16 unit, so a patch this short cannot
+  // be over the ceiling and never pays for the encode.
+  const bytes = patch.length <= DIFF_MAX_BYTES / 3 ? patch.length : new TextEncoder().encode(patch).length;
+  return { lines, bytes, oversized: lines > DIFF_MAX_LINES || bytes > DIFF_MAX_BYTES };
+}
 
 /** Parse a unified hunk header into its line numbers, range token, and trailing context. */
 export function parseHunkHeader(line: string): {

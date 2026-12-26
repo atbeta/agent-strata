@@ -372,7 +372,7 @@ test("project pins lead in pin order without changing the ordinary activity orde
   expect(ctl!.groups()[0]).toMatchObject({ key: "/recent", pinned: false });
 });
 
-test("hand-opened empty directories lead unpinned projects below pins, newest first", async () => {
+test("directories this window opened lead unpinned projects below pins, newest first", async () => {
   const active: SessionRow = {
     ...row,
     summary: { ...row.summary, session_id: "opencode:active", workspace: "/active", last_ts: "2026-02-01T00:00:00Z" },
@@ -396,7 +396,7 @@ test("hand-opened empty directories lead unpinned projects below pins, newest fi
   dispose = render(() => {
     ctl = useSessionList({
       extraDirs: () => ["/off-page", ...added()],
-      bookmarkedDirs: added,
+      freshDirs: added,
       dirSessions: () => new Map([["/off-page", 6]]),
       projectPins: () => ["/pinned"],
       clock: () => 0,
@@ -419,6 +419,37 @@ test("hand-opened empty directories lead unpinned projects below pins, newest fi
     "/active",
     "/off-page",
   ]);
+});
+
+test("an empty bookmark from an earlier window keeps its ordinary place", async () => {
+  const active: SessionRow = {
+    ...row,
+    summary: { ...row.summary, session_id: "opencode:active", workspace: "/active", last_ts: "2026-02-01T00:00:00Z" },
+  };
+  vi.stubGlobal("fetch", () =>
+    Promise.resolve(
+      Response.json({
+        sessions: [active],
+        aggregate: { total: { cost_usd: 0, input: 0, output: 0 } },
+      }),
+    ),
+  );
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  let ctl: SessionListCtl | undefined;
+  dispose = render(() => {
+    ctl = useSessionList({
+      extraDirs: () => ["/old-bookmark"],
+      // Nothing was opened in this window, so nothing earns the lift: an old
+      // empty bookmark must not sit above a project with live sessions.
+      freshDirs: () => [],
+      dirSessions: () => new Map(),
+      clock: () => 0,
+      activeId: () => undefined,
+    });
+    return <></>;
+  }, host);
+  await vi.waitFor(() => expect(ctl!.groups().map((g) => g.key)).toEqual(["/active", "/old-bookmark"]));
 });
 
 test("a background session that finishes revalidates its cached view", async () => {

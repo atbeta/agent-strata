@@ -10,10 +10,19 @@ function fileName(path: string): string {
   return parts.at(-1) || path;
 }
 
+/**
+ * The folder line under a file name.
+ *
+ * A path that starts at the filesystem root keeps that root — `/repo/src/app.ts`
+ * reads as `/repo/src`, not `repo/src` — and joins with the separator the path
+ * itself uses, so a Windows path does not come back with mixed slashes.
+ */
 function parentPath(path: string): string | undefined {
   const parts = path.split(/[/\\]/).filter(Boolean);
   if (parts.length <= 1) return undefined;
-  return parts.slice(0, -1).join("/");
+  const lead = /^[\\/]+/.exec(path)?.[0] ?? "";
+  const sep = lead ? lead[0]! : path.includes("\\") && !path.includes("/") ? "\\" : "/";
+  return `${lead}${parts.slice(0, -1).join(sep)}`;
 }
 
 function changeWord(change: ChangeKind): string {

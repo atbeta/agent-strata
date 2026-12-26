@@ -15,7 +15,7 @@ import {
 } from "./dev-state";
 import { t } from "./i18n";
 import { Icon } from "./icons";
-import { explain, fadeSignal } from "./errors";
+import { explain, fadeKeyed, fadeSignal } from "./errors";
 import { fmtLatency } from "./transcript-format";
 import { Button } from "@/components/ui/button";
 import { RowButton } from "@/components/ui/row-button";
@@ -189,6 +189,20 @@ export function DevRowDetail(props: { process: DevProcess }) {
   );
 }
 
+/** The action one row is waiting on, if any. */
+type RowAction = "stop" | "restart" | "delete";
+
+/**
+ * What a partly successful clear leaves behind: how many records went, how
+ * many stayed, and the one reason they stayed.
+ *
+ * The reason is the service's own sentence, already localized, so only the
+ * counts around it need a string of their own.
+ */
+function clearSummary(cleared: number, total: number, reason: string): string {
+  return t("dev.clearStopped.partial", { cleared, total, reason });
+}
+
 /**
  * The commands a session left running, and the controls for them.
  *
@@ -208,9 +222,20 @@ export function BackgroundPanel(props: {
 }) {
   const [now, setNow] = createSignal(Date.now());
   const [openId, setOpenId] = createSignal<string | null>(null);
-  const [busy, setBusy] = createSignal<{ id: string; kind: "stop" | "restart" | "delete" } | null>(null);
+  /**
+   * One pending action per row, not one slot for the whole panel.
+   *
+   * A restart can run as long as the service waits for the port (~30s), so a
+   * single slot let a second row's stop overwrite the first row's pending
+   * state: its spinner vanished, its buttons came back, and pressing them
+   * started a second stop-and-spawn on a process that was already restarting.
+   * A row now answers for itself, and each failure is reported under its own
+   * row instead of in one line the next action would erase.
+   */
+  const [actions, setActions] = createSignal<ReadonlyMap<string, RowAction>>(new Map());
   const [clearing, setClearing] = createSignal(false);
   const [err, setErr] = fadeSignal("");
+  const [rowErrs, setRowErr] = fadeKeyed();
   // settled, never a bare read: this resource answers 404 when the dev plugin
   // is not running, and reading an errored resource throws.
   const ordered = createMemo(() => sortDevProcesses(settled(props.processes) ?? []));
@@ -224,41 +249,57 @@ export function BackgroundPanel(props: {
   });
 
   const [listScrolled, setListScrolled] = createSignal(false);
+
+  const actionOf = (id: string): RowAction | undefined => actions().get(id);
+
+  const begin = (id: string, kind: RowAction) => {
+    setRowErr(id, "");
+    setActions((prev) => new Map(prev).set(id, kind));
+  };
+
+  const end = (id: string, kind: RowAction) => {
+    // A newer action on the same row owns the slot; an older one's `finally`
+    // must not take it away from the newer one.
+    setActions((prev) => {
+      if (prev.get(id) !== kind) return prev;
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
+  };
+
   const stop = async (id: string) => {
-    setErr("");
-    setBusy({ id, kind: "stop" });
+    begin(id, "stop");
     try {
       await props.onStop(id);
     } catch (e) {
-      setErr(explain(e, "error.devStop"));
+      setRowErr(id, explain(e, "error.devStop"));
     } finally {
-      setBusy(null);
+      end(id, "stop");
     }
   };
 
   const restart = async (id: string) => {
     if (!props.onRestart) return;
-    setErr("");
-    setBusy({ id, kind: "restart" });
+    begin(id, "restart");
     try {
       await props.onRestart(id);
     } catch (e) {
-      setErr(explain(e, "error.devRestart"));
+      setRowErr(id, explain(e, "error.devRestart"));
     } finally {
-      setBusy(null);
+      end(id, "restart");
     }
   };
 
   const remove = async (id: string) => {
-    setErr("");
-    setBusy({ id, kind: "delete" });
+    begin(id, "delete");
     try {
       await props.onDelete(id);
       if (openId() === id) setOpenId(null);
     } catch (e) {
-      setErr(explain(e, "error.devForget"));
+      setRowErr(id, explain(e, "error.devForget"));
     } finally {
-      setBusy(null);
+      end(id, "delete");
     }
   };
 
@@ -267,13 +308,30 @@ export function BackgroundPanel(props: {
     if (ids.length === 0 || clearing()) return;
     setErr("");
     setClearing(true);
+    let cleared = 0;
+    let reason = "";
     try {
+      // One record at a time, each on its own: the agent can restart a
+      // finished record while this runs, and `manager.forget` then refuses it
+      // as still running. That one refusal used to abandon every record after
+      // it — now the rest are still cleared and the refusal is reported.
       for (const id of ids) {
-        await props.onDelete(id);
-        if (openId() === id) setOpenId(null);
+        try {
+          await props.onDelete(id);
+          cleared += 1;
+          if (openId() === id) setOpenId(null);
+        } catch (e) {
+          // The first reason is the one that goes on the summary line: the
+          // failures share a shape, and a list of them would push the counts
+          // off it. The row that refused keeps its own line, which is where
+          // the reader can tell which record survived.
+          const text = explain(e, "error.devForget");
+          if (!reason) reason = text;
+          setRowErr(id, text);
+        }
       }
-    } catch (e) {
-      setErr(explain(e, "error.devForget"));
+      const failed = ids.length - cleared;
+      if (failed > 0) setErr(clearSummary(cleared, ids.length, reason));
     } finally {
       setClearing(false);
     }
@@ -336,7 +394,7 @@ export function BackgroundPanel(props: {
                 variant="quiet"
                 size="xs"
                 class="h-5 shrink-0 px-1.5 text-2xs"
-                disabled={clearing() || busy() !== null}
+                disabled={clearing()}
                 onClick={() => void clearStopped()}
               >
                 {t("dev.clearStopped")}
@@ -356,12 +414,15 @@ export function BackgroundPanel(props: {
                       now={now()}
                       open={openId() === row.id}
                       onToggle={() => setOpenId(openId() === row.id ? null : row.id)}
-                      busy={busy()?.id === row.id || clearing()}
-                      restarting={busy()?.id === row.id && busy()?.kind === "restart"}
+                      busy={actionOf(row.id) !== undefined}
+                      restarting={actionOf(row.id) === "restart"}
                       onStop={() => void stop(row.id)}
                       onRestart={props.onRestart ? () => void restart(row.id) : undefined}
                       onDelete={() => void remove(row.id)}
                     />
+                    <Show when={rowErrs()[row.id]}>
+                      {(text) => <p class="px-3 pb-1 text-2xs text-destructive">{text()}</p>}
+                    </Show>
                     <Show when={openId() === row.id}>
                       <DevRowDetail process={row.process()} />
                       <ProcessLogs

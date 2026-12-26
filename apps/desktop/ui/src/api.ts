@@ -1864,9 +1864,28 @@ export async function deleteDevProcess(processId: string): Promise<void> {
   if (!res.ok) await throwOnError(res);
 }
 
+/**
+ * How long a restart may take before the page stops waiting for it.
+ *
+ * Deliberately not the 10s the other dev routes use: those answer from the
+ * service's table in milliseconds, while this one waits on the service doing
+ * work. `manager.restart` stops the old tree and then runs the command again,
+ * and `entry.run` blocks until the named port accepts a connection — up to
+ * `DEFAULT_WAIT_MS` (30s) in `packages/plugin-dev-process/src/entry.ts`. A 10s
+ * ceiling would fail a slow-but-healthy start here while the service kept
+ * spawning it, so the timeout sits above the backend's own worst case and only
+ * trips when the request is genuinely lost. Timing out is still an error rather
+ * than a spinner that never stops: the rejection reaches the panel, which
+ * reports it and clears the row's pending state.
+ */
+const RESTART_TIMEOUT_MS = 35_000;
+
 /** Restart a background process with its original command, directory, and port. */
 export async function restartDevProcess(processId: string): Promise<DevProcess> {
-  const res = await apiFetch(`/plugins/dev/processes/${encodeURIComponent(processId)}/restart`, { method: "POST" });
+  const res = await apiFetch(`/plugins/dev/processes/${encodeURIComponent(processId)}/restart`, {
+    method: "POST",
+    signal: AbortSignal.timeout(RESTART_TIMEOUT_MS),
+  });
   if (!res.ok) await throwOnError(res);
   return (await res.json()) as DevProcess;
 }

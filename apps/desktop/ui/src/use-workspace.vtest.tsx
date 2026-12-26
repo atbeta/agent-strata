@@ -79,3 +79,58 @@ test("openDir normalizes trailing slashes and reports added, exists, and restore
     dispose();
   }
 });
+
+test("directories stored before path normalization read back as one place", () => {
+  // What a window that ran before `normalizeDirPath` existed could have left
+  // behind: the same directory under both spellings.
+  localStorage.setItem("strata.projectDirs", JSON.stringify(["/Users/alice/app/", "/Users/alice/app"]));
+  localStorage.setItem("strata.hiddenProjects.v1", JSON.stringify(["/Users/alice/app/"]));
+  localStorage.setItem("strata.projectPins.v1", JSON.stringify(["/Users/alice/app/"]));
+
+  let ws: WorkspaceCtl | undefined;
+  const dispose = createRoot((d) => {
+    ws = useWorkspace();
+    return d;
+  });
+
+  try {
+    expect(ws!.addedDirs()).toEqual(["/Users/alice/app"]);
+    expect(ws!.hiddenDirs().has("/Users/alice/app")).toBe(true);
+    expect(ws!.projectPins()).toEqual(["/Users/alice/app"]);
+    // The other spelling is the same place, so it restores rather than adding
+    // a second group for a directory that is already listed.
+    expect(ws!.openDir("/Users/alice/app")).toEqual({ dir: "/Users/alice/app", status: "restored" });
+    expect(ws!.addedDirs()).toEqual(["/Users/alice/app"]);
+  } finally {
+    dispose();
+  }
+});
+
+test("only directories this window added or restored earn the lead", () => {
+  let ws: WorkspaceCtl | undefined;
+  const dispose = createRoot((d) => {
+    ws = useWorkspace();
+    return d;
+  });
+
+  try {
+    expect(ws!.freshDirs()).toEqual([]);
+    ws!.openDir("/a");
+    expect(ws!.freshDirs()).toEqual(["/a"]);
+    // Already listed: nothing to lift.
+    ws!.openDir("/a");
+    expect(ws!.freshDirs()).toEqual(["/a"]);
+    // Known from live sessions: still nothing to lift, and no bookmark either.
+    ws!.openDir("/b", new Set(["/b"]));
+    expect(ws!.freshDirs()).toEqual(["/a"]);
+    // Restoring a hidden place is a lift, but not a second entry for it.
+    ws!.setProjectHidden("/a", true);
+    ws!.openDir("/a");
+    expect(ws!.freshDirs()).toEqual(["/a"]);
+    // Taking it off the list drops the lift with it.
+    ws!.removeDir("/a");
+    expect(ws!.freshDirs()).toEqual([]);
+  } finally {
+    dispose();
+  }
+});

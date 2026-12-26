@@ -101,14 +101,25 @@ export function DiffBlock(props: {
   onCite?: (note: string) => void;
 }) {
   return (
-    <div class="overflow-hidden rounded-md border border-border/50 bg-background">
-      <DiffView
-        patch={props.patch}
-        file={props.file}
-        layout="unified"
-        wrap={props.wrap}
-        onCite={props.onCite}
-      />
+    // The bordered shell must never be a clipping box: with wrapping off a long
+    // line is wider than the panel, and the ancestor scroller — `overflow-x-auto`
+    // in the changes panel, `overflow-auto` in the permission card — is what
+    // has to reach it. So the shell sizes to its content and only the inner box
+    // (already that wide) keeps the row backgrounds inside the rounded corners.
+    <div
+      class={`rounded-md border border-border/50 bg-background ${
+        props.wrap ? "w-full min-w-0" : "w-max min-w-full"
+      }`}
+    >
+      <div class="overflow-hidden rounded-[inherit]">
+        <DiffView
+          patch={props.patch}
+          file={props.file}
+          layout="unified"
+          wrap={props.wrap}
+          onCite={props.onCite}
+        />
+      </div>
     </div>
   );
 }

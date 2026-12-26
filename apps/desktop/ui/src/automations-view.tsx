@@ -299,6 +299,13 @@ export function AutomationsView(props: {
                                           : "border border-muted-foreground/50",
                                     )}
                                   />
+                                  {/* The dot is the only place a row says it needs
+                                      attention, and it is decorative to a reader:
+                                      name the state in words for anyone who cannot
+                                      see the colour. */}
+                                  <Show when={isAttention(row)}>
+                                    <span class="sr-only">{t("automation.status.attention")}</span>
+                                  </Show>
                                   <span class={cn("truncate text-sm font-medium text-foreground", !row.enabled && "text-muted-foreground")}>
                                     {row.name}
                                   </span>
@@ -392,7 +399,7 @@ export function AutomationsView(props: {
                                 variant="icon"
                                 size="icon-xs"
                                 class="ml-auto text-muted-foreground hover:text-foreground"
-                                aria-label={t("sidebar.menu.more")}
+                                aria-label={t("automation.more")}
                               >
                                 <Icon name="more" class="size-3.5" />
                               </DropdownMenuTrigger>
@@ -450,6 +457,22 @@ export function AutomationsView(props: {
                                   const statusLabel = () => runStatusText(run) || run.result;
                                   const statusTip = () => runStatusTipText(run);
                                   const tone = () => runStatusTone(run);
+                                  /**
+                                   * `runResultTone` folds every result it does not
+                                   * recognise into "neutral", so a neutral tone
+                                   * alone may not claim the success colour: only a
+                                   * run that actually says `ok` wears it. Anything
+                                   * else reads as no colour, which is what the
+                                   * text beside it already does.
+                                   */
+                                  const dotTone = () =>
+                                    tone() === "bad"
+                                      ? "bg-status-error"
+                                      : tone() === "warn"
+                                        ? "bg-status-cancelled"
+                                        : run.result === "ok"
+                                          ? "bg-status-active/80"
+                                          : "border border-muted-foreground/50";
                                   const sessionLabel = () => run.execution_status === "waiting-permission" ? t("automation.permission.handle") : t("automation.openSession");
                                   const fullTime = () => dateTimeText(Date.parse(run.ran_at));
                                   const timeText = () => runTimeText(Date.parse(run.ran_at), props.controller.now());
@@ -458,14 +481,7 @@ export function AutomationsView(props: {
                                       <div class="flex min-h-6 items-center gap-2 text-2xs">
                                         <span
                                           aria-hidden="true"
-                                          class={cn(
-                                            "size-1.5 shrink-0 rounded-full",
-                                            tone() === "bad"
-                                              ? "bg-status-error"
-                                              : tone() === "warn"
-                                                ? "bg-status-cancelled"
-                                                : "bg-status-active/80",
-                                          )}
+                                          class={cn("size-1.5 shrink-0 rounded-full", dotTone())}
                                         />
                                         <Tip label={statusTip()} disabled={statusTip() === statusLabel()}>
                                           <span

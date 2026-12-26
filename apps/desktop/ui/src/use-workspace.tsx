@@ -25,7 +25,18 @@ export function normalizeDirPath(raw: string): string {
 function readDirs(): string[] {
   try {
     const v = JSON.parse(localStorage.getItem(ADDED_DIRS_KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((d): d is string => typeof d === "string" && !!d) : [];
+    if (!Array.isArray(v)) return [];
+    // Entries written before `normalizeDirPath` existed may carry a trailing
+    // separator. Normalising on read is the migration: `/repo/` and `/repo`
+    // have to be one place, or the list grows a second group for the same
+    // directory the first time the reader types the other spelling.
+    const seen = new Set<string>();
+    for (const entry of v) {
+      if (typeof entry !== "string") continue;
+      const dir = normalizeDirPath(entry);
+      if (dir) seen.add(dir);
+    }
+    return [...seen];
   } catch {
     return [];
   }
@@ -61,8 +72,21 @@ function writeStorageItem(key: string, value: string | null, where: string): voi
 export function useWorkspace() {
   const [lastDir, setLastDir] = createSignal<string | null>(readLastDir());
   const [addedDirs, setAddedDirs] = createSignal<string[]>(readDirs());
-  const [projectPins, setProjectPins] = createSignal(readProjectPins());
-  const [hiddenDirs, setHiddenDirs] = createSignal<ReadonlySet<string>>(new Set(readStoredIds(HIDDEN_DIRS_KEY)));
+  const [projectPins, setProjectPins] = createSignal(
+    readProjectPins().map(normalizeDirPath).filter(Boolean),
+  );
+  /**
+   * Directories this window opened by hand, oldest first.
+   *
+   * Only these lead the project list while they are still empty. Leading with
+   * every hand-opened directory instead would park an old bookmark above live
+   * work for as long as the window lives, which is the opposite of what the
+   * lift is for: a folder the reader just pointed at should be visible now.
+   */
+  const [freshDirs, setFreshDirs] = createSignal<readonly string[]>([]);
+  const [hiddenDirs, setHiddenDirs] = createSignal<ReadonlySet<string>>(
+    new Set(readStoredIds(HIDDEN_DIRS_KEY).map(normalizeDirPath).filter(Boolean)),
+  );
   const setProjectHidden = (dir: string, hidden: boolean) => {
     if (!dir || hiddenDirs().has(dir) === hidden) return;
     const next = new Set(hiddenDirs());
@@ -169,6 +193,9 @@ export function useWorkspace() {
     setDirOpen(false);
     setDirDraft("");
     const status: OpenDirStatus = wasHidden ? "restored" : alreadyListed ? "exists" : "added";
+    // Added or unhidden by this window, so it leads the list while it is still
+    // empty. A place that was already there needs no lift.
+    if (status !== "exists") setFreshDirs((cur) => (cur.includes(d) ? cur : [...cur, d]));
     return { dir: d, status };
   };
 
@@ -198,6 +225,7 @@ export function useWorkspace() {
     const next = addedDirs().filter((d) => d !== dir);
     setAddedDirs(next);
     writeStorageItem(ADDED_DIRS_KEY, JSON.stringify(next), "workspace:removeDir");
+    setFreshDirs((cur) => cur.filter((entry) => entry !== dir));
     // The bare "+" must not keep aiming at a place the reader just took off
     // the list; falling back to the active session's project is the honest
     // answer once the bookmark is gone.
@@ -230,6 +258,7 @@ export function useWorkspace() {
     lastDir,
     rememberDir,
     addedDirs,
+    freshDirs,
     projectDirs,
     projectPins,
     toggleProjectPin,

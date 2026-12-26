@@ -5,6 +5,7 @@ import {
   foldSplitRows,
   foldUnifiedRows,
   highlightDiffLine,
+  measurePatch,
   type InlinePart,
   type SplitDiffRow,
   type SplitDisplayRow,
@@ -12,7 +13,16 @@ import {
   type UnifiedDisplayRow,
 } from "@/diff-model";
 import { Icon } from "@/icons";
-import { t } from "@/i18n";
+import { num, t } from "@/i18n";
+
+/**
+ * Rows one press of a fold expander reveals.
+ *
+ * A folded run can hold tens of thousands of lines — the model already holds
+ * them, folding only saves rendering — and one click inserting all of them
+ * blocks the frame for as long as that takes.
+ */
+const REVEAL_CHUNK = 200;
 
 function rowBg(kind: "add" | "del" | "ctx" | "empty"): string {
   if (kind === "add") return "bg-diff-add-bg";
@@ -190,16 +200,37 @@ function SplitSide(props: {
   );
 }
 
-function FoldExpander(props: { count: number; onExpand: () => void }) {
+/**
+ * The control a folded run leaves behind.
+ *
+ * It stays in place for the whole life of the fold — counting down what is
+ * still hidden, then collapsing what was revealed — because a control that
+ * removes itself drops keyboard focus onto `<body>` mid-read.
+ */
+function FoldExpander(props: { count: number; onExpand: () => void; onCollapse: () => void }) {
+  const done = () => props.count <= 0;
   return (
     <button
       type="button"
+      aria-expanded={done()}
       class="flex w-full items-center gap-2 border-y border-border/35 bg-muted/20 px-2.5 py-1 text-left font-mono text-2xs text-muted-foreground transition-colors hover:bg-muted/45 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-      onClick={props.onExpand}
+      onClick={() => (done() ? props.onCollapse() : props.onExpand())}
     >
-      <Icon name="expand-all" class="size-3 shrink-0" />
-      <span>{t("changes.expandContext", { n: props.count })}</span>
+      <Icon name={done() ? "collapse-all" : "expand-all"} class="size-3 shrink-0" />
+      <span>{done() ? t("changes.collapseContext") : t("changes.expandContext", { n: props.count })}</span>
     </button>
+  );
+}
+
+/** What stands in for a patch too large to render row by row. */
+function OversizedNotice(props: { file?: string; lines: number }) {
+  return (
+    <div class="px-3 py-4 text-2xs text-muted-foreground">
+      <Show when={props.file}>
+        {(file) => <p class="truncate font-mono text-foreground/85">{file()}</p>}
+      </Show>
+      <p class="mt-1">{t("changes.tooLarge", { lines: num(props.lines) })}</p>
+    </div>
   );
 }
 
@@ -215,77 +246,88 @@ export function DiffView(props: {
   wrap?: boolean;
   onCite?: (note: string) => void;
 }) {
-  const [expanded, setExpanded] = createSignal<Set<string>>(new Set());
-  createEffect(on(() => `${props.file ?? ""}:${props.patch}`, () => setExpanded(new Set<string>())));
-  const expand = (id: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      next.add(id);
-      return next;
-    });
+  const [revealed, setRevealed] = createSignal<Record<string, number>>({});
+  createEffect(on(() => `${props.file ?? ""}:${props.patch}`, () => setRevealed({})));
+  const revealMore = (id: string, total: number) =>
+    setRevealed((prev) => ({ ...prev, [id]: Math.min(total, (prev[id] ?? 0) + REVEAL_CHUNK) }));
+  const hideAll = (id: string) => setRevealed((prev) => ({ ...prev, [id]: 0 }));
 
+  const size = createMemo(() => measurePatch(props.patch));
   const unifiedRows = createMemo<UnifiedDisplayRow[]>(() =>
-    props.layout === "split" ? [] : foldUnifiedRows(buildUnifiedRows(props.patch)),
+    props.layout === "split" || size().oversized ? [] : foldUnifiedRows(buildUnifiedRows(props.patch)),
   );
   const splitRows = createMemo<SplitDisplayRow[]>(() =>
-    props.layout === "split" ? foldSplitRows(buildSplitRows(props.patch)) : [],
+    props.layout === "split" && !size().oversized ? foldSplitRows(buildSplitRows(props.patch)) : [],
   );
 
   return (
     <div class={props.wrap ? "w-full min-w-0" : "min-w-full w-max"}>
       <Show
-        when={props.layout === "split"}
-        fallback={
-          <For each={unifiedRows()}>
+        when={!size().oversized}
+        fallback={<OversizedNotice file={props.file} lines={size().lines} />}
+      >
+        <Show
+          when={props.layout === "split"}
+          fallback={
+            <For each={unifiedRows()}>
+              {(row) => {
+                if (row.kind === "hunk") return <HunkBanner range={row.range} context={row.context} />;
+                if (row.kind === "fold") {
+                  const total = row.rows.length;
+                  const shown = () => Math.min(total, revealed()[row.id] ?? 0);
+                  return (
+                    <>
+                      <For each={row.rows.slice(0, shown())}>
+                        {(ctx) => (
+                          <UnifiedRow row={ctx} file={props.file} wrap={props.wrap} onCite={props.onCite} />
+                        )}
+                      </For>
+                      <FoldExpander
+                        count={total - shown()}
+                        onExpand={() => revealMore(row.id, total)}
+                        onCollapse={() => hideAll(row.id)}
+                      />
+                    </>
+                  );
+                }
+                return <UnifiedRow row={row} file={props.file} wrap={props.wrap} onCite={props.onCite} />;
+              }}
+            </For>
+          }
+        >
+          <For each={splitRows()}>
             {(row) => {
               if (row.kind === "hunk") return <HunkBanner range={row.range} context={row.context} />;
               if (row.kind === "fold") {
+                const total = row.rows.length;
+                const shown = () => Math.min(total, revealed()[row.id] ?? 0);
                 return (
-                  <Show
-                    when={expanded().has(row.id)}
-                    fallback={<FoldExpander count={row.count} onExpand={() => expand(row.id)} />}
-                  >
-                    <For each={row.rows}>
-                      {(ctx) => (
-                        <UnifiedRow row={ctx} file={props.file} wrap={props.wrap} onCite={props.onCite} />
+                  <>
+                    <For each={row.rows.slice(0, shown())}>
+                      {(pair) => (
+                        <div class="grid grid-cols-2 divide-x divide-border/50">
+                          <SplitSide cell={pair.left} file={props.file} wrap={props.wrap} onCite={props.onCite} />
+                          <SplitSide cell={pair.right} file={props.file} wrap={props.wrap} onCite={props.onCite} />
+                        </div>
                       )}
                     </For>
-                  </Show>
+                    <FoldExpander
+                      count={total - shown()}
+                      onExpand={() => revealMore(row.id, total)}
+                      onCollapse={() => hideAll(row.id)}
+                    />
+                  </>
                 );
               }
-              return <UnifiedRow row={row} file={props.file} wrap={props.wrap} onCite={props.onCite} />;
+              return (
+                <div class="grid grid-cols-2 divide-x divide-border/50">
+                  <SplitSide cell={row.left} file={props.file} wrap={props.wrap} onCite={props.onCite} />
+                  <SplitSide cell={row.right} file={props.file} wrap={props.wrap} onCite={props.onCite} />
+                </div>
+              );
             }}
           </For>
-        }
-      >
-        <For each={splitRows()}>
-          {(row) => {
-            if (row.kind === "hunk") return <HunkBanner range={row.range} context={row.context} />;
-            if (row.kind === "fold") {
-              return (
-                <Show
-                  when={expanded().has(row.id)}
-                  fallback={<FoldExpander count={row.count} onExpand={() => expand(row.id)} />}
-                >
-                  <For each={row.rows}>
-                    {(pair) => (
-                      <div class="grid grid-cols-2 divide-x divide-border/50">
-                        <SplitSide cell={pair.left} file={props.file} wrap={props.wrap} onCite={props.onCite} />
-                        <SplitSide cell={pair.right} file={props.file} wrap={props.wrap} onCite={props.onCite} />
-                      </div>
-                    )}
-                  </For>
-                </Show>
-              );
-            }
-            return (
-              <div class="grid grid-cols-2 divide-x divide-border/50">
-                <SplitSide cell={row.left} file={props.file} wrap={props.wrap} onCite={props.onCite} />
-                <SplitSide cell={row.right} file={props.file} wrap={props.wrap} onCite={props.onCite} />
-              </div>
-            );
-          }}
-        </For>
+        </Show>
       </Show>
     </div>
   );
