@@ -110,10 +110,14 @@ export async function sessionRoute(
     // `workspace` is one directory's roots, for a sidebar group the page did
     // not reach. The limit still applies, and it counts that directory only.
     const workspace = url.searchParams.get("workspace") || undefined;
+    // `archived=1` reads the whole archive, not the archived rows that happen
+    // to sit inside the working list's page.
+    const archivedOnly = url.searchParams.get("archived") === "1";
     const fetched = store.listSessions({
       backend: url.searchParams.get("backend") ?? undefined,
       rootsOnly,
       workspace,
+      archivedOnly,
       exceptOrigins: deps.hiddenOrigins(),
       limit: requested + 1,
     });

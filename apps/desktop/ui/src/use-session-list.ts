@@ -51,6 +51,8 @@ import { refreshCachedView } from "./cached-view-refresh";
 const RECENT_SESSIONS_LIMIT = 200;
 /** The wide page: the most recent roots the server will return at once. */
 const ALL_SESSIONS_LIMIT = 2000;
+/** The archived band is its own read; this is the same ceiling as the wide page. */
+const ARCHIVED_SESSIONS_LIMIT = 2000;
 
 export type SidebarGroup = {
   key: string;
@@ -187,7 +189,7 @@ export function useSessionList(opts: {
   /** The page size the current scope asks the server for. */
   const pageLimit = () => (lens().scope === "all" ? ALL_SESSIONS_LIMIT : RECENT_SESSIONS_LIMIT);
   const [pageRead, setPageRead] = createSignal<number>();
-  const [data, { refetch, mutate }] = createResource(pageLimit, (n) => {
+  const [data, { refetch: refetchPage, mutate }] = createResource(pageLimit, (n) => {
     // `roots=1`: the sidebar renders roots only, so the limit has to count
     // roots. Paging unfiltered and dropping children in the client meant a
     // page could arrive filled with subagent sessions and render as an empty
@@ -203,6 +205,28 @@ export function useSessionList(opts: {
       return res;
     });
   });
+  /**
+   * Every archived root, read on its own.
+   *
+   * The band used to filter the one sidebar page: archived rows older than the
+   * newest page never appeared (so one busy directory could be the only
+   * archive visible), and its count described that slice alone. This query
+   * filters by the stored archive flag before the limit.
+   */
+  let archivedOpened = false;
+  const [archivedData, { refetch: refetchArchived, mutate: mutateArchived }] = createResource(async () => {
+    const path = `/sessions?limit=${ARCHIVED_SESSIONS_LIMIT}&roots=1&archived=1`;
+    const load = archivedOpened ? getJson<SessionsResponse>(path) : getJsonWhenUp<SessionsResponse>(path);
+    archivedOpened = true;
+    return load;
+  });
+
+  /** Refreshing the list refreshes the archive with it: one store, two reads. */
+  const refetch = () => {
+    void refetchPage();
+    void refetchArchived();
+  };
+
   /** The wide request reached the server's ceiling and there are still more. */
   const scopeCapped = () =>
     lens().scope === "all" &&
@@ -306,10 +330,10 @@ export function useSessionList(opts: {
   const sessions = () => library();
   const busySince = new Map<string, string>();
 
-  /** Archived roots, held the same way: the sidebar shows them in their own fold. */
+  /** Archived roots from their own read, held the same way: the sidebar shows them in their own fold. */
   const archived = createMemo((prev: SessionRow[] | undefined) =>
     holdRows(
-      (settled(data)?.sessions ?? []).filter((s) => !s.parent && s.archived === true && !s.deleted),
+      (settled(archivedData)?.sessions ?? []).filter((s) => !s.parent && s.archived === true && !s.deleted),
       prev,
       (s) => s.summary.session_id,
       sameValue,
@@ -676,6 +700,11 @@ export function useSessionList(opts: {
       // The stream owns the reconciling reread. Removing the row here as well
       // keeps a successful delete immediate when the stream is disconnected.
       mutate((current) =>
+        current
+          ? { ...current, sessions: current.sessions.filter((row) => row.summary.session_id !== id) }
+          : current,
+      );
+      mutateArchived((current) =>
         current
           ? { ...current, sessions: current.sessions.filter((row) => row.summary.session_id !== id) }
           : current,

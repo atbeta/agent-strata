@@ -544,6 +544,29 @@ describe("store", () => {
     s.close();
   });
 
+  test("listSessions archivedOnly reads flags before the limit and follows the latest one", () => {
+    const s = openStore(":memory:");
+    s.append([
+      mk("old", "session.started", { workspace: "/old" }, "2024-01-01T00:00:00Z"),
+      mk("old", "session.updated", { archived: true }, "2024-01-02T00:00:00Z"),
+      mk("a1", "session.started", { workspace: "/a" }, "2025-01-01T00:00:00Z"),
+      mk("a2", "session.started", { workspace: "/a" }, "2025-01-02T00:00:00Z"),
+      mk("a3", "session.started", { workspace: "/a" }, "2025-01-03T00:00:00Z"),
+    ]);
+    // The archived session is older than every session on the first page.
+    expect(s.listSessions({ rootsOnly: true, limit: 2 }).map((x) => x.session_id)).toEqual(["a3", "a2"]);
+    expect(s.listSessions({ rootsOnly: true, archivedOnly: true, limit: 2 }).map((x) => x.session_id)).toEqual(["old"]);
+    // The latest archive flag decides: unarchive hides it, archiving again shows it.
+    s.append([mk("old", "session.updated", { archived: false }, "2024-01-03T00:00:00Z")]);
+    expect(s.listSessions({ rootsOnly: true, archivedOnly: true })).toEqual([]);
+    s.append([mk("old", "session.updated", { archived: true }, "2024-01-04T00:00:00Z")]);
+    expect(s.listSessions({ rootsOnly: true, archivedOnly: true }).map((x) => x.session_id)).toEqual(["old"]);
+    // A deleted session is not in the archive list.
+    s.append([mk("old", "session.deleted", {}, "2024-01-05T00:00:00Z")]);
+    expect(s.listSessions({ rootsOnly: true, archivedOnly: true })).toEqual([]);
+    s.close();
+  });
+
   test("listSessions filters by workspace in SQL before the limit applies", () => {
     const s = openStore(":memory:");
     s.append([

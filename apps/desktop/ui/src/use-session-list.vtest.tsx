@@ -36,7 +36,12 @@ function mountController(
   leave?: () => void,
 ): { ctl: SessionListCtl; requests: () => number } {
   let requests = 0;
-  vi.stubGlobal("fetch", () => {
+  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+    const url = String(input);
+    // The archive band has its own read; the tests here count page requests.
+    if (url.includes("archived=1")) {
+      return Promise.resolve(Response.json({ sessions: [], aggregate: { total: { cost_usd: 0, input: 0, output: 0 } } }));
+    }
     requests += 1;
     return Promise.resolve(
       Response.json({ sessions: [row], aggregate: { total: { cost_usd: 0, input: 0, output: 0 } } }),
@@ -97,7 +102,13 @@ test("a failed background delete restores the row without another list request",
 test("the lens range asks for the recent or the wide page, and reset returns to recent", async () => {
   const urls: string[] = [];
   vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
-    urls.push(String(input));
+    const url = String(input);
+    if (url.includes("archived=1")) {
+      return Promise.resolve(
+        Response.json({ sessions: [], aggregate: { total: { cost_usd: 0, input: 0, output: 0 } }, more: false }),
+      );
+    }
+    urls.push(url);
     return Promise.resolve(
       Response.json({
         sessions: [],
@@ -126,6 +137,43 @@ test("the lens range asks for the recent or the wide page, and reset returns to 
   await vi.waitFor(() => expect(urls).toHaveLength(3));
   expect(urls[2]).toContain("limit=200&roots=1");
   expect(ctl!.scopeCapped()).toBe(false);
+});
+
+test("archived roots come from their own read, not the sidebar page", async () => {
+  const urls: string[] = [];
+  const archivedRow: SessionRow = {
+    ...row,
+    archived: true,
+    summary: {
+      ...row.summary,
+      session_id: "opencode:z",
+      workspace: "/elsewhere",
+      title: "old archive",
+      last_ts: "2024-01-01T00:00:00Z",
+    },
+  };
+  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+    const url = String(input);
+    urls.push(url);
+    return Promise.resolve(
+      Response.json({
+        sessions: url.includes("archived=1") ? [archivedRow] : [row],
+        aggregate: { total: { cost_usd: 0, input: 0, output: 0 } },
+        more: false,
+      }),
+    );
+  });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  let ctl: SessionListCtl | undefined;
+  dispose = render(() => {
+    ctl = useSessionList({ extraDirs: () => [], clock: () => 0, activeId: () => undefined });
+    return <></>;
+  }, host);
+  await vi.waitFor(() => expect(ctl!.archived()).toHaveLength(1));
+  expect(ctl!.archived()[0]!.summary.session_id).toBe("opencode:z");
+  expect(ctl!.archived()[0]!.summary.workspace).toBe("/elsewhere");
+  expect(urls.some((url) => url.includes("archived=1") && url.includes("roots=1"))).toBe(true);
 });
 
 test("a project's older sessions load on demand and fill its group", async () => {
