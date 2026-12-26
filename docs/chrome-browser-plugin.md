@@ -138,7 +138,7 @@ Bridge 复用现有 service 端口的插件 WS 升级路径，不另开端口。
 >
 > 1.6（2026-12-23）补任务闭环与恢复：新增 `browser_wait_response`（完整 URL glob、方法、状态、frame、`after` 序号、最长 30 秒等待，先查已有缓冲再等新响应，结果不带 headers/body）与 `browser_assert`（页面条件与响应条件共用等待语义，未满足返回 `isError`）；`click_element` / `fill_element` / `press_key` / `navigate_page` 新增 `expect`，动作前先记录网络序号基线，再并行验证响应与页面条件。新增 `browser_history`，每会话内存保留最近 50 次调用的工具、页面、耗时、结果和错误码，不记录输入正文、selector、URL、Cookie、headers 或 body。所有抛出的工具失败保留可读消息并追加 `Failure: {code, action, actionSent, outcome, retryable, hint}`；已发出或结果未知的写操作禁止自动重试，明确的前置错误（如 stale ref）标为 `not_sent`。这些能力与后续人工接管、场景能力同属一次 1.6.0 发布。
 >
-> 同一 1.6 发布补人工接管与只读诊断：新增 `browser_handoff`，在页面顶部显示纯文本原因后复用扩展本地停止、detach 和撤权路径；shared 模式下该页持续排除，只有读者显式重新授权才能恢复，标签页保持打开。新增 `browser_doctor`，可诊断 paused/blocked 页，汇总扩展、grant、attach、文档、最近失败请求、控制台错误和会话 history，返回 network/console 的 seq 指针，不自动修复。插件通过现有 `systemPrompt` hook 注入简短工作流（快照 → 动作 expect → assert；失败查 history/doctor；人工步骤 handoff；结果未知不重试），远程/无人值守等被禁止会话不注入。人工接管与诊断不使用独立版本门槛，1.6.0 即可使用。
+> 同一 1.6 发布补人工接管与只读诊断：新增 `browser_handoff`，在页面顶部显示纯文本原因后复用扩展本地停止、detach 和撤权路径；shared 模式下该页持续排除，只有读者显式重新授权才能恢复，标签页保持打开。新增 `browser_doctor`，可诊断 paused/blocked 页，汇总扩展、grant、attach、文档、最近失败请求、控制台错误和会话 history，返回 network/console 的 seq 指针，不自动修复。插件通过现有 `systemPrompt` hook 注入简短工作流（快照 → 动作 expect → assert；失败查 history/doctor；人工步骤 handoff；结果未知不重试），网页端和远程后端会话不注入。人工接管与诊断不使用独立版本门槛，1.6.0 即可使用。
 >
 > 同一 1.6 发布补受限场景能力：新增 `browser_emulate`（媒体、offline/弱网、CPU，按 tab 隔离，reset/release/stop/detach 恢复，不复位 viewport）、`browser_downloads`（CDP 按 frame + 动作时间窗关联，只查询匹配下载 id，不列既有历史、不读文件内容）、`browser_paste_secret` 和白名单 `browser_batch`。插件新增 `protectedOrigins` 精确 origin 设置；统一 authorizer 支持插件动态审批、批准后的一次性内部凭据及嵌套调用展开，HTTP/MCP 共用。受保护写入/脚本必须新鲜审批，Bridge 签发 30 秒、绑定 tab/tool 的票据，扩展动作前消费；framed 动作保守审批。秘密粘贴每次强制审批，短暂打开聚焦的扩展小窗满足 Chrome 剪贴板读取限制，内容不进参数、结果、history 或审计。batch 最多 12 步、总预算 90 秒，宿主先逐步执行策略/审批，再顺序执行，失败、取消或导航即停。扩展新增 `downloads` 与 `clipboardRead` 权限，不申请 clipboardWrite。工具数 30 → 39，扩展/插件统一为 1.6.0，所有新增能力的最低扩展版本均为 1.6.0。
 >
@@ -156,11 +156,11 @@ Bridge 复用现有 service 端口的插件 WS 升级路径，不另开端口。
 
 网页文字与控制台内容按外部输入处理，不能据此扩大工具权限。页面快照和截图可能进入模型上下文及会话记录，授权界面应说明数据去向。审计只记会话、操作类型、脱敏来源、授权决定和结果。配对凭据、输入正文、Cookie、请求头和响应正文不得进入审计日志。
 
-远程后端、网页端和无人值守的定时任务默认不能控制本机 Chrome。即使同一工作区已有授权，子会话也需单独授权。由本机服务执行这些限制，不能只靠隐藏界面入口。
+本机桌面会话共享同一套标签页授权，包括目标自动续跑、定时任务及其子会话。逐页移交模式下，只有手动移交或会话打开的标签页可用。共享模式下，所有普通 HTTP(S) 标签页自动加入。受保护站点的写入和脚本执行、剪贴板秘密粘贴仍需逐次确认，超时拒绝。服务端拒绝网页端、远程后端和来源不明的会话。
 
 ## 对现有安装的影响
 
-应用已稳定发布，本方案按「存量用户升级零行为变化」设计。
+已启用插件的用户升级后，已有的标签页授权也适用于本机目标自动续跑和定时任务。原有授权模式保持不变。
 
 - **默认关闭，随版本静默发布。** 升级后只多一个关闭的设置条目：无新工具、无提示词注入、无路由与 WS 端点——host 只转发运行中的插件。出厂即关与禁用边界（工具表为空、路由 404、数据保留）已有 memory 插件的用例先例。
 - **无迁移、无新端口、无 shell 改动。** 配对凭据与授权记录存插件自有数据目录，不动 events.db；Bridge 复用现有端口；不捆绑浏览器二进制，更新增量小。回滚就是设置里的开关：禁用后工具与路由消失、数据保留，重新启用恢复；降级到旧版本无视插件目录，无害。

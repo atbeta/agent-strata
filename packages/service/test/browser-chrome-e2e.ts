@@ -718,7 +718,7 @@ async function main(): Promise<void> {
   // real cross-site OOPIF process swap (including Page.frameDetached reason="swap").
   otherOrigin = `http://localhost:${otherSite.port}`;
 
-  // Seed a session whose recorded origin makes it a local one.
+  // Run as a local scheduled turn, including the real approval checks below.
   writeFileSync(
     join(desktop, "policy.json"),
     JSON.stringify({ version: 1, default: "ask", rules: [{ id: "e2e", effect: "allow", tool: "browser_*" }] }),
@@ -743,6 +743,14 @@ async function main(): Promise<void> {
         data: { title: "Browser E2E", workspace: work },
         ts: "2026-01-01T00:00:01.000Z",
       } as EventInput),
+      makeEvent({
+        id: "e2e:scheduled",
+        session_id: SESSION,
+        source: { backend: "opencode", native_id: "ses_e2e_browser" },
+        type: "turn.user",
+        data: { turn_id: "nightly", content: [{ type: "text", text: "[scheduled: nightly]\n\nRun browser checks" }] },
+        ts: "2026-01-01T00:00:02.000Z",
+      }),
     ],
     { origin: sessionOrigin({ backend: "opencode", placement: "embed" }), claimOrigin: true },
   );

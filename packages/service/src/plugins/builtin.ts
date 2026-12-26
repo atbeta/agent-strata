@@ -10,25 +10,6 @@
 // Third-party plugins (M4) are the case a directory scan is for, and the
 // manifest format they will be read with is the same one these use.
 //
-// The browser plugin is deliberately *not* here. It is a real capability built
-// on this seam, but it is not ready to ship: the panel's frame path can wedge
-// a rail, and a capability nobody can switch off from a menu should not be in
-// the box. It lives on `local/browser-plugin` until that is settled.
-//
-/** Why a session may not hold a page in the reader's local Chrome, or undefined when it may. */
-export function browserSessionBlocked(options: BuiltinOptions, sessionId: string): string | undefined {
-  if (options.webMode === true) {
-    return "The web UI cannot control Chrome on this machine by default. Use the desktop app to grant a page.";
-  }
-  if (options.isLocalSession && !options.isLocalSession(sessionId)) {
-    return "This session's backend runs on another machine, so it cannot control Chrome on this machine.";
-  }
-  if (options.isAutonomousSession?.(sessionId)) {
-    return "This session is running unattended (a schedule or a goal), so it cannot control the reader's Chrome. Grant the page to a session the reader is using directly.";
-  }
-  return undefined;
-}
-
 // The `echo` reference plugin is deliberately *not* here. It exists to prove
 // that a capability is a package and a line of registration, and a proof that
 // ships is a tool every user sees: its three tools would appear in the tool
@@ -64,7 +45,7 @@ export interface BuiltinOptions {
   isPending?: ScheduleHost["isPending"];
   pendingToolAsk?: ScheduleHost["pendingToolAsk"];
   /** Whether a session's backend runs on this machine (remote backends cannot drive local Chrome). */
-  isLocalSession?: (sessionId: string) => boolean;
+  isLocalSession: (sessionId: string) => boolean;
   /** Whether a session is unattended (an active goal or a scheduler's turn). */
   isAutonomousSession?: (sessionId: string) => boolean;
   /** The service is being served in web mode; browser control is desktop-only. */
@@ -113,6 +94,20 @@ export interface BuiltinOptions {
     /** archive or restore a session (backend must support manage) */
     archive(sessionId: string, archived: boolean): Promise<void>;
   };
+}
+
+/** All local desktop sessions share Chrome grants, including goals and scheduled runs. */
+export function browserSessionBlocked(
+  options: Pick<BuiltinOptions, "webMode" | "isLocalSession">,
+  sessionId: string,
+): string | undefined {
+  if (options.webMode === true) {
+    return "The web UI cannot control Chrome on this machine by default. Use the desktop app to grant a page.";
+  }
+  if (!options.isLocalSession(sessionId)) {
+    return "This session's backend runs on another machine, so it cannot control Chrome on this machine.";
+  }
+  return undefined;
 }
 
 export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {

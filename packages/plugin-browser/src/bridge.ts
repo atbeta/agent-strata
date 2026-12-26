@@ -91,8 +91,7 @@ export interface BrowserBridgeOptions {
   logger?: Logger;
   /**
    * Why this session may not hold a local Chrome page, or undefined when it
-   * may. Remote backends, web-mode use and unattended sessions are refused
-   * here — at the execution boundary, not by hiding a button.
+   * may. The service refuses remote backends and web-mode use here.
    */
   sessionBlocked?: (sessionId: string) => string | undefined;
   requestTimeoutMs?: number;

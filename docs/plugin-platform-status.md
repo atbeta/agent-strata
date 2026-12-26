@@ -175,7 +175,7 @@ curl -s localhost:7791/plugins | jq -r '.plugins[] | "\(.id) \(.state)"'
 - **“这个页签我在用”= 每会话当前页指针。** 会话选一次 `page` 就记住它；只有一个共享页时也会自动选上；之后 tool 可省略 `page`；`browser_tabs` / `browser_status` 把它标成 “this session's current page”。它是便利指针不是锁：其它会话也能同时使用同一页。`browser_open` 自动把它设成本会话的当前页。
 - 能力随授权全部打开：截图、console、network 不再有单独开关。console 只缓冲最多 200 条；network 最多 250 条、只输出方法、去掉 query/fragment 的 origin+path、状态、耗时、类型，不存 headers/body。扩展 attach 时总是 enable Page/Runtime/Log/Network。
 - 快照给可交互元素打 `data-strata-ref`，window 上放随机 doc id；动作前核对 ref 所属文档与当前文档，刷新/导航后旧 ref 报 stale（扩展 `Page.frameNavigated` 时清 refDoc）。**跨来源导航不再暂停**：页签本身就是授权；`browser_open` 本来就能直接开任意 URL，确认来源只是额外摩擦。导航后 `grant.origin` 跟着新来源更新并保持 active；非 http(s) 页面会暂停，等标签回到 http(s) 自动恢复。调试器被 DevTools 等占用 → `blocked` + 可读原因，设置页「重试」；attach 失败同理。JS dialog 自动取消（不替用户 accept）并在下一次 snapshot 里说明；密码字段的值从不进 snapshot。
-- 会话边界在服务端 `browserSessionBlocked` 执行：web 模式、远程后端（本地 driver 的 machineTier；driver 不在时回退看会话记录的 origin，未知按不本机算）、无人值守（活跃 goal 或最近一轮是 `[scheduled:` 的提示）连 `browser_status`/`browser_tabs` 都调不了。页面共享，边界在会话进入工具时检查。`isLocalSession` / `isAutonomousSession` / `webMode` 由 `BuiltinOptions` 注入。
+- 服务端 `browserSessionBlocked` 根据 `webMode` 和 `isLocalSession` 拒绝网页端和非本机后端。优先看 driver 的 machineTier，driver 不在时回退到会话记录的 origin，来源未知时拒绝。本机目标自动续跑、定时任务、子会话与手动会话共享标签页授权，均遵循工具策略和逐次审批。
 
 **扩展侧接管**
 
@@ -258,7 +258,7 @@ bun test packages && bun run test:ui
 - **`browser_batch`**：1–12 个白名单步骤，禁止 batch 嵌套及 navigate/open/evaluate/route/close；宿主先逐步跑 deny/allow/动态审批并把票据保留在展开计划中，Bridge 顺序执行前为每步重新签发一次性票据并逐步写 history。失败、取消、90 秒预算或 main-frame navEpoch 改变即停。
 - **`browser_handoff`**：给页面显示纯文本原因与恢复提示，然后走扩展本地 `stops`、detach、`grant.revoke`；paused/blocked 页也可交还（无 debugger 时横幅失败不影响释放）；Bridge 在 shared 模式把 tab 加入排除列表并持久化，标签页不关闭，后续动作拒绝，读者显式 re-grant 才恢复。横幅注入失败不影响停止。未增加全局快捷键。
 - **`browser_doctor`**：只读汇总扩展版本、grant/attach、脱敏文档地址、最近 5 个失败请求与控制台错误、pending/route/emulation/trace 状态及本会话最近失败；paused/blocked 页也可诊断，不返回 headers/body，不执行修复。
-- **运行期指引**：manifest 启用现有 `systemPrompt` hook，注入快照 → expect/assert → history/doctor → handoff 的短流程，以及未知写操作不自动重试、动作已执行但 expect 失败时也不自动重试；`sessionBlocked` 命中的远程/无人值守会话不注入。
+- **运行期指引**：manifest 启用现有 `systemPrompt` hook，注入快照 → expect/assert → history/doctor → handoff 的短流程，以及未知写操作不自动重试、动作已执行但 expect 失败时也不自动重试；`sessionBlocked` 命中的网页端和非本机会话不注入。
 - **响应等待与断言**：新增 `browser_wait_response` 和 `browser_assert`。响应按完整 URL glob、方法、状态与 frame 匹配，可传 `after` 排除旧请求；`browser_assert` 默认从最近一次动作前的网络序号开始匹配（可显式 `after`，`0` 查缓冲历史）；先查最近 250 条网络缓冲再等待，快速响应不会丢。断言复用 `wait_for` 的 text/text_gone/selector/state/url_contains，失败返回 `isError`，不执行任意 JavaScript。
 - **动作级 `expect`**：click/fill/press/navigate 可在同一调用里要求响应和页面条件。Bridge 在动作前通过现有网络列表记录序号基线，动作成功后并行等待两类条件；动作失败则不检查 expect；动作成功但条件失败时结果说明动作已执行，history 记 `unverified` / `expectation_failed`。shared 页签内响应只表示序号窗口内匹配，不声称已证明请求与动作的因果关系。
 - **结构化失败**：工具错误保留可读消息，并追加 `Failure: {code, action, actionSent, outcome, retryable, hint}`。扩展明确的前置错误标为 `not_sent`；已发送请求的异常、超时与中断标为 `unknown`，写操作不自动重试。

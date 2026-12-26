@@ -15,6 +15,8 @@ const SESSION_A = "opencode:ses_browser_a";
 const SESSION_B = "opencode:ses_browser_b";
 const SESSION_REMOTE = "opencode:ses_browser_remote";
 const SESSION_GOAL = "opencode:ses_browser_goal";
+const SESSION_SCHEDULED = "opencode:ses_browser_scheduled";
+const SESSION_CHILD = "opencode:ses_browser_child";
 const TABS = [
   testTab(1, "https://example.com/page", "Example page"),
   testTab(2, "https://example.org/docs?q=1", "Docs"),
@@ -162,6 +164,26 @@ describe("browser plugin over the service", () => {
         data: { text: "watch the deploy" },
         ts: "2026-01-01T00:00:02.000Z",
       } as EventInput),
+    ]);
+    add(SESSION_SCHEDULED, "ses_browser_scheduled", localOrigin, [
+      makeEvent({
+        id: "scheduled:turn",
+        session_id: SESSION_SCHEDULED,
+        source: { backend: "opencode", native_id: "ses_browser_scheduled" },
+        type: "turn.user",
+        data: { turn_id: "nightly", content: [{ type: "text", text: "[scheduled: nightly]\n\nCheck the deploy" }] },
+        ts: "2026-01-01T00:00:02.000Z",
+      }),
+    ]);
+    add(SESSION_CHILD, "ses_browser_child", localOrigin, [
+      makeEvent({
+        id: "child:parent",
+        session_id: SESSION_CHILD,
+        source: { backend: "opencode", native_id: "ses_browser_child" },
+        type: "session.updated",
+        data: { parent_session_id: SESSION_SCHEDULED },
+        ts: "2026-01-01T00:00:02.000Z",
+      }),
     ]);
     store.close();
 
@@ -341,13 +363,30 @@ describe("browser plugin over the service", () => {
     expect(bTabs.output).toContain(pageB);
     expect(bTabs.output).toContain("shared by every allowed session");
 
-    // Remote backends and unattended sessions are still refused at the boundary.
+    // Remote backends cannot use local grants or get the Chrome workflow.
     const remoteCall = await callTool("status", {}, SESSION_REMOTE);
     expect(remoteCall.is_error).toBe(true);
     expect(remoteCall.output).toMatch(/another machine/);
-    const goalCall = await callTool("status", {}, SESSION_GOAL);
-    expect(goalCall.is_error).toBe(true);
-    expect(goalCall.output).toMatch(/unattended/);
+    const prompt = await json<{ text: string }>(`/hooks/system-prompt?session=${encodeURIComponent(SESSION_REMOTE)}`);
+    expect(prompt.text).not.toContain("Chrome workflow");
+  });
+
+  test("local goals, scheduled turns and their children can act on the same granted tabs", async () => {
+    const clicked: unknown[] = [];
+    browser!.handlers.set("page.click", ({ tabId }) => {
+      clicked.push(tabId);
+      return { ok: true };
+    });
+    for (const session of [SESSION_GOAL, SESSION_SCHEDULED, SESSION_CHILD]) {
+      const prompt = await json<{ text: string }>(`/hooks/system-prompt?session=${encodeURIComponent(session)}`);
+      expect(prompt.text).toContain("Chrome workflow");
+      const tabs = await callTool("tabs", {}, session);
+      expect(tabs.output).toContain(pageA);
+      expect(tabs.output).not.toContain("Local app"); // tab 3 was never handed over
+      const click = await callTool("click_element", { page: pageA, selector: "#save" }, session);
+      expect(click.is_error).toBeFalsy();
+    }
+    expect(clicked).toEqual([1, 1, 1]);
   });
 
   test("snapshot, click, fill, press, scroll, wait, screenshot, console and network go through the bridge", async () => {
@@ -660,6 +699,7 @@ describe("browser plugin over the service", () => {
     const listed = await callTool("tabs", {}, SESSION_B);
     expect(listed.output).toContain("Example page");
     expect(listed.output).toContain("Docs");
+    expect((await callTool("tabs", {}, SESSION_SCHEDULED)).output).toContain("Local app");
 
     ext.handlers.set("page.open", async () => {
       ext.event({ type: "tabs", tabs: [...TABS, testTab(9, "https://new.example/", "New tab")] });
@@ -693,6 +733,7 @@ describe("browser plugin over the service", () => {
 
     await api("/plugins/browser/access-mode", { method: "PATCH", body: JSON.stringify({ mode: "strict" }) });
     await waitFor(async () => (await state()).grants.length === 0, "shared grants to leave in handoff mode");
+    expect((await callTool("tabs", {}, SESSION_SCHEDULED)).output).not.toContain("Local app");
   });
 });
 
@@ -706,23 +747,9 @@ function snapshotValue() {
   };
 }
 
-
-describe("the browser session gate", () => {
-  const base = {
-    dataDir: "/tmp/unused",
-    workspaceOf: () => undefined,
-    workspaces: async () => [],
-    sessions: { list: () => [], searchSessions: async () => ({ sessions: [], more: false }), view: () => ({}) },
-    worktree: { delegate: async () => ({}) },
-    sessionControl: { connections: () => [], connectionOf: () => undefined, create: async () => ({}), prompt: async () => {} },
-  } as unknown as Parameters<typeof browserSessionBlocked>[0];
-
-  test("web mode, remote backends and unattended sessions are refused with readable reasons", () => {
-    expect(browserSessionBlocked({ ...base, webMode: true }, "s1")).toContain("web UI");
-    expect(browserSessionBlocked({ ...base, isLocalSession: () => false }, "s1")).toContain("another machine");
-    expect(
-      browserSessionBlocked({ ...base, isLocalSession: () => true, isAutonomousSession: () => true }, "s1"),
-    ).toContain("unattended");
-    expect(browserSessionBlocked({ ...base, isLocalSession: () => true }, "s1")).toBeUndefined();
-  });
+test("only local desktop sessions can use Chrome", () => {
+  const local = { isLocalSession: () => true };
+  expect(browserSessionBlocked({ ...local, webMode: true }, "s1")).toContain("web UI");
+  expect(browserSessionBlocked({ isLocalSession: () => false }, "s1")).toContain("another machine");
+  expect(browserSessionBlocked(local, "s1")).toBeUndefined();
 });
