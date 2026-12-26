@@ -1049,6 +1049,136 @@ describe("a goal continues the session when it goes idle", () => {
     run.stop();
   });
 
+  test("overlapping reader sends replay an idle the accepted send suppressed", async () => {
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const secondHeld = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    const run = await boot({
+      "/session/ses_g/prompt_async": async (_url, req) => {
+        const body = await req.text();
+        if (body.includes("first try")) {
+          await firstHeld;
+          return new Response(null, { status: 204 });
+        }
+        if (body.includes("second try")) {
+          await secondHeld;
+          return new Response(null, { status: 500 });
+        }
+        return new Response(null, { status: 204 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    // The reader's own sends land on the same route, so count the goal's own.
+    const continuations = () => run.prompts().filter((prompt) => prompt.body.includes("The session has a goal"));
+    const waitForContinuations = async (n: number) => {
+      for (let i = 0; i < 40 && continuations().length < n; i++) await Bun.sleep(15);
+    };
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    const first = run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "first try" });
+    const second = run.post(`/sessions/${encodeURIComponent(sid)}/prompt`, { text: "second try" });
+    await Bun.sleep(15);
+    // An idle between the two sends is suppressed: nothing may race them.
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:03Z");
+    await Bun.sleep(20);
+    expect(continuations()).toHaveLength(1);
+    releaseFirst();
+    expect((await first).status).toBe(200);
+    releaseSecond();
+    expect((await second).status).toBe(502);
+    // The refused send is the last one out, so the idle it suppressed must replay.
+    await waitForContinuations(2);
+    expect(continuations()).toHaveLength(2);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
+  test("compacting after a kick is not a new run, so the next idle sends no second continuation", async () => {
+    const run = await boot();
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "compacting" }, "2026-01-01T00:00:02Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:03Z");
+    await Bun.sleep(40);
+    expect(run.prompts()).toHaveLength(1);
+    // busy really is a new run: the idle after it continues.
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:04Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:05Z");
+    await run.waitFor(2);
+    expect(run.prompts()).toHaveLength(2);
+    run.stop();
+  });
+
+  test("compacting during an in-flight abort does not erase the idle that abort suppressed", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = await boot({
+      "/session/ses_g/abort": async () => {
+        await held;
+        return new Response(null, { status: 500 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    const aborting = run.post(`/sessions/${encodeURIComponent(sid)}/abort`);
+    await Bun.sleep(20);
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "compacting" }, "2026-01-01T00:00:04Z");
+    // The projection leaves the session idle and failed; nothing else will decide.
+    run.append("session.error", { error: null }, "2026-01-01T00:00:05Z");
+    await Bun.sleep(20);
+    expect(run.prompts()).toHaveLength(1);
+    release();
+    expect((await aborting).status).toBe(502);
+    await run.waitFor(2);
+    expect(run.prompts()).toHaveLength(2);
+    expect((await run.view()).goal_paused).toBeUndefined();
+    run.stop();
+  });
+
+  test("a retry parked by a pending ask still wakes after a refused abort replayed its idle", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run = await boot({
+      "/session/ses_g/abort": async () => {
+        await held;
+        return new Response(null, { status: 500 });
+      },
+    });
+    await run.goal("PUT", "ship the fix");
+    await run.waitFor(1);
+    run.append("session.status", { state: "busy" }, "2026-01-01T00:00:02Z");
+    run.append("session.error", { error: { message: "fetch failed" } }, "2026-01-01T00:00:03Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:04Z");
+    // A pending ask parks the retry: its timer fires, nothing is sent, the entry stays.
+    run.append("permission.requested", { request_id: "perm_1", tool: "bash", input: {} }, "2026-01-01T00:00:05Z");
+    await Bun.sleep(60);
+    expect(run.prompts().filter((prompt) => prompt.body.includes("previous step failed"))).toHaveLength(0);
+    const aborting = run.post(`/sessions/${encodeURIComponent(sid)}/abort`);
+    await Bun.sleep(20);
+    run.append("permission.resolved", { request_id: "perm_1", decision: "allow", by: "user" }, "2026-01-01T00:00:06Z");
+    run.append("session.status", { state: "idle" }, "2026-01-01T00:00:07Z");
+    await Bun.sleep(20);
+    expect(run.prompts()).toHaveLength(1);
+    release();
+    expect((await aborting).status).toBe(502);
+    // The replayed idle is the same failed run, but the goal must not stop here.
+    await run.waitFor(2);
+    expect(run.prompts().filter((prompt) => prompt.body.includes("previous step failed"))).toHaveLength(1);
+    expect((await run.view()).goal_blocked).toBeUndefined();
+    run.stop();
+  });
+
   test("a reader send overlapping an in-flight abort does not leave stale abort flags", async () => {
     let releaseAbort!: () => void;
     const abortHeld = new Promise<void>((resolve) => {

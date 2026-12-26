@@ -64,8 +64,22 @@ export class GoalRunner {
 
   handleEvent(event: EventInput): void {
     if (event.type === "session.status" && event.data.state !== "idle") {
-      this.goalKicked.delete(event.session_id);
+      // The projector drops session_error for any active work, and the
+      // structured fields kept for the next failure have to go with it: a
+      // stale 401 must never make a later transient failure look fatal. The
+      // counted failure is superseded the same way, so a later idle may count
+      // a new one instead of parking on the old.
       this.lastError.delete(event.session_id);
+      const retry = this.retries.get(event.session_id);
+      if (retry) retry.awaitingNewRun = false;
+    }
+    // Only a run that actually started proves a kicked continuation landed and
+    // supersedes what an in-flight hold suppressed. `retry` and `compacting`
+    // can arrive between a kick and the busy it waits for: clearing there
+    // would send a second continuation, and would drop the idle a refused
+    // abort or send still has to replay.
+    if (event.type === "session.status" && event.data.state === "busy") {
+      this.goalKicked.delete(event.session_id);
       const send = this.sends.get(event.session_id);
       if (send) {
         send.heldTimer = false;
@@ -73,8 +87,6 @@ export class GoalRunner {
       }
       const abort = this.aborts.get(event.session_id);
       if (abort) abort.missedIdle = false;
-      const retry = this.retries.get(event.session_id);
-      if (retry) retry.awaitingNewRun = false;
     }
     // A session error proves the kicked run reached the backend; without this
     // a second idle would still be suppressed by the first continuation.
@@ -234,8 +246,9 @@ export class GoalRunner {
     const state = this.sends.get(sessionId);
     if (!state) return;
     state.count -= 1;
-    state.heldTimer = false;
-    state.missedIdle = false;
+    // The flags belong to the hold, not to one send. A send still in flight can
+    // be refused, and that refusal has to replay what this acceptance would
+    // otherwise erase; the last send out is the one that decides.
     if (state.count <= 0) this.sends.delete(sessionId);
   }
 
@@ -261,19 +274,24 @@ export class GoalRunner {
     const retry = this.retries.get(sessionId);
     if (hold.missedIdle && !(hold.heldTimer && retry?.awaitingNewRun)) {
       this.consider(sessionId, true);
-      const again = this.retries.get(sessionId);
-      if (again && !again.timer) {
-        if (hold.heldTimer && this.retryStillWanted(sessionId)) this.armRetry(sessionId, again);
-        else this.dropRetryIfStopped(sessionId);
-      }
+      this.settleRetry(sessionId);
       return;
     }
-    if (!hold.heldTimer || !retry || retry.timer) return;
-    if (!this.retryStillWanted(sessionId)) {
-      this.dropRetryIfStopped(sessionId);
-      return;
-    }
-    this.armRetry(sessionId, retry);
+    if (!retry || retry.timer) return;
+    this.settleRetry(sessionId);
+  }
+
+  /**
+   * A released hold is the last thing that will look at this session, so a
+   * retry left parked here stops the goal for good. Arm it again while the
+   * goal still wants one; a goal that stopped keeps the old count and waits
+   * for its own next step.
+   */
+  private settleRetry(sessionId: string): void {
+    const retry = this.retries.get(sessionId);
+    if (!retry || retry.timer) return;
+    if (this.retryStillWanted(sessionId)) this.armRetry(sessionId, retry);
+    else this.dropRetryIfStopped(sessionId);
   }
 
   private goalStopped(view: SessionView | undefined): boolean {
