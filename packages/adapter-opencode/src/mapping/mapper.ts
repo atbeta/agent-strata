@@ -130,6 +130,10 @@ export class OpencodeMapper extends TurnsRuntime {
     const messageID = typeof props?.revert?.messageID === "string" ? props.revert.messageID : undefined;
     if (staged && !messageID) return [];
     const { s, out } = this.ensureSession(sessionID);
+    // Hydrate persisted title, workspace, archive flag and revert boundary
+    // before building the synthetic SessionInfo so a live revert frame right
+    // after reconnect does not clobber them or drop a revert clear.
+    this.seedMeta(s);
     const meta = this.syncMeta(
       s,
       {

@@ -99,6 +99,67 @@ describe("OpencodeMapper", () => {
     expect(new Set([archived[0]!.id, restored[0]!.id, archivedAgain[0]!.id]).size).toBe(3);
   });
 
+  test("a cold mapper seeds persisted metadata before live revert and cost-only updates", () => {
+    const prior = {
+      id: `opencode:${sid}:session.updated:100:seed`,
+      session_id: `opencode:${sid}`,
+      seq: 3,
+      ts: "2026-10-05T09:00:00.000Z",
+      type: "session.updated" as const,
+      source: { backend: "opencode" as const, native_id: sid },
+      data: {
+        title: "Saved title",
+        workspace: "/project-b",
+        archived: true,
+        revert: { turn_id: "msg_1" },
+      },
+    };
+    const m = new OpencodeMapper({
+      directory: "/default-root",
+      lastSessionUpdate: () => prior,
+    });
+
+    // An unchanged live session.updated (e.g. cost-only after reconnect) stays quiet.
+    const unchanged = m
+      .handle({
+        id: "evt_live_cost",
+        type: "session.updated",
+        properties: {
+          sessionID: sid,
+          info: {
+            id: sid,
+            directory: "/project-b",
+            title: "Saved title",
+            time: { created: 1, updated: 100, archived: 100 },
+            revert: { messageID: "msg_1" },
+          },
+        },
+      } as unknown as Event)
+      .filter((e) => e.type === "session.updated");
+    expect(unchanged).toEqual([]);
+
+    // A cold live revert.cleared right after reconnect keeps title/workspace/archived
+    // and emits an explicit revert: null clear.
+    const m2 = new OpencodeMapper({
+      directory: "/default-root",
+      lastSessionUpdate: () => prior,
+    });
+    const cleared = m2
+      .handle({
+        id: "evt_live_clear",
+        type: "session.revert.cleared",
+        properties: { sessionID: sid },
+      } as unknown as Event)
+      .filter((e) => e.type === "session.updated");
+    expect(cleared).toHaveLength(1);
+    expect(cleared[0]!.data).toMatchObject({
+      title: "Saved title",
+      workspace: "/project-b",
+      archived: true,
+      revert: null,
+    });
+  });
+
   test("session.updated emits only when title, directory, or archive changes", () => {
     const m = new OpencodeMapper();
     const created = Date.parse("2026-10-01T08:00:00.000Z");

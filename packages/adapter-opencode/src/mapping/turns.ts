@@ -299,26 +299,28 @@ export class TurnsRuntime {
     return adoptSession(this.sessions, sessionID);
   }
 
+  protected seedMeta(s: SessionState) {
+    if (s.metaSeen) return;
+    const prior = this.opts.lastSessionUpdate?.(s.casfId);
+    if (!prior) return;
+    s.metaSeen = true;
+    s.lastMetaId = prior.id;
+    if (prior.data.title !== undefined) s.title = prior.data.title;
+    if (prior.data.workspace !== undefined) s.workspace = prior.data.workspace;
+    if (prior.data.archived !== undefined) s.archived = prior.data.archived;
+    if (prior.data.parent_session_id !== undefined) s.parent = prior.data.parent_session_id;
+    if (prior.data.revert !== undefined) s.revertMessageID = prior.data.revert?.turn_id;
+  }
+
   protected syncMeta(
     s: SessionState,
     info: SessionInfo,
     source: "created" | "updated",
     discriminator?: string,
   ): EventInput | undefined {
-    // Seed a cold crawl from the latest durable update. An unchanged
-    // snapshot stays quiet, even when the last update was a live write.
-    if (!s.metaSeen && !discriminator) {
-      const prior = this.opts.lastSessionUpdate?.(s.casfId);
-      if (prior) {
-        s.metaSeen = true;
-        s.lastMetaId = prior.id;
-        s.title = prior.data.title;
-        s.workspace = prior.data.workspace;
-        s.archived = prior.data.archived;
-        s.parent = prior.data.parent_session_id;
-        s.revertMessageID = prior.data.revert?.turn_id;
-      }
-    }
+    // Seed a cold session from the latest durable update so both crawls and
+    // live frames compare against persisted metadata instead of an empty state.
+    this.seedMeta(s);
     return syncSessionMeta(s, info, source, discriminator);
   }
 

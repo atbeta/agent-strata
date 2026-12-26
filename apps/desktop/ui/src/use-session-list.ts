@@ -240,7 +240,7 @@ export function useSessionList(opts: {
   };
   const refetch = (options?: { activityOnly?: boolean }) => {
     void refetchPage();
-    if (!options?.activityOnly || archivedData.error) void refetchArchived();
+    if (!options?.activityOnly) void refetchArchived();
   };
 
   /** The wide request reached the server's ceiling and there are still more. */

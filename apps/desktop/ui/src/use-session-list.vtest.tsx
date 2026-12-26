@@ -217,12 +217,16 @@ test("the archive loads older summaries on demand and skips activity refreshes",
   ctl!.refetch({ activityOnly: true });
   await vi.waitFor(() => expect(pageReads).toBe(2));
   expect(offsets).toEqual([0, 1]);
-  // A failed refresh keeps the last good rows. Retrying after a restore
-  // replaces the loaded range, including the row that moved up a page.
+  // A failed refresh keeps the last good rows. Activity refreshes do not
+  // hammer the failing archive endpoint; retrying after a restore replaces
+  // the loaded range, including the row that moved up a page.
   offline = true;
   ctl!.refetch();
   await vi.waitFor(() => expect(host.textContent).toContain(t("error.sessionList")));
   expect(host.textContent).toContain("Older archive");
+  ctl!.refetch({ activityOnly: true });
+  await vi.waitFor(() => expect(pageReads).toBe(4));
+  expect(offsets).toEqual([0, 1, 0]);
   offline = false;
   restored = true;
   const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t("common.retry")));
