@@ -22,16 +22,18 @@ Cross-backend agent session layer: one canonical event format (CASF v0) that Ope
 | `@agent-strata/policy` | Permission policy engine (rules, glob/regex conditions, shell segmentation) |
 | `@agent-strata/adapter-acp` | ACP (ndjson subprocess) adapter: `AcpRecorder` + `connectAcpAgent` |
 | `@agent-strata/core` | Event-log consumers: `exportEvents` (CASF JSONL + redaction), `compareSessions` (per-turn two-agent diff) |
-| `@agent-strata/adapter-opencode` | opencode v1 event-stream adapter: `OpencodeMapper` + `connectOpencode` |
+| `@agent-strata/adapter-opencode` | OpenCode v1/v2 event-stream adapter: `OpencodeMapper` + `connectOpencode` |
 | `@agent-strata/service` | Local HTTP/SSE service over the layer: sessions/views/events query, compare, CASF export, a one-way handoff (`POST /sessions/:id/handoff`) that opens the briefing as a new session on a chosen connected backend, including the current one, live `/stream`, `/connect` for OpenCode (`baseUrl`) and ACP agents (`backend: "acp"`, `command`, `args`) — the desktop UI's backend |
 
 ## Apps
 
 `apps/desktop` — Tauri shell (v2 scaffold): spawns the strata service as a sidecar (and optionally an embedded `opencode serve` when `STRATA_OPENCODE_EMBED=1`), renders `ui/` (Vite + Solid): live fleet dashboard with FTS search, session detail timeline + replay scrubber, compare view, and a policy editor backed by `GET/PUT/DELETE /policy` + `POST /policy/test`. In an OpenCode session the composer completes workspace files with `@`, runs the backend's commands and the app's own session commands (`/compact`, `/undo`, `/share`, …) with `/`, takes pasted, dropped or picked images and PDFs (up to 5 MB each, 10 per prompt), and Tab switches the primary agent; ACP sessions send text. `bun run scripts/probe-composer.ts` sends the same parts through a running strata and OpenCode. See [Desktop app](#desktop-app) for the sidecar build step the shell requires.
 
-`connectOpencode` resolves only after the event stream is attached (first `server.connected` event, bounded by `connectTimeoutMs`, default 10s). `onEvent(evt)` is called after each raw event is ingested, for observing lifecycle events like idle.
+### OpenCode event streams
 
-v0 adapter-opencode limitations: only the v1 `/event` stream is consumed. Text and reasoning arrive as `message.part.delta`; readers get a snapshot of the message at most every 50ms, and the last one is sent even when the deltas stop. `bun run scripts/probe-stream.ts` checks this end to end against a running OpenCode and strata. A message that arrives before `session.created` still records a placeholder `session.started`; the later `session.created` publishes `session.updated` with the real directory, title, and parent. The SDK's SSE client retries dropped connections internally (exponential backoff); `stop()` aborts the in-flight fetch.
+`connectOpencode` waits for the event stream to attach within `connectTimeoutMs` (10 seconds by default). For v1, the [stream reader](packages/adapter-opencode/src/stream.ts) prefers `/global/event` across projects. If unavailable, it falls back to `/event`, follows individual directories and keeps retrying the global stream. The [v2 client](packages/adapter-opencode/src/v2-client.ts) uses the v2 event subscription and normalizes incoming frames for the same reader. Call `stop()` to close the connection.
+
+A message arriving before `session.created` records a placeholder `session.started`. The later creation event supplies the directory, title and parent. During [session import](packages/adapter-opencode/src/import.ts), a fresh metadata read can update the archive flag or title without advancing the transcript revision past the messages already fetched. The [v1 sync tests](packages/adapter-opencode/test/v1-update.test.ts) exercise delayed reads, rebuilds and reconnects. Run `bun run scripts/probe-stream.ts` to check streaming against a running OpenCode and Strata.
 
 ## Connecting an ACP agent
 

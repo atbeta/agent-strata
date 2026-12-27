@@ -1,13 +1,18 @@
 # 插件化平台：落地状态
 
-> 这份文件跟着 `plugin-platform.md` 走，但只记**做完的东西和它跟方案不一样的地方**。
-> 方案说什么、为什么，看那份；这里回答"现在代码里到底有什么、怎么验"。
+## 当前实现（v0.60.1）
 
-## 一句话
+[内置注册表](../packages/service/src/plugins/builtin.ts) 列出后台任务、开发进程、终端、浏览器、记忆、会话、工作树和调度。OpenCode 分别使用 [v1 shim](../plugins/strata-shim.ts) 和 [v2 shim](../plugins/strata-shim-v2.ts)。
+
+主干的浏览器插件通过 Strata Handoff 扩展和本机 Bridge 连接正在使用的 Chrome，默认关闭。授权模式、配对和重连见下文「Chrome 浏览器插件（连接正在使用的 Chrome）已落地」。工具清单以 [manifest](../packages/plugin-browser/src/manifest.ts) 为准。运行 `bun test packages/plugin-browser` 验证插件逻辑，再用 `bun run extension` 和 `bun run test:browser-e2e` 验证真实 Chrome。
+
+## M0–M3 阶段记录
+
+> 以下到 Chrome 扩展一节之前保留 [原方案](plugin-platform.md) 的验收历史。涉及 BrowserManager、自建 Chrome 和右栏投屏的路径与测试仅适用于旧原型。
 
 M0–M3 全部落地并通过检查（typecheck / lint / 包测试 / UI 测试 / cargo 测试）。侧车已实测能编译、启动、并在编译产物里跑通插件的工具。
 
-**浏览器插件不在主干。** 它是这套底座上的第二个真插件，也是 M1/M2 的验收对象，但它还没到能开的程度：右栏的帧路径会卡死（多因叠加，见下文"已知问题"），而一个没法从菜单里关掉的能力不该跟着出厂。它的完整实现、测试和这段期间的修复都在本地分支 `local/browser-plugin` 上，验证成熟后再合回来。主干保留插件底座和 dev 插件；面板契约里的帧面板 kind（`screencast`）也随它一起移出——这个构建只画数据面板（`logs` / `status`），声明了画不了的 kind 会在 manifest 校验时被拒，而不是变成一张空白 tab。
+当时的投屏原型保留在 `local/browser-plugin` 分支。右栏帧路径会卡死，相关问题与处理记录见文末。
 
 **底座第一期（foundation）已落地**：只铺底座、不加插件——store 的 workspace 过滤、session 操作抽取为 `session-ops.ts`、内置插件注入面 `BuiltinOptions.sessions`（只读）/ `sessionControl`（与 HTTP 路由同路径的 create/prompt）、`panel.resource` 契约。
 
@@ -158,7 +163,7 @@ curl -s localhost:7791/plugins | jq -r '.plugins[] | "\(.id) \(.state)"'
 
 **组成**
 
-- `packages/plugin-browser/src/`：`browser` 插件（出厂 `disabled`）——manifest、配对存储（`bridge.json`，0600，只存凭据 sha256 + 钉死的扩展 ID）、bridge/授权状态机、24 个工具（`status tabs snapshot_page wait_for click_element fill_element press_key scroll_page open navigate_page take_screenshot console_messages network release close` + 1.1 新增 `read_text evaluate_script resize route unroute record_trace save_pdf` + 1.2 新增 `hover_element drag_element`）、设置页路由。
+- [浏览器插件](../packages/plugin-browser/src/index.ts) 负责工具注册，[Bridge](../packages/plugin-browser/src/bridge.ts) 负责配对、授权和工具调度，[存储模块](../packages/plugin-browser/src/store.ts) 保存配对和同一次 Chrome 运行内的恢复信息。
 - `packages/plugin-browser/extension/`：MV3 扩展，`bun run extension` 用 Bun.build 输出 `extension/dist`（`background.js popup.html ui.css icons/`）。独立制品，不进 sidecar。右键菜单三项（交给 Agent Strata / 停止并释放此页面 / 全部停止）、popup（配对、当前标签页一键授权、已授权页面、逐页停止、全部停止、解除配对）、badge/title。没有会话选择页。`browser_open` 建的标签**不进 Chrome 标签组**（`Strata` 标签组 chip 即便一个也占半条 tab 的宽度；已去掉 `tabGroups` 权限）。受控状态改用极简标记：被授权页签的工具栏 Strata 图标上一个蓝点 `●`（连接异常仍是琥珀 `!`），popup 与设置页保留授权页列表。升级后首次收到 state 时对 `createdBy: agent` 的旧分组调 `chrome.tabs.ungroup` 清理（不需要 tabGroups 权限；用户自己给页签分的组不动）。
 - `packages/plugin-browser/extension/src/page-scripts.ts`：页面快照/点击/填写/等待的表达式；`background.ts` 是 service worker（单条 WS、0.5 分钟 alarm 重连、20s 应用层 ping、`chrome.debugger`；无 tabGroups）。
 - `apps/desktop/ui/src/browser-settings.tsx` + `browser-api.ts`：设置 → 插件 → Chrome 浏览器：连接状态、配对码倒计时（2s 轮询）、已配对扩展与撤销、授权列表（重试/释放）、选标签页授权（只选页签）、全部停止。中英 i18n。
@@ -173,7 +178,7 @@ curl -s localhost:7791/plugins | jq -r '.plugins[] | "\(.id) \(.state)"'
 
 - **两种授权模式**（2026-12-19 增加，`POST /access-mode` / 扩展 `access-mode.set` 切换，存 `bridge.json` 的 `accessMode`）：`strict` 是「逐页移交」——列表只含读者手动移交（或 `browser_open` 创建）的页；`shared` 是「共享所有标签页」——连接中的扩展上报的每个普通 http(s) tab 自动生成 `createdBy: "shared"` 的 grant，`browser_tabs` 和所有工具直接可用，无需逐页移交；新配对默认 `shared`，旧版无该字段的 `bridge.json` 按 `strict` 迁移。共享 grant 不在 `applyState` 时自动 attach（只标蓝点给已 attach/显式授权的页），首次工具调用才挂 debugger。共享模式下单个 tab 被停止/释放会记入 `excluded`（存 resume 记录），不会被下一次 tabs 事件重新加回；读者再次显式授权或切回 strict→shared 清空。**全部停止** 会清空所有 grants、excluded 和 resume，并把模式切回 `strict`（要恢复共享需再切一次 `shared`）；插件 disable 保留配对与 resume，重连后同一 Chrome 会话恢复。`browser_tabs` 列出全部可用页（`p_…` page id，Chrome tab id 从不交给模型）；任何通过会话边界的会话都能使用。`browser_open` 新建的 tab 有「会话创建」标记，只有它能被 `browser_close` 关；读者交的页只能 `browser_release`。删除会话不再回收共享页（它只清掉该会话的当前页指针）。
 - **“这个页签我在用”= 每会话当前页指针。** 会话选一次 `page` 就记住它；只有一个共享页时也会自动选上；之后 tool 可省略 `page`；`browser_tabs` / `browser_status` 把它标成 “this session's current page”。它是便利指针不是锁：其它会话也能同时使用同一页。`browser_open` 自动把它设成本会话的当前页。
-- 能力随授权全部打开：截图、console、network 不再有单独开关。console 只缓冲最多 200 条；network 最多 250 条、只输出方法、去掉 query/fragment 的 origin+path、状态、耗时、类型，不存 headers/body。扩展 attach 时总是 enable Page/Runtime/Log/Network。
+- 截图、控制台和网络没有独立授权开关。网络摘要只展示方法、去掉查询参数与片段的地址、状态等字段。按序号读取请求详情的范围与限制见下文 1.3。
 - 快照给可交互元素打 `data-strata-ref`，window 上放随机 doc id；动作前核对 ref 所属文档与当前文档，刷新/导航后旧 ref 报 stale（扩展 `Page.frameNavigated` 时清 refDoc）。**跨来源导航不再暂停**：页签本身就是授权；`browser_open` 本来就能直接开任意 URL，确认来源只是额外摩擦。导航后 `grant.origin` 跟着新来源更新并保持 active；非 http(s) 页面会暂停，等标签回到 http(s) 自动恢复。调试器被 DevTools 等占用 → `blocked` + 可读原因，设置页「重试」；attach 失败同理。JS dialog 自动取消（不替用户 accept）并在下一次 snapshot 里说明；密码字段的值从不进 snapshot。
 - 服务端 `browserSessionBlocked` 根据 `webMode` 和 `isLocalSession` 拒绝网页端和非本机后端。优先看 driver 的 machineTier，driver 不在时回退到会话记录的 origin，来源未知时拒绝。本机目标自动续跑、定时任务、子会话与手动会话共享标签页授权，均遵循工具策略和逐次审批。
 
@@ -313,7 +318,7 @@ bun test packages && bun run test:ui
 - ~~首次 click 偶尔“报告 clicked 但没生效”~~（1.1 已修）：原因是 `scroll-behavior: smooth` 页面上 `scrollIntoView` 还没停，坐标是旧的。现在滚动用 `behavior: "instant"`，并且点击前要求两次相隔 60ms 读到的方框一致（见下方 auto-wait）。
 - 本轮同时修了两件实测确认的问题：**后台标签的滚轮超时**（attach 时 `Emulation.setFocusEmulationEnabled`，否则 `Input.dispatchMouseEvent` 30s 不回）、以及**跨来源导航被多余地暂停/要求确认**（页签即授权，`browser_open` 本就能任意打开 URL；现在导航后更新 `grant.origin` 并保持 active，确认按钮/`pendingOrigin` 已删）。
 
-**与设计稿的偏差**
+**首版与设计稿的偏差（历史记录，授权恢复和超时以本节开头的现行规则为准）**
 
 - **授权模型改成「选页签即共享」**（2026-12-19）：原设计的「按会话独占 + read/interactive + 截图/控制台/网络三个开关」全部取消；所有通过会话边界的会话共享已授权页，改用每会话当前页指针表达“这个页签我在用”。理由：选会话+一堆权限开关太劝退，核心体验是“把这一页交出去”。
 - 首版只做 15 个工具 + 附件截图（1.1 增到 22 个，1.2 增到 24 个），没有 resources、没有 panel、没有 composer `@`/`+` 引用（设计稿把 composer 列为 fast-follow）、没有投屏。
@@ -326,7 +331,7 @@ bun test packages && bun run test:ui
 
 > [连接正在使用的 Chrome](chrome-browser-plugin.md) 记录了另一条产品路线，采用 Chrome 扩展和本机 Bridge。该方案已交付（见上节），下列问题与测试记录针对旧版投屏实现。
 
-主干不含这个包。分支上它是完整的：15 个工具、CDP 客户端、面板（`kind: "screencast"`，含契约里的枚举、`ScreencastPanel` 渲染器和输入路径）、以及一整套服务和 UI 用例。合回主干时要一起带回来的就是这些。
+旧分支实现了 15 个工具、CDP 客户端和 `screencast` 面板，配套服务和 UI 测试针对该原型。
 
 分支上尚未解决的问题，按发现顺序：
 
@@ -335,12 +340,11 @@ bun test packages && bun run test:ui
 3. **页面对话框**（已修）：`alert/confirm/prompt` 会冻住页面渲染器，没人回答就永久停帧。现在订阅 `Page.javascriptDialogOpening` 并回答。
 4. **右栏整体失去响应**（部分修）：指针捕获悬挂、面板抛错带倒同一批响应式更新、断流无法与"页面没重绘"区分 —— 三条都已处理（window 拖拽、`ErrorBoundary`、4 秒断流重连）。**但没有拿到可重复的现场**，所以只能算"堵住了已知路径"，不能算"证明已修"。
 
-下一步要做的：在分支上把这四条各自做出可重复的用例（尤其是第 4 条需要一个能复现"只卡右栏"的页面），再谈合并。
+该原型当时缺少可重复的右栏卡死用例，后续采用了扩展方案。
 
 ## 没做的
 
 - **M4**：`entry.kind: "process"`、`~/.agent-strata/plugins/` 扫描、scoped token、安装授权 UI、`iframe` panel kind。契约里的位置都留着（`entry` 是 discriminated union，`McpServer` 的传输面已具备）。
-- **OpenCode v2 shim 分支**：方案 §4.5 的"v2 变体（预留）"没有写。v2 的插件 API 未发布，写一个猜的适配层只会变成要维护的猜测。`strata-shim.ts` 里留了探测点。
 - **`tool.progress` 的最后一跳**：插件 emit → 宿主 → `/stream` → UI 的 store → 行内文本，前四段都有自动化用例（`progress-stream.test.ts` + `plugin-progress.test.ts`）；缺的是"行内真的渲染出百分比"那一段 DOM 断言，因为 `test:ui` 没有挂载整套 transcript 的 harness。
 - **面板的进一步交互**：主干的面板契约只有数据面板在用；帧面板的输入（点击、滚轮、键盘、输入法、拖拽、光标）随浏览器插件一起放在 `local/browser-plugin`。
 - **Chrome 浏览器插件的后续**：composer 的标签页引用（设计里的 fast-follow）、扩展的商店分发/更新策略/固定扩展 key、真实 ACP agent 读截图的端到端验证、逐次授权的独立审计日志。
