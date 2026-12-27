@@ -27,6 +27,7 @@ import {
   type TabInfo,
   type WireGrant,
 } from "../../src/protocol";
+import { consoleMessages, networkSummary, type ConsoleEntry, type NetworkEntry } from "./page-diagnostics";
 import {
   boxExpression,
   containerScrollInfoExpression,
@@ -68,34 +69,6 @@ interface StoredPairing {
 interface Stops {
   allAt?: number;
   tabs: Record<string, number>;
-}
-
-interface ConsoleEntry {
-  seq: number;
-  level: string;
-  text: string;
-  frame?: string;
-}
-
-interface NetworkEntry {
-  seq: number;
-  requestId: string;
-  sessionId?: string;
-  frame?: string;
-  method: string;
-  url: string;
-  status?: number;
-  statusText?: string;
-  type?: string;
-  mimeType?: string;
-  startedAt: number;
-  durationMs?: number;
-  failed?: string;
-  requestHeaders?: Record<string, string>;
-  responseHeaders?: Record<string, string>;
-  postData?: string;
-  postDataTruncated?: boolean;
-  hasPostData?: boolean;
 }
 
 interface Route {
@@ -4152,49 +4125,11 @@ async function dispatchPageMethod(method: string, params: Record<string, unknown
     }
     case "page.console": {
       const runtime = await requireAttached(tabId);
-      const limit = Math.min(200, Math.max(1, typeof params.limit === "number" ? Math.floor(params.limit) : 50));
-      const after = typeof params.after === "number" ? params.after : 0;
-      const rawLevels = Array.isArray(params.level)
-        ? params.level
-        : typeof params.level === "string"
-          ? [params.level]
-          : [];
-      const wanted = new Set(
-        rawLevels.filter((value): value is string => typeof value === "string").map((value) => value.toLowerCase()),
-      );
-      const entries = runtime.consoleEntries
-        .filter((entry) => {
-          if (entry.seq <= after) return false;
-          if (wanted.size === 0) return true;
-          const level = entry.level.toLowerCase();
-          let group = "log";
-          if (level === "error" || level === "assert") group = "error";
-          else if (level === "warning" || level === "warn") group = "warning";
-          else if (level === "info") group = "info";
-          else if (level === "debug" || level === "verbose" || level === "trace") group = "debug";
-          return wanted.has(group);
-        })
-        .slice(-limit);
-      return { entries };
+      return { entries: consoleMessages(runtime.consoleEntries, params) };
     }
     case "page.network": {
       const runtime = await requireAttached(tabId);
-      const limit = Math.min(100, Math.max(1, typeof params.limit === "number" ? Math.floor(params.limit) : 30));
-      const failedOnly = params.failed_only === true;
-      const entries = runtime.networkEntries
-        .filter((entry) => !failedOnly || entry.failed !== undefined || (entry.status ?? 0) >= 400)
-        .slice(-limit)
-        .map((entry) => ({
-          seq: entry.seq,
-          method: entry.method,
-          url: entry.url,
-          ...(entry.frame ? { frame: entry.frame } : {}),
-          ...(entry.status !== undefined ? { status: entry.status } : {}),
-          ...(entry.type !== undefined ? { type: entry.type } : {}),
-          ...(entry.durationMs !== undefined ? { durationMs: entry.durationMs } : {}),
-          ...(entry.failed !== undefined ? { failed: entry.failed } : {}),
-        }));
-      const hasDocument = runtime.networkEntries.some((entry) => entry.type === "Document");
+      const { entries, hasDocument, failedOnly, limit } = networkSummary(runtime.networkEntries, params);
       const preAttach = hasDocument ? [] : await readPreAttachTiming(tabId, failedOnly, limit);
       return {
         entries,
