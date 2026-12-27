@@ -1,6 +1,6 @@
 # Agent Strata 可维护性优化周
 
-计划期为 2026-12-28 至 2027-01-03，基线为本地 main `ba69cec6`。按五个工作日估算，另留两天机动。以下均为待办。
+计划期为 2026-12-28 至 2027-01-03，基线为本地 main `ba69cec6`。按五个工作日估算，另留两天机动。首批维护以发布标签 `v0.60.1`（`6b764e03`）为起点，首批代码截至 `59c51377`。
 
 这一周冻结新功能。目标是让维护者能单独验证浏览器查询规则，能改动会话读接口而及时发现前后端不一致，也能从测试看懂归档、重建和撤回的先后顺序。保留现有用户体验、HTTP 与扩展协议、授权策略和持久化格式。
 
@@ -28,9 +28,9 @@
 
 ## 工作包 A · 固定会话体验
 
-- [ ] 对照下表给测试命名，修正 [撤回用例](../../../packages/service/test/service-session-actions.test.ts) 中仍暗示设置提示就先停止的标题。先跑现有场景，缺失的关键断言再补。
-- [ ] 在 [v1-update.test.ts](../../../packages/adapter-opencode/test/v1-update.test.ts) 内复用重复的后端桩和请求等待点。每个测试保留自己的操作顺序、释放请求时机和最终断言。避免用固定延时模拟竞态。
-- [ ] 校正 [README](../../../README.md) 里 v0 事件流说明的适用范围，并在 [插件平台状态](../../plugin-platform-status.md) 区分历史阶段与[当前内置注册表](../../../packages/service/src/plugins/builtin.ts)。保留历史决策的背景。
+- [x] 对照下表给测试命名，修正 [撤回用例](../../../packages/service/test/service-session-actions.test.ts) 中仍暗示设置提示就先停止的标题。先跑现有场景，缺失的关键断言再补。
+- [x] 在 [v1-update.test.ts](../../../packages/adapter-opencode/test/v1-update.test.ts) 内复用重复的后端桩和请求等待点。每个测试保留自己的操作顺序、释放请求时机和最终断言。避免用固定延时模拟竞态。
+- [x] 校正 [README](../../../README.md) 里 v0 事件流说明的适用范围，并在 [插件平台状态](../../plugin-platform-status.md) 区分历史阶段与[当前内置注册表](../../../packages/service/src/plugins/builtin.ts)。保留历史决策的背景。
 
 | 触发场景 | 必须保持的行为 | 核验入口 |
 | --- | --- | --- |
@@ -43,20 +43,20 @@
 
 ## 工作包 B · 浏览器只读查询
 
-1. [ ] 对照 [bridge.test.ts](../../../packages/plugin-browser/test/bridge.test.ts) 和真实 Chrome 用例，记录控制台级别、网络摘要、连接前记录和错误输出。对已有稳定场景复用断言。
-2. [ ] 从 [background.ts](../../../packages/plugin-browser/extension/src/background.ts) 的 `page.console`、`page.network` 提取只读筛选与摘要构造。测试覆盖级别别名、`after` 边界、数量上限、失败请求和 HTTP 400 边界、原始顺序，以及摘要不夹带头部或正文。
-3. [ ] 从 [bridge.ts](../../../packages/plugin-browser/src/bridge.ts) 提取对应的输出格式化逻辑。保持版本判断、输入检查、脱敏、请求序号、详情入口和错误语义。服务端不得依赖扩展运行时。
-4. [ ] 保留原入口的授权、审批、CDP 连接与事件采集、取消、超时、缓存和连接前记录读取。若新函数需要整个 `TabRuntime` 或 `BrowserBridge`，缩小到只接收记录和筛选参数。网络请求详情的 CDP 读取暂缓拆分。
-5. [ ] 运行 `bun test packages/plugin-browser`、`bun run extension`、`bun run test:browser-e2e`。检查首屏控制台和网络记录、摘要到详情、受保护操作、交接、停止授权和 Chrome 重启。
+1. [x] 对照 [bridge.test.ts](../../../packages/plugin-browser/test/bridge.test.ts) 和真实 Chrome 用例，记录控制台级别、网络摘要、连接前记录和错误输出。对已有稳定场景复用断言。
+2. [x] 从 [background.ts](../../../packages/plugin-browser/extension/src/background.ts) 的 `page.console`、`page.network` 提取只读筛选与摘要构造。测试覆盖级别别名、`after` 边界、数量上限、失败请求和 HTTP 400 边界、原始顺序，以及摘要不夹带头部或正文。
+3. [x] 从 [bridge.ts](../../../packages/plugin-browser/src/bridge.ts) 提取对应的输出格式化逻辑。保持版本判断、输入检查、脱敏、请求序号、详情入口和错误语义。服务端不得依赖扩展运行时。
+4. [x] 保留原入口的授权、审批、CDP 连接与事件采集、取消、超时、缓存和连接前记录读取。若新函数需要整个 `TabRuntime` 或 `BrowserBridge`，缩小到只接收记录和筛选参数。网络请求详情的 CDP 读取暂缓拆分。
+5. [x] 运行 `bun test packages/plugin-browser`、`bun run extension`、`bun run test:browser-e2e`。检查首屏控制台和网络记录、摘要到详情、受保护操作、交接、停止授权和 Chrome 重启。
 
 **完成判断**　修改级别映射或失败筛选规则时，能在一个明确的模块里修改并在 Bun 中验证。真实 Chrome 仍能完成原有流程。若第 2 天结束时两组查询不能同时稳定，先交付控制台一组，网络部分独立延期。
 
 ## 工作包 C · 归档摘要契约
 
-- [ ] 在 [公共 API 包](../../../packages/api/src/index.ts) 定义 `GET /sessions?roots=1&archived=1&summary=1` 的响应类型。包含 `sessions`、`more`、可选 `nextOffset`，明确行中的 `summary` 和 `archived`。保持现有字段、可空值和额外字段的传输行为。公共包不引入 Store 或 UI 依赖。
-- [ ] 在 [服务路由](../../../packages/service/src/session-routes.ts) 构造响应时静态检查该类型，例如使用 `satisfies`。在 [UI 列表读取](../../../apps/desktop/ui/src/use-session-list.ts) 处消费同一类型。UI 合并多页后的本地状态继续单独定义，翻页仍依据 `nextOffset`。不靠强制断言掩盖字段不一致。
-- [ ] [服务测试](../../../packages/service/test/service-maintenance.test.ts) 检查首页、末页、摘要与完整列表差异。[UI 测试](../../../apps/desktop/ui/src/use-session-list.vtest.tsx) 的正常响应样本与服务字段对齐，保留加载更多、恢复后的刷新、活动刷新跳过归档、离线行为断言。
-- [ ] 运行 `bun run typecheck` 和对应测试。临时把服务侧必填字段改错，确认类型检查或契约测试能发现，再恢复该变动。归档列表仍走摘要查询，无需加载完整对话。
+- [x] 在 [公共 API 包](../../../packages/api/src/index.ts) 定义 `GET /sessions?roots=1&archived=1&summary=1` 的响应类型。包含 `sessions`、`more`、可选 `nextOffset`，明确行中的 `summary` 和 `archived`。保持现有字段、可空值和额外字段的传输行为。公共包不引入 Store 或 UI 依赖。
+- [x] 在 [服务路由](../../../packages/service/src/session-routes.ts) 构造响应时静态检查该类型，例如使用 `satisfies`。在 [UI 列表读取](../../../apps/desktop/ui/src/use-session-list.ts) 处消费同一类型。UI 合并多页后的本地状态继续单独定义，翻页仍依据 `nextOffset`。不靠强制断言掩盖字段不一致。
+- [x] [服务测试](../../../packages/service/test/service-maintenance.test.ts) 检查首页、末页、摘要与完整列表差异。[UI 测试](../../../apps/desktop/ui/src/use-session-list.vtest.tsx) 的正常响应样本与服务字段对齐，保留加载更多、恢复后的刷新、活动刷新跳过归档、离线行为断言。
+- [x] 运行 `bun run typecheck` 和对应测试。临时把服务侧必填字段改错，确认类型检查或契约测试能发现，再恢复该变动。归档列表仍走摘要查询，无需加载完整对话。
 
 本次保持现有调用入口。若发现必须先改写整个 `api.ts` 或引入跨包反向依赖，先落地服务与 UI 的响应样本验证，记录阻碍。
 
@@ -64,17 +64,29 @@
 
 上次包测试耗时 159.52 秒，其中开发进程与对应服务两个测试文件的用例耗时合计约 96 秒。隔离副本试验中，列举、停止、重启三项用例把启动命令换成先输出一行再等待，单次耗时从 26.27 秒降至 7.39 秒，17 个断言前后均通过。
 
-- [ ] 仅调整与首行输出无关的生命周期测试，继续启动真实进程。保留静默启动、延迟输出、端口和超时测试，生产等待参数不动。
-- [ ] 同一环境前后各跑三轮，记录中位数、断言和残留进程。出现不稳定或清理异常就撤回该项。
+- [x] 仅调整与首行输出无关的生命周期测试，继续启动真实进程。保留静默启动、延迟输出、端口和超时测试，生产等待参数不动。
+- [x] 同一环境前后各跑三轮，记录中位数、断言和残留进程。出现不稳定或清理异常就撤回该项。
 
 ## 集成验收与提交方式
 
-- [ ] 每个工作包独立提交。行为测试、纯结构调整、行为修复分别提交，附验证命令。遇到关键回归优先恢复原行为。
-- [ ] 根目录运行 `bun run typecheck`、`bun run lint`、`bun run audit`、`bun test packages`、`bun run test:ui`。核对跳过项及审计例外。浏览器改动补跑真实 Chrome，桌面壳在 `apps/desktop/src-tauri` 运行 `cargo test --locked`。
+- [x] 每个工作包独立提交。行为测试、纯结构调整、行为修复分别提交，附验证命令。遇到关键回归优先恢复原行为。
+- [x] 根目录运行 `bun run typecheck`、`bun run lint`、`bun run audit`、`bun test packages`、`bun run test:ui`。核对跳过项及审计例外。浏览器改动补跑真实 Chrome，桌面壳在 `apps/desktop/src-tauri` 运行 `cargo test --locked`。
 - [ ] 用隔离测试会话走查归档、恢复、重连、空闲与生成中编辑撤回、取消与重发。服务代码修改后重启开发服务，避免用旧进程验收。若改动触及长会话渲染性能，按仓库说明做同配置 WebKit 前后对照。
 - [ ] 周末记录基线和最终提交、各项检查结果、手工未覆盖场景、独立延期项。确认 Zod 迁移验证安排，现有审计例外到 2027-01-31。
 
 基线记录采用 12 月 27 日已有结果。类型检查 21 项和 lint 通过，包测试 1,548 通过、4 跳过，UI 纯逻辑 1,577 通过、组件 386 通过，Rust 104 通过，真实 Chrome 通过。4 个跳过项涉及真实 OpenCode 和 Windows 路径。依赖审计按当前豁免规则通过。实施后重新验证。
+
+## 首批执行记录 · 2026-12-27
+
+| 工作 | 结果 |
+| --- | --- |
+| 会话测试与文档 | 合并四套 v1 模拟后端，增加普通撤回错误不触发停止的断言。隔离副本中逐个去掉列表版本检查、重建元数据复检和原消息进度保护，三个对应回归用例分别失败，恢复代码后通过。 |
+| 浏览器查询与输出 | [扩展查询](../../../packages/plugin-browser/extension/src/page-diagnostics.ts) 和 [桥接输出](../../../packages/plugin-browser/src/diagnostic-output.ts) 可单独运行。插件 83 项测试通过。1,004 组对照输入的结果与发布标签一致。真实 Chrome 307 项检查通过。 |
+| 归档摘要 | Service 和 UI 使用 `ArchiveSummaryPage`，本地合页状态单独保留。10 个服务用例与 15 个 UI 用例通过。用内存中的错误样本将 `nextOffset` 改成字符串时，类型检查报 TS2322。 |
+| 开发进程测试 | 同一台机器前后三轮中位数从 26.29 秒降至 7.39 秒，均为 3 项测试、17 个断言，检查时未见对应残留进程。整套包测试本次为 140.79 秒。 |
+| 集成检查 | 类型检查 21 个项目、lint 与包边界通过。包测试 1,554 通过、4 跳过。UI 逻辑 1,577 通过、组件 386 通过。隔离副本 Rust 测试 104 通过。审计按原例外规则通过。 |
+
+**验证范围**　临时替换 HOME 时，发布标签与本地代码都出现 Chrome 配对超时。保留默认 HOME，使用测试独立的 Chrome 配置目录和临时服务数据后，本地完整运行通过。上述结果覆盖模拟后端、组件与真实 Chrome，桌面端人工走查和依赖迁移排期仍待完成。首批未改动对话渲染或生产进程超时。
 
 ## 后续候选与启动条件
 
