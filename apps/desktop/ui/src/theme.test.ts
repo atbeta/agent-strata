@@ -245,8 +245,15 @@ describe("density", () => {
   });
 });
 
+// Follow the entry's local imports in cascade order. A file left out of
+// the build must also be missing from the contrast and swatch checks.
+const styleSources = new Set([join(import.meta.dir, "theme.css")]);
+const css = read("theme.css").replace(/^@import "(\.\/[^"]+\.css)";$/gm, (_, path: string) => {
+  styleSources.add(join(import.meta.dir, path));
+  return read(path);
+});
+
 function block(selector: string): string {
-  const css = read("theme.css");
   const start = css.indexOf(`${selector} {`);
   if (start < 0) throw new Error(`missing ${selector}`);
   const end = css.indexOf("\n}", start);
@@ -319,7 +326,6 @@ function contrast(a: string, b: string): number {
 }
 
 describe("theme.css", () => {
-  const css = read("theme.css");
   const dark = tokens(block(":root"));
   const light = tokens(block('html[data-scheme="light"]'));
   // Hairlines, scrollbar and elevation belong to the scheme, not the palette.
@@ -408,6 +414,7 @@ describe("theme.css", () => {
       ),
     );
     expect(found).toEqual(expected);
+    expect(themes).toHaveLength(expected.size);
     for (const pair of expected) {
       const [id, scheme] = pair.split("/") as [ThemeId, ResolvedScheme];
       expect([...valuesFor(id, scheme).keys()].sort(), pair).toEqual(palette);
@@ -694,7 +701,6 @@ describe("theme.css", () => {
     // were defined in every palette block and drawn in none, so the compare
     // view showed every change in the same grey. The palette is where a
     // colour is declared; this is where it has to be spent.
-    const css = read("theme.css");
     const root = /:root\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
     const tokens = [...root.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((match) => match[1]!);
     expect(tokens.length).toBeGreaterThan(50);
@@ -708,7 +714,7 @@ describe("theme.css", () => {
 
     const sources = [spends];
     for (const file of sourceFiles(import.meta.dir)) {
-      if (file.endsWith("theme.css") || file.endsWith("theme.test.ts")) continue;
+      if (styleSources.has(file)) continue;
       sources.push(readFileSync(file, "utf8"));
     }
     const code = sources.join("\n");

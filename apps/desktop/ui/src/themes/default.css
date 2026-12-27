@@ -1,0 +1,241 @@
+/*
+ * agent-strata design tokens — shadcn/ui token model (HSL components, no hsl()
+ * wrapper) adapted for Tailwind 4 @theme. Domain tokens for agent sessions
+ * (status, event types, cost direction) extend the base set.
+ * Spec: ../../DESIGN.md
+ */
+
+/* Colors live on the document so a switch repaints every utility.
+
+   Two attributes select them: `data-scheme` is the amount of light (dark or
+   light), and `data-theme` names the palette (default, catppuccin, …). The
+   :root block is the default palette's dark rendering and supplies the shared
+   dark chrome; html[data-scheme="light"] is its light rendering. A named
+   theme then overrides only the palette tokens for each scheme, so chrome
+   (hairlines, scrollbar, elevation) is written once per scheme rather than
+   once per theme. */
+:root {
+  color-scheme: dark;
+  --background: #121318;
+  --sidebar: #0e0f13;
+  --foreground: #e8eaf0;
+  --card: #1b1d24;
+  --card-foreground: #e8eaf0;
+  --popover: #20232b;
+  --popover-foreground: #e8eaf0;
+  --primary: #82a2f2;
+  --primary-foreground: #12182a;
+  --secondary: #262a34;
+  --secondary-foreground: #e8eaf0;
+  --muted: #1e2129;
+  /* The text ladder is three steps, not one gray plus ad-hoc opacity: prose
+     reads at `foreground`, anything with a name (row labels, previews,
+     secondary copy) at `muted-foreground`, and anything only glanced at
+     (durations, dates, counts) at `faint-foreground`. */
+  --muted-foreground: #b0b5c3;
+  --faint-foreground: #979eae;
+  --accent: #2d3340;
+  --accent-foreground: #e8eaf0;
+  --destructive: #f0757d;
+  --destructive-foreground: hsl(0 40% 12%);
+  --soft-border: hsl(0 0% 100% / 0.07);
+  --border: var(--soft-border);
+  --soft-input: hsl(0 0% 100% / 0.09);
+  --input: var(--soft-input);
+  --ring: #82a2f2;
+  --status-active: hsl(152 62% 52%);
+  --status-completed: hsl(217 91% 60%);
+  --status-error: #f0757d;
+  --status-cancelled: hsl(33 90% 55%);
+  --status-pending: hsl(218 14% 55%);
+  --event-user: hsl(217 91% 68%);
+  --event-assistant: hsl(152 62% 52%);
+  --event-tool: #bf9df2;
+  --event-permission: hsl(33 90% 55%);
+  --event-file: hsl(190 80% 55%);
+  --cost-up: #f0757d;
+  --cost-down: hsl(152 62% 52%);
+  --cost-flat: hsl(218 14% 62%);
+  /* Categorical marks. A chart needs a palette, and every other colour in this
+     file carries a meaning — a green bar said a session was running and an amber
+     one said it had been cancelled, so a spend column painted in those read as a
+     status nobody reported. These five mean nothing on their own; all they owe
+     a reader is being distinguishable from the mark beside them. Ordered so
+     neighbouring slots are far apart on the wheel, which is what keeps a
+     two-segment bar from looking like one colour. */
+  --chart-1: hsl(217 91% 66%);
+  --chart-2: hsl(152 62% 50%);
+  --chart-3: hsl(33 90% 55%);
+  --chart-4: hsl(190 80% 52%);
+  --chart-5: hsl(262 66% 65%);
+  --diff-add-fg: hsl(150 70% 62%);
+  --diff-add-bg: hsl(150 60% 40% / 0.14);
+  --diff-del-fg: hsl(0 76% 68%);
+  --diff-del-bg: hsl(0 72% 50% / 0.14);
+  --code-surface: #0f1117;
+  --code-header: #1b1d24;
+  --syntax-comment: hsl(240 8% 56%);
+  --syntax-string: hsl(152 58% 62%);
+  --syntax-number: hsl(33 85% 65%);
+  --syntax-keyword: hsl(262 75% 74%);
+  --syntax-function: hsl(217 90% 72%);
+  --syntax-property: hsl(190 72% 65%);
+  --syntax-type: hsl(174 62% 64%);
+  --syntax-punctuation: hsl(240 10% 66%);
+  /* Mermaid bakes colours into each SVG and cannot consume Tailwind
+     utilities, so its palette lives here with the rest of the theme.
+     mermaid.ts resolves these with getComputedStyle at render time; do not
+     restate the values in JS. */
+  --diagram-node: #262a34;
+  --diagram-node-text: #e8eaf0;
+  --diagram-node-border: #3f4656;
+  --diagram-line: #979eae;
+  --diagram-secondary: #2d3340;
+  --diagram-tertiary: #222630;
+  --diagram-cluster: #1b1d24;
+  --diagram-cluster-border: #2d3340;
+  --diagram-label-bg: #121318;
+  --diagram-note-bg: hsl(45 40% 20%);
+  --diagram-note-text: hsl(45 60% 88%);
+  --diagram-note-border: hsl(45 40% 40%);
+  --soft-scrollbar: hsl(0 0% 100% / 0.12);
+  --scrollbar: var(--soft-scrollbar);
+  --shadow-color: hsl(0 0% 0%);
+  /* Some palettes put cards *below* the canvas. Measure elevation from
+     the canvas itself and lift the small text with it, only on raised UI. */
+  --lift-card: color-mix(in srgb, var(--card) 35%, var(--background));
+  --lift-panel: color-mix(in srgb, var(--foreground) 7%, var(--background));
+  --lift-overlay: color-mix(in srgb, var(--foreground) 10%, var(--background));
+  --lift-muted: color-mix(in srgb, var(--foreground) 22%, var(--muted-foreground));
+  --lift-faint: color-mix(in srgb, var(--foreground) 46%, var(--faint-foreground));
+  /* A low-contrast foreground can desaturate reds before they are legible.
+     Tint the text only; a destructive button still needs the original fill. */
+  --lift-error: color-mix(in srgb, #fff 30%, var(--status-error));
+  --lift-destructive: color-mix(in srgb, #fff 30%, var(--destructive));
+  --lift-highlight: color-mix(in srgb, var(--foreground) 15%, transparent);
+  /* Elevation follows the opencode recipe: the edge of a floating surface is
+     a 0.5px ring inside the shadow, not a CSS border, so on retina it reads
+     as a hairline. The trailing -0.5px layer lifts the bottom edge. */
+  --soft-popover-shadow:
+    0 12px 32px hsl(0 0% 0% / 0.22), 0 2px 8px hsl(0 0% 0% / 0.12),
+    0 0 0 0.5px hsl(0 0% 100% / 0.08), 0 -0.5px 0 hsl(0 0% 100% / 0.03);
+  --popover-shadow: var(--soft-popover-shadow);
+  --soft-dialog-shadow:
+    0 24px 64px hsl(0 0% 0% / 0.28), 0 8px 24px hsl(0 0% 0% / 0.14),
+    0 0 0 0.5px hsl(0 0% 100% / 0.1), 0 -0.5px 0 hsl(0 0% 100% / 0.03);
+  --dialog-shadow: var(--soft-dialog-shadow);
+  --soft-composer-shadow:
+    0 0 0 1px var(--border), 0 2px 4px -1px hsl(0 0% 0% / 0.12),
+    0 8px 22px -6px hsl(0 0% 0% / 0.2);
+  --composer-shadow: var(--soft-composer-shadow);
+  /* The one contrast action (send, stop): tiny drop, 0.5px edge ring, and an
+     inset top highlight — the same three layers opencode gives its submit. */
+  --soft-action-shadow:
+    0 1px 2px hsl(0 0% 0% / 0.3), 0 0 0 0.5px hsl(0 0% 0% / 0.25),
+    inset 0 1px 0 hsl(0 0% 100% / 0.12);
+  --action-shadow: var(--soft-action-shadow);
+}
+
+/* The default palette's light rendering. Named themes below override only the
+   palette tokens; the border, scrollbar and elevation recipes stay here. */
+html[data-scheme="light"] {
+  color-scheme: light;
+  --background: #f7f8fb;
+  --sidebar: #eff1f5;
+  --foreground: #20242e;
+  --card: #ffffff;
+  --card-foreground: #20242e;
+  --popover: #ffffff;
+  --popover-foreground: #20242e;
+  --primary: #3b62c4;
+  --primary-foreground: #ffffff;
+  --secondary: #e8ebf2;
+  --secondary-foreground: #20242e;
+  --muted: #f0f2f6;
+  --muted-foreground: #555e70;
+  --faint-foreground: #5e6678;
+  --accent: #dfe4ee;
+  --accent-foreground: #20242e;
+  --destructive: hsl(0 72% 46%);
+  --destructive-foreground: hsl(0 0% 100%);
+  --soft-border: hsl(240 6% 12% / 0.08);
+  --border: var(--soft-border);
+  --soft-input: hsl(240 6% 12% / 0.11);
+  --input: var(--soft-input);
+  --ring: #3b62c4;
+  --status-active: #1d7d4b;
+  --status-completed: hsl(217 80% 46%);
+  --status-error: hsl(0 72% 44%);
+  --status-cancelled: #965313;
+  --status-pending: hsl(220 6% 46%);
+  --event-user: hsl(217 80% 44%);
+  --event-assistant: hsl(152 55% 30%);
+  --event-tool: hsl(262 48% 46%);
+  --event-permission: #965313;
+  --event-file: hsl(190 70% 30%);
+  --cost-up: hsl(0 72% 44%);
+  --cost-down: hsl(152 55% 30%);
+  --cost-flat: hsl(220 6% 42%);
+  /* Darker than the dark set by the same margin the rest of the domain tokens
+     use: a mark has to hold its own against a white surface, where the bright
+     dark-theme values wash out. */
+  --chart-1: hsl(217 80% 46%);
+  --chart-2: hsl(152 55% 32%);
+  --chart-3: hsl(28 80% 40%);
+  --chart-4: hsl(190 70% 32%);
+  --chart-5: hsl(262 48% 46%);
+  --diff-add-fg: hsl(150 60% 28%);
+  --diff-add-bg: hsl(150 60% 40% / 0.16);
+  --diff-del-fg: hsl(0 70% 40%);
+  --diff-del-bg: hsl(0 72% 50% / 0.13);
+  --code-surface: #eff1f5;
+  --code-header: #e6e9f0;
+  --syntax-comment: hsl(240 6% 44%);
+  --syntax-string: hsl(152 65% 30%);
+  --syntax-number: hsl(28 85% 36%);
+  --syntax-keyword: hsl(262 55% 46%);
+  --syntax-function: hsl(217 80% 44%);
+  --syntax-property: hsl(190 75% 32%);
+  --syntax-type: hsl(174 70% 28%);
+  --syntax-punctuation: hsl(240 6% 45%);
+  --diagram-node: #ffffff;
+  --diagram-node-text: #20242e;
+  --diagram-node-border: #cbd1dc;
+  --diagram-line: #5e6678;
+  --diagram-secondary: #e8ebf2;
+  --diagram-tertiary: #f0f2f6;
+  --diagram-cluster: #f7f8fb;
+  --diagram-cluster-border: #dfe4ee;
+  --diagram-label-bg: #ffffff;
+  --diagram-note-bg: hsl(45 70% 92%);
+  --diagram-note-text: hsl(45 30% 20%);
+  --diagram-note-border: hsl(45 50% 72%);
+  --soft-scrollbar: hsl(240 6% 12% / 0.12);
+  --scrollbar: var(--soft-scrollbar);
+  --shadow-color: hsl(240 10% 20%);
+  /* On paper the shadow does the lifting. Keep the palette's paper tint. */
+  --lift-card: var(--card);
+  --lift-panel: var(--card);
+  --lift-overlay: color-mix(in srgb, var(--popover) 70%, var(--background));
+  --lift-muted: var(--muted-foreground);
+  --lift-faint: var(--faint-foreground);
+  --lift-error: var(--status-error);
+  --lift-destructive: var(--destructive);
+  --lift-highlight: color-mix(in srgb, var(--card) 65%, transparent);
+  --soft-popover-shadow:
+    0 12px 32px hsl(240 10% 20% / 0.06), 0 2px 8px hsl(240 10% 20% / 0.05),
+    0 0 0 0.5px hsl(240 6% 12% / 0.08);
+  --popover-shadow: var(--soft-popover-shadow);
+  --soft-dialog-shadow:
+    0 24px 64px hsl(240 10% 20% / 0.09), 0 8px 24px hsl(240 10% 20% / 0.06),
+    0 0 0 0.5px hsl(240 6% 12% / 0.1);
+  --dialog-shadow: var(--soft-dialog-shadow);
+  --soft-composer-shadow:
+    0 0 0 1px var(--border), 0 2px 4px -1px hsl(240 10% 20% / 0.04),
+    0 8px 22px -6px hsl(240 10% 20% / 0.08);
+  --composer-shadow: var(--soft-composer-shadow);
+  --soft-action-shadow:
+    0 1px 1.5px hsl(240 10% 20% / 0.18), 0 0 0 0.5px hsl(240 10% 20% / 0.15),
+    inset 0 1px 0 hsl(0 0% 100% / 0.3);
+  --action-shadow: var(--soft-action-shadow);
+}

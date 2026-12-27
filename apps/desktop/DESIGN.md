@@ -1,6 +1,6 @@
 # Agent Strata design system v0.3
 
-The shell is a dark, quiet desktop app. Visual references are Linear (one neutral surface, hairline borders, compact UI type, accent used sparingly) and OpenCode Desktop (session sidebar, conversation, composer, custom window chrome). Tokens live in `ui/src/theme.css`. Interactive controls come from a small Solid component set in `ui/src/components/ui`, styled with those tokens.
+The shell is a dark, quiet desktop app. Visual references are Linear (one neutral surface, hairline borders, compact UI type, accent used sparingly) and OpenCode Desktop (session sidebar, conversation, composer, custom window chrome). The stylesheet entry point is `ui/src/theme.css`. Palette tokens live in `ui/src/themes/`. Interactive controls come from a small Solid component set in `ui/src/components/ui`, styled with those tokens.
 
 Appearance has four independent choices: **scheme** (dark, light or system), **theme** (palette), **shape** (soft, lifted, outline or angular) and **density** (compact, standard or relaxed). Every theme renders in both schemes. The picker puts seven distinct palettes within one click; other classics and the Vivid family open in the same panel, with a back row and left/right keyboard navigation. Grouping never changes a saved theme ID. The native window backdrop is the theme's `--background`; `theme.test.ts` keeps the registry, `index.html` and `tauri.conf.json` in step with it.
 
@@ -160,12 +160,11 @@ Use the named steps. `text-[14px]` is the same size as `text-sm` today, but only
 
 `theme.ts` owns the model. A color scheme is `dark`, `light`, or `system`; `system` resolves once against `prefers-color-scheme`. A theme is an entry in `THEMES` with an id, a product name, and a swatch (page, surface, accent) per scheme. The same swatch supplies the picker's three marks and the native window backdrop, so the preview, the page, and the window cannot disagree.
 
-The document carries both attributes: `data-scheme` selects the amount of light and `data-theme` names the palette. `theme.css` is therefore layered:
+The document carries both attributes. The stylesheet loads the following rules in order after Tailwind and the bundled fonts in `fonts/mono.css`.
 
-- `:root` — the default theme's dark rendering, plus the shared dark chrome (hairlines, input, scrollbar, elevation).
-- `html[data-scheme="light"]` — the default theme's light rendering, plus the shared light chrome.
-- `html[data-theme="<id>"][data-scheme="<scheme>"]` — a named theme's palette only. It never restates chrome; theme.test.ts fails if a block is missing a palette token or carries a chrome one.
-- `html[data-shape="<value>"]` — a shape recipe, one per value but the default: the corner ladder and the edge recipes. It is qualified by neither a theme nor a scheme, because geometry belongs to neither, and it may not restate a colour — every colour an edge gets is derived from a palette token the active scheme already defines, so one recipe serves every palette in the file and a recipe says how much ink an edge gets, never which ink. `theme.test.ts` holds the token allow-list, rejects a literal colour, and fails if a palette block ever carries geometry. The default shape has no block at all: it is the ladder in `@theme` and the chrome in `:root`.
+- `themes/default.css` sets the dark palette on `:root` and overrides it for `html[data-scheme="light"]`. It owns the shared borders, inputs, scrollbars and shadows for each scheme.
+- `themes/named.css` contains the other palettes without a `-vivid` suffix. `themes/vivid.css` holds the `-vivid` family. Each pair of blocks targets one theme ID in dark and light modes. The picker's featured list is independent of these files.
+- `theme.css` follows the imports with shape recipes, the Tailwind token mapping, density and component rules. Each of the four shapes has a `[data-shape]` block. The recipes may set corner radii and derive edge treatments from the current palette. `theme.test.ts` checks the allowed properties and rejects literal colours in those recipes.
 
 Storage is `strata.scheme` and `strata.palette`. `strata.theme` was the old name for the scheme and is still read when the new key is absent, so an upgrade keeps the reader's answer. `index.html` resolves both keys before the stylesheet loads and carries a `theme → scheme → background` map; that map is the one unavoidable duplicate of the palette's page colour, and the test checks every entry against the CSS.
 

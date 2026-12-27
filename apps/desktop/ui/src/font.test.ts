@@ -134,11 +134,12 @@ describe("ligatures off", () => {
 
 describe("bundled fonts", () => {
   test("every @font-face asset referenced by theme.css exists on disk and Nerd is range-scoped", () => {
-    const theme = read("theme.css");
-    const urls = [...theme.matchAll(/url\("\.\/(fonts\/[^"]+)"\)/g)].map((m) => m[1]!);
+    expect(read("theme.css")).toContain('@import "./fonts/mono.css";');
+    const theme = read("fonts/mono.css");
+    const urls = [...theme.matchAll(/url\("\.\/([^"]+)"\)/g)].map((m) => m[1]!);
     expect(urls.length).toBeGreaterThanOrEqual(4);
     for (const rel of urls) {
-      expect(existsSync(join(import.meta.dir, rel))).toBe(true);
+      expect(existsSync(join(import.meta.dir, "fonts", rel))).toBe(true);
     }
     const nerd = theme.slice(theme.indexOf('"OpenMono Nerd"'), theme.indexOf('"OpenMono Nerd"') + 320);
     expect(nerd).toContain("unicode-range:");
