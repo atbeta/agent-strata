@@ -1,3 +1,6 @@
+import { machineTier } from "./connections";
+import type { BackendDriver } from "./driver";
+
 interface PluginProbeOptions {
   attempts?: number;
   delayMs?: number;
@@ -38,4 +41,63 @@ export async function probeV2Plugin(
     }
     await sleep(delayMs);
   }
+}
+
+type Target = Pick<BackendDriver, "id" | "backend" | "baseUrl" | "directory" | "extension">;
+
+/** The connections list and plugin reloads must agree about which backends have the shim. */
+export function createPluginProbes(ready: Promise<void>, toolTable: () => readonly { name: string }[]) {
+  // A late response belongs to the original connection, even if its id has been reused.
+  const results = new WeakMap<Target, boolean>();
+
+  function capable(driver: Target): boolean {
+    // ACP gets its tools over the session's MCP endpoint. For OpenCode, use
+    // locality only until the backend has given a definite answer.
+    if (driver.backend !== "opencode") return true;
+    return results.get(driver) ?? (machineTier(driver.backend, driver.baseUrl) === "local");
+  }
+
+  async function probe(driver: Target): Promise<void> {
+    const ext = driver.extension;
+    if (driver.backend !== "opencode" || ext?.kind !== "opencode") return;
+    try {
+      // A partially populated tool table would make a working shim look absent.
+      await ready;
+      if (ext.apiVersion === "v2") {
+        await probeV2Plugin(
+          async () => {
+            const response = await ext.get("/plugin", new URLSearchParams(), driver.directory);
+            return response.ok ? response.json() : undefined;
+          },
+          (active) => results.set(driver, active),
+        );
+        return;
+      }
+      const response = await ext.get("/experimental/tool/ids", new URLSearchParams(), driver.directory);
+      if (!response.ok) return;
+      const ids: unknown = await response.json();
+      if (!Array.isArray(ids)) return;
+      const names = new Set(toolTable().map((entry) => entry.name));
+      if (names.size) results.set(driver, ids.some((id) => typeof id === "string" && names.has(id)));
+    } catch {
+      // An inconclusive probe leaves the previous answer or locality fallback intact.
+    }
+  }
+
+  async function reload(drivers: Iterable<Target>): Promise<void> {
+    await Promise.all([...drivers].map(async (driver) => {
+      if (driver.backend !== "opencode" || !driver.extension?.reloadPlugins || !capable(driver)) return;
+      try {
+        await driver.extension.reloadPlugins();
+        void probe(driver);
+      } catch (error) {
+        console.warn(
+          `opencode plugin reload failed on ${driver.id}:`,
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }));
+  }
+
+  return { capable, probe, reload };
 }

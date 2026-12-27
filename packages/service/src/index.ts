@@ -41,7 +41,7 @@ import {
 } from "./connections";
 import { extensionRoute } from "./extension-route";
 import { providerRoute } from "./provider-auth";
-import { probeV2Plugin } from "./plugin-probe";
+import { createPluginProbes } from "./plugin-probe";
 import { maintenanceDirs } from "./maintenance";
 import { createHousekeeping } from "./housekeeping";
 import { createErrorCollector } from "./diagnostics/collector";
@@ -912,75 +912,6 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     attempts.delete(endpoint);
   };
 
-  /**
-   * What a live probe of the backend's tool table found, per connection.
-   *
-   * The shim registers this service's plugin tools into the backend's own
-   * table, so asking the backend which tools it has answers the capability
-   * question directly instead of inferring it from the address: a remote
-   * machine that genuinely carries the shim reads as capable, and a loopback
-   * server started with a foreign config reads as not. A missing entry is an
-   * inconclusive probe (old backend without the endpoint, or a hiccup), which
-   * the reader treats by falling back to where the machine is.
-   */
-  const pluginProbes = new Map<string, boolean>();
-  const probePluginTools = (driver: BackendDriver) => {
-    if (driver.backend !== "opencode") return;
-    const ext = driver.extension;
-    if (ext?.kind !== "opencode") return;
-    void (async () => {
-      try {
-        // The comparison set is this service's own table, and that table is
-        // only complete once the plugins have finished starting — probe too
-        // early and an empty set reads every backend as incapable.
-        await pluginsReady;
-        if (ext.apiVersion === "v2") {
-          // v2 has no tool-id list. Its plugins load asynchronously, so a cold
-          // catalog needs the same short client-side wait as OpenCode's CLI.
-          await probeV2Plugin(
-            async () => {
-              const res = await ext.get("/plugin", new URLSearchParams(), driver.directory);
-              return res.ok ? ((await res.json()) as unknown) : undefined;
-            },
-            (active) => pluginProbes.set(driver.id, active),
-          );
-          return;
-        }
-        const res = await ext.get("/experimental/tool/ids", new URLSearchParams(), driver.directory);
-        if (!res.ok) return;
-        const ids = (await res.json()) as unknown;
-        if (!Array.isArray(ids)) return;
-        const names = new Set(plugins.toolTable().map((entry) => entry.name));
-        if (names.size === 0) return;
-        pluginProbes.set(driver.id, ids.some((id) => typeof id === "string" && names.has(id)));
-      } catch {
-        // An inconclusive probe says nothing; the locality inference below stands in.
-      }
-    })();
-  };
-  const shouldReloadPlugins = (conn: BackendDriver): boolean => {
-    if (conn.backend !== "opencode" || !conn.extension?.reloadPlugins) return false;
-    const probed = pluginProbes.get(conn.id);
-    if (probed !== undefined) return probed;
-    return machineTier(conn.backend, conn.baseUrl) === "local";
-  };
-  const reloadPluginBackends = async (): Promise<void> => {
-    const targets = [...conns.values()].filter(shouldReloadPlugins);
-    if (targets.length === 0) return;
-    await Promise.all(
-      targets.map(async (conn) => {
-        try {
-          await conn.extension!.reloadPlugins!();
-          probePluginTools(conn);
-        } catch (error) {
-          console.warn(
-            `opencode plugin reload failed on ${conn.id}:`,
-            error instanceof Error ? error.message : String(error),
-          );
-        }
-      }),
-    );
-  };
   const inflightConnects = new Map<string, Promise<{ id: string; indexed: number }>>();
   const dismissedEmbedded = new Map<string, string>();
   const connectBackend = (body: ConnectBody): Promise<{ id: string; indexed: number }> => {
@@ -1072,7 +1003,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     }
     conns.add(driver, policy, body.password);
     driverOrigins.set(driver.id, origin);
-    probePluginTools(driver);
+    void pluginProbes.probe(driver);
     pendingSyncs.add(driver.id);
     let indexed: string[] = [];
     try {
@@ -1226,7 +1157,6 @@ export function startService(opts: ServiceOpts = {}): RunningService {
       if (conns.passwordOf(current.id) === status.password) return;
       current.stop();
       conns.remove(current.id);
-      pluginProbes.delete(current.id);
       claims.release(current.id);
     }
     if (attempts.has(url)) return;
@@ -1332,7 +1262,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
 
     const connection = await connectionRoute(req, path, {
       connections: conns,
-      pluginProbes,
+      pluginCapability: pluginProbes.capable,
       sourceOf: (id) => {
         const origin = driverOrigins.get(id);
         return origin ? sources()(origin) : undefined;
@@ -1409,7 +1339,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
       json,
       onChanged: (listener) => plugins.onChange(listener),
       ready: pluginsReady,
-      onToolsChanged: reloadPluginBackends,
+      onToolsChanged: () => pluginProbes.reload(conns.values()),
     });
     if (pluginHit) return pluginHit;
 
@@ -1446,6 +1376,8 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   const pluginsReady = plugins.startAll({ safeMode }).catch((error: unknown) => {
     console.error("plugins failed to start:", error);
   });
+
+  const pluginProbes = createPluginProbes(pluginsReady, () => plugins.toolTable());
 
   const server = Bun.serve<TerminalLink | PluginSocketLink>({
     hostname: web.bindHost,

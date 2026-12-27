@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { probeV2Plugin, v2PluginActive } from "../src/plugin-probe";
+import type { BackendExtension } from "../src/driver";
+import { createPluginProbes, probeV2Plugin, v2PluginActive } from "../src/plugin-probe";
 
 const active = { id: "strata", source: { path: "/config/strata-shim-v2.ts" }, state: { status: "active" } };
 
@@ -48,5 +49,65 @@ describe("the v2 plugin capability probe", () => {
     );
     expect(reads).toBe(1);
     expect(applied).toEqual([]);
+  });
+});
+
+describe("plugin capability and reload", () => {
+  function backend(baseUrl: string, get: BackendExtension["get"], reloadPlugins?: () => Promise<void>) {
+    const extension: BackendExtension = { kind: "opencode", paths: new Set(), get, reloadPlugins };
+    return {
+      backend: "opencode",
+      id: baseUrl,
+      baseUrl,
+      extension,
+    };
+  }
+
+  test("reload respects both positive and negative probes even when locality disagrees", async () => {
+    const reloaded: string[] = [];
+    const probes = createPluginProbes(Promise.resolve(), () => [{ name: "memory_write" }]);
+    const local = backend("http://localhost:7722", async () => Response.json(["bash"]), async () => {
+      reloaded.push("local");
+    });
+    const remote = backend("https://remote.example", async () => Response.json(["memory_write"]), async () => {
+      reloaded.push("remote");
+    });
+    expect(probes.capable(local)).toBe(true);
+    expect(probes.capable(remote)).toBe(false);
+    await Promise.all([probes.probe(local), probes.probe(remote)]);
+    expect(probes.capable(local)).toBe(false);
+    expect(probes.capable(remote)).toBe(true);
+    await probes.reload([local, remote]);
+    expect(reloaded).toEqual(["remote"]);
+  });
+
+  test("v2 waits for startup and uses its plugin catalog even without a v1 tool table", async () => {
+    let start!: () => void;
+    const ready = new Promise<void>((resolve) => { start = resolve; });
+    const probes = createPluginProbes(ready, () => []);
+    const paths: string[] = [];
+    const v2 = backend("https://remote.example", async (path) => {
+      paths.push(path);
+      return Response.json([active]);
+    });
+    v2.extension.apiVersion = "v2";
+    const pending = probes.probe(v2);
+    expect(paths).toEqual([]);
+    start();
+    await pending;
+    expect(paths).toEqual(["/plugin"]);
+    expect(probes.capable(v2)).toBe(true);
+  });
+
+  test("an inconclusive reply preserves the last answer only for that connection", async () => {
+    const probes = createPluginProbes(Promise.resolve(), () => [{ name: "memory_write" }]);
+    let reply = Response.json([]);
+    const first = backend("http://localhost:7722", async () => reply);
+    await probes.probe(first);
+    reply = new Response(null, { status: 404 });
+    await probes.probe(first);
+    expect(probes.capable(first)).toBe(false);
+    const replacement = backend(first.baseUrl, async () => reply);
+    expect(probes.capable(replacement)).toBe(true);
   });
 });
