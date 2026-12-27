@@ -242,13 +242,16 @@ describe("session read and action routes", () => {
     svc3.stop();
   });
 
-  test("revert aborts first when the session is running or abort_if_busy is set", async () => {
+  test("revert aborts a known run first but waits for a busy refusal when only abort_if_busy is set", async () => {
     let failAbort = false;
     let busyReverts = 1;
     const oc = fakeOpencode({
       "/session/ses_x/abort": () =>
         failAbort ? Response.json({ message: "abort refused" }, { status: 500 }) : Response.json(true),
-      "/api/session/ses_x/revert/stage": () => {
+      "/api/session/ses_x/revert/stage": async (_, req) => {
+        if ((await req.json()).messageID === "missing") {
+          return Response.json({ message: "invalid message" }, { status: 400 });
+        }
         if (busyReverts > 0) {
           busyReverts -= 1;
           return Response.json({ message: "session is busy" }, { status: 409 });
@@ -270,51 +273,48 @@ describe("session read and action routes", () => {
       ]);
       const sid = encodeURIComponent("opencode:ses_x");
 
-      // Busy in store: plain /revert aborts first, and retries a transient busy
-      // refusal while the backend finishes settling into idle.
-      const res = await fetch(`${base}/sessions/${sid}/revert`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message_id: "msg_1" }),
-      });
-      expect(res.status).toBe(200);
-      const seq = oc.seen
-        .filter((s) => s.path === "/session/ses_x/abort" || s.path === "/api/session/ses_x/revert/stage")
-        .map((s) => s.path);
-      expect(seq).toEqual([
-        "/session/ses_x/abort",
-        "/api/session/ses_x/revert/stage",
-        "/api/session/ses_x/revert/stage",
-      ]);
-
+      const revert = (message_id: string, abortIfBusy = false) =>
+        fetch(`${base}/sessions/${sid}/revert`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ message_id, ...(abortIfBusy ? { abort_if_busy: true } : {}) }),
+        });
       const revertSeq = (from: number) =>
         oc.seen
           .slice(from)
           .filter((s) => s.path === "/session/ses_x/abort" || s.path === "/api/session/ses_x/revert/stage")
           .map((s) => s.path);
 
+      // Busy in store: plain /revert aborts first, and retries a transient busy
+      // refusal while the backend finishes settling into idle.
+      const res = await revert("msg_1");
+      expect(res.status).toBe(200);
+      expect(revertSeq(0)).toEqual([
+        "/session/ses_x/abort",
+        "/api/session/ses_x/revert/stage",
+        "/api/session/ses_x/revert/stage",
+      ]);
+
       // Idle in store + explicit abort_if_busy + backend actually idle:
       // tries revert first and succeeds without calling abort.
       svc.store.append([ev("opencode:ses_x", "session.status", { state: "idle" }, "2026-01-01T00:00:02Z")]);
       const beforeIdle = oc.seen.length;
-      const idleOk = await fetch(`${base}/sessions/${sid}/revert`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message_id: "msg_1", abort_if_busy: true }),
-      });
+      const idleOk = await revert("msg_1", true);
       expect(idleOk.status).toBe(200);
       expect(revertSeq(beforeIdle)).toEqual(["/api/session/ses_x/revert/stage"]);
+
+      // A normal rejection is never a reason to stop an idle session.
+      const beforeInvalid = oc.seen.length;
+      const invalid = await revert("missing", true);
+      expect(invalid.status).toBe(502);
+      expect(revertSeq(beforeInvalid)).toEqual(["/api/session/ses_x/revert/stage"]);
 
       // Idle in store + explicit abort_if_busy + backend actually busy (handover
       // race): tries revert, sees busy, aborts, then retries revert; if abort
       // fails, revert is not retried.
       const beforeRace = oc.seen.length;
       busyReverts = 1;
-      const raceOk = await fetch(`${base}/sessions/${sid}/revert`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message_id: "msg_1", abort_if_busy: true }),
-      });
+      const raceOk = await revert("msg_1", true);
       expect(raceOk.status).toBe(200);
       expect(revertSeq(beforeRace)).toEqual([
         "/api/session/ses_x/revert/stage",
@@ -325,11 +325,7 @@ describe("session read and action routes", () => {
       const beforeFail = oc.seen.length;
       busyReverts = 1;
       failAbort = true;
-      const refused = await fetch(`${base}/sessions/${sid}/revert`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message_id: "msg_1", abort_if_busy: true }),
-      });
+      const refused = await revert("msg_1", true);
       expect(refused.status).toBe(502);
       expect(revertSeq(beforeFail)).toEqual([
         "/api/session/ses_x/revert/stage",
