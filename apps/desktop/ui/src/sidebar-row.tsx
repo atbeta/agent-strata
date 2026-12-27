@@ -58,7 +58,16 @@ export function SessionListItem(props: {
   // A fast session lookup can open the confirmation while the exiting menu
   // still owns focus. Let the menu restore focus before starting the lookup.
   let deleteRequested = false;
-  const afterMenuClose = () => {
+  let renameInput: HTMLInputElement | undefined;
+  const afterMenuClose = (event: Event) => {
+    if (editing()) {
+      event.preventDefault();
+      queueMicrotask(() => {
+        renameInput?.focus();
+        renameInput?.select();
+      });
+      return;
+    }
     if (!deleteRequested) return;
     deleteRequested = false;
     queueMicrotask(() => props.onDelete());
@@ -167,10 +176,12 @@ export function SessionListItem(props: {
           >
             <input
               ref={(el) => {
+                renameInput = el;
                 el.focus();
                 el.select();
               }}
-              class="min-w-0 flex-1 rounded-sm bg-background px-1 py-0.5 text-sm leading-none focus:outline-none"
+              class="min-w-0 flex-1 rounded-sm bg-background px-1 py-0.5 text-sm leading-none focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              aria-label={t("sidebar.session.rename")}
               value={draft()}
               onClick={(e) => e.stopPropagation()}
               onInput={(e) => setDraft(e.currentTarget.value)}

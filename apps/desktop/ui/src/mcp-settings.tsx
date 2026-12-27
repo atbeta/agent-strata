@@ -709,7 +709,7 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
                               mono
                               type={revealSecrets() ? "text" : "password"}
                               class="min-w-0 flex-1 bg-background text-xs placeholder:text-xs placeholder:text-muted-foreground/60"
-                              placeholder={cur().type === "local" ? "{env:API_KEY}" : "Bearer ..."}
+                              placeholder={cur().type === "local" ? "{env:API_KEY}" : "Bearer …"}
                               value={row().value}
                               onInput={(e) => {
                                 const value = e.currentTarget.value;

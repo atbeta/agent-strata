@@ -116,9 +116,9 @@ test("auto-approval only answers pending requests from this session and its chil
 });
 
 test.each([
-  ["allow", "header.posture.allow.short"],
-  ["deny", "header.posture.deny.short"],
-] as const)("a global %s posture keeps the shield, names it, and leads to the setting", async (posture, label) => {
+  ["allow", "header.posture.allow.short", "text-muted-foreground"],
+  ["deny", "header.posture.deny.short", "text-destructive"],
+] as const)("a global %s posture keeps the shield, names it, and leads to the setting", async (posture, label, tone) => {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith("/permissions") || url.endsWith("/questions")) return Response.json({ pending: [] });
@@ -135,6 +135,9 @@ test.each([
     return found!;
   });
   expect(badge.textContent).toBe(t(label));
+  expect(badge.className).toContain(tone);
+  expect(badge.classList.contains("text-event-permission")).toBe(false);
+  if (posture === "allow") expect(badge.className).toContain("hover:bg-accent");
   expect(badge.hasAttribute("aria-pressed")).toBe(false);
   badge.click();
   expect(window.location.hash).toBe("#/settings/permission");

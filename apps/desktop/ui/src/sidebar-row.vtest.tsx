@@ -78,6 +78,53 @@ test("session actions keep editing together and separate removal from navigation
   expect(requestDelete).toHaveReturnedWith(null);
 });
 
+test("the rename field has an accessible name and a keyboard focus ring", async () => {
+  document.body.appendChild(document.createElement("style")).textContent = "[role=menu] { animation-name: none }";
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(
+    () => (
+      <SessionListItem
+        id="session-1"
+        title="Nightly"
+        active={false}
+        status={sessionStatus({})}
+        time="12:00"
+        onOpen={() => {}}
+        onRename={async () => {}}
+        onArchive={async () => {}}
+        onDelete={() => {}}
+        pinned={false}
+        onTogglePin={() => {}}
+      />
+    ),
+    host,
+  );
+
+  const trigger = host.querySelector<HTMLButtonElement>("[data-row-menu]")!;
+  trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+  trigger.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+  trigger.click();
+  const rename = await vi.waitFor(() => {
+    const found = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find(
+      (item) => item.textContent === t("sidebar.session.rename"),
+    );
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  rename.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+  const input = await vi.waitFor(() => {
+    const found = host.querySelector<HTMLInputElement>("input");
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  expect(input.getAttribute("aria-label")).toBe(t("sidebar.session.rename"));
+  await vi.waitFor(() => expect(document.activeElement).toBe(input));
+  expect(input.className).toContain("focus-visible:ring-2");
+  expect(input.className).toContain("focus-visible:ring-ring");
+});
+
 test("a pinned row draws no mark of its own, so its title cannot shift", () => {
   // A pinned row only ever renders inside the 置顶 group, whose header already
   // says so. The pin here repeated that and pushed the title 20px right of

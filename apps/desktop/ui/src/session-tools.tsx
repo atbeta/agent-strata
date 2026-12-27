@@ -662,7 +662,7 @@ export function McpPanel(props: {
                         mono
                         type={m().mcpReveal() ? "text" : "password"}
                         class="min-w-0 flex-1 placeholder:text-muted-foreground/60"
-                        placeholder={m().mcpKind() === "command" ? "value" : "Bearer ..."}
+                        placeholder={m().mcpKind() === "command" ? "value" : "Bearer …"}
                         value={row().value}
                         onInput={(e) => {
                           const value = e.currentTarget.value;

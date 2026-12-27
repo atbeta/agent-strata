@@ -197,7 +197,7 @@ export function useSessionAsks(
    * state worth interrupting the reader for. Unlit when it is off, because off
    * is the ordinary case and should not compete with the send button.
    */
-  /** Under a fixed posture the shield names it and leads to where it is set. */
+  /** Fixed allow stays quiet; deny keeps the warning colour. Both lead to the setting. */
   const postureBadge = (posture: "allow" | "deny") => (
     <Tip label={t(posture === "allow" ? "header.posture.allow" : "header.posture.deny")}>
       <Button
@@ -207,7 +207,7 @@ export function useSessionAsks(
         aria-label={t(posture === "allow" ? "header.posture.allow.short" : "header.posture.deny.short")}
         data-posture={posture}
         class={`composer-permission-toggle h-[var(--control-icon-md)] shrink-0 gap-1 px-1.5 text-2xs transition-colors ${
-          posture === "allow" ? "text-event-permission hover:text-event-permission" : "text-destructive hover:text-destructive"
+          posture === "deny" ? "text-destructive hover:text-destructive" : "text-muted-foreground hover:bg-accent"
         }`}
         onClick={() => (window.location.hash = "#/settings/permission")}
       >
