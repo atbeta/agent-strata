@@ -1271,13 +1271,16 @@ describe("v2 session compaction", () => {
     }
   });
 
-  test("v2 MCP operations pass location[directory] on connect, disconnect, add, and auth", async () => {
+  test.each(["basic", "anonymous"])("v2 MCP preserves directory and connection auth (%s)", async (mode) => {
+    const authenticated = mode === "basic";
     const store = openStore(":memory:");
     const enc = new TextEncoder();
     const seen: string[] = [];
+    const auth = new Map<string, string | null>();
     const fakeFetch = async (input: RequestInfo | URL) => {
       const req = input instanceof Request ? input : new Request(input);
       const url = new URL(req.url);
+      auth.set(url.pathname, req.headers.get("authorization"));
       if (url.pathname === "/api/event") {
         return new Response(
           new ReadableStream<Uint8Array>({
@@ -1300,16 +1303,23 @@ describe("v2 session compaction", () => {
     const conn = await connectOpencode({
       baseUrl: "http://fake",
       apiVersion: "v2",
+      ...(authenticated ? { username: "alice", password: "test" } : {}),
       directory: "/repo",
       sink: store,
       fetch: fakeFetch as typeof fetch,
       connectTimeoutMs: 5_000,
     });
     try {
+      await conn.indexSessions();
       await conn.mcpAdd("docs", { type: "remote", url: "https://docs.example/mcp" }, "/ws/app");
       await conn.mcpConnect("docs", "/ws/app");
       await conn.mcpDisconnect("docs", "/ws/app");
       await conn.mcpAuthStart("docs", "/ws/app", new AbortController().signal);
+      // Stream, background reads, SDK commands and direct HTTP requests share credentials.
+      const expected = authenticated ? "Basic " + btoa("alice:test") : null;
+      for (const path of ["/api/event", "/api/session", "/api/mcp", "/api/mcp/docs/auth"]) {
+        expect(auth.get(path)).toBe(expected);
+      }
       expect(seen).toEqual([
         "POST /api/mcp?location%5Bdirectory%5D=%2Fws%2Fapp",
         "POST /api/experimental/mcp/docs/connect?location%5Bdirectory%5D=%2Fws%2Fapp",
