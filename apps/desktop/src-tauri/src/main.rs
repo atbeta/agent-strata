@@ -2461,6 +2461,33 @@ mod tests {
     }
 
     #[test]
+    fn service_health_requires_a_successful_health_response() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        for (status, expected) in [("200 OK", true), ("503 Unavailable", false)] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                let mut request = BufReader::new(&socket).lines();
+                assert_eq!(request.next().unwrap().unwrap(), "GET /health HTTP/1.1");
+                for line in request {
+                    if line.unwrap().is_empty() {
+                        break;
+                    }
+                }
+                // The probe samples the first read. Send the entire status line together.
+                let response = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n");
+                socket.write_all(response.as_bytes()).unwrap();
+            });
+            assert_eq!(super::service_healthy(port), expected);
+            server.join().unwrap();
+        }
+    }
+
+    #[test]
     fn wait_service_ready_stops_early_when_child_exits() {
         let mut child = Command::new("/bin/sh")
             .args(["-c", "exit 0"])
@@ -2876,6 +2903,38 @@ mod tests {
         assert_eq!(fs::read(&prev).expect("read rotated"), b"0123456789abcdef");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_uses_the_configured_database_directory_and_keeps_three_snapshots() {
+        let data = std::env::temp_dir().join(format!("strata-custom-db-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        let dir = data.join("custom");
+        fs::create_dir_all(dir.join("backups")).unwrap();
+        fs::write(data.join("events.db"), b"untouched").unwrap();
+        fs::write(dir.join("backups/saved.db"), b"saved").unwrap();
+        let db = dir.join("work.db");
+        for stamp in ["01", "02", "03", "04"] {
+            for suffix in ["", "-wal", "-shm"] {
+                fs::write(dir.join(format!("work.db{suffix}")), stamp).unwrap();
+            }
+            let moved = super::restore_backup_files_to_db(
+                &data, &db, "saved.db", stamp, |src, dst| fs::copy(src, dst),
+            ).unwrap();
+            assert_eq!(moved, format!("work.db.broken-{stamp}"));
+        }
+        assert_eq!(fs::read(data.join("events.db")).unwrap(), b"untouched");
+        assert_eq!(fs::read(&db).unwrap(), b"saved");
+        for suffix in ["", "-wal", "-shm"] {
+            let path = |stamp| dir.join(format!("work.db{suffix}.broken-{stamp}"));
+            assert!(!path("01").exists());
+            for stamp in ["02", "03", "04"] {
+                assert_eq!(fs::read_to_string(path(stamp)).unwrap(), stamp);
+            }
+        }
+        assert!(!dir.join("work.db-wal").exists());
+        assert!(!dir.join("work.db-shm").exists());
+        fs::remove_dir_all(data).unwrap();
     }
 
     #[test]
