@@ -278,6 +278,9 @@ export function createSessionImport(args: {
    * strip on a later sync.
    */
   acceptImportedTodos?: (sessionID: string, todos: { content: string; status: string }[]) => boolean;
+  /** Monotonic generation of metadata writes so a slow crawl never rolls back a newer write. */
+  metaWriteGen?: () => number;
+  metaWrittenAt?: (sessionID: string) => number;
 }) {
   const { client, ingestor } = args;
   const opts = { directory: args.directory, sink: args.sink };
@@ -297,8 +300,14 @@ export function createSessionImport(args: {
     return sess.data;
   };
   const readSession = async (sessionID: string, directory?: string): Promise<Event[]> => {
-    const info = await sessionInfo(sessionID, directory);
+    const snapGen = args.metaWriteGen?.() ?? 0;
+    let info = await sessionInfo(sessionID, directory);
     const msgs = await client.session.messages({ sessionID, directory: directory ?? opts.directory });
+    // If a local archive/rename/revert landed while messages were being read,
+    // re-fetch the small session doc so replaceSession does not commit stale metadata.
+    if ((args.metaWrittenAt?.(sessionID) ?? 0) > snapGen) {
+      info = await sessionInfo(sessionID, directory);
+    }
     return snapshotEvents(sessionID, info, msgs.data ?? []);
   };
   const commitSnapshot = async (sessionID: string, events: Event[], mode: "append" | "replace"): Promise<number> => {
@@ -324,7 +333,8 @@ export function createSessionImport(args: {
     directory?: string,
     options: { force?: boolean } = {},
   ): Promise<{ updated: number; events: Event[]; mode: "append" | "replace" } | null> => {
-    const info = await sessionInfo(sessionID, directory);
+    const snapGen = args.metaWriteGen?.() ?? 0;
+    let info = await sessionInfo(sessionID, directory);
     // The session doc carries its own revision. An unchanged one means the
     // messages fetch — the expensive part, the whole transcript — would replay
     // exactly what the store already holds, so a click on a session the
@@ -373,6 +383,9 @@ export function createSessionImport(args: {
         mode = opts.sink.replaceSession ? "replace" : "append";
       }
     }
+    if ((args.metaWrittenAt?.(sessionID) ?? 0) > snapGen) {
+      info = await sessionInfo(sessionID, directory);
+    }
     const events = snapshotEvents(sessionID, info, messages);
     if (todos !== undefined && (args.acceptImportedTodos?.(sessionID, todos) ?? true)) {
       events.push({
@@ -381,6 +394,10 @@ export function createSessionImport(args: {
         properties: { sessionID, todos },
       } as unknown as Event);
     }
+    // Keep `updated` from before the message fetch as the transcript revision
+    // watermark. Refreshing `info` above only updates metadata (archive/title);
+    // advancing the watermark past the fetched messages would skip a message
+    // written while the read was in flight.
     return { updated, events, mode };
   };
   const importSession = async (
@@ -515,14 +532,17 @@ export function createSessionImport(args: {
   };
 
   const indexSessions = async () => {
+    const crawlGen = args.metaWriteGen?.() ?? 0;
     const roots = await listRootSessions(client, opts.directory);
     const ids: string[] = [];
     const visit = async (info: Session) => {
-      ingestor.handle({
-        id: `index:${info.id}`,
-        type: "session.updated",
-        properties: { sessionID: info.id, info },
-      } as Event, "history");
+      if ((args.metaWrittenAt?.(info.id) ?? 0) <= crawlGen) {
+        ingestor.handle({
+          id: `index:${info.id}`,
+          type: "session.updated",
+          properties: { sessionID: info.id, info },
+        } as Event, "history");
+      }
       ids.push(info.id);
     };
     for (const info of roots) await visit(info);
@@ -540,6 +560,7 @@ export function createSessionImport(args: {
    * every session a row, then a concurrent import of only what moved.
    */
   const refreshSessions = async (guard?: OpencodeSyncGuard, { catchUp = false } = {}) => {
+    const crawlGen = args.metaWriteGen?.() ?? 0;
     // Built here, not in the shared set: a catch-up and a sync can be out at
     // once, and one clearing the set the other is about to crawl would drop
     // its directories mid-pass. The shared set is replaced in one pass below,
@@ -573,11 +594,16 @@ export function createSessionImport(args: {
       // A row the store has never held is a change the reader will see.
       if (guard?.known && !guard.known(`opencode:${info.id}`)) guard.importing?.();
       try {
-        ingestor.handle({
-          id: `sync:${info.id}:${info.time?.updated ?? 0}`,
-          type: "session.updated",
-          properties: { sessionID: info.id, info },
-        } as Event, "history");
+        // A crawl that started before a local write (or live update) for this
+        // session can carry a pre-write archive/title snapshot; skip its
+        // metadata frame so it cannot roll back the fresher write.
+        if ((args.metaWrittenAt?.(info.id) ?? 0) <= crawlGen) {
+          ingestor.handle({
+            id: `sync:${info.id}:${info.time?.updated ?? 0}`,
+            type: "session.updated",
+            properties: { sessionID: info.id, info },
+          } as Event, "history");
+        }
         found.push({ info, directory: info.directory || directory });
       } catch (err) {
         console.error(`sync session ${info.id} failed:`, err);

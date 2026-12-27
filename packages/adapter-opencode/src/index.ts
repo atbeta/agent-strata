@@ -509,11 +509,23 @@ export async function connectOpencode(opts: {
    * `todo.updated` or a changed table from the server clears this hold.
    */
   const abortedTodoFingerprint = new Map<string, string>();
+  /**
+   * Monotonic counter for local metadata writes (archive, restore, rename) and
+   * live `session.updated` events, so an older in-flight crawl cannot roll
+   * back a newer archive or title update.
+   */
+  let metaWriteSeq = 0;
+  const metaWriteVersion = new Map<string, number>();
+  const noteMetaWrite = (sessionID: string) => {
+    metaWriteVersion.set(sessionID, ++metaWriteSeq);
+  };
   const sessionImport = createSessionImport({
     client: readClient,
     directory: opts.directory,
     sink: opts.sink,
     ingestor,
+    metaWriteGen: () => metaWriteSeq,
+    metaWrittenAt: (sessionID) => metaWriteVersion.get(sessionID) ?? 0,
     following: (sessionID) =>
       followed.has(sessionID) && opts.sink.sessionRunning?.(`opencode:${sessionID}`).running === true,
     carried: (sessionID) => carried.has(sessionID),
@@ -593,6 +605,16 @@ export async function connectOpencode(opts: {
         followed.add(sid);
         carried.add(sid);
         if (evt.type === "todo.updated") abortedTodoFingerprint.delete(sid);
+        const evtType = evt.type as string;
+        if (
+          evtType === "session.updated" ||
+          evtType === "session.revert.staged" ||
+          evtType === "session.revert.cleared" ||
+          evtType === "session.next.revert.staged" ||
+          evtType === "session.next.revert.cleared"
+        ) {
+          noteMetaWrite(sid);
+        }
         if (opts.apiVersion === "v2" && evt.type === "session.idle") {
           // The frame does not reach the mapper — the rebuild owns the close,
           // because the v2 stream carries no tool frames and the ledger's
@@ -1391,6 +1413,7 @@ export async function connectOpencode(opts: {
       // A refused write used to pass for a done one: nothing was thrown and
       // nothing was ingested, so the session simply stayed as it was.
       if (r.error) throw new Error(errorMessage(r.error));
+      noteMetaWrite(sessionID);
       if (r.data) {
         ingestor.handle({
           // Also part of the durable event id. A per-connection counter

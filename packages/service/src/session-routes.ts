@@ -616,24 +616,36 @@ export async function sessionRoute(
     const messageId = typeof body?.message_id === "string" ? body.message_id : "";
     if (!messageId) return Response.json({ error: "message_id required" }, { status: 400 });
     const directory = deps.directoryOf(sessionId);
-    // OpenCode refuses to stage a revert on a busy session. Stop any active
-    // run here (including pausing/interrupting goals) so every caller — UI
-    // revert, edit-resend, /undo, or API — shares one safe path.
-    const shouldAbort =
-      conn.capabilities.abort && (body?.abort_if_busy === true || isSessionBusy(sessionId));
+    const canAbort = conn.capabilities.abort === true;
+    const isBusyError = (error: unknown) =>
+      /\b(busy|running|in progress)\b/i.test(error instanceof Error ? error.message : String(error));
+    // OpenCode refuses to stage a revert on a busy session. Abort upfront when
+    // the store or view already shows an active run; when only the caller's
+    // `abort_if_busy` hint is set (covering a brief handover window), try
+    // revert first so an idle session or bad message_id is never needlessly
+    // aborted.
+    let aborted = false;
     try {
-      if (shouldAbort) await abortRunning(sessionId, conn, native, directory);
-      const delays = shouldAbort ? [100, 200, 400] : [];
-      for (let attempt = 0; ; attempt++) {
+      if (canAbort && isSessionBusy(sessionId)) {
+        await abortRunning(sessionId, conn, native, directory);
+        aborted = true;
+      }
+      const delays = [100, 200, 400];
+      let retryIndex = 0;
+      for (;;) {
         try {
           await conn.revert(native, messageId, directory);
           break;
         } catch (error) {
-          const wait = delays[attempt];
-          const busy = /\b(busy|running|in progress)\b/i.test(
-            error instanceof Error ? error.message : String(error),
-          );
-          if (wait === undefined || !busy) throw error;
+          if (!isBusyError(error)) throw error;
+          if (!aborted) {
+            if (!canAbort || body?.abort_if_busy !== true) throw error;
+            await abortRunning(sessionId, conn, native, directory);
+            aborted = true;
+            continue;
+          }
+          const wait = delays[retryIndex++];
+          if (wait === undefined) throw error;
           await Bun.sleep(wait);
         }
       }
