@@ -20,12 +20,11 @@ import {
   sendPrompt,
   type CommandInfo,
   type OptionsResponse,
-  type PromptChoice,
   type SessionCapabilities,
   type SessionView,
 } from "./api";
 import { Icon } from "./icons";
-import { num, t, tn } from "./i18n";
+import { t, tn } from "./i18n";
 import { explain, fadeSignal } from "./errors";
 import { displayTitle } from "./session-title";
 import { Tip } from "./tip";
@@ -61,7 +60,6 @@ import {
   readHistory,
   rememberPrompt,
   scheduleDraft,
-  sessionContext,
   writeDraft,
   writeHistory,
   writeQueuedText,
@@ -91,56 +89,9 @@ import {
   type Trigger,
 } from "./composer-input";
 import { AttachmentStrip, ComposerMenu, type MenuItem } from "./composer-menu";
-import { ContextRing, SessionInfo } from "./session-info";
 import { paneWorkspace } from "./session-chrome";
 import { Button } from "@/components/ui/button";
-import { Picker } from "@/components/ui/picker";
-import { ProviderIcon } from "./provider-icon";
-import { hiddenProviders, modelDisplayName, modelPickerOptions, visibleModels } from "./provider-visibility";
-import { agentForComposer, agentInherited } from "./agent-preference";
-import { modelForComposer, readPreferredModel, writePreferredModel } from "./model-preference";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-
-function sessionModel(v: SessionView | undefined): string | undefined {
-  const turns = v?.turns ?? [];
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const assistant = turns[i]?.assistant;
-    if (!assistant) continue;
-    for (let j = assistant.length - 1; j >= 0; j--) {
-      if (assistant[j]?.model) return assistant[j]!.model;
-    }
-  }
-  return undefined;
-}
-
-/**
- * The agent the session is using.
- *
- * The session carries it, not the reader: the backend switches the agent for
- * the whole conversation, and every reply records the agent that wrote it.
- */
-/** Replies newest first, one step at a time. The caller stops once it has an agent. */
-function* repliesNewestFirst(v: SessionView | undefined): Generator<string | undefined> {
-  const turns = v?.turns ?? [];
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const steps = turns[i]?.assistant;
-    if (!steps) continue;
-    for (let j = steps.length - 1; j >= 0; j--) yield steps[j]?.agent;
-  }
-}
-
-function sessionAgent(
-  v: SessionView | undefined,
-  agents: readonly { name: string; mode?: string }[],
-): string | undefined {
-  return agentInherited({ sessionAgent: v?.agent, agents, repliesNewestFirst: repliesNewestFirst(v) });
-}
-
-function splitModel(id: string): { providerID: string; modelID: string } | undefined {
-  const i = id.indexOf("/");
-  if (i <= 0) return undefined;
-  return { providerID: id.slice(0, i), modelID: id.slice(i + 1) };
-}
+import { useComposerChoices } from "./composer/choices";
 
 export function useSessionComposer(args: {
   sessionId: () => string;
@@ -219,19 +170,6 @@ export function useSessionComposer(args: {
    * is now for the projection to catch up. See `runInProgress`.
    */
   const [handover, setHandover] = createSignal<number>();
-  const [modelSel, setModelSel] = createSignal("");
-  const [detailsOpen, setDetailsOpen] = createSignal(false);
-  const [agentSel, setAgentSel] = createSignal("");
-  /**
-   * The reader moved the picker, and the session has not caught up yet.
-   *
-   * An agent belongs to its conversation, so the picker follows the session
-   * until the reader says otherwise — and follows it again once the session
-   * carries the agent they picked.
-   */
-  const [agentTouched, setAgentTouched] = createSignal(false);
-  const [variantSel, setVariantSel] = createSignal("");
-  const [modelTouched, setModelTouched] = createSignal(false);
   const [picked, setPicked] = createSignal<string[]>([]);
   const [attachments, setAttachments] = createSignal<Attachment[]>([]);
   /**
@@ -524,58 +462,7 @@ export function useSessionComposer(args: {
     if (args.view()?.busy === true) closeHandover();
   });
 
-  createEffect(() => {
-    const agents = args.options()?.agents ?? [];
-    const view = args.view();
-    const ready = !!view && view.session_id === args.sessionId() && !args.booting();
-    const inherited = ready ? sessionAgent(view, agents) : undefined;
-    const next = agentForComposer({ touched: agentTouched(), ready, inherited, agents });
-    if (next !== undefined) {
-      setAgentSel(next);
-      return;
-    }
-    // The reader's own pick stands until the session carries it. Once it does,
-    // the picker follows the session again — a switch by another client is then
-    // visible instead of being overwritten by the next send.
-    if (agentTouched() && inherited === agentSel()) setAgentTouched(false);
-  });
-
-  const allModels = () => args.options()?.models ?? [];
-  /**
-   * Providers the reader hid from the picker in settings. The current model is
-   * still listed below even when its provider is hidden: a session that already
-   * names a model must not be silently moved to another one.
-   */
-  const shownModels = () => visibleModels(allModels());
-
-  createEffect(() => {
-    const view = args.view();
-    const ready = !!view && view.session_id === args.sessionId() && !args.booting();
-    const next = modelForComposer({
-      touched: modelTouched(),
-      ready,
-      inherited: ready ? sessionModel(view) : undefined,
-      models: shownModels(),
-      remembered: readPreferredModel(),
-    });
-    if (next !== undefined) setModelSel(next);
-  });
-
-  const selectedModel = () =>
-    allModels().find((m) => `${m.providerID}/${m.modelID}` === modelSel());
-  const shownModel = () => {
-    const chosen = selectedModel();
-    if (chosen) return modelDisplayName(chosen);
-    return splitModel(modelSel())?.modelID || modelSel();
-  };
-  // empty model means "server default"; still offer that leading model's efforts
-  const effortModel = () =>
-    selectedModel() ?? shownModels().find((m) => (m.variants?.length ?? 0) > 0);
-  const modelOptions = () =>
-    modelPickerOptions(allModels(), modelSel(), hiddenProviders(), {
-      hidden: t("picker.hiddenProvider"),
-      unavailable: t("picker.unavailable"),
-    });
+  const { resetChoices, chooseAgent, ...pickers } = useComposerChoices(args);
 
   /**
    * The prompt the reader just sent and the backend has not echoed back.
@@ -667,16 +554,6 @@ export function useSessionComposer(args: {
     if (verdict === "unconfirmed") setSendErr(t("composer.unconfirmed"));
   });
 
-  const currentChoice = (): PromptChoice => {
-    const chosen = selectedModel();
-    const implied = !chosen && variantSel() ? effortModel() : undefined;
-    const source = chosen ?? implied;
-    const model = source
-      ? { providerID: source.providerID, modelID: source.modelID }
-      : splitModel(modelSel());
-    return { model, agent: agentSel() || undefined, variant: variantSel() || undefined };
-  };
-
   /**
    * The messages this composer has handed to the backend, by the id each one
    * carries.
@@ -741,7 +618,7 @@ export function useSessionComposer(args: {
     // A queued message keeps the model it was queued with. Falling back to the
     // pickers is only safe for the session on screen; another session's model
     // is not this message's.
-    const choice = out.choice ?? (onScreen() ? currentChoice() : {});
+    const choice = out.choice ?? (onScreen() ? pickers.choice() : {});
     // A leading `!` is a shell command, not a prompt and not a slash command.
     // Checked first: `/` and `!` cannot both lead, and reading the draft twice
     // would let a command named like a shell call win on a tie that cannot exist.
@@ -847,7 +724,7 @@ export function useSessionComposer(args: {
       // message can outlive the session it was written in, and the queue drains
       // on whatever is open when the run ends.
       sessionId: args.sessionId(),
-      choice: currentChoice(),
+      choice: pickers.choice(),
       ...(revertTurnId ? { revertTurnId } : {}),
     };
     // The id this message carries. Minted here and not when the request goes
@@ -981,7 +858,7 @@ export function useSessionComposer(args: {
       picked: picked(),
       attachments: attachments(),
       sessionId: args.sessionId(),
-      choice: currentChoice(),
+      choice: pickers.choice(),
     };
     const currentRetry = retryMessageId(retryOf(), current);
     if (currentRetry) current.messageId = currentRetry;
@@ -1004,123 +881,6 @@ export function useSessionComposer(args: {
       draftEl?.focus();
     });
   };
-
-  const context = () => {
-    const id = modelSel();
-    const model = (args.options()?.models ?? []).find((m) => `${m.providerID}/${m.modelID}` === id);
-    return sessionContext(args.view()?.turns ?? [], model?.context, args.view()?.backend);
-  };
-  const contextLabel = (total: number, percent: number | null) =>
-    percent == null
-      ? t("context.none", { n: num(total) })
-      : t("context.percent", { percent, n: num(total) });
-
-  /**
-   * The composer toolbar's pickers and details popover. They are functions
-   * because the toolbar instantiates agent and effort twice — once inline and
-   * once inside the compact popover — and one element cannot be both.
-   */
-  const contextSlot = () => (
-    <Popover
-      open={detailsOpen()}
-      onOpenChange={setDetailsOpen}
-      gutter={8}
-      placement="top-start"
-    >
-      <Tip
-        label={contextLabel(context()?.total ?? 0, context()?.percent ?? null)}
-        disabled={detailsOpen()}
-      >
-        <PopoverTrigger
-          variant="icon"
-          size="icon-sm"
-          class="shrink-0"
-          aria-label={t("composer.details")}
-        >
-          <ContextRing percent={context()?.percent ?? null} />
-        </PopoverTrigger>
-      </Tip>
-      <PopoverContent aria-label={t("info.session")}>
-        <Show when={args.view()}>
-          {(v) => (
-            <SessionInfo
-              id={args.sessionId()}
-              totals={v().totals}
-              context={context()}
-              turns={v().turns}
-              model={shownModel()}
-              modelId={modelSel()}
-              backend={v().backend}
-              status={v().status}
-              busy={v().busy}
-              needsInput={v().pending_permissions.length > 0 || v().pending_questions.length > 0}
-              retry={v().retry}
-              compacting={v().compacting}
-              sessionError={v().session_error}
-              workspace={v().workspace}
-              branch={args.branch?.()}
-            />
-          )}
-        </Show>
-      </PopoverContent>
-    </Popover>
-  );
-  const modelAvailable = () =>
-    allModels().length > 0 && (Boolean(modelSel()) || !args.booting());
-  const modelSlot = () => (
-    <Picker
-      showValueInTip
-      label={t("picker.model")}
-      value={modelSel()}
-      options={modelOptions()}
-      icon={
-        <Show when={splitModel(modelSel())}>
-          {(m) => <ProviderIcon provider={m().providerID} />}
-        </Show>
-      }
-      // Pseudo groups ("Hidden", "Unavailable") get no mark — only real providers do.
-      groupIcon={(group) =>
-        allModels().some((m) => m.providerID === group) ? (
-          <ProviderIcon provider={group} />
-        ) : undefined
-      }
-      class="composer-model max-w-64"
-      contentClass="min-w-64 max-w-80"
-      onChange={(value) => {
-        setModelTouched(true);
-        setModelSel(value);
-        setVariantSel("");
-        writePreferredModel(value);
-      }}
-    />
-  );
-  const effortSlot = () => (
-    <Picker
-      showValueInTip
-      label={t("picker.effort")}
-      capitalize
-      emptyOption={t("picker.default")}
-      placeholder={t("picker.default")}
-      value={variantSel()}
-      options={(effortModel()?.variants ?? []).map((name) => ({ value: name, label: name }))}
-      onChange={setVariantSel}
-      class="max-w-24"
-    />
-  );
-  const agentSlot = () => (
-    <Picker
-      showValueInTip
-      label={t("picker.agent")}
-      capitalize
-      value={agentSel()}
-      options={(args.options()?.agents ?? []).map((a) => ({ value: a.name, label: a.name }))}
-      onChange={(value) => {
-        setAgentSel(value);
-        setAgentTouched(true);
-      }}
-      class="max-w-24"
-    />
-  );
 
   const sessionStop = createSessionStop({
     sessionId: args.sessionId,
@@ -1313,48 +1073,7 @@ export function useSessionComposer(args: {
     sessionStop.reset();
     if (kept) queueHolds.set(id, kept);
     setQueueHold(kept);
-    setModelTouched(false);
-    setAgentTouched(false);
-    /**
-     * The new session's model, resolved here rather than cleared and left to
-     * the effect above.
-     *
-     * Both run on a switch, and the effect can get there first: it sees the new
-     * session, resolves its model, and then this cleared the answer. Nothing
-     * depended on it having been non-empty, so nothing ran again and the picker
-     * sat blank next to a transcript that had already loaded. It was
-     * intermittent because the effect only re-runs when one of its inputs
-     * changes — a reader who had moved the picker before made
-     * `setModelTouched(false)` a change, which re-armed it; one who never had
-     * got the blank.
-     *
-     * A session whose view has not arrived yet still resolves to nothing, and
-     * that is correct: the effect fills it in when the view lands.
-     */
-    const opening = args.view();
-    const readyNow = !!opening && opening.session_id === id && !args.booting();
-    const openingAgents = args.options()?.agents ?? [];
-    setModelSel(
-      modelForComposer({
-        touched: false,
-        ready: readyNow,
-        inherited: readyNow ? sessionModel(opening) : undefined,
-        models: shownModels(),
-        remembered: readPreferredModel(),
-      }) ?? "",
-    );
-    // Same race as the model, and the same answer. Leaving the previous
-    // session's agent in place would send it; filling in the first agent
-    // before this view arrives would send build. Empty means the request
-    // names no agent, and the effect fills the real one in when the view lands.
-    setAgentSel(
-      agentForComposer({
-        touched: false,
-        ready: readyNow,
-        inherited: readyNow ? sessionAgent(opening, openingAgents) : undefined,
-        agents: openingAgents,
-      }) ?? "",
-    );
+    resetChoices(id);
     setPicked(restored.draft.picked);
     setAttachments(restored.draft.attachments);
     setAttachErr(restored.dropped ? t("composer.attach.too_many", { n: MAX_ATTACHMENTS }) : "");
@@ -1421,11 +1140,10 @@ export function useSessionComposer(args: {
     }
     if (e.key === "Tab" && opencode() && !e.ctrlKey && !e.altKey && !e.metaKey) {
       const names = (args.options()?.agents ?? []).map((a) => a.name);
-      const next = stepAgent(names, agentSel(), e.shiftKey ? -1 : 1);
+      const next = stepAgent(names, pickers.agentSel(), e.shiftKey ? -1 : 1);
       if (next) {
         e.preventDefault();
-        setAgentSel(next);
-        setAgentTouched(true);
+        chooseAgent(next);
         return;
       }
     }
@@ -1566,16 +1284,7 @@ export function useSessionComposer(args: {
     editQueued,
     editQueuedTurn,
     cancelQueuedTurn,
-    contextSlot,
-    modelAvailable,
-    modelSlot,
-    effortSlot,
-    agentSlot,
-    agentSel,
-    setAgentSel,
-    context,
-    modelSel,
-    choice: currentChoice,
+    ...pickers,
     clearPending: closeHandover,
     resetFor,
     onKeyDown,
@@ -1622,8 +1331,6 @@ export function useSessionComposer(args: {
       setAttachErr("");
       setAttachments((l) => l.filter((a) => a.id !== id));
     },
-    optionsAgents: () => args.options()?.agents.length ?? 0,
-    effortVariants: () => effortModel()?.variants?.length ?? 0,
     decorateTurns: (turns: SessionView["turns"]) => withEcho(turns, echo()),
     /** The session on screen is running, as the projection says — not the handover window. */
     sessionBusy: () => args.view()?.session_id === args.sessionId() && args.view()?.busy === true,
