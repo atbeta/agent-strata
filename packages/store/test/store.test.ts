@@ -349,6 +349,34 @@ describe("store", () => {
     s.close();
   });
 
+  test("scoped search keeps sync and chunked pages in the same order across kinds", async () => {
+    const store = openStore(":memory:");
+    try {
+      for (const id of ["one", "two", "other", "hidden"]) {
+        store.append([
+          mk(id, "session.started", { workspace: id === "other" ? "/b" : "/a", title: id }),
+          mk(id, "turn.user", { turn_id: id, content: [{ type: "text", text: "搜索 term" }] }),
+          mk(id, "tool.result", { call_id: id, status: "ok", output: "搜索 term" }),
+        ], { origin: id });
+      }
+      const scope = { workspace: "/a", exceptOrigins: ["hidden"], limit: 1 };
+      for (const kind of ["message", "tool", "all"] as const) {
+        const ids = [];
+        for (const offset of [0, 1]) {
+          const opts = { ...scope, kind, offset };
+          const page = await store.searchSessionsAsync("搜索 term", opts);
+          expect(page).toEqual(store.searchSessions("搜索 term", opts));
+          expect(page.more).toBe(offset === 0);
+          expect(page.sessions[0]?.match_count).toBe(kind === "all" ? 2 : 1);
+          ids.push(page.sessions[0]?.summary.session_id);
+        }
+        expect(ids).toEqual(["two", "one"]);
+      }
+    } finally {
+      store.close();
+    }
+  });
+
   test("async session search yields between chunks and stays isolated across concurrent kinds", async () => {
     const s = openStore(":memory:");
     const inputs: EventInput[] = [];
