@@ -15,6 +15,10 @@ import {
 import { createDevPlugin } from "../src/index";
 import { detaches } from "../src/guidance";
 
+// Lifecycle tests only need a live process. Printing once avoids the grace
+// period reserved for commands that have not produced any output.
+const LIVE_COMMAND = "echo ready; sleep 30";
+
 function workspace(): string {
   return mkdtempSync(join(tmpdir(), "strata-dev-"));
 }
@@ -299,8 +303,8 @@ describe("dev manager", () => {
     const dir = workspace();
     const dev = createDevManager();
     try {
-      const a = await dev.start({ session_id: "casf:test:5", command: "sleep 30", cwd: dir });
-      const b = await dev.start({ session_id: "casf:test:6", command: "sleep 30", cwd: dir });
+      const a = await dev.start({ session_id: "casf:test:5", command: LIVE_COMMAND, cwd: dir });
+      const b = await dev.start({ session_id: "casf:test:6", command: LIVE_COMMAND, cwd: dir });
 
       expect(dev.list("casf:test:5").map((p) => p.id)).toEqual([a.id]);
       expect(dev.list().length).toBe(2);
@@ -421,7 +425,7 @@ describe("dev manager", () => {
     const dir = workspace();
     const dev = createDevManager();
     try {
-      const started = await dev.start({ session_id: "casf:test:7", command: "sleep 30", cwd: dir });
+      const started = await dev.start({ session_id: "casf:test:7", command: LIVE_COMMAND, cwd: dir });
       const result = await dev.stop(started.id);
       // The answer is what happened, not what was asked for: a stop that
       // leaves something running has to say so.
@@ -1150,7 +1154,7 @@ describe("restart", () => {
     const dir = workspace();
     const dev = createDevManager();
     try {
-      const started = await dev.start({ session_id: "casf:test:again", command: "sleep 30", cwd: dir });
+      const started = await dev.start({ session_id: "casf:test:again", command: LIVE_COMMAND, cwd: dir });
       const firstPid = started.pid;
       const again = await dev.restart(started.id);
       expect(again.id).toBe(started.id);
