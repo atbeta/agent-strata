@@ -1,3 +1,4 @@
+import type { ArchiveSummaryPage } from "@agent-strata/api";
 import { createEffect, createMemo, createResource, createSignal, untrack } from "solid-js";
 import {
   getJson,
@@ -55,7 +56,7 @@ const ALL_SESSIONS_LIMIT = 2000;
 const ARCHIVED_SESSIONS_LIMIT = 2000;
 
 export type ArchiveRow = Pick<SessionRow, "summary" | "archived" | "deleted" | "parent" | "title" | "workspace">;
-interface ArchivePage {
+interface LoadedArchive {
   sessions: ArchiveRow[];
   nextOffset?: number;
 }
@@ -216,7 +217,7 @@ export function useSessionList(opts: {
   // appends a page. A structural refresh rechecks the whole visible range
   // because a restore or deletion can shift the page boundaries.
   let archivedOpened = false;
-  const [archivedData, { refetch: refetchArchived, mutate: mutateArchived }] = createResource<ArchivePage, "more">(
+  const [archivedData, { refetch: refetchArchived, mutate: mutateArchived }] = createResource<LoadedArchive, "more">(
     async (_, { value, refetching }) => {
       const append = refetching === "more" ? value : undefined;
       const rows = new Map((append?.sessions ?? []).map((row) => [row.summary.session_id, row]));
@@ -224,7 +225,7 @@ export function useSessionList(opts: {
       const target = value?.sessions.length ?? 0;
       do {
         const path = `/sessions?limit=${ARCHIVED_SESSIONS_LIMIT}&roots=1&archived=1&summary=1&offset=${offset}`;
-        const load = archivedOpened ? getJson<ArchivePage>(path) : getJsonWhenUp<ArchivePage>(path);
+        const load = archivedOpened ? getJson<ArchiveSummaryPage>(path) : getJsonWhenUp<ArchiveSummaryPage>(path);
         archivedOpened = true;
         const page = await load;
         for (const row of page.sessions) rows.set(row.summary.session_id, row);

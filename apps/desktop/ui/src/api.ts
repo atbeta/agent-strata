@@ -1,6 +1,7 @@
 import {
   DevStopResult,
   type ApiProvider,
+  type SessionListSummary,
   type OAuthStart,
   type OpencodeLaunch,
   type OpencodeApiVersion,
@@ -65,15 +66,7 @@ export interface SessionSource {
 }
 
 export interface SessionRow {
-  summary: {
-    session_id: string;
-    backend: string;
-    workspace: string | null;
-    title: string | null;
-    started_at: string;
-    last_ts: string;
-    last_seq: number;
-  };
+  summary: SessionListSummary;
   status: string;
   busy?: boolean;
   retry?: SessionView["retry"];

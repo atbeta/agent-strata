@@ -1,5 +1,23 @@
 import { z } from "zod";
 
+/** Fields shared by full list rows and the lightweight archive response. */
+export interface SessionListSummary {
+  session_id: string;
+  backend: string;
+  workspace: string | null;
+  title: string | null;
+  started_at: string;
+  last_ts: string;
+  last_seq: number;
+}
+
+/** One GET /sessions?archived=1&summary=1 page, before UI pagination merges rows. */
+export interface ArchiveSummaryPage {
+  sessions: { summary: SessionListSummary; archived: true }[];
+  more: boolean;
+  nextOffset?: number;
+}
+
 export const PermissionResponse = z.object({
   decision: z.enum(["allow", "deny"]),
   scope: z.enum(["once", "always"]).optional(),

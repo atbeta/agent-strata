@@ -57,6 +57,7 @@ describe("store and diagnostics summary", () => {
       const first = await fetch(url + "&summary=1").then((r) => r.json());
       expect(first.sessions[0]).toMatchObject({ summary: { session_id: "b", title: "b" }, archived: true });
       expect(first.sessions[0]).not.toHaveProperty("totals");
+      expect(first.more).toBe(true);
       expect(first.nextOffset).toBe(1);
       const next = await fetch(url + "&summary=1&offset=1").then((r) => r.json());
       expect(next.sessions[0].summary.session_id).toBe("a");

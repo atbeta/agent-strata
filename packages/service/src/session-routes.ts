@@ -1,3 +1,4 @@
+import type { ArchiveSummaryPage } from "@agent-strata/api";
 import { UnknownCommandError } from "@agent-strata/adapter-opencode";
 import { sessionBriefing } from "@agent-strata/core";
 import { projectSession, type SessionView } from "@agent-strata/projector";
@@ -159,7 +160,7 @@ export async function sessionRoute(
         sessions: summaries.map((summary) => ({ summary, archived: true })),
         more,
         nextOffset: more ? offset + summaries.length : undefined,
-      });
+      } satisfies ArchiveSummaryPage);
     }
     return Response.json({ ...sessionRows(summaries), more });
   }

@@ -1,3 +1,4 @@
+import type { ArchiveSummaryPage } from "@agent-strata/api";
 import { afterEach, expect, test, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
@@ -33,6 +34,10 @@ const row: SessionRow = {
   totals: { input: 0, output: 0, cost_usd: 0, tool_calls: 0, cache_read: 0, cache_write: 0 },
 };
 
+function archiveResponse(page: ArchiveSummaryPage) {
+  return Promise.resolve(Response.json(page));
+}
+
 function mountController(
   activeId?: string,
   leave?: () => void,
@@ -41,9 +46,7 @@ function mountController(
   vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
     const url = String(input);
     // The archive band has its own read; the tests here count page requests.
-    if (url.includes("archived=1")) {
-      return Promise.resolve(Response.json({ sessions: [], aggregate: { total: { cost_usd: 0, input: 0, output: 0 } } }));
-    }
+    if (url.includes("archived=1")) return archiveResponse({ sessions: [], more: false });
     requests += 1;
     return Promise.resolve(
       Response.json({ sessions: [row], aggregate: { total: { cost_usd: 0, input: 0, output: 0 } } }),
@@ -105,11 +108,7 @@ test("the lens range asks for the recent or the wide page, and reset returns to 
   const urls: string[] = [];
   vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
     const url = String(input);
-    if (url.includes("archived=1")) {
-      return Promise.resolve(
-        Response.json({ sessions: [], aggregate: { total: { cost_usd: 0, input: 0, output: 0 } }, more: false }),
-      );
-    }
+    if (url.includes("archived=1")) return archiveResponse({ sessions: [], more: false });
     urls.push(url);
     return Promise.resolve(
       Response.json({
@@ -143,8 +142,7 @@ test("the lens range asks for the recent or the wide page, and reset returns to 
 
 test("archived roots come from their own read, not the sidebar page", async () => {
   const urls: string[] = [];
-  const archivedRow: SessionRow = {
-    ...row,
+  const archivedRow: ArchiveSummaryPage["sessions"][number] = {
     archived: true,
     summary: {
       ...row.summary,
@@ -157,9 +155,10 @@ test("archived roots come from their own read, not the sidebar page", async () =
   vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
     const url = String(input);
     urls.push(url);
+    if (url.includes("archived=1")) return archiveResponse({ sessions: [archivedRow], more: false });
     return Promise.resolve(
       Response.json({
-        sessions: url.includes("archived=1") ? [archivedRow] : [row],
+        sessions: [row],
         aggregate: { total: { cost_usd: 0, input: 0, output: 0 } },
         more: false,
       }),
@@ -175,7 +174,7 @@ test("archived roots come from their own read, not the sidebar page", async () =
   await vi.waitFor(() => expect(ctl!.archived()).toHaveLength(1));
   expect(ctl!.archived()[0]!.summary.session_id).toBe("opencode:z");
   expect(ctl!.archived()[0]!.summary.workspace).toBe("/elsewhere");
-  expect(urls.some((url) => url.includes("archived=1") && url.includes("roots=1"))).toBe(true);
+  expect(urls.some((url) => url.includes("archived=1") && url.includes("roots=1") && url.includes("summary=1"))).toBe(true);
 });
 
 test("the archive loads older summaries on demand and skips activity refreshes", async () => {
@@ -194,10 +193,11 @@ test("the archive loads older summaries on demand and skips activity refreshes",
     if (offline) return Promise.resolve(new Response(null, { status: 503 }));
     const more = !restored && offset === 0;
     const title = more ? "Recent archive" : "Older archive";
-    return Promise.resolve(Response.json({
+    return archiveResponse({
       sessions: [{ summary: { ...row.summary, title, session_id: title }, archived: true }],
+      more,
       nextOffset: more ? 1 : undefined,
-    }));
+    });
   });
   const host = document.createElement("div");
   document.body.appendChild(host);
