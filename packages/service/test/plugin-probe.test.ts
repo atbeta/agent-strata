@@ -99,6 +99,29 @@ describe("plugin capability and reload", () => {
     expect(probes.capable(v2)).toBe(true);
   });
 
+  for (const version of ["v1", "v2"] as const) {
+    test(`${version} ignores a late reply after a new probe on the same connection`, async () => {
+      const probes = createPluginProbes(Promise.resolve(), () => [{ name: "memory_write" }]);
+      let finish!: (response: Response) => void;
+      const initial = new Promise<Response>((resolve) => { finish = resolve; });
+      let calls = 0;
+      const driver = backend("https://remote.example", async () => {
+        if (++calls === 1) return initial;
+        return Response.json(version === "v2" ? [active] : ["memory_write"]);
+      });
+      driver.extension.apiVersion = version;
+      const older = probes.probe(driver);
+      await Promise.resolve();
+      expect(calls).toBe(1);
+      await probes.probe(driver);
+      expect(probes.capable(driver)).toBe(true);
+      finish(Response.json([]));
+      await older;
+      expect(probes.capable(driver)).toBe(true);
+      expect(calls).toBe(2);
+    });
+  }
+
   test("an inconclusive reply preserves the last answer only for that connection", async () => {
     const probes = createPluginProbes(Promise.resolve(), () => [{ name: "memory_write" }]);
     let reply = Response.json([]);

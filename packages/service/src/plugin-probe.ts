@@ -48,28 +48,32 @@ type Target = Pick<BackendDriver, "id" | "backend" | "baseUrl" | "directory" | "
 /** The connections list and plugin reloads must agree about which backends have the shim. */
 export function createPluginProbes(ready: Promise<void>, toolTable: () => readonly { name: string }[]) {
   // A late response belongs to the original connection, even if its id has been reused.
-  const results = new WeakMap<Target, boolean>();
+  const results = new WeakMap<Target, { active?: boolean }>();
 
   function capable(driver: Target): boolean {
     // ACP gets its tools over the session's MCP endpoint. For OpenCode, use
     // locality only until the backend has given a definite answer.
     if (driver.backend !== "opencode") return true;
-    return results.get(driver) ?? (machineTier(driver.backend, driver.baseUrl) === "local");
+    return results.get(driver)?.active ?? (machineTier(driver.backend, driver.baseUrl) === "local");
   }
 
   async function probe(driver: Target): Promise<void> {
     const ext = driver.extension;
     if (driver.backend !== "opencode" || ext?.kind !== "opencode") return;
+    // Replace the slot on every probe. Late replies can only write to their own slot.
+    const result = { active: results.get(driver)?.active };
+    results.set(driver, result);
     try {
       // A partially populated tool table would make a working shim look absent.
       await ready;
       if (ext.apiVersion === "v2") {
         await probeV2Plugin(
           async () => {
+            if (results.get(driver) !== result) return undefined;
             const response = await ext.get("/plugin", new URLSearchParams(), driver.directory);
             return response.ok ? response.json() : undefined;
           },
-          (active) => results.set(driver, active),
+          (active) => { result.active = active; },
         );
         return;
       }
@@ -78,7 +82,7 @@ export function createPluginProbes(ready: Promise<void>, toolTable: () => readon
       const ids: unknown = await response.json();
       if (!Array.isArray(ids)) return;
       const names = new Set(toolTable().map((entry) => entry.name));
-      if (names.size) results.set(driver, ids.some((id) => typeof id === "string" && names.has(id)));
+      if (names.size) result.active = ids.some((id) => typeof id === "string" && names.has(id));
     } catch {
       // An inconclusive probe leaves the previous answer or locality fallback intact.
     }
