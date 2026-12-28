@@ -6,7 +6,6 @@ import {
   forkSession,
   handoffSession,
   renameSession,
-  revertSession,
   shareSession,
   summarizeSession,
   unrevertSession,
@@ -142,10 +141,7 @@ export function useSlashCommands(
           composer.cancelQueuedTurn(last.turn_id);
           return;
         }
-        await revertSession(props.id, last.turn_id, { abortIfBusy: composer.generating() });
-        composer.setDraft(userMessageText(last.user ?? []));
-        queueMicrotask(() => composer.autogrow());
-        return;
+        return composer.revertToDraft(last.turn_id, userMessageText(last.user ?? []));
       }
       case "redo":
         await unrevertSession(props.id);

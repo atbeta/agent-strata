@@ -54,6 +54,7 @@ import {
 import { acceptedPromptVerdict, withEcho, type PendingEcho } from "./prompt-echo";
 import {
   flushDrafts,
+  joinQueued,
   navigateHistory,
   readDraft,
   readHistory,
@@ -201,6 +202,7 @@ export function useSessionComposer(args: {
   };
   const queuePaused = () => queueHold() !== null;
   let composerClosed = false;
+  const showing = (id: string) => !composerClosed && untrack(args.sessionId) === id;
   // `deliver` and the drain effect both write this. The binding has to exist
   // before those closures, or it is still in the temporal dead zone.
   let persistedQueueSessions = new Set<string>();
@@ -314,6 +316,7 @@ export function useSessionComposer(args: {
   let attachSeq = 0;
   const addFiles = async (from: ArrayLike<File>) => {
     // a FileList empties once its input is reset or its event is over
+    const sessionId = untrack(args.sessionId);
     const files = Array.from(from);
     setAttachErr("");
     const full = () => {
@@ -336,10 +339,11 @@ export function useSessionComposer(args: {
         }
         a = await toAttachment(file, String(++attachSeq));
       } catch {
+        if (!showing(sessionId)) return;
         setAttachErr(t("composer.attach.unreadable", { name: file.name || "file" }));
         continue;
       }
-      if (full()) return;
+      if (!showing(sessionId) || full()) return;
       setAttachments((list) => [...list, a]);
     }
   };
@@ -823,6 +827,11 @@ export function useSessionComposer(args: {
 
   const editTurn = (turnId: string, text: string) => {
     if (!writable()) return;
+    if ((draft().trim() && draft() !== text) || attachments().length) {
+      setSendErr(t("composer.editing_draft_busy"));
+      return;
+    }
+    setSendErr("");
     setDraft(text);
     setPicked([]);
     setAttachments([]);
@@ -850,7 +859,7 @@ export function useSessionComposer(args: {
     try {
       await cancelQueued(sessionId, turnId);
     } catch (err) {
-      if (!composerClosed) setSendErr(explain(err));
+      if (showing(sessionId)) setSendErr(explain(err));
       return false;
     }
     sent.delete(turnId);
@@ -858,7 +867,7 @@ export function useSessionComposer(args: {
     // must stop waiting for its turn — otherwise it reports a message that
     // was withdrawn on purpose as one the backend lost.
     clearAcceptedWatch(sessionId);
-    if (!composerClosed) {
+    if (showing(sessionId)) {
       setSendErr("");
       void args.refreshView(false);
     }
@@ -869,36 +878,46 @@ export function useSessionComposer(args: {
     void withdrawQueued(turnId);
   };
 
-  /**
-   * Take a queued message back and write it again.
-   *
-   * A message the backend is holding cannot be edited in place — it can be
-   * taken back or left alone — so this is a withdrawal plus the words, the
-   * attachments and the picked files it went out with. Nothing is reverted:
-   * the message was never in the record, so there is no turn to revert.
-   */
+  // Both an inbox withdrawal and a history revert can finish after a switch.
+  // Park the words in the original draft, never in a sendable queue.
+  const restoreWithdrawn = (sessionId: string, out: Outgoing) => {
+    if (!showing(sessionId)) {
+      writeDraft(sessionId, joinQueued(readDraft(sessionId), [out.text]));
+      return;
+    }
+    const back = restoreFailed(out, { text: draft(), picked: picked(), attachments: attachments() });
+    setEditTurnId(undefined);
+    setDraft(back.draft.text);
+    setPicked(back.draft.picked);
+    setAttachments(back.draft.attachments);
+    setRetryOf(undefined);
+    setAttachErr(back.dropped ? t("composer.attach.too_many", { n: MAX_ATTACHMENTS }) : "");
+    setTrigger(undefined);
+    queueMicrotask(() => {
+      autogrow();
+      draftEl?.focus();
+    });
+  };
+
+  // An inbox item never reached history. Withdraw just that item without stopping the run.
   const editQueuedTurn = (turnId: string, text: string) => {
+    const sessionId = untrack(args.sessionId);
     const out = sent.get(turnId);
     void withdrawQueued(turnId).then((gone) => {
-      if (!gone || composerClosed) return;
-      const back = restoreFailed(
-        out ?? { text, picked: [], attachments: [] },
-        { text: draft(), picked: picked(), attachments: attachments() },
-      );
-      setEditTurnId(undefined);
-      setDraft(back.draft.text);
-      setPicked(back.draft.picked);
-      setAttachments(back.draft.attachments);
-      // A new message, not a retry: the id it carried has been withdrawn, and
-      // these are the reader's words to change.
-      setRetryOf(undefined);
-      setAttachErr(back.dropped ? t("composer.attach.too_many", { n: MAX_ATTACHMENTS }) : "");
-      setTrigger(undefined);
-      queueMicrotask(() => {
-        autogrow();
-        draftEl?.focus();
-      });
+      if (gone) restoreWithdrawn(sessionId, out ?? { text, picked: [], attachments: [] });
     });
+  };
+
+  const revertToDraft = async (turnId: string, text: string) => {
+    if (!writable()) return;
+    const sessionId = untrack(args.sessionId);
+    try {
+      await revertSession(sessionId, turnId, { abortIfBusy: generating() });
+    } catch (err) {
+      if (showing(sessionId)) throw err;
+      return;
+    }
+    if (text.trim()) restoreWithdrawn(sessionId, { text, picked: [], attachments: [] });
   };
 
   // Drafts persist lazily — a full-string storage write per keystroke is the
@@ -1207,6 +1226,7 @@ export function useSessionComposer(args: {
     editTurn,
     editingTurn: () => editTurnId() !== undefined,
     cancelEditTurn,
+    revertToDraft,
     editQueued,
     editQueuedTurn,
     cancelQueuedTurn,

@@ -371,6 +371,7 @@ export default {
   "composer.edit": "Edit",
   "composer.editing": "Editing message",
   "composer.editing_busy": "Editing message · sending stops the current run first",
+  "composer.editing_draft_busy": "Send or clear the current draft before editing a previous message.",
   "composer.editing_cancel": "Cancel",
   "composer.remove_queued": "Remove unsent message",
   "composer.disconnected": "Backend not connected. Messages can't be sent right now.",

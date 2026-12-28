@@ -372,6 +372,7 @@ export default {
   "composer.edit": "编辑",
   "composer.editing": "正在编辑消息",
   "composer.editing_busy": "正在编辑消息 · 发送将先停止当前回复",
+  "composer.editing_draft_busy": "请先处理输入框中未发送的内容，再编辑历史消息。",
   "composer.editing_cancel": "取消",
   "composer.remove_queued": "移除未发出的消息",
   "composer.disconnected": "后端未连接，暂时不能发送。",

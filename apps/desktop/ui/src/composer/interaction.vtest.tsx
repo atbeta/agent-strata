@@ -4,6 +4,7 @@ import { render } from "solid-js/web";
 import { afterEach, expect, test, vi } from "vitest";
 import { SessionComposer, useSessionComposer, type SessionComposerCtl } from "../session-composer";
 import { t } from "../i18n";
+import { readDraft } from "../prompt-memory";
 import { writePreferredModel } from "../model-preference";
 
 let dispose: (() => void) | undefined;
@@ -247,4 +248,65 @@ test("an inherited model change cannot send an unsupported effort", async () => 
   setView(session("opencode:a", "p/missing", "plan"));
   expect(c.choice().model?.modelID).toBe("missing");
   expect(c.choice().variant).toBeUndefined();
+});
+
+test.each(["inbox", "history"])("%s withdrawal returns to its original draft after a switch", async (source) => {
+  let finish!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { finish = resolve; });
+  vi.stubGlobal("fetch", () => pending);
+  const { c, switchTo, setView, input } = mount();
+  input("draft A");
+  if (source === "inbox") c.editQueuedTurn("queued", "follow-up");
+  else void c.revertToDraft("earlier", "follow-up");
+  switchTo("opencode:b");
+  setView(session("opencode:b", "p/first", "build"));
+  c.resetFor("opencode:b");
+  c.editTurn("other", "draft B");
+  finish(Response.json({ ok: true }));
+  await vi.waitFor(() => expect(readDraft("opencode:a")).toBe("follow-up\ndraft A"));
+  expect(c.draft()).toBe("draft B");
+  expect(c.editingTurn()).toBe(true);
+  switchTo("opencode:a");
+  c.resetFor("opencode:a");
+  expect(c.draft()).toBe("follow-up\ndraft A");
+  expect(c.queued()).toEqual([]);
+});
+
+test("a file still being read cannot attach to a different conversation", async () => {
+  const { c, switchTo, setView } = mount();
+  const file = new File(["A"], "private.txt", { type: "text/plain" });
+  let finish!: (data: ArrayBuffer) => void;
+  file.arrayBuffer = () => new Promise<ArrayBuffer>((resolve) => { finish = resolve; });
+  const reading = c.addFiles([file]);
+  switchTo("opencode:b");
+  setView(session("opencode:b", "p/first", "build"));
+  c.resetFor("opencode:b");
+  finish(new ArrayBuffer(1));
+  await reading;
+  expect(c.attachments()).toEqual([]);
+});
+
+test("editing history does not overwrite an unsent draft", () => {
+  const { c, input } = mount();
+  input("unsent");
+  c.editTurn("earlier", "history");
+  expect(c.draft()).toBe("unsent");
+  expect(c.editingTurn()).toBe(false);
+  expect(host.textContent).toContain(t("composer.editing_draft_busy"));
+  input("");
+  c.editTurn("earlier", "history");
+  expect(c.editingTurn()).toBe(true);
+  expect(c.draft()).toBe("history");
+});
+
+test("a revert keeps words typed while waiting and never submits them", async () => {
+  const request = vi.fn().mockResolvedValue(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", request);
+  const { c, input } = mount();
+  const operation = c.revertToDraft("earlier", "taken back");
+  input("new draft");
+  await operation;
+  expect(c.draft()).toBe("taken back\nnew draft");
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls[0]?.[0]).toContain("opencode%3Aa/revert");
 });

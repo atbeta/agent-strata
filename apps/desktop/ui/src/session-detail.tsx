@@ -19,7 +19,6 @@ import {
   readLsp,
   realWorkspace,
   readHead,
-  revertSession,
   unrevertSession,
   streamUrl,
   type Connection,
@@ -891,15 +890,7 @@ export function SessionDetail(props: {
     }
     const turn = turns.find((item) => item.turn_id === turnId);
     const text = turn?.user ? userMessageText(turn.user) : "";
-    void (async () => {
-      // The service stops any active run before staging the revert; passing
-      // `abortIfBusy` also covers the handover window before the store marks busy.
-      await revertSession(props.id, turnId, { abortIfBusy: composer.generating() });
-      if (text.trim()) {
-        composer.setDraft(text);
-        queueMicrotask(() => composer.autogrow());
-      }
-    })().catch((err) => composer.setSendErr(explain(err, "error.revert")));
+    void composer.revertToDraft(turnId, text).catch((err) => composer.setSendErr(explain(err, "error.revert")));
   };
 
   // Ctrl+F stays "find in what I am reading". Windowing the transcript took the
