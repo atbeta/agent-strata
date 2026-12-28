@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { openStore } from "@agent-strata/store";
 import { connectOpencode } from "../src/index";
+import { withHeldUserTurns } from "../src/import";
 import { OpencodeMapper } from "../src/map";
 import { snapshotEvents } from "../src/mapping/snapshot";
 import { createVersionedOpencodeClient, legacyMessage, normalizeV2Event, normalizeV2Events } from "../src/v2-client";
@@ -836,6 +837,23 @@ describe("v2 inbox text", () => {
     const after = close.flatMap((event) => mapper.handle(event));
     expect(after.filter((event) => event.type === "turn.user")).toEqual([]);
     expect(before).toBeGreaterThan(0);
+  });
+
+  test("a committed busy edit retires the original held turn on rebuild, staging alone does not", () => {
+    const pending: Parameters<typeof normalizeV2Events>[1] = new Map();
+    const mapper = new OpencodeMapper({ directory: "/repo" });
+    const frame = (type: string, data: object) =>
+      normalizeV2Events({ id: type, type, data: { sessionID: info.id, ...data } }, pending)
+        .flatMap((event) => mapper.handle(event));
+    const prior = [
+      ...frame("session.inbox.enqueued", { inboxID: user.id, item: { type: "user", payload: { text: user.text } } }),
+      ...frame("session.inbox.delivered", { inboxID: user.id }),
+      ...frame("session.revert.staged", { revert: { messageID: user.id, files: [] } }),
+    ];
+    expect(withHeldUserTurns([], prior).length).toBeGreaterThan(0);
+    prior.push(...frame("session.revert.committed", { to: user.id }));
+    expect(withHeldUserTurns([], prior)).toEqual([]);
+    expect(pending.has(user.id)).toBe(false);
   });
 
   test("a cancelled inbox item takes its turn with it", () => {

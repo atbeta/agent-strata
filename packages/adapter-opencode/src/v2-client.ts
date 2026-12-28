@@ -551,19 +551,17 @@ export function normalizeV2Event(raw: unknown, pendingUsers: PendingUsers): Even
       } as Event;
     }
   }
-  if (type === "session.inbox.cancelled") {
-    // The reader took the message back before the agent reached it. The turn
-    // was only ever ours — the backend never wrote it into its record — so
-    // the removal is what retires it, and the payload this client kept goes
-    // with it: a later delivery frame for a cancelled item must not bring the
-    // sentence back.
-    const inboxID = text(data.inboxID);
-    pendingUsers.delete(inboxID);
-    if (!inboxID) return undefined;
+  if (type === "session.inbox.cancelled" || type === "session.revert.committed") {
+    // A busy edit can commit before the first idle rebuild has replaced the
+    // held inbox turn. Retire the confirmed boundary just like a cancellation,
+    // otherwise the rebuild appends that old prompt after its replacement.
+    const messageID = text(type === "session.inbox.cancelled" ? data.inboxID : data.to);
+    if (!sessionID || !messageID) return undefined;
+    pendingUsers.delete(messageID);
     return {
       id: text(envelope.id),
       type: "message.removed",
-      properties: { sessionID, messageID: inboxID },
+      properties: { sessionID, messageID },
     } as unknown as Event;
   }
   const withInfo = (eventType: string) => {
