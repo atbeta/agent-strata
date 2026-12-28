@@ -3,6 +3,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, test, vi } from "vitest";
 import { SessionComposer, useSessionComposer, type SessionComposerCtl } from "../session-composer";
+import { t } from "../i18n";
 import { writePreferredModel } from "../model-preference";
 
 let dispose: (() => void) | undefined;
@@ -24,6 +25,7 @@ function session(id: string, model: string, agent: string) {
 }
 
 function mount() {
+  vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
     disconnect() {}
@@ -141,4 +143,108 @@ test("Tab inserts a file at the caret without cycling agent or sending the draft
   expect(box.selectionStart).toBe(box.value.length);
   expect(c.menuOpen()).toBe(false);
   expect(c.choice().agent).toBe("plan");
+});
+
+test("changing a file query clears old rows and Enter waits for the new results", async () => {
+  vi.useFakeTimers();
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json(["src/old.ts"]))
+    .mockResolvedValueOnce(Response.json(["src/new.ts"]));
+  vi.stubGlobal("fetch", request);
+  const { c, input, key, box } = mount();
+  input("@old");
+  await vi.advanceTimersByTimeAsync(120);
+  expect(c.menuItems()[0]?.value).toBe("src/old.ts");
+  input("@new");
+  expect(c.menuItems()).toEqual([]);
+  expect(box.hasAttribute("aria-activedescendant")).toBe(false);
+  key("Tab");
+  key("Enter");
+  expect(c.draft()).toBe("@new");
+  expect(request).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(120);
+  key("Enter");
+  expect(c.draft()).toBe("@src/new.ts ");
+});
+
+test("the same file query in a new session cannot pick a previous session's path", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", async (url: string) =>
+    Response.json([url.includes("opencode%3Ab") ? "b/index.ts" : "a/index.ts"]));
+  const { c, input, key, switchTo, setView } = mount();
+  input("@index");
+  await vi.advanceTimersByTimeAsync(120);
+  expect(c.menuItems()[0]?.value).toBe("a/index.ts");
+  switchTo("opencode:b");
+  setView(session("opencode:b", "p/first", "build"));
+  c.resetFor("opencode:b");
+  input("@index");
+  key("Tab");
+  expect(c.draft()).toBe("@index");
+  await vi.advanceTimersByTimeAsync(120);
+  key("Tab");
+  expect(c.draft()).toBe("@b/index.ts ");
+});
+
+test("a failed file lookup leaves no pending selection and Escape dismisses a pending one", async () => {
+  vi.useFakeTimers();
+  const request = vi.fn()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", request);
+  const { c, input, key } = mount();
+  input("@missing");
+  await vi.advanceTimersByTimeAsync(120);
+  expect(c.menuHint()).toBeUndefined();
+  expect(c.menuItems()).toEqual([]);
+  key("Enter");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(request.mock.calls[1]?.[0]).toContain("/prompt");
+  input("@another");
+  key("Escape");
+  expect(c.menuOpen()).toBe(false);
+  expect(c.draft()).toBe("@another");
+});
+
+async function chooseHighEffort() {
+  function click(node: HTMLElement) {
+    node.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    node.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+    node.click();
+  }
+  click(host.querySelector<HTMLElement>(`button[aria-label="${t("picker.effort")}"]`)!);
+  const high = await vi.waitFor(() => {
+    const item = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((el) => el.textContent === "high");
+    expect(item).toBeTruthy();
+    return item!;
+  });
+  click(high);
+}
+
+test("effort survives a refresh but stays with the session even when both models support it", async () => {
+  const { c, switchTo, setView } = mount();
+  await chooseHighEffort();
+  setView(session("opencode:a", "p/second", "plan"));
+  expect(c.choice().variant).toBe("high");
+  switchTo("opencode:b");
+  c.resetFor("opencode:b");
+  expect(c.choice().variant).toBeUndefined();
+  expect(c.choice().model).toBeUndefined();
+  setView(session("opencode:b", "p/second", "plan"));
+  expect(c.choice().variant).toBeUndefined();
+});
+
+test("an inherited model change cannot send an unsupported effort", async () => {
+  const { c, setView } = mount();
+  await chooseHighEffort();
+  expect(c.choice().variant).toBe("high");
+  setView(session("opencode:a", "p/first", "plan"));
+  expect(c.effortVariants()).toBe(0);
+  expect(c.choice().model?.modelID).toBe("first");
+  expect(c.choice().variant).toBeUndefined();
+
+  // An unavailable inherited model must not borrow another model's effort or identity.
+  setView(session("opencode:a", "p/missing", "plan"));
+  expect(c.choice().model?.modelID).toBe("missing");
+  expect(c.choice().variant).toBeUndefined();
 });

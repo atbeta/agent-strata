@@ -275,7 +275,7 @@ export function useSessionComposer(args: {
     requestAnimationFrame(followCaret);
   };
 
-  const { menuItems, menuHint, menuActive, setMenuActive, commandHighlight } = useComposerSuggestions({
+  const { menuItems, menuHint, filePending, menuActive, setMenuActive, commandHighlight } = useComposerSuggestions({
     trigger,
     commands: args.commands,
     sessionId: args.sessionId,
@@ -1022,8 +1022,10 @@ export function useSessionComposer(args: {
         if (n) setMenuActive((a) => (a + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
         return;
       }
-      if (e.key === "Enter" && !e.shiftKey && n) {
+      if (e.key === "Enter" && !e.shiftKey && (n || filePending())) {
         e.preventDefault();
+        // Enter during a lookup must neither insert an old path nor send the draft.
+        if (!n) return;
         if (trigger()?.kind === "command") {
           const decision = slashMenuEnter({
             draft: draft(),

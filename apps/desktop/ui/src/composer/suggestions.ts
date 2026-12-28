@@ -12,21 +12,24 @@ export function useComposerSuggestions(args: {
   opencode: () => boolean;
 }) {
   const { trigger } = args;
-  /** tagged with what they were found for, so a list never shows under the other trigger */
-  const [menuList, setMenuList] = createSignal<{ kind: Trigger["kind"]; query: string; items: MenuItem[] }>({
-    kind: "file",
-    query: "",
-    items: [],
-  });
+  // A new trigger owns a new lookup, even if its text matches the last one.
+  const [menuList, setMenuList] = createSignal<{ trigger: Trigger; sessionId?: string; items: MenuItem[] }>();
   const [menuActive, setMenuActive] = createSignal(0);
 
-  const menuItems = () => (menuList().kind === trigger()?.kind ? menuList().items : []);
-  /** a search still on its way, or not started, is not "no matches" */
+  const currentList = () => {
+    const list = menuList();
+    if (!list || list.trigger !== trigger()) return undefined;
+    if (list.trigger.kind === "file" && list.sessionId !== args.sessionId()) return undefined;
+    return list.items;
+  };
+  const menuItems = () => currentList() ?? [];
+  const filePending = () => {
+    const tr = trigger();
+    return tr?.kind === "file" && !!tr.query && !currentList();
+  };
   const menuHint = () => {
     const tr = trigger();
-    const list = menuList();
-    const stale = !tr || list.kind !== tr.kind || list.query !== tr.query;
-    return tr?.kind === "file" && (!tr.query || stale) ? t("composer.menu.search_files") : undefined;
+    return tr?.kind === "file" && (!tr.query || !currentList()) ? t("composer.menu.search_files") : undefined;
   };
 
   createEffect(() => {
@@ -34,8 +37,7 @@ export function useComposerSuggestions(args: {
     if (!tr || tr.kind !== "command") return;
     const list = matchCommands(args.commands() ?? [], tr.query).slice(0, 50);
     setMenuList({
-      kind: "command",
-      query: tr.query,
+      trigger: tr,
       items: list.map((c) => ({
         key: c.name,
         value: c.name,
@@ -54,19 +56,16 @@ export function useComposerSuggestions(args: {
 
   createEffect(() => {
     const tr = trigger();
-    if (!tr || tr.kind !== "file" || !args.opencode()) return;
-    if (!tr.query) {
-      setMenuList({ kind: "file", query: "", items: [] });
-      return;
-    }
+    if (tr?.kind !== "file" || !tr.query || !args.opencode()) return;
+    const sessionId = args.sessionId();
     const ctl = new AbortController();
     const timer = setTimeout(() => {
-      void findFiles(args.sessionId(), tr.query, ctl.signal)
+      void findFiles(sessionId, tr.query, ctl.signal)
         .then((paths) => {
           if (ctl.signal.aborted) return;
           setMenuList({
-            kind: "file",
-            query: tr.query,
+            trigger: tr,
+            sessionId,
             items: (paths ?? []).map((p) => {
               const cut = p.lastIndexOf("/");
               return { key: p, value: p, label: p.slice(cut + 1), detail: cut > 0 ? p.slice(0, cut) : undefined };
@@ -74,7 +73,9 @@ export function useComposerSuggestions(args: {
           });
           setMenuActive(0);
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!ctl.signal.aborted) setMenuList({ trigger: tr, sessionId, items: [] });
+        });
     }, 120);
     onCleanup(() => {
       clearTimeout(timer);
@@ -86,10 +87,10 @@ export function useComposerSuggestions(args: {
   const commandHighlight = () => {
     const tr = trigger();
     if (tr?.kind !== "command") return undefined;
-    const list = menuList();
-    if (list.kind === "command" && list.query === tr.query) return menuItems()[menuActive()]?.value;
+    const list = currentList();
+    if (list) return list[menuActive()]?.value;
     return matchCommands(args.commands() ?? [], tr.query)[0]?.name;
   };
 
-  return { menuItems, menuHint, menuActive, setMenuActive, commandHighlight };
+  return { menuItems, menuHint, filePending, menuActive, setMenuActive, commandHighlight };
 }

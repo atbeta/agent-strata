@@ -103,6 +103,7 @@ export function useComposerChoices(args: {
   });
 
   function resetChoices(id: string) {
+    setVariantSel("");
     setModelTouched(false);
     setAgentTouched(false);
     // The effects may already have resolved a warm session before reset runs.
@@ -126,7 +127,11 @@ export function useComposerChoices(args: {
   };
   // empty model means "server default"; still offer that leading model's efforts
   const effortModel = () =>
-    selectedModel() ?? shownModels().find((m) => (m.variants?.length ?? 0) > 0);
+    modelSel() ? selectedModel() : shownModels().find((m) => (m.variants?.length ?? 0) > 0);
+  const currentVariant = () => {
+    const variant = variantSel();
+    return variant && effortModel()?.variants?.includes(variant) ? variant : undefined;
+  };
   const modelOptions = () =>
     modelPickerOptions(allModels(), modelSel(), hiddenProviders(), {
       hidden: t("picker.hiddenProvider"),
@@ -134,13 +139,12 @@ export function useComposerChoices(args: {
     });
 
   const currentChoice = (): PromptChoice => {
-    const chosen = selectedModel();
-    const implied = !chosen && variantSel() ? effortModel() : undefined;
-    const source = chosen ?? implied;
+    const variant = currentVariant();
+    const source = variant ? effortModel() : selectedModel();
     const model = source
       ? { providerID: source.providerID, modelID: source.modelID }
       : splitModel(modelSel());
-    return { model, agent: agentSel() || undefined, variant: variantSel() || undefined };
+    return { model, agent: agentSel() || undefined, variant };
   };
 
   const context = () => sessionContext(args.view()?.turns ?? [], selectedModel()?.context, args.view()?.backend);
@@ -235,7 +239,7 @@ export function useComposerChoices(args: {
       capitalize
       emptyOption={t("picker.default")}
       placeholder={t("picker.default")}
-      value={variantSel()}
+      value={currentVariant() ?? ""}
       options={(effortModel()?.variants ?? []).map((name) => ({ value: name, label: name }))}
       onChange={setVariantSel}
       class="max-w-24"
