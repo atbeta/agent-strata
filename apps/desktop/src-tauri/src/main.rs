@@ -20,6 +20,7 @@
 mod backup;
 mod brand;
 mod chrome_extension;
+mod desktop_actions;
 mod embed;
 mod plugin_install;
 mod service_ready;
@@ -27,7 +28,7 @@ mod service_ready;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -1504,24 +1505,6 @@ impl Sidecars {
     }
 }
 
-/// A webview download lands in ~/Downloads without ever asking — WKWebView
-/// does not show a save panel for blob URLs. The export button goes through
-/// this instead: a real save panel, then the file written where it pointed.
-/// Returns the chosen path, or None when the panel was dismissed.
-#[tauri::command]
-async fn save_export(file_name: String, contents: Vec<u8>) -> Result<Option<String>, String> {
-    let Some(file) = rfd::AsyncFileDialog::new()
-        .set_file_name(&file_name)
-        .save_file()
-        .await
-    else {
-        return Ok(None);
-    };
-    let path = file.path().to_path_buf();
-    fs::write(&path, &contents).map_err(|e| format!("write {} failed: {e}", path.display()))?;
-    Ok(Some(path.to_string_lossy().into_owned()))
-}
-
 /// Ask the supervisor to replace the embedded server. The command returns as
 /// soon as the request is queued; the page polls `/desktop/opencode` for the
 /// state to settle rather than holding the UI on a restart.
@@ -1677,177 +1660,6 @@ fn service_crash() -> Option<serde_json::Value> {
     Some(value)
 }
 
-/// Open the log the shell and the embedded server share. The path is fixed,
-/// not passed in: this is a doctor button, not a general file opener.
-/// The bundled Chrome extension, materialised for loading through
-/// chrome://extensions → Load unpacked.
-///
-/// The settings page asks for this path to show it to the reader and calls
-/// `open_chrome_extension_folder` when they press "open folder".
-#[tauri::command]
-fn chrome_extension_folder() -> Result<String, String> {
-    let dir = chrome_extension::install(&data_dir())
-        .map_err(|error| format!("could not prepare the Chrome extension: {error}"))?;
-    Ok(dir.to_string_lossy().into_owned())
-}
-
-#[tauri::command]
-fn open_chrome_extension_folder() -> Result<String, String> {
-    let dir = chrome_extension::install(&data_dir())
-        .map_err(|error| format!("could not prepare the Chrome extension: {error}"))?;
-    open_path(&dir).map_err(|error| format!("could not open {}: {error}", dir.display()))?;
-    Ok(dir.to_string_lossy().into_owned())
-}
-
-#[tauri::command]
-fn open_log_file() -> Result<String, String> {
-    let path = data_dir().join("service.log");
-    if !path.is_file() {
-        return Err("the log file has not been created yet".into());
-    }
-    open_path(&path).map_err(|e| format!("could not open {}: {e}", path.display()))?;
-    Ok(path.to_string_lossy().into_owned())
-}
-
-/// Open the OS notification pane. The desktop notification plugin does not
-/// ask for permission on desktop, so when a banner is missing this is where the
-/// reader can check that the app (or Terminal, in dev) is allowed.
-#[tauri::command]
-fn open_notification_settings() -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        for url in [
-            "x-apple.systempreferences:com.apple.Notifications-Settings.extension",
-            "x-apple.systempreferences:com.apple.preference.notifications",
-        ] {
-            if Command::new("open")
-                .arg(url)
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false)
-            {
-                return Ok(());
-            }
-        }
-        Err("could not open the notification settings".into())
-    }
-    #[cfg(target_os = "windows")]
-    {
-        // Same rule as the log: `cmd /C start` flashes a console and exits.
-        match document_open(shell_execute(std::ffi::OsStr::new(
-            "ms-settings:notifications",
-        ))) {
-            DocumentOpen::Opened => Ok(()),
-            DocumentOpen::NoAssociation | DocumentOpen::Failed(_) => {
-                Err("could not open the notification settings".into())
-            }
-        }
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        Command::new("gnome-control-center")
-            .arg("notifications")
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| format!("could not open the notification settings: {e}"))
-    }
-}
-
-/// What ShellExecute did with a document.
-///
-/// A return greater than 32 means the shell opened it. 31 and 27 mean the
-/// extension has no program, which is the usual state of a `.log` file.
-#[derive(Debug, PartialEq, Eq)]
-enum DocumentOpen {
-    Opened,
-    NoAssociation,
-    Failed(isize),
-}
-
-fn document_open(shell_execute_code: isize) -> DocumentOpen {
-    if shell_execute_code > 32 {
-        DocumentOpen::Opened
-    } else if shell_execute_code == 31 || shell_execute_code == 27 {
-        DocumentOpen::NoAssociation
-    } else {
-        DocumentOpen::Failed(shell_execute_code)
-    }
-}
-
-fn open_path(path: &Path) -> std::io::Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        Command::new("open").arg(path).status().map(|_| ())
-    }
-    #[cfg(target_os = "windows")]
-    {
-        // `cmd /C start` is a console program, so a GUI build flashes a
-        // terminal and the window is gone before anyone can read it. `start`
-        // also treats the first quoted argument as a window title, so a path
-        // with a space — a normal user-profile path — opens nothing.
-        // ShellExecute asks the shell to open the document. When a `.log`
-        // file has no association, Notepad is a GUI program that can read it.
-        match document_open(shell_execute(path.as_os_str())) {
-            DocumentOpen::Opened => Ok(()),
-            DocumentOpen::NoAssociation => open_with_notepad(path),
-            DocumentOpen::Failed(code) => Err(std::io::Error::other(format!(
-                "could not open {}: ShellExecute returned {code}",
-                path.display()
-            ))),
-        }
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        Command::new("xdg-open").arg(path).status().map(|_| ())
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn shell_execute(file: &std::ffi::OsStr) -> isize {
-    use std::os::windows::ffi::OsStrExt;
-
-    #[link(name = "shell32")]
-    extern "system" {
-        fn ShellExecuteW(
-            hwnd: *mut core::ffi::c_void,
-            verb: *const u16,
-            file: *const u16,
-            params: *const u16,
-            dir: *const u16,
-            show: i32,
-        ) -> isize;
-    }
-
-    fn wide(value: &std::ffi::OsStr) -> Vec<u16> {
-        value.encode_wide().chain(Some(0)).collect()
-    }
-
-    let file = wide(file);
-    let verb = wide(std::ffi::OsStr::new("open"));
-    unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            verb.as_ptr(),
-            file.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            1,
-        )
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn open_with_notepad(path: &Path) -> std::io::Result<()> {
-    use std::os::windows::process::CommandExt;
-    // Notepad is a GUI program. The flag keeps a console from appearing if
-    // the lookup ever lands on a console shim.
-    Command::new("notepad")
-        .arg(path)
-        .creation_flags(0x08000000)
-        .spawn()
-        .map(|_| ())
-}
-
 /// Re-inspect the binary without restarting anything. The settings page calls
 /// this after the reader picks a path, and on demand when a launch looks wrong.
 #[tauri::command]
@@ -1980,7 +1792,7 @@ fn main() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
-            save_export,
+            desktop_actions::save_export,
             restart_opencode,
             opencode_login,
             api_token,
@@ -1989,11 +1801,11 @@ fn main() {
             service_starting,
             retry_service,
             service_crash,
-            open_log_file,
+            desktop_actions::open_log_file,
             backup::restore_backup,
-            open_chrome_extension_folder,
-            chrome_extension_folder,
-            open_notification_settings,
+            desktop_actions::open_chrome_extension_folder,
+            desktop_actions::chrome_extension_folder,
+            desktop_actions::open_notification_settings,
             opencode_runtime,
             set_opencode_bin,
             read_confirm_exit,
@@ -2436,28 +2248,6 @@ mod tests {
     }
 
     #[test]
-    fn a_log_without_a_program_is_handed_to_notepad() {
-        use super::{document_open, DocumentOpen};
-        assert_eq!(document_open(33), DocumentOpen::Opened);
-        assert_eq!(document_open(31), DocumentOpen::NoAssociation);
-        assert_eq!(document_open(27), DocumentOpen::NoAssociation);
-        assert_eq!(document_open(2), DocumentOpen::Failed(2));
-    }
-
-    #[test]
-    fn opening_the_log_does_not_spawn_a_console() {
-        let src = include_str!("main.rs");
-        let start = src.find("fn open_path").expect("open_path");
-        let body = &src[start..];
-        let end = body.find("\nfn ").unwrap_or(body.len());
-        let body = &body[..end];
-        assert!(
-            !body.contains("Command::new(\"cmd\")"),
-            "open_path still goes through a console:\n{body}"
-        );
-    }
-
-    #[test]
     fn closing_reaps_the_process_group() {
         let mut child = Command::new("/bin/sleep")
             .arg("30")
@@ -2542,7 +2332,7 @@ mod tests {
         let src = include_str!("main.rs");
         let start = src.find("fn bring_up_inner").expect("bring_up_inner");
         let body = &src[start..];
-        let end = body.find("\n/// A webview download").unwrap_or(body.len());
+        let end = body.find("\n}").expect("end of the Sidecars impl");
         let body = &body[..end];
         let planned_at = body
             .find("plan_opencode_supervisor(")
