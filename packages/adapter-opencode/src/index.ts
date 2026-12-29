@@ -369,13 +369,14 @@ export async function connectOpencode(opts: TransportOptions & {
   const lastEventAt = new Map<string, number>();
   const v2Refreshes = new Map<
     string,
-    { timer?: ReturnType<typeof setTimeout>; running: boolean; again: boolean; notBefore: number }
+    { timer?: ReturnType<typeof setTimeout>; running: boolean; again: boolean; rebuild: boolean; notBefore: number }
   >();
   const refreshV2 = (sessionID: string, delayMs = 150, rebuild = false, onComplete?: () => void) => {
     if (opts.apiVersion !== "v2") return;
-    const state = v2Refreshes.get(sessionID) ?? { running: false, again: false, notBefore: 0 };
+    const state = v2Refreshes.get(sessionID) ?? { running: false, again: false, rebuild: false, notBefore: 0 };
     v2Refreshes.set(sessionID, state);
     state.again = true;
+    state.rebuild = state.rebuild || rebuild;
     state.notBefore = Math.max(state.notBefore, Date.now() + delayMs);
     if (state.timer) clearTimeout(state.timer);
     state.timer = setTimeout(() => {
@@ -386,7 +387,9 @@ export async function connectOpencode(opts: TransportOptions & {
         try {
           do {
             state.again = false;
-            if (rebuild) await sessionImport.rebuildSession(sessionID, opts.directory);
+            const doRebuild = state.rebuild;
+            state.rebuild = false;
+            if (doRebuild && opts.sink.replaceSession) await sessionImport.rebuildSession(sessionID, opts.directory);
             else await sessionImport.importSession(sessionID, opts.directory, { force: true });
             if (state.again) await Bun.sleep(Math.max(0, state.notBefore - Date.now()));
           } while (state.again && !abort.signal.aborted);
@@ -456,6 +459,40 @@ export async function connectOpencode(opts: TransportOptions & {
               },
             ]),
           );
+          return;
+        }
+        const revertCommit =
+          evtType === "message.removed" &&
+          (evt.properties as { revertCommit?: unknown } | undefined)?.revertCommit === true;
+        if (revertCommit) {
+          const boundaryID = (evt.properties as { messageID?: unknown } | undefined)?.messageID;
+          const tailIds = new Set<string>();
+          if (typeof boundaryID === "string" && boundaryID) {
+            let seen = false;
+            for (const prior of opts.sink.readEvents?.(`opencode:${sid}`) ?? []) {
+              if (!seen) {
+                if (
+                  (prior.type === "turn.user" && prior.data.turn_id === boundaryID) ||
+                  (prior.type === "turn.assistant" && prior.data.msg_id === boundaryID)
+                ) {
+                  seen = true;
+                }
+                continue;
+              }
+              if (prior.type === "turn.user" && prior.data.turn_id !== boundaryID) {
+                tailIds.add(prior.data.turn_id);
+              }
+            }
+          }
+          ingestor.handle(evt);
+          for (const tailId of tailIds) {
+            ingestor.handle({
+              id: evt.id ? `${evt.id}:tail:${tailId}` : "",
+              type: "message.removed",
+              properties: { sessionID: sid, messageID: tailId },
+            } as unknown as Event);
+          }
+          refreshV2(sid, 150, true);
           return;
         }
         if (evt.type !== "message.part.updated" && evt.type !== "message.part.delta" && (evt.type as string) !== "session.step.ended") {

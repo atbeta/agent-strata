@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { projectSession } from "@agent-strata/projector";
 import { openStore } from "@agent-strata/store";
 import { connectOpencode } from "../src/index";
 import { withHeldUserTurns } from "../src/import";
@@ -854,6 +855,109 @@ describe("v2 inbox text", () => {
     prior.push(...frame("session.revert.committed", { to: user.id }));
     expect(withHeldUserTurns([], prior)).toEqual([]);
     expect(pending.has(user.id)).toBe(false);
+  });
+
+  test("a committed revert retires later held turns in the same session and leaves other sessions alone", () => {
+    const pending: Parameters<typeof normalizeV2Events>[1] = new Map();
+    const mapper = new OpencodeMapper({ directory: "/repo" });
+    let seq = 0;
+    const frame = (sessionID: string, type: string, data: object) =>
+      normalizeV2Events({ id: `${type}:${++seq}`, type, data: { sessionID, ...data } }, pending)
+        .flatMap((event) => mapper.handle(event));
+    const prior = [
+      ...frame(info.id, "session.next.prompt.admitted", { messageID: "u1", prompt: { text: "first" } }),
+      ...frame("ses_other", "session.next.prompt.admitted", { messageID: "other_u1", prompt: { text: "keep" } }),
+      ...frame(info.id, "session.next.prompt.admitted", { messageID: "u2", prompt: { text: "follow-up" } }),
+      ...frame(info.id, "session.revert.staged", { messageID: "u1" }),
+      ...frame(info.id, "session.revert.committed", { to: "u1" }),
+      ...frame(info.id, "session.next.prompt.admitted", { messageID: "u3", prompt: { text: "replacement" } }),
+    ];
+    const onlyTarget = prior.filter((event) => event.session_id === `opencode:${info.id}`);
+    expect(
+      withHeldUserTurns([], onlyTarget)
+        .filter((event) => event.type === "turn.user")
+        .map((event) => event.data.turn_id),
+    ).toEqual(["u3"]);
+    expect([...pending.keys()]).toEqual(["other_u1", "u3"]);
+  });
+
+  test("a committed revert over history turns removes later turns immediately without flashing them live", async () => {
+    const encoder = new TextEncoder();
+    let push!: (frame: object) => void;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        push = (frame) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\n\n`));
+        push({ id: "open", type: "server.connected", data: {} });
+      },
+    });
+    const history = [
+      { id: "u0", type: "user", text: "keep", time: { created: 1 } },
+      { id: "u1", type: "user", text: "edit me", time: { created: 2 } },
+      { id: "u2", type: "user", text: "after", time: { created: 3 } },
+    ];
+    let serverMessages = history;
+    let serverInfo: Record<string, unknown> = info;
+    const fakeFetch = async (input: string | URL | Request) => {
+      const req = input instanceof Request ? input : new Request(input);
+      const path = new URL(req.url).pathname;
+      if (path === "/api/event") return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+      if (path === `/api/session/${info.id}`) return Response.json({ data: serverInfo });
+      if (path === `/api/session/${info.id}/message`) return Response.json({ data: serverMessages });
+      if (path === "/api/session") return Response.json({ data: [serverInfo], cursor: { next: null } });
+      return Response.json({ data: [] });
+    };
+    const store = openStore(":memory:");
+    const conn = await connectOpencode({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      directory: "/repo",
+      sink: { ...store, readEvents: (sessionId) => store.read({ session_id: sessionId }) },
+      fetch: fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+    });
+    try {
+      await conn.importSession(info.id);
+      const casfId = `opencode:${info.id}`;
+      expect(projectSession(store.read({ session_id: casfId })).turns.map((turn) => turn.turn_id)).toEqual([
+        "u0",
+        "u1",
+        "u2",
+      ]);
+      serverInfo = { ...info, revert: { messageID: "u1" } };
+      push({ id: "ev1", type: "session.revert.staged", data: { sessionID: info.id, messageID: "u1" } });
+      await Bun.sleep(20);
+      const staged = projectSession(store.read({ session_id: casfId }));
+      expect(staged.turns.map((turn) => [turn.turn_id, !!turn.reverted])).toEqual([
+        ["u0", false],
+        ["u1", true],
+        ["u2", true],
+      ]);
+
+      serverInfo = { ...info, time: { created: 1, updated: 10 } };
+      serverMessages = [
+        history[0]!,
+        { id: "u3", type: "user", text: "replacement", time: { created: 4 } },
+      ];
+      push({ id: "ev2", type: "session.revert.committed", data: { sessionID: info.id, to: "u1" } });
+      push({ id: "ev3", type: "session.next.prompt.admitted", data: { sessionID: info.id, messageID: "u3", prompt: { text: "replacement" } } });
+      await Bun.sleep(20);
+      // Even before the debounced rebuild finishes, u1 and u2 are gone and revert is cleared.
+      const immediate = projectSession(store.read({ session_id: casfId }));
+      expect(immediate.revert_turn_id).toBeUndefined();
+      expect(immediate.turns.map((turn) => [turn.turn_id, !!turn.reverted])).toEqual([
+        ["u0", false],
+        ["u3", false],
+      ]);
+
+      // After the rebuild settles, only u0 and u3 remain in the store.
+      await Bun.sleep(250);
+      const rebuilt = projectSession(store.read({ session_id: casfId }));
+      expect(rebuilt.revert_turn_id).toBeUndefined();
+      expect(rebuilt.turns.map((turn) => turn.turn_id)).toEqual(["u0", "u3"]);
+    } finally {
+      conn.stop();
+      store.close();
+    }
   });
 
   test("a cancelled inbox item takes its turn with it", () => {

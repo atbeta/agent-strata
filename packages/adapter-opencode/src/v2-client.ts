@@ -404,12 +404,62 @@ function inboxPartEvents(id: string, sessionID: string | undefined, parts: reado
  * marked held so an idle rebuild keeps the turn until the backend's own
  * record includes it.
  */
+/**
+ * Retire a committed revert boundary and any later pending prompts for the
+ * same session. Insertion order tracks admission order; when the boundary is
+ * not in the map (e.g. an older history turn), leave earlier live entries
+ * alone and let the store's own log supply the tail.
+ */
+function retirePendingFrom(pendingUsers: PendingUsers, sessionID: string, boundaryID: string): string[] {
+  const retired = [boundaryID];
+  if (!pendingUsers.has(boundaryID)) return retired;
+  let seen = false;
+  for (const [id, parts] of [...pendingUsers.entries()]) {
+    if (id === boundaryID) {
+      seen = true;
+      pendingUsers.delete(id);
+      continue;
+    }
+    if (seen && parts.some((part) => part.sessionID === sessionID)) {
+      pendingUsers.delete(id);
+      retired.push(id);
+    }
+  }
+  return retired;
+}
+
 export function normalizeV2Events(raw: unknown, pendingUsers: PendingUsers): Event[] {
-  const event = normalizeV2Event(raw, pendingUsers);
-  if (!event) return [];
   const envelope = rawEnvelope(raw);
   const kind = text(envelope.type);
   const data = object(envelope.properties && typeof envelope.properties === "object" ? envelope.properties : envelope.data);
+  if (kind === "session.revert.committed") {
+    const sessionID = text(data.sessionID);
+    const messageID = text(data.to);
+    if (!sessionID || !messageID) return [];
+    const id = text(envelope.id);
+    const retired = retirePendingFrom(pendingUsers, sessionID, messageID);
+    return [
+      ...retired.map(
+        (mid, index) =>
+          ({
+            id: index === 0 ? id : id ? `${id}:removed:${mid}` : "",
+            type: "message.removed",
+            properties: {
+              sessionID,
+              messageID: mid,
+              ...(index === 0 ? { revertCommit: true } : {}),
+            },
+          }) as unknown as Event,
+      ),
+      {
+        id: id ? `${id}:revert-cleared` : "",
+        type: "session.revert.cleared",
+        properties: { sessionID },
+      } as unknown as Event,
+    ];
+  }
+  const event = normalizeV2Event(raw, pendingUsers);
+  if (!event) return [];
   if ((kind === "session.inbox.enqueued" || kind === "session.next.prompt.admitted") && event.type === "message.updated") {
     const props = event.properties as {
       sessionID?: string;
@@ -555,13 +605,15 @@ export function normalizeV2Event(raw: unknown, pendingUsers: PendingUsers): Even
     // A busy edit can commit before the first idle rebuild has replaced the
     // held inbox turn. Retire the confirmed boundary just like a cancellation,
     // otherwise the rebuild appends that old prompt after its replacement.
-    const messageID = text(type === "session.inbox.cancelled" ? data.inboxID : data.to);
+    const committed = type === "session.revert.committed";
+    const messageID = text(committed ? data.to : data.inboxID);
     if (!sessionID || !messageID) return undefined;
-    pendingUsers.delete(messageID);
+    if (committed) retirePendingFrom(pendingUsers, sessionID, messageID);
+    else pendingUsers.delete(messageID);
     return {
       id: text(envelope.id),
       type: "message.removed",
-      properties: { sessionID, messageID },
+      properties: { sessionID, messageID, ...(committed ? { revertCommit: true } : {}) },
     } as unknown as Event;
   }
   const withInfo = (eventType: string) => {
