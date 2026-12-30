@@ -2,6 +2,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { CommandPalette } from "./palette";
+import { registerCommand } from "./commands";
 import type { GlobalSearchResponse } from "./api";
 import { readSearchHistory, rememberSearch } from "./search-history";
 
@@ -363,6 +364,54 @@ test("pressing Enter on a content-only match opens its first hit, while a title 
     expect(onOpenSession).toHaveBeenCalledWith("opencode:s2");
   } finally {
     dispose();
+    host.remove();
+  }
+});
+
+test("empty command mode hides search filters, shows command icons, and reveals filters on query", async () => {
+  const unregister = registerCommand({
+    id: "app.testIconCmd",
+    title: () => "测试图标命令",
+    icon: "gear",
+    run: () => {},
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const [query, setQuery] = createSignal("");
+  const dispose = render(
+    () => (
+      <CommandPalette
+        open
+        onClose={() => {}}
+        query={query()}
+        onQuery={setQuery}
+        kind="all"
+        onKind={() => {}}
+        workspace=""
+        workspaces={[]}
+        onWorkspace={() => {}}
+        archived={false}
+        onArchived={() => {}}
+        searchFailed={false}
+        onRetrySearch={() => {}}
+        onLoadMore={() => {}}
+        onOpenSession={() => {}}
+      />
+    ),
+    host,
+  );
+  try {
+    await vi.waitFor(() => expect(document.body.textContent).toContain("测试图标命令"));
+    expect(document.querySelector('[role="tablist"]')).toBeNull();
+    const row = [...document.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("测试图标命令"),
+    )!;
+    expect(row.querySelector("svg")).not.toBeNull();
+
+    setQuery("定时");
+    await vi.waitFor(() => expect(document.querySelector('[role="tablist"]')).not.toBeNull());
+  } finally {
+    dispose();
+    unregister();
     host.remove();
   }
 });

@@ -47,7 +47,8 @@ import { createScrollDeferral, deferTranscriptWrite } from "./scroll-defer";
 import { ChildBoard } from "./child-board";
 import { LinkedSessionStrip, noteLinksChanged } from "./linked-session-strip";
 import { outlineIsPartial } from "./view-cache";
-import { registerCommand } from "./commands";
+import { registerCommand, type AppCommand } from "./commands";
+import type { Name as IconName } from "./icons";
 import { PaneStage, type SessionRowSummary } from "./pane-stage";
 import { usePaneActions } from "./pane-actions";
 import { paneWorkspace, panelOpen, panelTab, setPanelOpen, setPanelTab } from "./session-chrome";
@@ -295,6 +296,7 @@ export function SessionDetail(props: {
       const command = {
         id: `session.pluginPanel.${panel.panel.plugin}`,
         title: () => panel.label,
+        icon: (panel.panel.icon ?? "plug") as IconName,
         enabled: () => opencode() && isPluginPanelTab(panel.id),
         run: () => openPanel(panel.id),
       };
@@ -895,10 +897,11 @@ export function SessionDetail(props: {
 
   // Ctrl+F stays "find in what I am reading". Windowing the transcript took the
   // browser's own find away, so the shortcut goes to the session index.
-  for (const command of [
+  const sessionCommands: AppCommand[] = [
     {
       id: "session.find",
       title: () => t("session.search.label"),
+      icon: "search",
       chord: { key: "f" },
       run: () => {
         if (search.searchOpen()) search.focusInput();
@@ -908,6 +911,7 @@ export function SessionDetail(props: {
     {
       id: "session.terminal",
       title: () => (terminalOn() ? t("terminal.hide") : t("terminal.show")),
+      icon: "terminal",
       chord: { key: "`" },
       enabled: terminalEnabled,
       run: toggleTerminal,
@@ -915,29 +919,35 @@ export function SessionDetail(props: {
     {
       id: "session.panel",
       title: () => (panelOpen() ? t("panel.hide") : t("panel.show")),
+      icon: "panel-right",
       run: () => togglePanel(),
     },
     {
       id: "pane.splitRight",
       title: () => t("pane.split.right"),
+      icon: "split-row",
       run: () => panes.split(paneWorkspace().focusedPaneId, "row"),
     },
     {
       id: "pane.splitDown",
       title: () => t("pane.split.down"),
+      icon: "split-col",
       run: () => panes.split(paneWorkspace().focusedPaneId, "col"),
     },
     {
       id: "pane.grid4",
       title: () => t("pane.mode.grid4"),
+      icon: "grid",
       run: () => panes.selectPreset("grid-4"),
     },
     {
       id: "pane.single",
       title: () => t("pane.mode.single"),
+      icon: "single-pane",
       run: () => panes.selectPreset("single"),
     },
-  ]) {
+  ];
+  for (const command of sessionCommands) {
     onCleanup(registerCommand(command));
   }
 

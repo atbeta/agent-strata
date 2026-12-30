@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import type { Name as IconName } from "./icons";
 import { shellPlatform } from "./shell";
 
 /** A shortcut that always includes Ctrl (or ⌘ on a Mac). Plain keys stay with the focused control. */
@@ -27,6 +28,7 @@ export type CommandGroup = "app" | "session" | "pane";
 export interface AppCommand {
   id: string;
   title: () => string;
+  icon?: IconName;
   chord?: Chord;
   /** omitted means the command is shown and its shortcut is live */
   enabled?: () => boolean;

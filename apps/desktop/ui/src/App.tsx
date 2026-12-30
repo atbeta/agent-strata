@@ -953,6 +953,7 @@ export function App() {
     registerCommand({
       id: "app.newSession",
       title: () => t("action.newSession"),
+      icon: "plus",
       run: requestNewSession,
     }),
   );
@@ -965,6 +966,7 @@ export function App() {
       // one, and the other half you did not know the other existed. Both
       // chords now open the same list, which answers to all three.
       title: () => t("palette.title"),
+      icon: "search",
       chord: { key: "k" },
       run: () => setPaletteOpen((open) => !open),
     }),
@@ -973,6 +975,7 @@ export function App() {
     registerCommand({
       id: "app.sidebar",
       title: () => t("sidebar.toggle"),
+      icon: "panel-left",
       // macOS keeps the traffic lights over that corner, so the column stays
       // there and the command has nothing to do.
       enabled: () => canCollapseSidebar(),
@@ -983,6 +986,7 @@ export function App() {
     registerCommand({
       id: "app.fleet",
       title: () => t("fleet.nav"),
+      icon: "overview",
       run: () => openFleet(),
     }),
   );
@@ -990,6 +994,7 @@ export function App() {
     registerCommand({
       id: "app.settings",
       title: () => t("settings.title"),
+      icon: "gear",
       run: () => {
         location.hash = "/settings";
       },
@@ -999,6 +1004,7 @@ export function App() {
     registerCommand({
       id: "app.permission",
       title: () => t("settings.permission.title"),
+      icon: "shield",
       // Straight to the section, so the keyboard path lands where the eye
       // does rather than on the first tab with the rules one step away.
       run: () => {
@@ -1010,6 +1016,7 @@ export function App() {
     registerCommand({
       id: "app.nextSession",
       title: () => t("switcher.next"),
+      icon: "arrow-right",
       chord: { key: "Tab", repeat: true },
       enabled: () => list.sessions().length >= 2,
       run: () => switcher.moveSession(1),
@@ -1019,6 +1026,7 @@ export function App() {
     registerCommand({
       id: "app.prevSession",
       title: () => t("switcher.prev"),
+      icon: "arrow-left",
       chord: { key: "Tab", shift: true, repeat: true },
       enabled: () => list.sessions().length >= 2,
       run: () => switcher.moveSession(-1),

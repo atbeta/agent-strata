@@ -25,6 +25,7 @@ export type Name =
   | "chevron-right"
   | "arrow-down"
   | "arrow-left"
+  | "arrow-right"
   | "pencil"
   | "square-pen"
   | "archive"
@@ -399,6 +400,13 @@ function glyphFor(name: Name, cls: string | undefined): JSX.Element {
             different weight and baseline than the app's face does on macOS. */}
         <path d="M13 8H3.6" />
         <path d="M7.4 3.8 3.2 8l4.2 4.2" />
+      </Glyph>
+    );
+  if (name === "arrow-right")
+    return (
+      <Glyph class={cls}>
+        <path d="M3 8h9.4" />
+        <path d="M8.6 3.8 12.8 8l-4.2 4.2" />
       </Glyph>
     );
   if (name === "arrow-down")

@@ -44,6 +44,7 @@ const SEARCH_KINDS: { id: GlobalSearchKind; label: () => string }[] = [
 function CommandRow(props: { row: Extract<PanelHit, { kind: "command" }> }) {
   return (
     <>
+      <Icon name={props.row.cmd.icon ?? "spark"} class="size-3.5 shrink-0 text-muted-foreground" />
       <span class="min-w-0 flex-1 truncate">{props.row.cmd.title()}</span>
       <Show when={props.row.cmd.chord}>
         {(chord) => (
@@ -198,6 +199,8 @@ export function CommandPalette(props: {
   };
 
   const query = () => props.query;
+  const showFilters = () =>
+    query().trim().length > 0 || props.kind !== "all" || props.workspace !== "" || props.archived;
   const searching = () => (props.searching && !props.loadingMore) || props.searchWaiting;
   const searchFailed = () => props.searchFailed && !searching();
   const hits = createMemo(() =>
@@ -314,53 +317,55 @@ export function CommandPalette(props: {
           Esc
         </Button>
       </div>
-      <div class="flex items-center gap-1 border-b border-border/70 px-3.5 py-1.5">
-        <div role="tablist" aria-label={t("palette.title")} class="flex min-w-0 items-center gap-0.5 rounded-lg bg-secondary/45 p-0.5">
-          <For each={SEARCH_KINDS}>
-            {(kind) => (
-              <Button
-                type="button"
-                variant="quiet"
-                size="xs"
-                role="tab"
-                aria-selected={props.kind === kind.id}
-                class={cn(
-                  "h-auto rounded-md px-2.5 py-1",
-                  props.kind === kind.id
-                    ? "bg-background text-foreground shadow-xs"
-                    : "text-muted-foreground hover:bg-background/45 hover:text-foreground",
-                )}
-                onClick={() => {
-                  props.onKind(kind.id);
-                  resetView();
-                }}
-              >
-                {kind.label()}
-              </Button>
-            )}
-          </For>
+      <Show when={showFilters()}>
+        <div class="flex items-center gap-1 border-b border-border/70 px-3.5 py-1.5">
+          <div role="tablist" aria-label={t("palette.title")} class="flex min-w-0 items-center gap-0.5 rounded-lg bg-secondary/45 p-0.5">
+            <For each={SEARCH_KINDS}>
+              {(kind) => (
+                <Button
+                  type="button"
+                  variant="quiet"
+                  size="xs"
+                  role="tab"
+                  aria-selected={props.kind === kind.id}
+                  class={cn(
+                    "h-auto rounded-md px-2.5 py-1",
+                    props.kind === kind.id
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:bg-background/45 hover:text-foreground",
+                  )}
+                  onClick={() => {
+                    props.onKind(kind.id);
+                    resetView();
+                  }}
+                >
+                  {kind.label()}
+                </Button>
+              )}
+            </For>
+          </div>
+          <Button
+            type="button"
+            variant="quiet"
+            size="xs"
+            role="checkbox"
+            aria-checked={props.archived}
+            class="ml-auto h-auto shrink-0 gap-1.5 px-1 py-1 text-2xs font-normal"
+            onClick={() => {
+              props.onArchived(!props.archived);
+              resetView();
+            }}
+          >
+            <span class={cn(
+              "flex size-3.5 items-center justify-center rounded-xs border",
+              props.archived ? "border-primary bg-primary text-primary-foreground" : "border-input",
+            )}>
+              <Show when={props.archived}><Icon name="check" class="size-3" /></Show>
+            </span>
+            {t("search.includeArchived")}
+          </Button>
         </div>
-        <Button
-          type="button"
-          variant="quiet"
-          size="xs"
-          role="checkbox"
-          aria-checked={props.archived}
-          class="ml-auto h-auto shrink-0 gap-1.5 px-1 py-1 text-2xs font-normal"
-          onClick={() => {
-            props.onArchived(!props.archived);
-            resetView();
-          }}
-        >
-          <span class={cn(
-            "flex size-3.5 items-center justify-center rounded-xs border",
-            props.archived ? "border-primary bg-primary text-primary-foreground" : "border-input",
-          )}>
-            <Show when={props.archived}><Icon name="check" class="size-3" /></Show>
-          </span>
-          {t("search.includeArchived")}
-        </Button>
-      </div>
+      </Show>
       <div
         ref={list}
         data-search-results
@@ -495,8 +500,23 @@ export function CommandPalette(props: {
       </div>
       <Show when={hits().length}>
         <div class="flex items-center justify-end gap-4 border-t border-border px-3.5 py-2 text-2xs text-muted-foreground">
-          <span><kbd class="mr-1.5 font-sans text-foreground/85">↑ ↓</kbd>{t("palette.navigate")}</span>
-          <span><kbd class="mr-1.5 font-sans text-foreground/85">↵</kbd>{t("palette.choose")}</span>
+          <span class="inline-flex items-center gap-1.5">
+            <span class="inline-flex items-center gap-0.5">
+              <kbd class="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-sm border border-border bg-background/40 px-1 font-sans text-2xs leading-none text-foreground/80">
+                ↑
+              </kbd>
+              <kbd class="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-sm border border-border bg-background/40 px-1 font-sans text-2xs leading-none text-foreground/80">
+                ↓
+              </kbd>
+            </span>
+            {t("palette.navigate")}
+          </span>
+          <span class="inline-flex items-center gap-1.5">
+            <kbd class="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-sm border border-border bg-background/40 px-1 font-sans text-2xs leading-none text-foreground/80">
+              ↵
+            </kbd>
+            {t("palette.choose")}
+          </span>
         </div>
       </Show>
     </CommandDialog>
