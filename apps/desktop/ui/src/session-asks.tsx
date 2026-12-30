@@ -206,12 +206,12 @@ export function useSessionAsks(
         variant="icon"
         aria-label={t(posture === "allow" ? "header.posture.allow.short" : "header.posture.deny.short")}
         data-posture={posture}
-        class={`composer-permission-toggle h-[var(--control-icon-md)] shrink-0 gap-1 px-1.5 text-2xs transition-colors ${
+        class={`composer-permission-toggle h-[var(--control-icon-md)] shrink-0 gap-1.5 px-1.5 text-xs transition-colors ${
           posture === "deny" ? "text-destructive hover:text-destructive" : "text-muted-foreground hover:bg-accent"
         }`}
         onClick={() => (window.location.hash = "#/settings/permission")}
       >
-        <Icon name={posture === "allow" ? "shield-check" : "shield"} class="size-4" />
+        <Icon name={posture === "allow" ? "shield-check" : "shield"} class="size-3.5" />
         <span class="composer-permission-label">
           {t(posture === "allow" ? "header.posture.allow.short" : "header.posture.deny.short")}
         </span>
@@ -243,7 +243,7 @@ export function useSessionAsks(
           aria-label={t("header.autoAccept")}
           class={`shrink-0 transition-colors ${
             autoAcceptOn() && !autoAcceptErr() && autoAccept()?.mode !== "unknown"
-              ? "composer-permission-toggle h-[var(--control-icon-md)] gap-1 px-1.5 text-2xs"
+              ? "composer-permission-toggle h-[var(--control-icon-md)] gap-1.5 px-1.5 text-xs"
               : ""
           } ${
             autoAcceptErr() || autoAccept()?.mode === "unknown"
@@ -254,7 +254,7 @@ export function useSessionAsks(
           }`}
           onClick={() => void toggleAutoAccept()}
         >
-          <Icon name="shield-check" class="size-4" />
+          <Icon name="shield-check" class="size-3.5" />
           <Show when={autoAcceptOn() && !autoAcceptErr() && autoAccept()?.mode !== "unknown"}>
             <span class="composer-permission-label">{t("header.autoAccept.short")}</span>
           </Show>

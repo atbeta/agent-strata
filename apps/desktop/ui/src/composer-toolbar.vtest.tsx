@@ -148,3 +148,34 @@ test("a composer without available actions has no empty plus menu", () => {
   const host = mount([]);
   expect(host.querySelector(`button[aria-label="${t("composer.actions")}"]`)).toBeNull();
 });
+
+test("context gauge sits beside the model controls before send, and disabled send stays muted", () => {
+  host = document.body.appendChild(document.createElement("div"));
+  dispose = render(
+    () => (
+      <ComposerToolbar
+        permission={() => <span data-slot="permission" />}
+        agent={() => <span data-slot="agent" />}
+        model={() => <span data-slot="model" />}
+        context={() => <span data-slot="context" />}
+        generating={false}
+        stopping={false}
+        canSend={false}
+        onSend={() => {}}
+        onStop={() => {}}
+      />
+    ),
+    host,
+  );
+  const perm = host.querySelector('[data-slot="permission"]')!;
+  const agent = host.querySelector('[data-slot="agent"]')!;
+  const model = host.querySelector('[data-slot="model"]')!;
+  const ctx = host.querySelector('[data-slot="context"]')!;
+  const send = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("composer.type")}"]`)!;
+
+  expect(perm.compareDocumentPosition(agent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(agent.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(model.compareDocumentPosition(ctx) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(ctx.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(send.className).not.toContain("disabled:opacity-100");
+});

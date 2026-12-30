@@ -62,7 +62,6 @@ export function ComposerToolbar(props: {
       </Show>
       {props.permission?.()}
       {props.goal?.()}
-      {props.context()}
       <span class="composer-wide-slot">{props.agent?.()}</span>
       <div class="ml-auto flex min-w-0 items-center gap-1">
         <span class="min-w-0">{props.model?.()}</span>
@@ -93,6 +92,7 @@ export function ComposerToolbar(props: {
             </Popover>
           </span>
         </Show>
+        {props.context()}
         <Show when={props.generating}>
           <Tip label={props.stopping ? t("composer.stopping") : t("composer.stop")}>
             <Button
@@ -120,7 +120,7 @@ export function ComposerToolbar(props: {
             class={
               props.canSend
                 ? "surface-action shrink-0 transition-opacity"
-                : "shrink-0 text-muted-foreground shadow-none transition-opacity disabled:opacity-100"
+                : "shrink-0 text-muted-foreground shadow-none transition-opacity"
             }
             disabled={!props.canSend}
             aria-label={props.canSend ? t("composer.send") : t("composer.type")}

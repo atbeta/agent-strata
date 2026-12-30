@@ -35,7 +35,9 @@ export function ContextRing(props: { percent: number | null }) {
         <circle cx="8" cy="8" r="4.75" fill="currentColor" />
       </Show>
       <Show when={props.percent != null && props.percent >= 0.5 && props.percent < 99.5}>
-        <path d={pieSectorPath(props.percent!, 4.75)} fill="currentColor" />
+        {/* Floor very small non-zero shares to 6% (~22 deg) so 1-3% usage reads
+            as a pie wedge instead of a vertical clock hand. */}
+        <path d={pieSectorPath(Math.max(props.percent!, 6), 4.75)} fill="currentColor" />
       </Show>
     </svg>
   );

@@ -163,7 +163,7 @@ export function useComposerChoices(args: {
       open={detailsOpen()}
       onOpenChange={setDetailsOpen}
       gutter={8}
-      placement="top-start"
+      placement="top-end"
     >
       <Tip
         label={contextLabel(context()?.total ?? 0, context()?.percent ?? null)}
