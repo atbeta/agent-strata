@@ -152,6 +152,15 @@ export function promptFailure(err: unknown, text: string): string {
   return message;
 }
 
+function isAbortOrTimeout(error: unknown): boolean {
+  const cause =
+    error && typeof error === "object" && "cause" in error
+      ? (error as { cause?: unknown }).cause
+      : error;
+  const name = cause instanceof Error ? cause.name : "";
+  return name === "TimeoutError" || name === "AbortError";
+}
+
 export async function connectOpencode(opts: TransportOptions & {
   sink: Sink;
   policy?: PolicySource;
@@ -302,6 +311,8 @@ export async function connectOpencode(opts: TransportOptions & {
   // through: no attempt tracking, no filtering, no recovery path.
   const recoveryEnabled = opts.apiVersion !== "v2" && opts.resetInstance !== undefined;
   const promptAttempts = new Map<string, PromptAttempt>();
+  /** Prompts without a message id still need to arm the directory on abort. */
+  const looseAttempts = new Map<string, { directory?: string }>();
   const suppressedMessages = new Set<string>();
   /**
    * Directories where an early abort has been seen without any assistant
@@ -310,7 +321,28 @@ export async function connectOpencode(opts: TransportOptions & {
    * directories: a zero-output abort elsewhere is left exactly as it was.
    */
   const suspectDirectories = new Set<string>();
+  /** One in-flight reset per directory: concurrent recoveries share it. */
+  const directoryResets = new Map<string, Promise<void>>();
   const directoryKey = (directory: string | undefined) => directory ?? opts.directory ?? "";
+
+  function resetDirectoryOnce(key: string, directory: string): Promise<void> {
+    const running = directoryResets.get(key);
+    if (running) return running;
+    const reset = (async () => {
+      await opts.resetInstance?.(directory);
+      suspectDirectories.delete(key);
+    })();
+    directoryResets.set(key, reset);
+    void reset.then(
+      () => {
+        if (directoryResets.get(key) === reset) directoryResets.delete(key);
+      },
+      () => {
+        if (directoryResets.get(key) === reset) directoryResets.delete(key);
+      },
+    );
+    return reset;
+  }
 
   const removeAttempt = (attempt: PromptAttempt) => {
     if (promptAttempts.get(attempt.messageId) === attempt) promptAttempts.delete(attempt.messageId);
@@ -326,11 +358,16 @@ export async function connectOpencode(opts: TransportOptions & {
   };
 
   function noteAssistantOutput(event: EventInput): void {
+    const native = event.session_id.startsWith("opencode:") ? event.session_id.slice("opencode:".length) : undefined;
     if (event.type === "turn.assistant") {
       if (event.data.partial === true) {
-        if (event.data.content.length > 0) settleWithOutput(event.data.turn_id);
+        if (event.data.content.length > 0) {
+          if (native !== undefined) looseAttempts.delete(native);
+          settleWithOutput(event.data.turn_id);
+        }
         return;
       }
+      if (native !== undefined) looseAttempts.delete(native);
       const data = event.data;
       const zeroStopped =
         data.stop_reason === "stopped" &&
@@ -342,11 +379,16 @@ export async function connectOpencode(opts: TransportOptions & {
       return;
     }
     if (event.type === "tool.call") {
+      if (native !== undefined) looseAttempts.delete(native);
       settleWithOutput(event.data.turn_id);
     }
   }
 
-  function startRecovery(attempt: PromptAttempt, failedEvent: EventInput): void {
+  function startRecovery(
+    attempt: PromptAttempt,
+    failedEvent: EventInput,
+    appendOpts?: Parameters<Sink["append"]>[1],
+  ): void {
     console.warn("opencode prompt aborted before producing output; resetting its directory and retrying once", {
       sessionID: attempt.sessionID,
       directory: attempt.directory,
@@ -360,12 +402,12 @@ export async function connectOpencode(opts: TransportOptions & {
       }
       // Put the stopped reply back so the turn does not stay silent when the
       // recovery retry never reached the server or the reader stopped it.
-      opts.sink.append([failedEvent]);
+      opts.sink.append([failedEvent], appendOpts);
     };
     void (async () => {
       try {
-        await opts.resetInstance?.(attempt.directory);
-        suspectDirectories.delete(directoryKey(attempt.directory));
+        if (!attempt.directory) throw new Error("no directory to reset");
+        await resetDirectoryOnce(directoryKey(attempt.directory), attempt.directory);
       } catch (error) {
         // A failed reset still gets the one retry: if it aborts again the
         // retried attempt is no longer eligible and the stop becomes visible.
@@ -391,7 +433,9 @@ export async function connectOpencode(opts: TransportOptions & {
         );
       } catch (error) {
         console.error("opencode prompt retry after directory reset failed:", error);
-        restoreFailedEvent();
+        // A timeout may mean the retried prompt already landed; restoring the
+        // old stopped reply would contradict a run that is starting.
+        if (!isAbortOrTimeout(error)) restoreFailedEvent();
       }
     })();
   }
@@ -404,9 +448,13 @@ export async function connectOpencode(opts: TransportOptions & {
    * the same id, so the user message is reused rather than duplicated) turns
    * a permanently dead directory back into a working one.
    */
-  const filterRecoveryEvents = (events: EventInput[]): EventInput[] => {
-    if (suppressedMessages.size === 0 && suspectDirectories.size === 0) {
-      for (const event of events) noteAssistantOutput(event);
+  const filterRecoveryEvents = (
+    events: EventInput[],
+    appendOpts?: Parameters<Sink["append"]>[1],
+    allowRecovery = true,
+  ): EventInput[] => {
+    if (suppressedMessages.size === 0 && (!allowRecovery || suspectDirectories.size === 0)) {
+      if (allowRecovery) for (const event of events) noteAssistantOutput(event);
       return events;
     }
     const kept: EventInput[] = [];
@@ -415,6 +463,7 @@ export async function connectOpencode(opts: TransportOptions & {
         const data = event.data;
         if (data.msg_id && suppressedMessages.has(data.msg_id)) continue;
         if (
+          allowRecovery &&
           opts.apiVersion !== "v2" &&
           data.partial !== true &&
           data.stop_reason === "stopped" &&
@@ -428,17 +477,18 @@ export async function connectOpencode(opts: TransportOptions & {
             !attempt.aborted &&
             !attempt.retrying &&
             opts.resetInstance &&
+            attempt.directory !== undefined &&
             suspectDirectories.has(directoryKey(attempt.directory))
           ) {
             attempt.retrying = true;
             if (data.msg_id) suppressedMessages.add(data.msg_id);
-            startRecovery(attempt, event);
+            startRecovery(attempt, event, appendOpts);
             continue;
           }
         }
       }
       kept.push(event);
-      noteAssistantOutput(event);
+      if (allowRecovery) noteAssistantOutput(event);
     }
     return kept;
   };
@@ -447,13 +497,25 @@ export async function connectOpencode(opts: TransportOptions & {
     ? {
         ...opts.sink,
         append(events, writeOpts) {
-          const kept = filterRecoveryEvents(events);
+          const kept = filterRecoveryEvents(events, writeOpts);
           return kept.length > 0 ? opts.sink.append(kept, writeOpts) : undefined;
         },
         publish(events) {
           const kept = filterRecoveryEvents(events);
           if (kept.length > 0) opts.sink.publish?.(kept);
         },
+        ...(opts.sink.replaceSession
+          ? {
+              replaceSession(
+                sessionId: string,
+                events: EventInput[],
+                replaceOpts: Parameters<NonNullable<Sink["replaceSession"]>>[2],
+              ) {
+                const kept = filterRecoveryEvents(events, undefined, false);
+                return opts.sink.replaceSession!(sessionId, kept, replaceOpts);
+              },
+            }
+          : {}),
       }
     : opts.sink;
 
@@ -532,7 +594,7 @@ export async function connectOpencode(opts: TransportOptions & {
   const sessionImport = createSessionImport({
     client: readClient,
     directory: opts.directory,
-    sink: opts.sink,
+    sink: recoverySink,
     ingestor,
     metaWriteGen: () => metaWriteSeq,
     metaWrittenAt: (sessionID) => metaWriteVersion.get(sessionID) ?? 0,
@@ -927,7 +989,7 @@ export async function connectOpencode(opts: TransportOptions & {
       messageId?: string;
     },
     reuseMessage = false,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const said = parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
     const directory = promptOpts?.directory ?? opts.directory;
     let outgoing = parts;
@@ -942,7 +1004,7 @@ export async function connectOpencode(opts: TransportOptions & {
           });
           // A retry whose first request did land is already in the session.
           // Posting it again would rewrite its clock and duplicate its parts.
-          if (existing.data) return;
+          if (existing.data) return false;
         } catch {
           // A missing message is the ordinary answer here; so is a server that
           // cannot answer the read. Neither is evidence the prompt landed.
@@ -1009,6 +1071,7 @@ export async function connectOpencode(opts: TransportOptions & {
       console.error(`opencode prompt refused with status ${status}`, promptCtx);
       throw new Error(promptFailure(status, said));
     }
+    return true;
   }
 
   const api = {
@@ -1016,7 +1079,9 @@ export async function connectOpencode(opts: TransportOptions & {
       abort.abort();
       ingestor.stop();
       promptAttempts.clear();
+      looseAttempts.clear();
       suppressedMessages.clear();
+      directoryResets.clear();
       clearInterval(restoreTimer);
       clearInterval(quietTimer);
       for (const state of v2Refreshes.values()) {
@@ -1048,13 +1113,14 @@ export async function connectOpencode(opts: TransportOptions & {
       },
     ) {
       const messageId = promptOpts?.messageId;
+      const directory = promptOpts?.directory ?? opts.directory;
       const attempt =
         recoveryEnabled && messageId && !promptAttempts.has(messageId)
           ? {
               sessionID,
               messageId,
               parts: [...parts],
-              directory: promptOpts?.directory ?? opts.directory,
+              directory,
               model: promptOpts?.model,
               agent: promptOpts?.agent,
               variant: promptOpts?.variant,
@@ -1063,19 +1129,18 @@ export async function connectOpencode(opts: TransportOptions & {
             }
           : undefined;
       if (attempt) promptAttempts.set(attempt.messageId, attempt);
+      if (recoveryEnabled && !messageId) looseAttempts.set(sessionID, { directory });
       try {
-        await sendPromptOnce(sessionID, parts, promptOpts);
+        const sent = await sendPromptOnce(sessionID, parts, promptOpts);
+        if (!sent && attempt) removeAttempt(attempt);
       } catch (error) {
-        if (attempt && !attempt.retrying) {
-          const cause = (error as { cause?: unknown } | null)?.cause;
-          const causeName = cause instanceof Error ? cause.name : "";
-          if (causeName === "TimeoutError" || causeName === "AbortError") {
-            // The request may have reached OpenCode and been cancelled when
-            // the fetch was aborted; the directory is now a recovery candidate.
-            suspectDirectories.add(directoryKey(attempt.directory));
-          }
-          removeAttempt(attempt);
+        if (isAbortOrTimeout(error)) {
+          // The request may have reached OpenCode and been cancelled when
+          // the fetch was aborted; the directory is now a recovery candidate.
+          suspectDirectories.add(directoryKey(directory));
         }
+        if (attempt && !attempt.retrying) removeAttempt(attempt);
+        if (recoveryEnabled && !messageId) looseAttempts.delete(sessionID);
         throw error;
       }
     },
@@ -1252,12 +1317,21 @@ export async function connectOpencode(opts: TransportOptions & {
     },
     async abort(sessionID: string, directory?: string) {
       const dir = directory ?? opts.directory;
+      let sawAttempt = false;
       for (const attempt of promptAttempts.values()) {
         if (attempt.sessionID !== sessionID) continue;
+        sawAttempt = true;
         attempt.aborted = true;
         // Still holding an attempt means no assistant output has landed, so
         // this is the early-cancel shape that can poison a 1.x instance.
         suspectDirectories.add(directoryKey(attempt.directory));
+      }
+      if (!sawAttempt) {
+        const loose = looseAttempts.get(sessionID);
+        if (loose) {
+          suspectDirectories.add(directoryKey(loose.directory));
+          looseAttempts.delete(sessionID);
+        }
       }
       console.info("opencode abort requested:", { sessionID, directory: dir });
       const started = performance.now();

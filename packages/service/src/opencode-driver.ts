@@ -56,7 +56,8 @@ export async function connectOpencodeDriver(opts: {
     onQuestionSettled: opts.onQuestionSettled,
     onError: opts.onError,
     resetInstance: async (directory) => {
-      if (directory) await extension.dispose!(directory);
+      if (!directory) throw new Error("no directory to reset");
+      await extension.dispose!(directory);
     },
   });
   const id = `${PREFIX}${opts.baseUrl}`;

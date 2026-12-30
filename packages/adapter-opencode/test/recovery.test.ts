@@ -4,7 +4,7 @@ import { connectOpencode } from "../src/index";
 
 type Recorded = { method: string; path: string; body?: unknown };
 
-function makeFake() {
+function makeFake(options: { existingMessages?: Set<string> } = {}) {
   const enc = new TextEncoder();
   const requests: Recorded[] = [];
   let send: ((frame: unknown) => void) | undefined;
@@ -32,7 +32,11 @@ function makeFake() {
       );
     }
     if (url.pathname === "/session/ses/prompt_async") return Response.json({});
-    if (url.pathname.startsWith("/session/ses/message/")) return Response.json({ error: "not found" }, { status: 404 });
+    if (url.pathname.startsWith("/session/ses/message/")) {
+      const id = url.pathname.split("/").pop() ?? "";
+      if (options.existingMessages?.has(id)) return Response.json({ info: { id }, parts: [] });
+      return Response.json({ error: "not found" }, { status: 404 });
+    }
     if (url.pathname === "/session/status") return Response.json({ ses: { type: "busy" } });
     if (url.pathname === "/session/ses/abort") return Response.json(true);
     return Response.json([]);
@@ -191,6 +195,78 @@ describe("zero-output abort recovery", () => {
       );
       expect(disposed).toHaveLength(0);
       expect(fake.requests.filter((r) => r.method === "POST" && r.path === "/session/ses/prompt_async")).toHaveLength(1);
+    } finally {
+      conn.stop();
+      store.close();
+    }
+  });
+
+  test("a duplicate prompt with an existing message does not arm a later recovery", async () => {
+    const fake = makeFake({ existingMessages: new Set(["msg_userDup"]) });
+    const store = openStore(":memory:");
+    const disposed: (string | undefined)[] = [];
+    const conn = await connectOpencode({
+      baseUrl: "http://fake",
+      directory: "/repo",
+      sink: store,
+      fetch: fake.fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+      resetInstance: async (dir) => {
+        disposed.push(dir);
+      },
+    });
+    try {
+      await conn.prompt("ses", [{ type: "text", text: "already sent" }], { messageId: "msg_userDup" });
+      await conn.abort("ses", "/repo");
+      await conn.prompt("ses", [{ type: "text", text: "next" }], { messageId: "msg_userE" });
+      fake.push(assistantUpdated("msg_assistE", "msg_userE"));
+      fake.push(abortedError("evt-errorE"));
+      await until(() =>
+        store
+          .read({ session_id: "opencode:ses" })
+          .some(
+            (event) =>
+              event.type === "turn.assistant" &&
+              event.data.turn_id === "msg_userE" &&
+              event.data.stop_reason === "stopped",
+          ),
+      );
+      expect(disposed).toHaveLength(0);
+      expect(fake.requests.filter((r) => r.method === "POST" && r.path === "/session/ses/prompt_async")).toHaveLength(1);
+    } finally {
+      conn.stop();
+      store.close();
+    }
+  });
+
+  test("an early abort on a prompt without messageId still arms recovery for the next prompt", async () => {
+    const fake = makeFake();
+    const store = openStore(":memory:");
+    const disposed: (string | undefined)[] = [];
+    const conn = await connectOpencode({
+      baseUrl: "http://fake",
+      directory: "/repo",
+      sink: store,
+      fetch: fake.fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+      resetInstance: async (dir) => {
+        disposed.push(dir);
+      },
+    });
+    try {
+      await conn.prompt("ses", [{ type: "text", text: "goal continuation" }]);
+      await conn.abort("ses", "/repo");
+      await conn.prompt("ses", [{ type: "text", text: "hello" }], { messageId: "msg_userG" });
+      fake.push(assistantUpdated("msg_assistG", "msg_userG"));
+      fake.push(abortedError("evt-errorG"));
+      await until(() => disposed.length === 1);
+      expect(disposed).toEqual(["/repo"]);
+      const posts = fake.requests.filter((r) => r.method === "POST" && r.path === "/session/ses/prompt_async");
+      expect(posts.map((p) => (p.body as { messageID?: string }).messageID)).toEqual([
+        undefined,
+        "msg_userG",
+        "msg_userG",
+      ]);
     } finally {
       conn.stop();
       store.close();
