@@ -357,29 +357,25 @@ export async function connectOpencode(opts: TransportOptions & {
     settleAttempt(messageId);
   };
 
-  function noteAssistantOutput(event: EventInput): void {
-    const native = event.session_id.startsWith("opencode:") ? event.session_id.slice("opencode:".length) : undefined;
+  function noteAssistantOutput(event: EventInput, history = false): void {
     if (event.type === "turn.assistant") {
       if (event.data.partial === true) {
-        if (event.data.content.length > 0) {
-          if (native !== undefined) looseAttempts.delete(native);
-          settleWithOutput(event.data.turn_id);
-        }
+        if (event.data.content.length > 0) settleWithOutput(event.data.turn_id);
         return;
       }
-      if (native !== undefined) looseAttempts.delete(native);
       const data = event.data;
       const zeroStopped =
         data.stop_reason === "stopped" &&
         data.content.length === 0 &&
         !data.summary &&
         data.error === undefined;
-      if (zeroStopped) settleAttempt(data.turn_id);
+      if (zeroStopped) {
+        if (!history) settleAttempt(data.turn_id);
+      }
       else settleWithOutput(data.turn_id);
       return;
     }
     if (event.type === "tool.call") {
-      if (native !== undefined) looseAttempts.delete(native);
       settleWithOutput(event.data.turn_id);
     }
   }
@@ -454,7 +450,7 @@ export async function connectOpencode(opts: TransportOptions & {
     allowRecovery = true,
   ): EventInput[] => {
     if (suppressedMessages.size === 0 && (!allowRecovery || suspectDirectories.size === 0)) {
-      if (allowRecovery) for (const event of events) noteAssistantOutput(event);
+      for (const event of events) noteAssistantOutput(event, !allowRecovery);
       return events;
     }
     const kept: EventInput[] = [];
@@ -488,7 +484,7 @@ export async function connectOpencode(opts: TransportOptions & {
         }
       }
       kept.push(event);
-      if (allowRecovery) noteAssistantOutput(event);
+      noteAssistantOutput(event, !allowRecovery);
     }
     return kept;
   };
@@ -686,6 +682,38 @@ export async function connectOpencode(opts: TransportOptions & {
         .catch((err) => console.error("opencode catch-up failed:", err)),
     { again: true },
   );
+
+  /**
+   * Clear a loose prompt's suspect state when live assistant output proves the
+   * directory is healthy. History/replace writes never reach this path.
+   */
+  function noteLooseLiveOutput(evt: Event): void {
+    if (!recoveryEnabled || looseAttempts.size === 0) return;
+    const sid = (evt.properties as { sessionID?: unknown } | undefined)?.sessionID;
+    if (typeof sid !== "string" || !looseAttempts.has(sid)) return;
+    const props = evt.properties as Record<string, unknown>;
+    const roleOf = (messageID: unknown) =>
+      typeof messageID === "string" ? mapper.sessions.get(sid)?.messages.get(messageID)?.role : undefined;
+    let output = false;
+    if (evt.type === "message.part.delta") {
+      output = roleOf(props.messageID) === "assistant";
+    } else if (evt.type === "message.part.updated") {
+      const part = props.part as { messageID?: unknown; type?: unknown } | undefined;
+      output = part?.type !== "step-start" && roleOf(part?.messageID) === "assistant";
+    } else if (evt.type === "message.updated") {
+      const info = props.info as { id?: unknown; role?: unknown } | undefined;
+      if (info?.role === "assistant" && typeof info.id === "string") {
+        const message = mapper.sessions.get(sid)?.messages.get(info.id);
+        output = message !== undefined && (message.parts.size > 0 || message.toolParts.size > 0);
+      }
+    }
+    if (!output) return;
+    const loose = looseAttempts.get(sid);
+    if (!loose) return;
+    suspectDirectories.delete(directoryKey(loose.directory));
+    looseAttempts.delete(sid);
+  }
+
   await runOpencodeStream({
     client,
     abort,
@@ -769,6 +797,7 @@ export async function connectOpencode(opts: TransportOptions & {
         }
       }
       ingestor.handle(evt);
+      noteLooseLiveOutput(evt);
     },
     onReconnect: () => {
       // A gap in the stream is a gap in what it wrote: the catch-up rereads
@@ -1140,7 +1169,7 @@ export async function connectOpencode(opts: TransportOptions & {
           suspectDirectories.add(directoryKey(directory));
         }
         if (attempt && !attempt.retrying) removeAttempt(attempt);
-        if (recoveryEnabled && !messageId) looseAttempts.delete(sessionID);
+        if (recoveryEnabled && !messageId && !isAbortOrTimeout(error)) looseAttempts.delete(sessionID);
         throw error;
       }
     },
@@ -1330,7 +1359,6 @@ export async function connectOpencode(opts: TransportOptions & {
         const loose = looseAttempts.get(sessionID);
         if (loose) {
           suspectDirectories.add(directoryKey(loose.directory));
-          looseAttempts.delete(sessionID);
         }
       }
       console.info("opencode abort requested:", { sessionID, directory: dir });
