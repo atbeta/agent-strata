@@ -352,16 +352,13 @@ export async function connectOpencode(opts: TransportOptions & {
   };
   const settleAttempt = (messageId: string) => {
     const attempt = promptAttempts.get(messageId);
-    if (!attempt) return;
-    sessionPromptAt.delete(attempt.sessionID);
-    removeAttempt(attempt);
+    if (attempt) removeAttempt(attempt);
   };
   const settleWithOutput = (messageId: string) => {
     const attempt = promptAttempts.get(messageId);
     if (!attempt) return;
     suspectDirectories.delete(directoryKey(attempt.directory));
-    sessionOutputAt.set(attempt.sessionID, Date.now());
-    settleAttempt(messageId);
+    removeAttempt(attempt);
   };
 
   function noteAssistantOutput(event: EventInput, history = false): void {
@@ -697,19 +694,27 @@ export async function connectOpencode(opts: TransportOptions & {
   function noteLooseLiveOutput(evt: Event): void {
     if (!recoveryEnabled) return;
     const sid = (evt.properties as { sessionID?: unknown } | undefined)?.sessionID;
-    if (typeof sid !== "string" || !sessionDirectories.has(sid)) return;
+    if (typeof sid !== "string" || !sessionPromptAt.has(sid)) return;
+    const promptAt = sessionPromptAt.get(sid)!;
     const props = evt.properties as Record<string, unknown>;
     const roleOf = (messageID: unknown) =>
       typeof messageID === "string" ? mapper.sessions.get(sid)?.messages.get(messageID)?.role : undefined;
     let output = false;
     if (evt.type === "message.part.delta") {
       output =
-        typeof props.delta === "string" && props.delta.length > 0 && roleOf(props.messageID) === "assistant";
+        typeof props.delta === "string" &&
+        props.delta.length > 0 &&
+        roleOf(props.messageID) === "assistant" &&
+        (mapper.sessions.get(sid)?.messages.get(String(props.messageID))?.created ?? promptAt) >= promptAt - 1_000;
     } else if (evt.type === "message.part.updated") {
       const part = props.part as
-        | { messageID?: unknown; type?: unknown; text?: unknown }
+        | { messageID?: unknown; type?: unknown; text?: unknown; created?: unknown }
         | undefined;
-      if (roleOf(part?.messageID) === "assistant") {
+      const message = typeof part?.messageID === "string" ? mapper.sessions.get(sid)?.messages.get(part.messageID) : undefined;
+      if (
+        roleOf(part?.messageID) === "assistant" &&
+        (message?.created ?? promptAt) >= promptAt - 1_000
+      ) {
         if (part?.type === "text" || part?.type === "reasoning") {
           output = typeof part.text === "string" && part.text.length > 0;
         } else if (part?.type === "tool" || part?.type === "file" || part?.type === "subtask") {
@@ -722,6 +727,7 @@ export async function connectOpencode(opts: TransportOptions & {
         const message = mapper.sessions.get(sid)?.messages.get(info.id);
         output =
           message !== undefined &&
+          (message.created ?? promptAt) >= promptAt - 1_000 &&
           ([...message.parts.values()].some(
             (block) =>
               ((block.type === "text" || block.type === "thinking") && block.text.length > 0) ||
@@ -729,7 +735,9 @@ export async function connectOpencode(opts: TransportOptions & {
               block.type === "file_ref",
           ) ||
             message.toolParts.size > 0);
-        if (info.time?.completed !== undefined) sessionPromptAt.delete(sid);
+        if (info.time?.completed !== undefined && (message?.created ?? promptAt) >= promptAt - 1_000) {
+          sessionPromptAt.delete(sid);
+        }
       }
     }
     if (!output) return;
@@ -1172,7 +1180,8 @@ export async function connectOpencode(opts: TransportOptions & {
       const startedAt = Date.now();
       if (recoveryEnabled) {
         sessionDirectories.set(sessionID, directory);
-        if (!messageId) sessionPromptAt.set(sessionID, startedAt);
+        if (messageId) sessionPromptAt.delete(sessionID);
+        else sessionPromptAt.set(sessionID, startedAt);
       }
       const attempt =
         recoveryEnabled && messageId && !promptAttempts.has(messageId)
@@ -1191,7 +1200,6 @@ export async function connectOpencode(opts: TransportOptions & {
       if (attempt) promptAttempts.set(attempt.messageId, attempt);
       try {
         const sent = await sendPromptOnce(sessionID, parts, promptOpts);
-        if (recoveryEnabled && messageId && sent) sessionPromptAt.set(sessionID, startedAt);
         if (!sent && attempt) removeAttempt(attempt);
       } catch (error) {
         if (isAbortOrTimeout(error)) {
@@ -1395,7 +1403,6 @@ export async function connectOpencode(opts: TransportOptions & {
       if (untrackedWithoutOutput && sessionDirectory !== undefined) {
         suspectDirectories.add(directoryKey(sessionDirectory));
       }
-      sessionPromptAt.delete(sessionID);
       console.info("opencode abort requested:", { sessionID, directory: dir });
       const started = performance.now();
       const res = await client.session.abort(
