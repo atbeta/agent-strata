@@ -140,6 +140,7 @@ export function SessionListItem(props: {
     <ContextMenu>
       <ContextMenuTrigger class="contents" disabled={editing() || props.deleting}>
         <ListRow
+          sessionId={props.id}
           active={props.active}
           onOpen={props.onOpen}
           disabled={editing() || props.deleting}

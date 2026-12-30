@@ -183,6 +183,15 @@ export function App() {
    * pointed at twice.
    */
   const [focusDir, setFocusDir] = createSignal<string | undefined>(undefined);
+  const [focusSession, setFocusSession] = createSignal<string | undefined>(undefined);
+  createEffect(
+    on(route, (next) => {
+      const pending = focusSession();
+      if (pending && (next.name !== "session" || next.id !== pending)) {
+        setFocusSession(undefined);
+      }
+    }),
+  );
   const focusProject = (dir: string) => {
     ws.setProjectHidden(dir, false);
     if (list.lens().groupBy !== "project") list.setGroupBy("project");
@@ -844,7 +853,9 @@ export function App() {
       if (body.id) {
         // Watched until it has content: leaving it empty reaps it.
         fresh.mark(body.id, { dir: directory, worktreeOf });
+        if (directory) ws.setProjectHidden(directory, false);
         ws.rememberDir(directory);
+        setFocusSession(body.id);
         list.refetch();
         location.hash = `/session/${encodeURIComponent(body.id)}`;
         return body.id;
@@ -1149,6 +1160,8 @@ export function App() {
             onOpenFleet={openFleet}
             focusDir={focusDir}
             clearFocusDir={() => setFocusDir(undefined)}
+            focusSession={focusSession}
+            clearFocusSession={() => setFocusSession(undefined)}
             entering={sidebarEntering()}
           />
         </Guarded>

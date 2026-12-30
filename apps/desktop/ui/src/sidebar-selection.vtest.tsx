@@ -77,6 +77,8 @@ function mountSidebar(
     onRemoveDir?: (dir: string) => void;
     repoOf?: string;
     worktree?: boolean;
+    focusSession?: () => string | undefined;
+    clearFocusSession?: () => void;
   } = {},
 ) {
   const [rows, setRows] = createSignal(initial);
@@ -179,6 +181,8 @@ function mountSidebar(
         onOpenFleet={() => {}}
         focusDir={() => undefined}
         clearFocusDir={() => {}}
+        focusSession={over.focusSession}
+        clearFocusSession={over.clearFocusSession}
       />
     ),
     host,
@@ -827,4 +831,35 @@ test("a cancelled read's late failure is quiet and a reopened question ignores t
   expect(reopened.textContent).not.toContain(t("sidebar.archived.warning.noLocal"));
   reads[2]!.resolve(facts(false));
   await vi.waitFor(() => expect(deleteDialog()!.textContent).toContain(t("sidebar.archived.localOnly")));
+});
+
+test("focusing a newly created session waits for it to arrive, unfolds its project, and scrolls it into view", async () => {
+  const [focus, setFocus] = createSignal<string | undefined>("ses_new");
+  const cleared = vi.fn(() => setFocus(undefined));
+  // Pre-fold the project so we also verify unfolding.
+  localStorage.setItem("strata.projectFolds", JSON.stringify(["/tmp/proj"]));
+  const { host, setRows } = mountSidebar([session("ses_old", "existing")], {
+    focusSession: focus,
+    clearFocusSession: cleared,
+  });
+
+  // Before the refetch lands, focusSession stays armed.
+  expect(cleared).not.toHaveBeenCalled();
+
+  const scrolled: HTMLElement[] = [];
+  const origScroll = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+    scrolled.push(this);
+  };
+  try {
+    setRows([session("ses_new", "brand new"), session("ses_old", "existing")]);
+    await vi.waitFor(() => expect(cleared).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(scrolled.some((el) => el.dataset.sessionId === "ses_new")).toBe(true),
+    );
+    const target = host.querySelector<HTMLElement>('[data-session-id="ses_new"]');
+    expect(target).toBeTruthy();
+  } finally {
+    HTMLElement.prototype.scrollIntoView = origScroll;
+  }
 });

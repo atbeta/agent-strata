@@ -19,6 +19,8 @@ import { cn } from "@/lib/utils";
  */
 export function ListRow(props: {
   active?: boolean;
+  /** Optional stable row identifier for scroll-into-view lookups. */
+  sessionId?: string;
   /** A disclosure row announces whether it is open. Omitted on a row that only navigates. */
   expanded?: boolean;
   onOpen: () => void;
@@ -52,6 +54,7 @@ export function ListRow(props: {
     <div
       role="button"
       tabIndex={0}
+      data-session-id={props.sessionId}
       aria-current={props.active ? "true" : undefined}
       aria-expanded={props.expanded}
       class={cn(

@@ -169,6 +169,10 @@ export function Sidebar(props: {
       scroll it into view, then cleared. The overview's project rows use it. */
   focusDir?: () => string | undefined;
   clearFocusDir?: () => void;
+  /** Set briefly after creating a session — unfold its group and scroll the
+      new row into view once it lands in the list, then cleared. */
+  focusSession?: () => string | undefined;
+  clearFocusSession?: () => void;
   /** Play the entrance slide when the user unfolds the sidebar (never on initial boot). */
   entering?: boolean;
 }) {
@@ -282,9 +286,13 @@ export function Sidebar(props: {
 
   let revealRaf1: number | undefined;
   let revealRaf2: number | undefined;
+  let sessionRaf1: number | undefined;
+  let sessionRaf2: number | undefined;
   onCleanup(() => {
     if (revealRaf1 !== undefined) cancelAnimationFrame(revealRaf1);
     if (revealRaf2 !== undefined) cancelAnimationFrame(revealRaf2);
+    if (sessionRaf1 !== undefined) cancelAnimationFrame(sessionRaf1);
+    if (sessionRaf2 !== undefined) cancelAnimationFrame(sessionRaf2);
   });
 
   const revealDirectory = (dir: string) => {
@@ -322,6 +330,51 @@ export function Sidebar(props: {
     if (!dir) return;
     revealDirectory(dir);
     props.clearFocusDir?.();
+  });
+
+  createEffect(() => {
+    const id = props.focusSession?.();
+    if (!id) return;
+    const group = list()
+      .groups()
+      .find((g) => g.rows.some((r) => r.summary.session_id === id));
+    if (!group) return;
+
+    if (group.dir !== undefined && props.ws.worktreeOf(group.dir) !== undefined) {
+      setWorktreesOpen(true);
+    }
+    setRevealed((s) => (s.has(group.key) ? s : new Set([...s, group.key])));
+    if (projectFolds().has(group.key)) foldProjects([group.key], false);
+    setCollapsed((s) => foldGroups([group.key], s, false));
+    const idx = group.rows.findIndex((r) => r.summary.session_id === id);
+    if (idx >= PAGE && !expanded().has(group.key)) {
+      setExpanded((s) => new Set([...s, group.key]));
+    }
+    props.clearFocusSession?.();
+
+    if (sessionRaf1 !== undefined) cancelAnimationFrame(sessionRaf1);
+    if (sessionRaf2 !== undefined) cancelAnimationFrame(sessionRaf2);
+    sessionRaf1 = requestAnimationFrame(() => {
+      sessionRaf1 = undefined;
+      sessionRaf2 = requestAnimationFrame(() => {
+        sessionRaf2 = undefined;
+        const root = scroller ?? document;
+        const row = [...root.querySelectorAll<HTMLElement>("[data-session-id]")].find(
+          (el) => el.dataset.sessionId === id,
+        );
+        if (!row) return;
+        if (scroller) {
+          const sRect = scroller.getBoundingClientRect();
+          const rRect = row.getBoundingClientRect();
+          const visible =
+            sRect.height > 0 &&
+            rRect.top >= sRect.top + 8 &&
+            rRect.bottom <= sRect.bottom - 8;
+          if (visible) return;
+        }
+        row.scrollIntoView?.({ block: "center" });
+      });
+    });
   });
 
   /** Pinned and waiting are lanes; projects and days are places. The label
