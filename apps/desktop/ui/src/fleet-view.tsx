@@ -904,6 +904,12 @@ function TrendChart(props: { points: TrendPoint[]; weekly: boolean; period: Peri
         </Show>
       </div>
       <div class="trend-baseline relative mt-3 min-h-24 flex-1 border-b border-border/80">
+        <Show when={max() > 0}>
+          <span
+            aria-hidden="true"
+            class="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-border/60"
+          />
+        </Show>
         <Show when={props.points.length && max() === 0}>
           <span class="absolute inset-0 grid place-items-center text-2xs text-muted-foreground">
             {t("fleet.overview.noTokens")}
@@ -957,11 +963,12 @@ function TrendChart(props: { points: TrendPoint[]; weekly: boolean; period: Peri
   );
 }
 
-/** Always label the last column and leave breathing room before it. */
-function labelled(index: number, total: number): boolean {
-  if (total <= 8 || index === total - 1) return true;
-  const step = total > 20 ? 4 : 3;
-  return index % step === 0 && index < total - 2;
+/** Always label the first and last column while keeping safe breathing room. */
+export function labelled(index: number, total: number): boolean {
+  if (total <= 8 || index === 0 || index === total - 1) return true;
+  const step = Math.max(3, Math.ceil((total - 1) / 8));
+  const minLastGap = Math.max(2, Math.ceil(step * 0.65));
+  return index % step === 0 && index <= total - 1 - minLastGap;
 }
 
 /** The numbers a bar stands for, spelled out instead of squinted at. */

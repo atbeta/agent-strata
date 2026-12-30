@@ -68,7 +68,14 @@ export function SessionChangesPanel(props: {
         >
           <Show
             when={props.files().length > 0}
-            fallback={<EmptyState icon="branch" class="py-12" title={t("rail.nothing")} />}
+            fallback={
+              <EmptyState
+                icon="branch"
+                class="py-12"
+                title={t("rail.nothing")}
+                description={t("rail.nothing.hint")}
+              />
+            }
           >
             <Show
               when={filtered().length > 0}

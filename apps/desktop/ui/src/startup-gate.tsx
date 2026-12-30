@@ -237,7 +237,7 @@ export function StartupGate(props: {
                   {props.retrying ? t("startup.retrying") : t("startup.retry")}
                 </Button>
                 <Show when={inDesktopShell()}>
-                  <Button variant="ghost" size="sm" onClick={openLog}>
+                  <Button variant="outline" size="sm" onClick={openLog}>
                     {t("startup.log")}
                   </Button>
                 </Show>
@@ -252,7 +252,7 @@ export function StartupGate(props: {
                 <Button size="sm" onClick={props.onLogin}>
                   {t("startup.login")}
                 </Button>
-                <Button variant="ghost" size="sm" onClick={props.onEnter}>
+                <Button variant="outline" size="sm" onClick={props.onEnter}>
                   {t("startup.enterLocal")}
                 </Button>
               </>
@@ -263,7 +263,7 @@ export function StartupGate(props: {
                 <Button size="sm" onClick={props.onSettings}>
                   {t("startup.settings")}
                 </Button>
-                <Button variant="ghost" size="sm" onClick={props.onEnter}>
+                <Button variant="outline" size="sm" onClick={props.onEnter}>
                   {t("startup.enterLocal")}
                 </Button>
               </>
@@ -271,11 +271,11 @@ export function StartupGate(props: {
 
             <Show when={props.stage === "opencode" && props.slow && !needsLogin()}>
               <>
-                <Button variant="ghost" size="sm" onClick={props.onSettings}>
+                <Button variant="outline" size="sm" onClick={props.onSettings}>
                   {t("startup.settings")}
                 </Button>
                 <Show when={props.canEnter}>
-                  <Button variant="ghost" size="sm" onClick={props.onEnter}>
+                  <Button variant="outline" size="sm" onClick={props.onEnter}>
                     {t("startup.enterLocal")}
                   </Button>
                 </Show>
@@ -289,7 +289,7 @@ export function StartupGate(props: {
                 inDesktopShell()
               }
             >
-              <Button variant="ghost" size="sm" onClick={openLog}>
+              <Button variant="outline" size="sm" onClick={openLog}>
                 {t("startup.log")}
               </Button>
             </Show>

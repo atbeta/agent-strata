@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { render } from "solid-js/web";
 import { setLocale } from "./i18n";
 import { fetchDailyUsage, type ScheduleRow, type ScheduleRun, type SessionRow } from "./api";
-import { FleetView } from "./fleet-view";
+import { FleetView, labelled } from "./fleet-view";
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
@@ -266,4 +266,54 @@ test("an empty connected overview only offers creation after a successful read",
   setState("ready");
   button("新建会话")!.click();
   expect(create).toHaveBeenCalledOnce();
+});
+
+test("trend chart x-axis labels stay bounded and never crowd the final tick", () => {
+  for (const total of [7, 8, 14, 21, 30, 31, 52, 83, 120, 200]) {
+    const shown = Array.from({ length: total }, (_, i) => i).filter((i) => labelled(i, total));
+    expect(shown[0]).toBe(0);
+    expect(shown.at(-1)).toBe(total - 1);
+    if (total <= 8) {
+      expect(shown).toHaveLength(total);
+    } else {
+      expect(shown.length).toBeLessThanOrEqual(10);
+      const step = Math.max(3, Math.ceil((total - 1) / 8));
+      const minGap = Math.max(2, Math.ceil(step * 0.65));
+      for (let k = 1; k < shown.length; k++) {
+        expect(shown[k]! - shown[k - 1]!, `total=${total} ticks=${shown.join(",")}`).toBeGreaterThanOrEqual(minGap);
+      }
+    }
+  }
+});
+
+test("composition mix rows keep block Tip wrappers so percentages align to the right edge", async () => {
+  setLocale("zh");
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  vi.mocked(fetchDailyUsage).mockResolvedValueOnce([
+    {
+      session_id: session.summary.session_id,
+      day: today,
+      model: "opencode-go/deepseek-v4.1-flash",
+      input: 600,
+      output: 400,
+      reasoning: 0,
+      cache_read: 0,
+      cache_write: 0,
+      cost_usd: 0.02,
+      messages: 2,
+      tool_calls: 1,
+      tool_errors: 0,
+    },
+  ]);
+  const view = mount();
+  await vi.waitFor(() => expect(view.textContent).toContain("60%"));
+  const mixRow = [...view.querySelectorAll("div")].find(
+    (el) => el.textContent === "输入60%" && el.classList.contains("flex"),
+  );
+  expect(mixRow).toBeTruthy();
+  const tipWrapper = mixRow!.parentElement!;
+  expect(tipWrapper.classList.contains("block")).toBe(true);
+  expect(tipWrapper.classList.contains("inline-flex")).toBe(false);
 });

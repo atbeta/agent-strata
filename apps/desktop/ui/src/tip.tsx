@@ -8,6 +8,7 @@ import {
   type JSX,
 } from "solid-js";
 import { Portal } from "solid-js/web";
+import { cn } from "./lib/utils";
 import { createOpenLabel } from "./tip-open";
 
 const PAD = 8;
@@ -200,7 +201,7 @@ export function Tip(props: {
   return (
     <span
       ref={wrap}
-      class={`inline-flex ${props.class ?? ""}`}
+      class={cn("inline-flex", props.class)}
       onMouseEnter={(e) => {
         if (props.disabled) return;
         place(e.currentTarget);
