@@ -1180,8 +1180,7 @@ export async function connectOpencode(opts: TransportOptions & {
       const startedAt = Date.now();
       if (recoveryEnabled) {
         sessionDirectories.set(sessionID, directory);
-        if (messageId) sessionPromptAt.delete(sessionID);
-        else sessionPromptAt.set(sessionID, startedAt);
+        if (!messageId) sessionPromptAt.set(sessionID, startedAt);
       }
       const attempt =
         recoveryEnabled && messageId && !promptAttempts.has(messageId)
@@ -1200,6 +1199,7 @@ export async function connectOpencode(opts: TransportOptions & {
       if (attempt) promptAttempts.set(attempt.messageId, attempt);
       try {
         const sent = await sendPromptOnce(sessionID, parts, promptOpts);
+        if (recoveryEnabled && messageId && sent) sessionPromptAt.delete(sessionID);
         if (!sent && attempt) removeAttempt(attempt);
       } catch (error) {
         if (isAbortOrTimeout(error)) {
