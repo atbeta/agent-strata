@@ -81,9 +81,9 @@ describe("the views at the top of the rail", () => {
     expect(toggle).toContain("setFolded(false)");
   });
 
-  test("the permission policy sits in the footer, beside the gear", () => {
-    expect(footer).toContain('t("sidebar.permission.policy")');
-    expect(footer).toContain('location.hash = "/settings/permission"');
-    expect(footer).toContain('name="shield"');
+  test("the footer opens settings via the gear and connection management via the status control", () => {
+    expect(footer).toContain('location.hash = "/settings"');
+    expect(footer).toContain('location.hash = "/settings/backends"');
+    expect(footer).not.toContain('name="shield"');
   });
 });

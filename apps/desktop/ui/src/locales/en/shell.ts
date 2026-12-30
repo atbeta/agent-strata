@@ -125,6 +125,7 @@ export default {
   "sidebar.backend.connecting": "Connecting to a backend…",
   "sidebar.backend.missing": "opencode was not found",
   "sidebar.backend.failed": "The last connected backend is not responding",
+  "sidebar.backend.manage": "Manage connections",
   "action.newSession": "New session",
   "action.newWorktreeSession": "New session in a new worktree",
   "action.removeWorktree": "Remove worktree",

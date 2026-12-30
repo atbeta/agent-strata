@@ -126,6 +126,7 @@ export default {
   "sidebar.backend.connecting": "正在连接后端…",
   "sidebar.backend.missing": "没有找到 opencode",
   "sidebar.backend.failed": "上次连接的后端无响应",
+  "sidebar.backend.manage": "管理连接",
   "action.newSession": "新建会话",
   "action.newWorktreeSession": "在新工作树中创建会话",
   "action.removeWorktree": "移除工作树",

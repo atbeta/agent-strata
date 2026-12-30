@@ -129,7 +129,8 @@ describe("quiet visual consistency", () => {
     expect(theme).toContain("html[data-content-size] :is(.md code, .md pre code, .code-content)");
 
     const footer = read("use-connections.tsx");
-    expect(footer).toContain('<Tip label={endpointHost(conn.baseUrl)}');
+    expect(footer).toContain("<PopoverContent");
+    expect(footer).toContain("endpointHost(conn.baseUrl)");
     expect(footer).not.toContain("endpointShort(conn.baseUrl)");
     expect(footer).not.toContain("endpointHost(conn.baseUrl)}</span>");
   });

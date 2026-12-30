@@ -20,6 +20,9 @@ import { readDiagnosticErrors } from "./diagnostics-api";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { RowButton } from "@/components/ui/row-button";
+import { cn } from "@/lib/utils";
 
 const NEW_CONN_KEY = "strata.newSessionConnection";
 export const MANUAL_SYNC_MIN_MS = 1_000;
@@ -414,17 +417,18 @@ const HEADLINE_KEY = {
 } as const;
 
 /**
- * The sidebar's bottom strip: the live connections, and a way into the rules
- * this window runs under.
+ * The sidebar's bottom strip: live backend status on the left, global settings
+ * on the right.
  *
- * Adding, disconnecting and forgetting an address are a list with actions, and
- * this corner is one line tall. The rows here are the situation — which
- * backends are up, and whether one of them is still syncing. Beside them sit
- * the two doors that change what this window may do: the permission policy,
- * which decides what an agent can run without asking, and the settings gear.
+ * Clicking the connection status opens a compact popover with the active
+ * endpoints, an explicit "Sync now" action, and a link to manage connections
+ * in Settings. When offline, clicking the status row goes straight to
+ * connection settings. The gear always opens Settings itself rather than a
+ * hardcoded sub-section.
  */
 export function ConnectionsFooter(props: { conns: ConnectionsCtl }) {
   const c = () => props.conns;
+  const [open, setOpen] = createSignal(false);
   const headline = () => backendHeadline(c().phase());
   const headlineTone = () =>
     headline() === "failed" || headline() === "unreachable" ? "text-destructive" : "text-muted-foreground";
@@ -447,10 +451,42 @@ export function ConnectionsFooter(props: { conns: ConnectionsCtl }) {
     c().connErr() ||
     c().attempts?.().find((a) => a.phase === "failed" && a.error)?.error ||
     diagReason();
+
+  const connections = () => settled(c().conns)?.connections ?? [];
+  const primary = () => connections()[0];
+  const tickFor = (id: string) => (c().syncShown() ? c().syncTicks().get(id) : undefined);
+  const syncTextFor = (id: string) => {
+    const tick = tickFor(id);
+    if (!tick) return undefined;
+    return tick.total > 0
+      ? t("sidebar.sync.progress", { done: tick.done, total: tick.total })
+      : t("sidebar.sync.scanning");
+  };
+  const activeSyncText = () => {
+    for (const conn of connections()) {
+      const text = syncTextFor(conn.id);
+      if (text) return text;
+    }
+    return undefined;
+  };
+  const spinning = () => activeSyncText() !== undefined || c().manualSync()?.phase === "running";
+  const syncStatusLabel = () => syncDotLabel(activeSyncText(), c().manualSync(), c().lastPullAt());
+  const syncActionLabel = () => {
+    const live = activeSyncText();
+    if (live) return live;
+    const manual = c().manualSync();
+    if (manual?.phase === "running") return t("sidebar.sync.busy");
+    if (manual?.phase === "failed") return t("sidebar.sync.failed");
+    if (manual?.phase === "done") {
+      return manual.imported > 0 ? t("sidebar.sync.done", { count: manual.imported }) : t("sidebar.sync.upToDate");
+    }
+    return t("sidebar.sync.now");
+  };
+
   return (
-    <div class="border-t border-border px-2">
+    <div class="border-t border-border px-2 py-1">
       <Show when={failureReason() && !c().connected()}>
-        <p class="my-1 truncate px-1.5 font-mono text-2xs text-destructive" title={failureReason()}>
+        <p class="mb-1 truncate px-1.5 font-mono text-2xs text-destructive" title={failureReason()}>
           {failureReason()}
         </p>
       </Show>
@@ -459,84 +495,147 @@ export function ConnectionsFooter(props: { conns: ConnectionsCtl }) {
           <Show
             when={c().connected()}
             fallback={
-              <p class={`flex items-center gap-1.5 truncate px-1.5 py-1 text-xs ${headlineTone()}`}>
-                <span
-                  aria-hidden="true"
-                  class={`size-1.5 shrink-0 rounded-full ${
-                    headline() === "failed" || headline() === "unreachable"
-                      ? "bg-destructive"
-                      : headline() === "connecting"
-                        ? "bg-status-pending motion-safe:animate-pulse"
-                        : "bg-muted-foreground/45"
-                  }`}
-                />
-                <span class="truncate">{t(HEADLINE_KEY[headline()])}</span>
-              </p>
+              <Tip label={t("sidebar.backend.manage")} class="flex w-full min-w-0">
+                <RowButton
+                  data-footer-offline=""
+                  class={cn("h-7 min-w-0 px-1.5 py-0 text-xs hover:bg-secondary/60", headlineTone())}
+                  onClick={() => {
+                    location.hash = "/settings/backends";
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    class={cn(
+                      "size-1.5 shrink-0 rounded-full",
+                      headline() === "failed" || headline() === "unreachable"
+                        ? "bg-destructive"
+                        : headline() === "connecting"
+                          ? "bg-status-pending motion-safe:animate-pulse"
+                          : "bg-muted-foreground/45",
+                    )}
+                  />
+                  <span class="truncate">{t(HEADLINE_KEY[headline()])}</span>
+                </RowButton>
+              </Tip>
             }
           >
-            <For each={settled(c().conns)?.connections ?? []}>
-              {(conn) => {
-                const tick = () => (c().syncShown() ? c().syncTicks().get(conn.id) : undefined);
-                const syncText = () =>
-                  tick()
-                    ? tick()!.total > 0
-                      ? t("sidebar.sync.progress", { done: tick()!.done, total: tick()!.total })
-                      : t("sidebar.sync.scanning")
-                    : undefined;
-                const spinning = () => tick() !== undefined || c().manualSync()?.phase === "running";
-                return (
-                  <div class="flex min-w-0 items-center gap-0.5 py-0 text-xs">
-                    <Tip label={syncDotLabel(syncText(), c().manualSync(), c().lastPullAt())}>
-                      <Button
-                        variant="icon"
-                        size="icon-2xs"
-                        aria-label={syncDotLabel(syncText(), c().manualSync(), c().lastPullAt())}
-                        aria-busy={spinning()}
-                        onClick={() => c().syncNow()}
-                      >
-                        <Show
-                          when={spinning()}
-                          fallback={<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-status-active" />}
-                        >
-                          <span class="size-3 shrink-0 rounded-full border-2 border-muted-foreground/25 border-t-foreground motion-safe:animate-spin" />
-                        </Show>
-                      </Button>
-                    </Tip>
-                    <Tip label={endpointHost(conn.baseUrl)} class="min-w-0">
-                      <span class="truncate">
-                        {backendLabel(conn.backend)}
-                        <Show when={tierMark(conn.tier)}>
-                          {(word) => <span class="text-2xs text-muted-foreground"> {word()}</span>}
-                        </Show>
-                      </span>
-                    </Tip>
-                  </div>
-                );
-              }}
-            </For>
+            <Popover open={open()} onOpenChange={setOpen} placement="top-start" gutter={6}>
+              <Tip label={syncStatusLabel()} disabled={open()} class="flex max-w-full min-w-0">
+                <PopoverTrigger
+                  data-footer-status=""
+                  aria-busy={spinning()}
+                  class="h-7 max-w-full min-w-0 justify-start gap-2 rounded-md px-1.5 text-xs font-normal text-foreground/90 hover:bg-secondary/70 data-[expanded]:bg-secondary/80"
+                >
+                  <Show
+                    when={spinning()}
+                    fallback={<span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-status-active" />}
+                  >
+                    <span
+                      aria-hidden="true"
+                      class="size-3 shrink-0 rounded-full border-2 border-muted-foreground/25 border-t-foreground motion-safe:animate-spin"
+                    />
+                  </Show>
+                  <span class="min-w-0 truncate">
+                    {primary() ? backendLabel(primary()!.backend) : ""}
+                    <Show when={tierMark(primary()?.tier)}>
+                      {(word) => <span class="text-2xs text-muted-foreground"> {word()}</span>}
+                    </Show>
+                  </span>
+                  <Show when={connections().length > 1}>
+                    <span class="shrink-0 rounded bg-secondary px-1 text-2xs tabular-nums text-muted-foreground">
+                      +{connections().length - 1}
+                    </span>
+                  </Show>
+                </PopoverTrigger>
+              </Tip>
+              <PopoverContent class="w-64 p-1.5" aria-label={t("settings.section.backends")}>
+                <div class="space-y-1 px-1.5 py-1">
+                  <For each={connections()}>
+                    {(conn) => {
+                      const connSync = () => syncTextFor(conn.id);
+                      return (
+                        <div class="flex items-start gap-2 py-0.5">
+                          <Show
+                            when={connSync() !== undefined}
+                            fallback={
+                              <span
+                                aria-hidden="true"
+                                class="mt-1.5 size-1.5 shrink-0 rounded-full bg-status-active"
+                              />
+                            }
+                          >
+                            <span
+                              aria-hidden="true"
+                              class="mt-0.5 size-3 shrink-0 rounded-full border-2 border-muted-foreground/25 border-t-foreground motion-safe:animate-spin"
+                            />
+                          </Show>
+                          <div class="min-w-0 flex-1">
+                            <p class="truncate text-xs font-medium text-foreground">
+                              {conn.name || backendLabel(conn.backend)}
+                              <Show when={tierMark(conn.tier)}>
+                                {(word) => (
+                                  <span class="ml-1 font-normal text-2xs text-muted-foreground">{word()}</span>
+                                )}
+                              </Show>
+                            </p>
+                            <p
+                              class="truncate font-mono text-2xs text-muted-foreground"
+                              title={endpointHost(conn.baseUrl)}
+                            >
+                              {endpointHost(conn.baseUrl)}
+                            </p>
+                            <Show when={connSync()}>
+                              {(text) => <p class="mt-0.5 truncate text-2xs text-muted-foreground">{text()}</p>}
+                            </Show>
+                          </div>
+                        </div>
+                      );
+                    }}
+                  </For>
+                </div>
+                <div class="my-1 border-t border-border/70" />
+                <RowButton
+                  data-footer-sync=""
+                  aria-busy={spinning()}
+                  aria-label={syncStatusLabel()}
+                  class="py-1.5 text-xs text-foreground hover:bg-secondary/80"
+                  onClick={() => c().syncNow()}
+                >
+                  <Icon
+                    name="refresh"
+                    class={cn("size-3.5 shrink-0 text-muted-foreground", spinning() && "motion-safe:animate-spin")}
+                  />
+                  <span class="min-w-0 flex-1 truncate">{syncActionLabel()}</span>
+                  <Show when={!activeSyncText() && !c().manualSync() && c().lastPullAt() !== undefined}>
+                    <span class="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                      {shortStamp(c().lastPullAt()!)}
+                    </span>
+                  </Show>
+                </RowButton>
+                <RowButton
+                  data-footer-manage=""
+                  class="py-1.5 text-xs text-foreground hover:bg-secondary/80"
+                  onClick={() => {
+                    setOpen(false);
+                    location.hash = "/settings/backends";
+                  }}
+                >
+                  <Icon name="server" class="size-3.5 shrink-0 text-muted-foreground" />
+                  <span class="min-w-0 flex-1 truncate">{t("sidebar.backend.manage")}</span>
+                  <Icon name="chevron-right" class="size-3 shrink-0 text-muted-foreground/70" />
+                </RowButton>
+              </PopoverContent>
+            </Popover>
           </Show>
         </div>
-        <Tip label={t("sidebar.permission.policy")}>
-          <Button
-            variant="icon"
-            size="icon-2xs"
-            class="text-muted-foreground"
-            aria-label={t("sidebar.permission.policy")}
-            onClick={() => {
-              location.hash = "/settings/permission";
-            }}
-          >
-            <Icon name="shield" class="size-3.5" />
-          </Button>
-        </Tip>
         <Tip label={t("settings.open")}>
           <Button
             variant="icon"
-            size="icon-2xs"
-            class="text-muted-foreground"
+            size="icon-xs"
+            class="shrink-0 text-muted-foreground"
             aria-label={t("settings.open")}
             onClick={() => {
-              location.hash = "/settings/backends";
+              location.hash = "/settings";
             }}
           >
             <Icon name="gear" class="size-3.5" />
