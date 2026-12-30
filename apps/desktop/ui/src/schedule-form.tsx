@@ -294,17 +294,22 @@ export function ScheduleForm(props: {
           </Show>
         </div>
         <Show when={kind() === "weekly"}>
-          <div class="mt-3 flex flex-wrap gap-1" role="group" aria-label={t("schedule.panel.weekday")}>
+          <div class="mt-3 flex flex-wrap gap-1.5" role="group" aria-label={t("schedule.panel.weekday")}>
             <For each={WEEKDAY_ORDER}>
               {(day) => {
                 const selected = () => weekdays().includes(day);
                 return (
                   <Button
                     type="button"
-                    size="xs"
-                    variant={selected() ? "outline" : "quiet"}
+                    size="sm"
+                    variant="outline"
                     aria-pressed={selected()}
-                    class={selected() ? "border-primary/50 bg-primary/10 text-foreground" : undefined}
+                    class={cn(
+                      "min-w-12 px-2.5 text-xs font-normal",
+                      selected()
+                        ? "border-primary/60 bg-primary/12 text-foreground hover:bg-primary/18"
+                        : "border-border/70 bg-transparent text-muted-foreground hover:bg-secondary/60 hover:text-foreground",
+                    )}
                     onClick={() => toggleWeekday(day)}
                   >
                     {weekdayName(day)}

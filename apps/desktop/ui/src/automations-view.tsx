@@ -40,6 +40,7 @@ export function AutomationsView(props: {
   const [workspace, setWorkspace] = createSignal("");
   const [form, setForm] = createSignal<FormState>();
   const [busy, setBusy] = createSignal(false);
+  const [runningId, setRunningId] = createSignal<string>();
   const [actionError, setActionError] = createSignal<string>();
   const [pendingRemove, setPendingRemove] = createSignal<ScheduleRow>();
   const [expandedRunsFor, setExpandedRunsFor] = createSignal<string>();
@@ -111,6 +112,17 @@ export function AutomationsView(props: {
       setActionError(explain(cause, "error.scheduleAction"));
     } finally {
       setBusy(false);
+    }
+  };
+  const runNow = async (id: string) => {
+    setRunningId(id);
+    const startedAt = Date.now();
+    try {
+      await act(() => runSchedule(id));
+      const remaining = Math.max(0, 400 - (Date.now() - startedAt));
+      if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+    } finally {
+      if (!disposed) setRunningId((cur) => (cur === id ? undefined : cur));
     }
   };
   const edit = (row: ScheduleRow) => setForm({ mode: "edit", source: row, key: `edit-${row.id}` });
@@ -330,7 +342,7 @@ export function AutomationsView(props: {
                                     <Icon name="clock" class="size-3 shrink-0 text-faint-foreground" />
                                     {whenText(row.when)}
                                   </span>
-                                  <ScheduleTarget row={row} icon />
+                                  <ScheduleTarget row={row} icon muted />
                                   <Show when={row.workspace}>
                                     <span class="inline-flex min-w-0 items-center gap-1" title={row.workspace}>
                                       <Icon name="folder" class="size-3 shrink-0" />
@@ -396,9 +408,19 @@ export function AutomationsView(props: {
                             </p>
                           </Show>
                           <div class="mt-3 flex items-center gap-1.5">
-                            <Button size="xs" class="h-7 gap-1.5 px-2.5" disabled={busy()} onClick={() => void act(() => runSchedule(row().id))}>
-                              <Icon name="play" class="size-3" />
-                              {t("automation.runNow")}
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              class="h-7 gap-1.5 px-2.5"
+                              aria-busy={runningId() === row().id}
+                              disabled={busy() || runningId() === row().id}
+                              onClick={() => void runNow(row().id)}
+                            >
+                              <Icon
+                                name={runningId() === row().id ? "refresh" : "play"}
+                                class={cn("size-3", runningId() === row().id && "motion-safe:animate-spin")}
+                              />
+                              {runningId() === row().id ? t("automation.running") : t("automation.runNow")}
                             </Button>
                             <Button size="xs" variant="outline" class="h-7 gap-1.5 px-2.5" onClick={() => edit(row())}>
                               <Icon name="pencil" class="size-3" />
@@ -454,7 +476,7 @@ export function AutomationsView(props: {
                           <div class="flex items-center gap-2">
                             <h3 class="text-xs font-medium text-foreground">{t("automation.runs")}</h3>
                             <Show when={selectedRuns().length > 0}>
-                              <span class="font-mono text-2xs tabular-nums text-faint-foreground">{selectedRuns().length}</span>
+                              <span class="text-2xs tabular-nums text-faint-foreground">{selectedRuns().length}</span>
                             </Show>
                           </div>
                           <Show when={selectedRuns().length > 0} fallback={<p class="mt-3 text-2xs text-muted-foreground">{t("automation.noRuns")}</p>}>
@@ -487,7 +509,7 @@ export function AutomationsView(props: {
                                   const fullTime = () => dateTimeText(Date.parse(run.ran_at));
                                   const timeText = () => runTimeText(Date.parse(run.ran_at), props.controller.now());
                                   return (
-                                    <li class="py-1.5 first:pt-1 last:pb-1">
+                                    <li class="group/run py-1.5 first:pt-1 last:pb-1">
                                       <div class="flex min-h-6 items-center gap-2 text-2xs">
                                         <span
                                           aria-hidden="true"
@@ -509,9 +531,9 @@ export function AutomationsView(props: {
                                             <span
                                               role="img"
                                               aria-label={t(`automation.trigger.${run.trigger}`)}
-                                              class="inline-flex text-faint-foreground/75"
+                                              class="inline-flex w-3.5 items-center justify-center text-faint-foreground/75"
                                             >
-                                              <Icon name={run.trigger === "manual" ? "play" : "clock"} class="size-3" />
+                                              <Icon name={run.trigger === "manual" ? "circle-play" : "clock"} class="size-3" />
                                             </span>
                                           </Tip>
                                           <Tip label={fullTime()} disabled={fullTime() === timeText()}>
@@ -536,9 +558,9 @@ export function AutomationsView(props: {
                                                 size="icon-xs"
                                                 aria-label={t("automation.permission.retry")}
                                                 disabled={busy()}
-                                                onClick={() => void act(() => runSchedule(row().id))}
+                                                onClick={() => void runNow(row().id)}
                                               >
-                                                <Icon name="replay" class="size-3.5" />
+                                                <Icon name="refresh" class="size-3.5" />
                                               </Button>
                                             </Tip>
                                           </Show>
@@ -548,7 +570,7 @@ export function AutomationsView(props: {
                                                 type="button"
                                                 variant="quiet"
                                                 size="icon-xs"
-                                                class="text-faint-foreground hover:text-foreground"
+                                                class="text-faint-foreground/55 transition-colors group-hover/run:text-muted-foreground hover:text-foreground"
                                                 aria-label={sessionLabel()}
                                                 onClick={() => (location.hash = `/session/${encodeURIComponent(run.session_id!)}`)}
                                               >

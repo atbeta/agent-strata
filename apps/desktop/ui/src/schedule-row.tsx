@@ -30,6 +30,8 @@ export function ScheduleTarget(props: {
   row: ScheduleRow;
   currentSessionId?: string;
   icon?: boolean;
+  /** Quieter link colour for dense list cards so the row title stays the visual anchor. */
+  muted?: boolean;
   onNavigate?: () => void;
 }) {
   const sessionId = () => {
@@ -54,7 +56,10 @@ export function ScheduleTarget(props: {
           title={label()}
           class={cn(
             layout(),
-            "relative rounded-sm text-primary/90 underline-offset-2 hover:text-primary hover:underline",
+            "relative rounded-sm underline-offset-2 transition-colors hover:underline",
+            props.muted
+              ? "text-muted-foreground hover:text-foreground"
+              : "text-primary/90 hover:text-primary",
             "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           )}
           onClick={props.onNavigate}
