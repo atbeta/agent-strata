@@ -7,7 +7,11 @@ import type { ConnectionsCtl } from "./use-connections";
 import type { Connection } from "./api";
 
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: vi.fn(async () => undefined),
+  invoke: vi.fn(async (cmd: string) =>
+    cmd === "opencode_runtime"
+      ? { bin: "/opt/homebrew/bin/opencode", version: "2.4.3", source: "path", checked_at: 1_767_114_546 }
+      : undefined,
+  ),
 }));
 
 let dispose: (() => void) | undefined;
@@ -368,4 +372,38 @@ test("failed embedded attempts stay hidden while failed external servers still o
   expect(host.textContent).not.toContain("62847");
   expect(host.textContent).toContain("192.168.5.101:14198");
   expect(host.textContent).toContain(t("settings.backends.forget"));
+});
+
+test("re-checking the opencode binary uses refresh feedback with spin then checkmark", async () => {
+  const prevTauri = (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  try {
+    launchIs(running);
+    const { ctl: c } = ctl([engine]);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    dispose = render(() => <BackendSettings conns={c} />, host);
+    await vi.waitFor(() => expect(host.textContent).toContain(t("settings.opencode.state.running")));
+    await openEngineConfig(host);
+
+    const btn = () =>
+      host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${t("settings.opencode.check")}"], button[aria-label="${t("common.refreshing")}"], button[aria-label="${t("common.refreshed")}"]`,
+      )!;
+    await vi.waitFor(() => expect(btn()).toBeTruthy());
+    expect(btn().getAttribute("aria-label")).toBe(t("settings.opencode.check"));
+
+    btn().click();
+    expect(btn().getAttribute("aria-busy")).toBe("true");
+    expect(btn().getAttribute("aria-label")).toBe(t("common.refreshing"));
+    expect(btn().querySelector("svg")?.getAttribute("class")).toContain("animate-spin");
+
+    await vi.waitFor(() => {
+      expect(btn().getAttribute("aria-busy")).toBe("false");
+      expect(btn().getAttribute("aria-label")).toBe(t("common.refreshed"));
+    }, { timeout: 2_000 });
+  } finally {
+    if (prevTauri === undefined) delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    else (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = prevTauri;
+  }
 });

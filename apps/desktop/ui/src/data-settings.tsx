@@ -38,10 +38,10 @@ export function DataSettings() {
   const backups = () => data()?.backups ?? [];
   const hasDiskLow = () => (settled(diskErrors)?.length ?? 0) > 0;
 
-  const summaryLine = () => {
+  const localMeta = () => {
     const s = data();
     if (!s) return "";
-    const size = t("settings.data.size", { size: fmtBytes(s.db.bytes) });
+    const size = fmtBytes(s.db.bytes);
     if (!s.last_backup) return size;
     return `${size} · ${t("settings.data.lastBackup", { time: stamp(s.last_backup.at) })}`;
   };
@@ -112,8 +112,10 @@ export function DataSettings() {
           {(snap) => (
             <>
               <Row
-                label={summaryLine()}
+                label={t("settings.data.localLabel")}
+                meta={localMeta()}
                 hint={t("settings.data.localBackupHint")}
+                controlClass="w-auto"
                 note={
                   <>
                     <Show when={snap().large}>
@@ -152,49 +154,50 @@ export function DataSettings() {
                 </Show>
               </Row>
 
-              <Show when={snap().db.path}>
+              <Show when={snap().db.path || inDesktopShell()}>
                 <Row
-                  label={t("settings.data.manualBackup")}
-                  hint={t("settings.data.manualBackupHint")}
-                >
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={backingUp() || restoring()}
-                    onClick={() => void runBackup()}
-                  >
-                    {backingUp() ? t("settings.data.backingUp") : t("settings.data.backupNow")}
-                  </Button>
-                </Row>
-              </Show>
-
-              <Show when={inDesktopShell()}>
-                <Row
-                  label={t("settings.data.restore")}
+                  label={t("settings.data.backupGroup")}
                   hint={
-                    backups().length === 0
+                    inDesktopShell() && backups().length === 0
                       ? t("settings.data.noBackups")
-                      : undefined
+                      : t("settings.data.backupHint")
                   }
+                  controlClass="w-auto"
                 >
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={backups().length === 0 || restoring()}
-                    onClick={openRestore}
-                  >
-                    {t("settings.data.chooseBackup")}
-                  </Button>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <Show when={snap().db.path}>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={backingUp() || restoring()}
+                        onClick={() => void runBackup()}
+                      >
+                        {backingUp() ? t("settings.data.backingUp") : t("settings.data.backupNow")}
+                      </Button>
+                    </Show>
+                    <Show when={inDesktopShell()}>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={backups().length === 0 || restoring()}
+                        onClick={openRestore}
+                      >
+                        {t("settings.data.chooseBackup")}
+                      </Button>
+                    </Show>
+                  </div>
                 </Row>
               </Show>
 
               <Show when={snap().backend_db}>
                 {(backendDb) => (
                   <Row
-                    label={t("settings.data.backendDb", { size: fmtBytes(backendDb().bytes) })}
+                    label={t("settings.data.backendDbLabel")}
+                    meta={fmtBytes(backendDb().bytes)}
                     hint={t("settings.data.backendDbHint")}
+                    controlClass="w-auto"
                   >
                     <Show when={inDesktopShell()}>
                       <Button

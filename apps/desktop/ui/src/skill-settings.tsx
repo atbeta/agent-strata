@@ -468,7 +468,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
       <Show when={connectionId() && workspace()}>
         <Group
           label={t("skills.installed")}
-          aside={<span class="text-2xs text-muted-foreground">{filtered().length}</span>}
+          count={filtered().length}
         >
           <Show when={error()}>
             <p class="mb-2 text-2xs leading-4 text-destructive">{error()}</p>
@@ -535,7 +535,7 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
                   </div>
                   <nav
                     aria-label={t("skills.installed")}
-                    class="max-h-[36rem] space-y-1 overflow-y-auto overscroll-contain pr-1"
+                    class="space-y-1"
                   >
                     <For each={filtered()}>
                       {(skill) => (
@@ -586,7 +586,13 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
                   </nav>
                 </div>
 
-                <div class={editor() || props.skillId ? "min-w-0" : "hidden @min-[1100px]/main:block"}>
+                <div
+                  class={
+                    editor() || props.skillId
+                      ? "min-w-0 @min-[1100px]/main:sticky @min-[1100px]/main:top-8"
+                      : "hidden @min-[1100px]/main:sticky @min-[1100px]/main:top-8 @min-[1100px]/main:block"
+                  }
+                >
                   <Show when={editor() || props.skillId}>
                     <Button
                       type="button"

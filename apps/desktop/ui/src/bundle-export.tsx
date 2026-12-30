@@ -54,7 +54,9 @@ export function BundleExportRow() {
   return (
     <>
       <Row
-        label={t("settings.about.reportHint")}
+        label={t("settings.about.bundleLabel")}
+        hint={t("settings.about.reportHint")}
+        controlClass="w-auto"
         note={
           <Show when={note() || err()}>
             <p

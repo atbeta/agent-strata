@@ -16,9 +16,11 @@ export const pickerTrigger =
 /** The name of a group of settings, quieter than any row inside it. */
 export function Group(props: {
   label?: string;
+  /** Inline count shown quietly beside the label, rather than stranded at the far right edge. */
+  count?: number;
   /** One quiet line under the label — what the group is for. */
   hint?: string;
-  /** The right end of the label line — a count or a small action. */
+  /** The right end of the label line — a small action button. */
   aside?: JSX.Element;
   children: JSX.Element;
 }) {
@@ -27,7 +29,12 @@ export function Group(props: {
       <Show when={props.label || props.aside}>
         <div class="flex items-center justify-between gap-3">
           <Show when={props.label} fallback={<span />}>
-            <h2 class="text-xs font-medium text-foreground">{props.label}</h2>
+            <div class="flex items-baseline gap-2">
+              <h2 class="text-xs font-medium text-foreground">{props.label}</h2>
+              <Show when={props.count !== undefined}>
+                <span class="text-2xs tabular-nums text-muted-foreground">{props.count}</span>
+              </Show>
+            </div>
           </Show>
           {props.aside}
         </div>
@@ -70,6 +77,8 @@ export function Card(props: { children: JSX.Element; class?: string }) {
  */
 export function Row(props: {
   label: string;
+  /** Quiet inline metadata shown beside the label (size, timestamp, version). */
+  meta?: string;
   hint?: string;
   /** Extra line under the hint — the result or error belonging to this row. */
   note?: JSX.Element;
@@ -94,7 +103,12 @@ export function Row(props: {
       )}
     >
       <div class="min-w-0">
-        <div class="text-sm font-normal text-foreground">{props.label}</div>
+        <div class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span class="text-sm font-normal text-foreground">{props.label}</span>
+          <Show when={props.meta}>
+            <span class="text-2xs tabular-nums text-muted-foreground">{props.meta}</span>
+          </Show>
+        </div>
         <Show when={props.hint}>
           <div class="mt-0.5 text-2xs leading-4 text-muted-foreground">{props.hint}</div>
         </Show>

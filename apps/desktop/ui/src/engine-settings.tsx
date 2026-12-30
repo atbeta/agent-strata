@@ -27,7 +27,9 @@ import { Row, Segmented } from "./settings-blocks";
 import { runtimeErrorText } from "./runtime-error";
 import { sourceColor } from "./source-color";
 import { Tip } from "./tip";
+import { useRefreshFeedback } from "./use-refresh";
 import type { ConnectionsCtl } from "./use-connections";
+import { cn } from "@/lib/utils";
 
 /**
  * The app-managed OpenCode engine, rendered as the first peer row inside the
@@ -161,20 +163,34 @@ export function ManagedEngineRow(props: {
     }
   };
 
-  const checkRuntime = async () => {
+  const checkFeedback = useRefreshFeedback();
+  const checkLabel = () =>
+    checkFeedback.refreshing()
+      ? t("common.refreshing")
+      : checkFeedback.refreshed()
+        ? t("common.refreshed")
+        : t("settings.opencode.check");
+
+  const checkRuntime = async (): Promise<boolean> => {
     setRuntimeBusy(true);
     setRuntimeErr("");
     setRuntimeNote("");
     try {
       const report = await checkOpencodeRuntime();
-      if (report) setRuntime(report);
-      else setRuntimeErr(t("settings.opencode.desktopOnly"));
+      if (report) {
+        setRuntime(report);
+        return true;
+      }
+      setRuntimeErr(t("settings.opencode.desktopOnly"));
+      return false;
     } catch (e) {
       setRuntimeErr(explain(e, "error.engineCheck"));
+      return false;
     } finally {
       setRuntimeBusy(false);
     }
   };
+  const recheckRuntime = () => checkFeedback.run(checkRuntime);
   const pickRuntime = async () => {
     setRuntimeErr("");
     setRuntimeNote("");
@@ -655,16 +671,27 @@ export function ManagedEngineRow(props: {
                   >
                     {t("settings.opencode.chooseBin")}
                   </Button>
-                  <Tip label={t("settings.opencode.check")}>
+                  <Tip label={checkLabel()}>
                     <Button
                       type="button"
                       size="icon-sm"
                       variant="outline"
-                      aria-label={t("settings.opencode.check")}
-                      disabled={runtimeBusy() || !inDesktopShell()}
-                      onClick={() => void checkRuntime()}
+                      aria-label={checkLabel()}
+                      aria-busy={checkFeedback.refreshing()}
+                      disabled={runtimeBusy() || checkFeedback.refreshing() || !inDesktopShell()}
+                      onClick={() => void recheckRuntime()}
                     >
-                      <Icon name="replay" class="size-3.5" />
+                      <Show
+                        when={checkFeedback.refreshed()}
+                        fallback={
+                          <Icon
+                            name="refresh"
+                            class={cn("size-3.5", checkFeedback.refreshing() && "motion-safe:animate-spin")}
+                          />
+                        }
+                      >
+                        <Icon name="check" class="size-3.5 text-status-active" />
+                      </Show>
                     </Button>
                   </Tip>
                   <Show when={runtime()?.source === "setting"}>

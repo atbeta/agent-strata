@@ -662,6 +662,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
           <Row
             label={brandText(BRAND.sourceTitle) || t("settings.about.source")}
             hint={brandText(BRAND.sourceHint) || t("settings.about.sourceHint")}
+            controlClass="w-auto"
           >
             <Show when={SOURCE_URL}>
               <a
@@ -692,6 +693,8 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
           <Show when={inDesktopShell()}>
             <Row
               label={t("settings.about.logLabel")}
+              hint={t("settings.about.logHint")}
+              controlClass="w-auto"
               note={
                 <Show when={diagNote() || diagErr()}>
                   <p
