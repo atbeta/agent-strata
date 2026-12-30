@@ -189,9 +189,9 @@ export function SessionHeader(props: {
             );
           }}
         </Show>
-        {/* Truncate the heading inside its flex item. Metadata shares the
-            width left by the actual controls, including changes in density. */}
-        <div class="min-w-24 flex-1">
+        {/* Let the title hug its own width so workspace and branch read beside it
+            as location context, while still truncating cleanly before colliding. */}
+        <div class="min-w-24 max-w-full shrink">
           <h1
             class="truncate text-sm font-medium"
             title={displayTitle(props.view.title) ?? t("session.untitled")}
@@ -199,6 +199,18 @@ export function SessionHeader(props: {
             {displayTitle(props.view.title) ?? t("session.untitled")}
           </h1>
         </div>
+        <Show when={realWorkspace(props.view.workspace) || props.remote || props.branch}>
+          <span
+            aria-hidden="true"
+            class={`mx-0.5 h-3 w-px shrink-0 bg-border/80 ${
+              props.remote
+                ? "@max-[260px]/identity:hidden"
+                : realWorkspace(props.view.workspace)
+                  ? "@max-[360px]/identity:hidden"
+                  : "@max-[440px]/identity:hidden"
+            }`}
+          />
+        </Show>
         <Show when={realWorkspace(props.view.workspace)}>
           {(ws) => (
             <Tip
@@ -246,14 +258,14 @@ export function SessionHeader(props: {
           )}
         </Show>
         <Show when={props.view.totals.cost_usd > 0}>
-          <Tip
-            label={t("header.cost.tip", { amount: fmtUsd(props.view.totals.cost_usd) })}
-            class="shrink-0 @max-[320px]/identity:hidden"
-          >
-            <span class="font-mono text-2xs text-faint-foreground tabular-nums">
-              {fmtUsd(props.view.totals.cost_usd)}
-            </span>
-          </Tip>
+          <div class="ml-auto flex shrink-0 items-center gap-2.5 @max-[320px]/identity:hidden">
+            <Tip label={t("header.cost.tip", { amount: fmtUsd(props.view.totals.cost_usd) })}>
+              <span class="font-mono text-2xs text-faint-foreground tabular-nums">
+                {fmtUsd(props.view.totals.cost_usd)}
+              </span>
+            </Tip>
+            <span aria-hidden="true" class="h-3.5 w-px shrink-0 bg-border/80" />
+          </div>
         </Show>
       </div>
       <span class="flex shrink-0 items-center gap-0.5">

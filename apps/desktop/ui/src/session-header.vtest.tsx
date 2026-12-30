@@ -162,3 +162,11 @@ test("SkillsPanel filters by query and invokes onSkill when a skill row is click
   host.querySelector<HTMLButtonElement>("li button")!.click();
   expect(picked).toEqual(["deploy"]);
 });
+
+test("header keeps location context beside the title and separates cost from toolbar actions", () => {
+  setLocale("zh");
+  const host = mount({ width: 1000 });
+  const headingWrap = host.querySelector("h1")!.parentElement!;
+  expect(headingWrap.classList.contains("flex-1")).toBe(false);
+  expect(headingWrap.classList.contains("shrink")).toBe(true);
+});

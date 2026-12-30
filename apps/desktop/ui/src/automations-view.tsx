@@ -165,6 +165,14 @@ export function AutomationsView(props: {
     location.hash = "/automations";
   });
 
+  const globalEmpty = () =>
+    props.controller.loadState() === "ready" &&
+    !props.controller.error() &&
+    props.controller.rows().length === 0 &&
+    status() === "all" &&
+    query().trim() === "" &&
+    workspace() === "";
+
   return (
     <div class="mx-auto w-full max-w-6xl px-6 py-5">
       <Show
@@ -172,7 +180,8 @@ export function AutomationsView(props: {
         keyed
         fallback={
           <>
-            <div class="flex flex-wrap items-center gap-2">
+            <Show when={!globalEmpty()}>
+              <div class="flex flex-wrap items-center gap-2">
               <MiniTabs
                 value={status()}
                 options={[
@@ -233,6 +242,7 @@ export function AutomationsView(props: {
                 </Button>
               </div>
             </div>
+            </Show>
 
             <Show when={actionError() ?? props.controller.error()}>
               <div role="alert" class="mt-4 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">

@@ -434,3 +434,16 @@ test("identical polls keep focus and history rows while the clock and changed ru
     vi.useRealTimers();
   }
 });
+
+test("an empty automations list hides the filter toolbar and shows a single primary create button", async () => {
+  setLocale("zh");
+  mount({ schedules: [], candidates: [], runs: [] });
+  await vi.waitFor(() => expect(host!.textContent).toContain("暂无定时任务"));
+  expect(host!.querySelector('input[type="search"]')).toBeNull();
+  const createButtons = [...host!.querySelectorAll("button")].filter((button) =>
+    button.textContent?.includes("新建定时任务"),
+  );
+  expect(createButtons).toHaveLength(1);
+  createButtons[0]!.click();
+  expect(host!.querySelector("textarea")).not.toBeNull();
+});
