@@ -104,8 +104,15 @@ describe("model", () => {
   test("parseClock and parseWeekly accept the spelled formats only", () => {
     expect(parseClock("9:30")).toEqual({ hour: 9, minute: 30 });
     expect(parseWeekly("fri 18:00")).toEqual({ weekday: 5, hour: 18, minute: 0 });
+    expect(parseWeekly("fri, mon, wed, mon 9:05")).toEqual({
+      weekday: 1,
+      weekdays: [1, 3, 5],
+      hour: 9,
+      minute: 5,
+    });
     expect(() => parseClock("25:00")).toThrow();
     expect(() => parseWeekly("someday 10:00")).toThrow();
+    expect(() => parseWeekly("mon,funday 10:00")).toThrow();
   });
 
   test("daily/weekly pick the next local occurrence strictly after now", () => {
@@ -118,6 +125,26 @@ describe("model", () => {
     const d = new Date(weekly!);
     expect(d.getDay()).toBe(4); // Thursday
     expect(weekly! > after.getTime()).toBe(true);
+
+    // Multi-weekday picks the soonest day strictly after `after`:
+    // Thursday 10:00 -> Mon/Fri 09:00 lands on Friday (tomorrow) at 09:00.
+    const multiNext = nextClockAt(
+      { kind: "weekly", weekday: 1, weekdays: [1, 5], hour: 9, minute: 0 },
+      after,
+    );
+    const m = new Date(multiNext!);
+    expect(m.getDay()).toBe(5);
+    expect(m.getDate()).toBe(20);
+    expect(m.getHours()).toBe(9);
+
+    // Thursday 10:00 -> Mon/Thu 10:00 has passed today's Thu slot, so Monday comes before next Thursday.
+    const multiWrap = nextClockAt(
+      { kind: "weekly", weekday: 1, weekdays: [1, 4], hour: 10, minute: 0 },
+      after,
+    );
+    const w = new Date(multiWrap!);
+    expect(w.getDay()).toBe(1);
+    expect(w.getDate()).toBe(23);
   });
 
   test("firstAt arms a one-shot, an interval from now, a clock at its next beat", () => {
@@ -1070,6 +1097,29 @@ describe("tools", () => {
       );
       expect(made.isError).toBe(true);
       expect(made.output).toContain("weekday");
+      const emptyDays = await p.callTool(
+        req("create", { name: "weekly-empty", prompt: "p", weekly: { weekdays: [], hour: 18, minute: 30 } }),
+      );
+      expect(emptyDays.isError).toBe(true);
+      expect(emptyDays.output).toContain("weekday");
+      await p.shutdown();
+    });
+
+    test("a weekly timing may select multiple weekdays from either panel or tool", async () => {
+      const { p } = await plugin();
+      const fromPanel = await p.callTool(
+        req("create", { name: "mwf", prompt: "p", weekly: { weekdays: [5, 1, 3, 1], hour: 9, minute: 0 } }),
+      );
+      expect(fromPanel.isError).toBeFalsy();
+      const seenPanel = await p.callTool(req("view", { name: "mwf" }));
+      expect(seenPanel.output).toContain("mon,wed,fri 09:00");
+
+      const fromTool = await p.callTool(
+        req("create", { name: "tuth", prompt: "p", weekly: "thu, tue 14:15" }),
+      );
+      expect(fromTool.isError).toBeFalsy();
+      const seenTool = await p.callTool(req("view", { name: "tuth" }));
+      expect(seenTool.output).toContain("tue,thu 14:15");
       await p.shutdown();
     });
 

@@ -615,6 +615,7 @@ export default {
   "schedule.panel.last": "Last: {result}",
   "schedule.panel.dailyAt": "Every day at {time}",
   "schedule.panel.weeklyAt": "Every {weekday} at {time}",
+  "schedule.panel.weekdaysAt": "Weekdays at {time}",
   "schedule.panel.everyMinutes": "Every {minutes} minutes",
   "schedule.panel.onceAt": "Once at {at}",
 
@@ -678,6 +679,7 @@ export default {
   "schedule.panel.err.atRequired": "Select a run time",
   "schedule.panel.err.atPast": "Select a future run time",
   "schedule.panel.err.timeInvalid": "Use 24-hour time, for example 09:30",
+  "schedule.panel.err.weekdayRequired": "Select at least one weekday",
   "schedule.panel.err.minutesInvalid": "The interval must be at least 5 minutes",
   "schedule.panel.removeTitle": "Delete scheduled task?",
   "schedule.panel.removeBody": "Deleting “{name}” cancels future runs. This cannot be undone.",

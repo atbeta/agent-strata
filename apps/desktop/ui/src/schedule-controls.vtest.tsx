@@ -3,7 +3,9 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { setLocale } from "./i18n";
 import { ScheduleDateTimeField } from "./schedule-date-time";
+import { ScheduleForm } from "./schedule-form";
 import { ScheduleSessionPicker } from "./schedule-session-picker";
+import type { SchedulesController } from "./use-schedules";
 
 let dispose: (() => void) | undefined;
 
@@ -94,4 +96,68 @@ test("the session picker searches and mounts only the first thirty matches", asy
   });
   type(reopened, "nothing matches this");
   await vi.waitFor(() => expect(document.body.textContent).toContain("没有匹配的会话"));
+});
+
+test("weekly schedule form supports multi-select weekdays and requires at least one", async () => {
+  setLocale("zh");
+  const savedBodies: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("/plugins/schedule/schedules") && init?.method === "POST") {
+      savedBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return Promise.resolve(Response.json({ schedule: { id: "sch_1" } }));
+    }
+    return Promise.resolve(Response.json({ models: [], agents: [] }));
+  });
+  const controller = {
+    rows: () => [],
+    reload: vi.fn(),
+  } as unknown as SchedulesController;
+  const onSaved = vi.fn();
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(
+    () => (
+      <ScheduleForm
+        controller={controller}
+        workspaces={() => ["/repo"]}
+        mode="create"
+        onCancel={() => {}}
+        onSaved={onSaved}
+      />
+    ),
+    host,
+  );
+
+  const inputs = host.querySelectorAll<HTMLInputElement>("input");
+  type(inputs[0]!, "多日周报");
+  const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  textarea.value = "整理本周进度";
+  textarea.dispatchEvent(new InputEvent("input", { bubbles: true }));
+
+  const buttonByText = (label: string) =>
+    [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === label)!;
+
+  buttonByText("每周").click();
+  // Default selection is Friday; deselecting it leaves zero days and blocks submit.
+  expect(buttonByText("周五").getAttribute("aria-pressed")).toBe("true");
+  buttonByText("周五").click();
+  expect(buttonByText("周五").getAttribute("aria-pressed")).toBe("false");
+  buttonByText("创建").click();
+  await vi.waitFor(() => expect(host.textContent).toContain("请至少选择一个星期"));
+  expect(savedBodies).toHaveLength(0);
+
+  // Select Wednesday, Monday, and Friday -> submitted normalized as [1, 3, 5].
+  buttonByText("周三").click();
+  buttonByText("周一").click();
+  buttonByText("周五").click();
+  buttonByText("创建").click();
+  await vi.waitFor(() => expect(savedBodies).toHaveLength(1));
+  expect(savedBodies[0]!.weekly).toEqual({
+    weekday: 1,
+    weekdays: [1, 3, 5],
+    hour: 9,
+    minute: 0,
+  });
+  expect(onSaved).toHaveBeenCalledTimes(1);
 });

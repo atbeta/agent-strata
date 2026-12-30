@@ -10,7 +10,7 @@ export type When =
   | { kind: "at"; at: number }
   | { kind: "every"; everyMs: number }
   | { kind: "daily"; hour: number; minute: number }
-  | { kind: "weekly"; weekday: number; hour: number; minute: number };
+  | { kind: "weekly"; weekday: number; weekdays?: number[]; hour: number; minute: number };
 
 export type Target =
   | { kind: "session"; session_id: string }
@@ -78,6 +78,8 @@ export interface Schedule {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
+
 const WEEKDAYS: Record<string, number> = {
   sun: 0,
   sunday: 0,
@@ -95,6 +97,27 @@ const WEEKDAYS: Record<string, number> = {
   saturday: 6,
 };
 
+/** Deduplicate and order weekday numbers Mon..Sun (1..6, 0). */
+export function normalizeWeekdays(days: readonly number[]): number[] {
+  const set = new Set<number>();
+  for (const day of days) {
+    if (!Number.isInteger(day) || day < 0 || day > 6) {
+      throw new Error(`weekday must be 0-6, got ${JSON.stringify(day)}`);
+    }
+    set.add(day);
+  }
+  return WEEKDAY_ORDER.filter((day) => set.has(day));
+}
+
+/** All weekdays a weekly schedule fires on, normalized Mon..Sun. */
+export function weeklyDays(when: Extract<When, { kind: "weekly" }>): number[] {
+  if (Array.isArray(when.weekdays) && when.weekdays.length > 0) {
+    const valid = when.weekdays.filter((day) => Number.isInteger(day) && day >= 0 && day <= 6);
+    if (valid.length > 0) return normalizeWeekdays(valid);
+  }
+  return Number.isInteger(when.weekday) && when.weekday >= 0 && when.weekday <= 6 ? [when.weekday] : [];
+}
+
 /** "HH:MM" or "H:MM" → wall-clock time, or a readable error. */
 export function parseClock(text: string): { hour: number; minute: number } {
   const m = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
@@ -105,13 +128,22 @@ export function parseClock(text: string): { hour: number; minute: number } {
   return { hour, minute };
 }
 
-/** "fri 18:00" / "friday 18:00" → a weekly when. */
-export function parseWeekly(text: string): { weekday: number; hour: number; minute: number } {
-  const m = /^([a-z]+)\s+(.+)$/i.exec(text.trim());
-  if (!m) throw new Error(`expected "<weekday> HH:MM", got ${JSON.stringify(text)}`);
-  const weekday = WEEKDAYS[m[1]!.toLowerCase()];
-  if (weekday === undefined) throw new Error(`${m[1]} is not a weekday`);
-  return { weekday, ...parseClock(m[2]!) };
+/** "fri 18:00" / "mon,wed,fri 09:00" → a weekly when. */
+export function parseWeekly(text: string): { weekday: number; weekdays?: number[]; hour: number; minute: number } {
+  const m = /^([a-z]+(?:\s*,\s*[a-z]+)*)\s+(.+)$/i.exec(text.trim());
+  if (!m) throw new Error(`expected "<weekday[,weekday...]> HH:MM", got ${JSON.stringify(text)}`);
+  const parsed: number[] = [];
+  for (const part of m[1]!.split(",")) {
+    const token = part.trim();
+    const weekday = WEEKDAYS[token.toLowerCase()];
+    if (weekday === undefined) throw new Error(`${token} is not a weekday`);
+    parsed.push(weekday);
+  }
+  const weekdays = normalizeWeekdays(parsed);
+  const clock = parseClock(m[2]!);
+  return weekdays.length > 1
+    ? { weekday: weekdays[0]!, weekdays, ...clock }
+    : { weekday: weekdays[0]!, ...clock };
 }
 
 /**
@@ -121,18 +153,26 @@ export function parseWeekly(text: string): { weekday: number; hour: number; minu
  */
 export function nextClockAt(when: When, after: Date): number | null {
   if (when.kind !== "daily" && when.kind !== "weekly") return null;
-  const d = new Date(after.getTime());
-  d.setSeconds(0, 0);
   if (when.kind === "daily") {
+    const d = new Date(after.getTime());
+    d.setSeconds(0, 0);
     d.setHours(when.hour, when.minute, 0, 0);
     if (d.getTime() <= after.getTime()) d.setTime(d.getTime() + DAY_MS);
     return d.getTime();
   }
-  const delta = (when.weekday - d.getDay() + 7) % 7;
-  d.setDate(d.getDate() + delta);
-  d.setHours(when.hour, when.minute, 0, 0);
-  if (d.getTime() <= after.getTime()) d.setDate(d.getDate() + 7);
-  return d.getTime();
+  const days = weeklyDays(when);
+  if (days.length === 0) return null;
+  let soonest = Number.POSITIVE_INFINITY;
+  for (const weekday of days) {
+    const d = new Date(after.getTime());
+    d.setSeconds(0, 0);
+    const delta = (weekday - d.getDay() + 7) % 7;
+    d.setDate(d.getDate() + delta);
+    d.setHours(when.hour, when.minute, 0, 0);
+    if (d.getTime() <= after.getTime()) d.setDate(d.getDate() + 7);
+    if (d.getTime() < soonest) soonest = d.getTime();
+  }
+  return Number.isFinite(soonest) ? soonest : null;
 }
 
 /** First fire time for a freshly created schedule. */
@@ -171,8 +211,10 @@ export function describeWhen(when: When): string {
     case "daily":
       return `daily ${String(when.hour).padStart(2, "0")}:${String(when.minute).padStart(2, "0")}`;
     case "weekly": {
-      const day = Object.keys(WEEKDAYS).find((k) => k.length === 3 && WEEKDAYS[k] === when.weekday) ?? "?";
-      return `${day} ${String(when.hour).padStart(2, "0")}:${String(when.minute).padStart(2, "0")}`;
+      const days = weeklyDays(when).map(
+        (weekday) => Object.keys(WEEKDAYS).find((k) => k.length === 3 && WEEKDAYS[k] === weekday) ?? "?",
+      );
+      return `${days.join(",") || "?"} ${String(when.hour).padStart(2, "0")}:${String(when.minute).padStart(2, "0")}`;
     }
   }
 }

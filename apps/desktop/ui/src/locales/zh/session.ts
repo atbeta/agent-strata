@@ -614,6 +614,7 @@ export default {
   "schedule.panel.last": "上次：{result}",
   "schedule.panel.dailyAt": "每天 {time}",
   "schedule.panel.weeklyAt": "每周 {weekday} {time}",
+  "schedule.panel.weekdaysAt": "工作日 {time}",
   "schedule.panel.everyMinutes": "每 {minutes} 分钟",
   "schedule.panel.onceAt": "一次：{at}",
 
@@ -677,6 +678,7 @@ export default {
   "schedule.panel.err.atRequired": "请选择执行时间",
   "schedule.panel.err.atPast": "请选择未来的执行时间",
   "schedule.panel.err.timeInvalid": "请输入 24 小时制时间，例如 09:30",
+  "schedule.panel.err.weekdayRequired": "请至少选择一个星期",
   "schedule.panel.err.minutesInvalid": "间隔至少 5 分钟",
   "schedule.panel.removeTitle": "删除定时任务？",
   "schedule.panel.removeBody": "将删除定时任务「{name}」并取消后续运行。此操作无法撤销。",

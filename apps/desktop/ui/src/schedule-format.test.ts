@@ -116,9 +116,27 @@ describe("the line that says when a schedule runs", () => {
   test("a weekly schedule names the weekday in words", () => {
     withLocale("en", () => {
       expect(whenText({ kind: "weekly", weekday: 5, hour: 18, minute: 0 })).toBe("Every Friday at 18:00");
+      expect(whenText({ kind: "weekly", weekday: 1, weekdays: [5, 1, 3], hour: 9, minute: 0 })).toBe(
+        "Every Mon, Wed, Fri at 09:00",
+      );
+      expect(whenText({ kind: "weekly", weekday: 1, weekdays: [1, 2, 3, 4, 5], hour: 9, minute: 30 })).toBe(
+        "Weekdays at 09:30",
+      );
+      expect(whenText({ kind: "weekly", weekday: 1, weekdays: [0, 1, 2, 3, 4, 5, 6], hour: 8, minute: 0 })).toBe(
+        "Every day at 08:00",
+      );
     });
     withLocale("zh", () => {
       expect(whenText({ kind: "weekly", weekday: 5, hour: 18, minute: 0 })).toContain("周五");
+      expect(whenText({ kind: "weekly", weekday: 1, weekdays: [5, 1, 3], hour: 9, minute: 0 })).toBe(
+        "每周 周一、周三、周五 09:00",
+      );
+      expect(whenText({ kind: "weekly", weekday: 1, weekdays: [1, 2, 3, 4, 5], hour: 9, minute: 30 })).toBe(
+        "工作日 09:30",
+      );
+      expect(whenText({ kind: "weekly", weekday: 1, weekdays: [0, 1, 2, 3, 4, 5, 6], hour: 8, minute: 0 })).toBe(
+        "每天 08:00",
+      );
     });
   });
 

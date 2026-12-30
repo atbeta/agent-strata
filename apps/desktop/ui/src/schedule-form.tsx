@@ -14,7 +14,15 @@ import { ScheduleModelPicker } from "./schedule-model-picker";
 import { ScheduleWorkspacePicker } from "./schedule-workspace-picker";
 import { ScheduleDateTimeField } from "./schedule-date-time";
 import { ScheduleSessionPicker } from "./schedule-session-picker";
-import { clockText, fromLocalInputValue, parseClock, toLocalInputValue, weekdayName } from "./schedule-format";
+import {
+  WEEKDAY_ORDER,
+  clockText,
+  fromLocalInputValue,
+  parseClock,
+  toLocalInputValue,
+  weekdayName,
+  weeklyDaysOf,
+} from "./schedule-format";
 import type { SchedulesController } from "./use-schedules";
 
 type Kind = "daily" | "weekly" | "every" | "at";
@@ -46,7 +54,20 @@ export function ScheduleForm(props: {
       ? clockText(source.when.hour, source.when.minute)
       : "09:00",
   );
-  const [weekday, setWeekday] = createSignal(Number(source?.when.weekday ?? 5));
+  const initialWeekdays = () => {
+    if (source?.when.kind === "weekly") {
+      const days = weeklyDaysOf(source.when);
+      if (days.length > 0) return days;
+    }
+    return [5];
+  };
+  const [weekdays, setWeekdays] = createSignal<number[]>(initialWeekdays());
+  const toggleWeekday = (day: number) => {
+    setWeekdays((cur) => {
+      const next = cur.includes(day) ? cur.filter((entry) => entry !== day) : [...cur, day];
+      return WEEKDAY_ORDER.filter((entry) => next.includes(entry));
+    });
+  };
   const [minutes, setMinutes] = createSignal(
     source?.when.kind === "every" ? String(Math.round(Number(source.when.everyMs ?? 1_800_000) / 60_000)) : "30",
   );
@@ -105,6 +126,9 @@ export function ScheduleForm(props: {
     if ((kind() === "daily" || kind() === "weekly") && !parseClock(time())) {
       return t("schedule.panel.err.timeInvalid");
     }
+    if (kind() === "weekly" && weekdays().length === 0) {
+      return t("schedule.panel.err.weekdayRequired");
+    }
     if (kind() === "at") {
       const ms = fromLocalInputValue(at());
       if (ms === null) return t("schedule.panel.err.atRequired");
@@ -123,7 +147,13 @@ export function ScheduleForm(props: {
     const clock = parseClock(time());
     if (kind() === "daily") out.daily = clock ? clockText(clock.hour, clock.minute) : time();
     if (kind() === "weekly") {
-      out.weekly = { weekday: weekday(), hour: clock?.hour ?? 0, minute: clock?.minute ?? 0 };
+      const days = weekdays();
+      out.weekly = {
+        weekday: days[0] ?? 5,
+        weekdays: days,
+        hour: clock?.hour ?? 0,
+        minute: clock?.minute ?? 0,
+      };
     }
     if (kind() === "every") out.every_minutes = Number(minutes());
     if (kind() === "at") out.at = fromLocalInputValue(at()) ?? undefined;
@@ -264,18 +294,23 @@ export function ScheduleForm(props: {
           </Show>
         </div>
         <Show when={kind() === "weekly"}>
-          <div class="mt-3 flex flex-wrap gap-1">
-            <For each={[1, 2, 3, 4, 5, 6, 0]}>
-              {(day) => (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant={weekday() === day ? "outline" : "quiet"}
-                  onClick={() => setWeekday(day)}
-                >
-                  {weekdayName(day)}
-                </Button>
-              )}
+          <div class="mt-3 flex flex-wrap gap-1" role="group" aria-label={t("schedule.panel.weekday")}>
+            <For each={WEEKDAY_ORDER}>
+              {(day) => {
+                const selected = () => weekdays().includes(day);
+                return (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={selected() ? "outline" : "quiet"}
+                    aria-pressed={selected()}
+                    class={selected() ? "border-primary/50 bg-primary/10 text-foreground" : undefined}
+                    onClick={() => toggleWeekday(day)}
+                  >
+                    {weekdayName(day)}
+                  </Button>
+                );
+              }}
             </For>
           </div>
         </Show>

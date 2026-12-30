@@ -21,6 +21,7 @@ export interface ScheduleWhen {
   hour?: number;
   minute?: number;
   weekday?: number;
+  weekdays?: number[];
 }
 
 export interface ScheduleTarget {
@@ -56,6 +57,28 @@ const WEEKDAY_KEYS: MessageKey[] = [
   "schedule.panel.weekday.friday",
   "schedule.panel.weekday.saturday",
 ];
+
+/** Mon..Sun display order used across the weekday picker and summary text. */
+export const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
+
+/** Normalized weekdays for a weekly timing, falling back to legacy single `weekday`. */
+export function weeklyDaysOf(
+  when: { kind?: string; weekday?: unknown; weekdays?: unknown } | undefined,
+): number[] {
+  if (!when) return [];
+  const raw =
+    Array.isArray(when.weekdays) && when.weekdays.length > 0
+      ? when.weekdays
+      : when.weekday !== undefined
+        ? [when.weekday]
+        : [];
+  const set = new Set<number>();
+  for (const entry of raw) {
+    const n = Number(entry);
+    if (Number.isInteger(n) && n >= 0 && n <= 6) set.add(n);
+  }
+  return WEEKDAY_ORDER.filter((day) => set.has(day));
+}
 
 /** The weekday a weekly schedule fires on, in the reader's language. */
 export function weekdayName(weekday: number | undefined): string {
@@ -282,11 +305,21 @@ export function whenText(when: ScheduleWhen): string {
   switch (when.kind) {
     case "daily":
       return t("schedule.panel.dailyAt", { time: clockText(when.hour, when.minute) });
-    case "weekly":
-      return t("schedule.panel.weeklyAt", {
-        weekday: weekdayName(when.weekday),
-        time: clockText(when.hour, when.minute),
-      });
+    case "weekly": {
+      const time = clockText(when.hour, when.minute);
+      const days = weeklyDaysOf(when);
+      if (days.length === 7) return t("schedule.panel.dailyAt", { time });
+      if (days.length === 5 && days.every((day, i) => day === i + 1)) {
+        return t("schedule.panel.weekdaysAt", { time });
+      }
+      const weekday =
+        days.length <= 1
+          ? weekdayName(days[0])
+          : locale() === "zh"
+            ? days.map((day) => weekdayName(day)).join("、")
+            : days.map((day) => weekdayShortName(day)).join(", ");
+      return t("schedule.panel.weeklyAt", { weekday, time });
+    }
     case "every": {
       const mins = Math.round(Number(when.everyMs ?? 0) / 60_000);
       return t("schedule.panel.everyMinutes", { minutes: String(mins) });

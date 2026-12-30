@@ -29,7 +29,7 @@ import type {
 } from "@agent-strata/plugin-sdk";
 import type { SessionView } from "@agent-strata/projector";
 import { ScheduleEngine, type ScheduleControl } from "./engine";
-import { describeWhen, firstAt, parseClock, parseWeekly, type Schedule, type ScheduleModel, type When } from "./model";
+import { describeWhen, firstAt, normalizeWeekdays, parseClock, parseWeekly, type Schedule, type ScheduleModel, type When } from "./model";
 import { reconcileSchedulePermissions, type LivePermissions } from "./permissions";
 import { ScheduleRunsFile } from "./runs-file";
 import { SchedulesFile } from "./schedules-file";
@@ -75,7 +75,7 @@ export const manifest: PluginManifest = {
       description: [
         "Schedule a prompt. Exactly one timing: `at` (ISO timestamp, one shot),",
         "`every_minutes` (digits, minimum 5, e.g. \"30\"), `daily` (\"HH:MM\" local time), or",
-        "`weekly` (\"<weekday> HH:MM\" local time, e.g. \"fri 18:00\").",
+        "`weekly` (\"<weekday[,weekday...]> HH:MM\" local time, e.g. \"fri 18:00\" or \"mon,wed,fri 09:00\").",
         "",
         "By default the prompt lands in this session; pass `new_session: true`",
         "to start a fresh one on `connection_id` (or this session's connection).",
@@ -96,7 +96,7 @@ export const manifest: PluginManifest = {
             description: "Repeating: minutes between fires, minimum 5, written as digits (\"30\").",
           },
           daily: { type: "string", description: "Repeating: \"HH:MM\" in local time." },
-          weekly: { type: "string", description: "Repeating: \"<weekday> HH:MM\" in local time." },
+          weekly: { type: "string", description: "Repeating: \"<weekday[,weekday...]> HH:MM\" in local time (e.g. \"fri 18:00\" or \"mon,wed,fri 09:00\")." },
           session_id: { type: "string", description: "Target session; defaults to this session." },
           new_session: { type: "boolean", description: "Start a fresh session each fire instead." },
           connection_id: { type: "string", description: "For new_session: which backend connection; defaults to this session's." },
@@ -243,18 +243,35 @@ function parseWhen(input: Record<string, unknown>): When | string {
       case "weekly": {
         const raw = input.weekly;
         if (raw && typeof raw === "object") {
-          const parts = raw as { weekday?: unknown; hour?: unknown; minute?: unknown };
-          const weekday = Number(parts.weekday);
+          const parts = raw as { weekday?: unknown; weekdays?: unknown; hour?: unknown; minute?: unknown };
           const hour = Number(parts.hour);
           const minute = Number(parts.minute);
-          if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) {
-            return `weekly.weekday must be 0-6, got ${JSON.stringify(parts.weekday)}`;
-          }
           if (!Number.isInteger(hour) || hour < 0 || hour > 23) {
             return `weekly.hour must be 0-23, got ${JSON.stringify(parts.hour)}`;
           }
           if (!Number.isInteger(minute) || minute < 0 || minute > 59) {
             return `weekly.minute must be 0-59, got ${JSON.stringify(parts.minute)}`;
+          }
+          if (parts.weekdays !== undefined) {
+            if (!Array.isArray(parts.weekdays) || parts.weekdays.length === 0) {
+              return `weekly.weekdays must be a non-empty array of 0-6, got ${JSON.stringify(parts.weekdays)}`;
+            }
+            const parsed: number[] = [];
+            for (const entry of parts.weekdays) {
+              const day = Number(entry);
+              if (!Number.isInteger(day) || day < 0 || day > 6) {
+                return `weekly.weekdays entries must be 0-6, got ${JSON.stringify(entry)}`;
+              }
+              parsed.push(day);
+            }
+            const weekdays = normalizeWeekdays(parsed);
+            return weekdays.length > 1
+              ? { kind: "weekly", weekday: weekdays[0]!, weekdays, hour, minute }
+              : { kind: "weekly", weekday: weekdays[0]!, hour, minute };
+          }
+          const weekday = Number(parts.weekday);
+          if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) {
+            return `weekly.weekday must be 0-6, got ${JSON.stringify(parts.weekday)}`;
           }
           return { kind: "weekly", weekday, hour, minute };
         }
