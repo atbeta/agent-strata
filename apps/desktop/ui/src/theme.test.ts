@@ -733,13 +733,72 @@ describe("theme.css", () => {
     expect(tokens.filter((token) => !spent(token))).toEqual([]);
   });
 
-  test("a dark theme's focus ring is its accent", () => {
+  test("every theme's focus ring is its accent in both schemes", () => {
     // --ring draws the keyboard focus ring and the terminal's bright blue.
-    // Every dark theme in the file uses the accent there; a ring in another
-    // hue puts a cyan ring on a violet theme and a pink one on an amber one.
+    // Every theme in both dark and light schemes uses the accent there; a ring
+    // in another hue puts a cyan ring on a violet theme or a bright pink ring
+    // on a muted dusty-rose theme.
     for (const theme of THEMES) {
-      const values = valuesFor(theme.id, "dark");
-      expect(values.get("--ring"), theme.id).toBe(values.get("--primary"));
+      for (const scheme of ["dark", "light"] as const) {
+        const values = valuesFor(theme.id, scheme);
+        expect(values.get("--ring"), `${theme.id}/${scheme}`).toBe(values.get("--primary"));
+      }
+    }
+  });
+
+  test("light themes keep natural surface elevation, text hierarchy, and secondary-surface contrast", () => {
+    const syntaxRoles = [
+      "syntax-comment",
+      "syntax-string",
+      "syntax-number",
+      "syntax-keyword",
+      "syntax-function",
+      "syntax-property",
+      "syntax-type",
+      "syntax-punctuation",
+    ];
+    for (const theme of THEMES) {
+      const values = valuesFor(theme.id, "light");
+      const hex = (name: string) => colorToHex(values.get(name)!);
+      const bg = hex("--background");
+      const sidebar = hex("--sidebar");
+      const card = hex("--card");
+      const codeSurface = hex("--code-surface");
+      const fg = hex("--foreground");
+      const muted = hex("--muted-foreground");
+      const faint = hex("--faint-foreground");
+      const primary = hex("--primary");
+
+      // Cards sit brighter than the canvas, the sidebar recesses gently below
+      // the canvas, and code blocks remain visually separated from both.
+      expect(luminance(card), `${theme.id} card > bg`).toBeGreaterThan(luminance(bg));
+      expect(luminance(sidebar), `${theme.id} sidebar < bg`).toBeLessThan(luminance(bg));
+      expect(codeSurface, `${theme.id} code != bg`).not.toBe(bg);
+      expect(codeSurface, `${theme.id} code != card`).not.toBe(card);
+
+      // Primary copy is crisp (>= 7:1) and strictly stronger than muted and faint.
+      const fgRatio = contrast(fg, bg);
+      const mutedRatio = contrast(muted, bg);
+      const faintRatio = contrast(faint, bg);
+      expect(fgRatio, `${theme.id} fg on bg`).toBeGreaterThanOrEqual(7.0);
+      expect(fgRatio - mutedRatio, `${theme.id} fg > muted`).toBeGreaterThanOrEqual(1.0);
+      expect(mutedRatio - faintRatio, `${theme.id} muted > faint`).toBeGreaterThanOrEqual(0.35);
+
+      // Secondary surfaces (sidebar, muted, secondary, accent) keep legible text.
+      for (const surfaceToken of ["--sidebar", "--secondary", "--muted", "--accent"]) {
+        const surface = hex(surfaceToken);
+        expect(contrast(fg, surface), `${theme.id} fg on ${surfaceToken}`).toBeGreaterThanOrEqual(4.45);
+        expect(contrast(muted, surface), `${theme.id} muted on ${surfaceToken}`).toBeGreaterThanOrEqual(4.45);
+      }
+      expect(contrast(primary, sidebar), `${theme.id} primary on sidebar`).toBeGreaterThanOrEqual(4.45);
+
+      // Syntax highlighting stays legible against its own code surface.
+      for (const role of syntaxRoles) {
+        expect(
+          contrast(hex(`--${role}`), codeSurface),
+          `${theme.id} ${role} on code-surface`,
+        ).toBeGreaterThanOrEqual(4.45);
+      }
     }
   });
 });

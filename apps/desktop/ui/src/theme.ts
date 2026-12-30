@@ -34,11 +34,15 @@ export type ThemeId =
   | "kanagawa"
   | "flexoki"
   | "monokai"
+  | "vesper"
+  | "espresso"
+  | "eink"
   | "aurora-vivid"
   | "sunset-vivid"
   | "ocean-vivid"
   | "candy-vivid"
   | "forest-vivid"
+  | "osaka-jade-vivid"
   | "midnight-vivid"
   | "palenight-vivid"
   | "geist-vivid"
@@ -77,7 +81,7 @@ export const THEMES: readonly Theme[] = [
     name: "Catppuccin",
     swatch: {
       dark: { background: "#1e1e2e", surface: "#181825", accent: "#89b4fa" },
-      light: { background: "#eff1f5", surface: "#ffffff", accent: "#1e66f5" },
+      light: { background: "#eff1f5", surface: "#ffffff", accent: "#4b56e0" },
     },
   },
   {
@@ -85,7 +89,7 @@ export const THEMES: readonly Theme[] = [
     name: "Dracula",
     swatch: {
       dark: { background: "#282a36", surface: "#21222c", accent: "#bd93f9" },
-      light: { background: "#f5f6fa", surface: "#ffffff", accent: "#644ac9" },
+      light: { background: "#f4f2f8", surface: "#fdfcff", accent: "#6c3ec7" },
     },
   },
   {
@@ -101,7 +105,7 @@ export const THEMES: readonly Theme[] = [
     name: "One",
     swatch: {
       dark: { background: "#282c34", surface: "#21252b", accent: "#61afef" },
-      light: { background: "#fafafa", surface: "#ffffff", accent: "#2f66e0" },
+      light: { background: "#f4f4f5", surface: "#ffffff", accent: "#016ead" },
     },
   },
   {
@@ -109,7 +113,7 @@ export const THEMES: readonly Theme[] = [
     name: "Solarized",
     swatch: {
       dark: { background: "#002b36", surface: "#073642", accent: "#48a0de" },
-      light: { background: "#fdf6e3", surface: "#eee8d5", accent: "#1b6c9e" },
+      light: { background: "#f5eedb", surface: "#fdf9ee", accent: "#1a6696" },
     },
   },
   {
@@ -117,7 +121,7 @@ export const THEMES: readonly Theme[] = [
     name: "Tokyo Night",
     swatch: {
       dark: { background: "#1a1b26", surface: "#1f2033", accent: "#7aa2f7" },
-      light: { background: "#e1e2e7", surface: "#ffffff", accent: "#2b5cbf" },
+      light: { background: "#eef0f7", surface: "#fafbff", accent: "#2959c2" },
     },
   },
   {
@@ -125,7 +129,7 @@ export const THEMES: readonly Theme[] = [
     name: "Nord",
     swatch: {
       dark: { background: "#2e3440", surface: "#353c4a", accent: "#88c0d0" },
-      light: { background: "#eceff4", surface: "#ffffff", accent: "#4a6c94" },
+      light: { background: "#e9eff5", surface: "#f7fafc", accent: "#356480" },
     },
   },
   {
@@ -133,7 +137,7 @@ export const THEMES: readonly Theme[] = [
     name: "Rosé Pine",
     swatch: {
       dark: { background: "#191724", surface: "#1f1d2e", accent: "#ebbcba" },
-      light: { background: "#faf4ed", surface: "#fffaf3", accent: "#9e5652" },
+      light: { background: "#faf4ed", surface: "#fffaf5", accent: "#944d49" },
     },
   },
   {
@@ -141,7 +145,7 @@ export const THEMES: readonly Theme[] = [
     name: "Everforest",
     swatch: {
       dark: { background: "#2d353b", surface: "#343f44", accent: "#a7c080" },
-      light: { background: "#fdf6e3", surface: "#fffaf0", accent: "#5c7400" },
+      light: { background: "#f3f5ea", surface: "#fbfcf7", accent: "#4f6b00" },
     },
   },
   {
@@ -149,7 +153,7 @@ export const THEMES: readonly Theme[] = [
     name: "GitHub",
     swatch: {
       dark: { background: "#0d1117", surface: "#161b22", accent: "#4493f8" },
-      light: { background: "#f6f8fa", surface: "#ffffff", accent: "#0969da" },
+      light: { background: "#f6f8fa", surface: "#ffffff", accent: "#0761c9" },
     },
   },
   {
@@ -157,7 +161,7 @@ export const THEMES: readonly Theme[] = [
     name: "Kanagawa",
     swatch: {
       dark: { background: "#1f1f28", surface: "#16161d", accent: "#7e9cd8" },
-      light: { background: "#f2ecbc", surface: "#faf6d4", accent: "#4d699b" },
+      light: { background: "#f5efd6", surface: "#fdfaf0", accent: "#415d8f" },
     },
   },
   {
@@ -165,7 +169,7 @@ export const THEMES: readonly Theme[] = [
     name: "Flexoki",
     swatch: {
       dark: { background: "#100f0f", surface: "#1c1b1a", accent: "#4989c0" },
-      light: { background: "#fffcf0", surface: "#ffffff", accent: "#205ea6" },
+      light: { background: "#faf6e8", surface: "#fffef9", accent: "#205ea6" },
     },
   },
   {
@@ -173,7 +177,31 @@ export const THEMES: readonly Theme[] = [
     name: "Monokai",
     swatch: {
       dark: { background: "#272822", surface: "#1e1f1c", accent: "#fa4989" },
-      light: { background: "#f8f8f2", surface: "#ffffff", accent: "#dc0653" },
+      light: { background: "#f5f5ec", surface: "#fdfdf9", accent: "#c9084d" },
+    },
+  },
+  {
+    id: "vesper",
+    name: "Vesper",
+    swatch: {
+      dark: { background: "#101010", surface: "#181818", accent: "#ffc799" },
+      light: { background: "#f3f2ef", surface: "#fcfcfa", accent: "#964e15" },
+    },
+  },
+  {
+    id: "espresso",
+    name: "Espresso",
+    swatch: {
+      dark: { background: "#1e1612", surface: "#281e19", accent: "#e09052" },
+      light: { background: "#f1e4d3", surface: "#fbf5ec", accent: "#8c4312" },
+    },
+  },
+  {
+    id: "eink",
+    name: "E-Ink",
+    swatch: {
+      dark: { background: "#171716", surface: "#20201f", accent: "#b5b4ae" },
+      light: { background: "#ebe9e2", surface: "#f7f6f1", accent: "#3b3b3e" },
     },
   },
   {
@@ -189,7 +217,7 @@ export const THEMES: readonly Theme[] = [
     name: "Aurora Vivid",
     swatch: {
       dark: { background: "#151126", surface: "#1d1733", accent: "#c4a0ff" },
-      light: { background: "#faf7ff", surface: "#ffffff", accent: "#7540c8" },
+      light: { background: "#f5ebff", surface: "#fdf9ff", accent: "#8228cc" },
     },
   },
   {
@@ -197,7 +225,7 @@ export const THEMES: readonly Theme[] = [
     name: "Sunset Vivid",
     swatch: {
       dark: { background: "#211216", surface: "#2b181d", accent: "#ffb26b" },
-      light: { background: "#fff9f5", surface: "#ffffff", accent: "#b44218" },
+      light: { background: "#fff2e8", surface: "#fffaf6", accent: "#a63d06" },
     },
   },
   {
@@ -205,7 +233,7 @@ export const THEMES: readonly Theme[] = [
     name: "Ocean Vivid",
     swatch: {
       dark: { background: "#071b2a", surface: "#0c2638", accent: "#64d9ff" },
-      light: { background: "#f4fbff", surface: "#ffffff", accent: "#006eaa" },
+      light: { background: "#eaf7fc", surface: "#f8fdff", accent: "#00679e" },
     },
   },
   {
@@ -213,7 +241,7 @@ export const THEMES: readonly Theme[] = [
     name: "Candy Vivid",
     swatch: {
       dark: { background: "#211020", surface: "#2b162b", accent: "#ff9bd7" },
-      light: { background: "#fff7fc", surface: "#ffffff", accent: "#a3267c" },
+      light: { background: "#fdeff7", surface: "#fff9fc", accent: "#a61f78" },
     },
   },
   {
@@ -221,7 +249,15 @@ export const THEMES: readonly Theme[] = [
     name: "Forest Vivid",
     swatch: {
       dark: { background: "#111c14", surface: "#19271d", accent: "#b4e582" },
-      light: { background: "#f6fbf2", surface: "#ffffff", accent: "#4a730c" },
+      light: { background: "#eef7e8", surface: "#f9fdf6", accent: "#3b720b" },
+    },
+  },
+  {
+    id: "osaka-jade-vivid",
+    name: "Osaka Jade Vivid",
+    swatch: {
+      dark: { background: "#111c18", surface: "#182822", accent: "#2dd5b7" },
+      light: { background: "#eaf5ef", surface: "#f7fcf9", accent: "#00735f" },
     },
   },
   {
@@ -229,7 +265,7 @@ export const THEMES: readonly Theme[] = [
     name: "Midnight Vivid",
     swatch: {
       dark: { background: "#0a1024", surface: "#111a35", accent: "#8fa8ff" },
-      light: { background: "#f5f7ff", surface: "#ffffff", accent: "#365bb5" },
+      light: { background: "#e8f0ff", surface: "#f7faff", accent: "#1d4ed8" },
     },
   },
   {
@@ -237,7 +273,7 @@ export const THEMES: readonly Theme[] = [
     name: "Palenight Vivid",
     swatch: {
       dark: { background: "#1e2033", surface: "#292c47", accent: "#8fa8ff" },
-      light: { background: "#f7f7ff", surface: "#ffffff", accent: "#4f46c8" },
+      light: { background: "#f0eef9", surface: "#faf9ff", accent: "#5b45c9" },
     },
   },
   {
@@ -245,7 +281,7 @@ export const THEMES: readonly Theme[] = [
     name: "Geist Vivid",
     swatch: {
       dark: { background: "#0a0a0a", surface: "#1a1a1a", accent: "#ededed" },
-      light: { background: "#ffffff", surface: "#ffffff", accent: "#171717" },
+      light: { background: "#f5f5f5", surface: "#ffffff", accent: "#171717" },
     },
   },
 ];
