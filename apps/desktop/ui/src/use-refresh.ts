@@ -15,6 +15,7 @@ export function useRefreshFeedback() {
   const [refreshed, setRefreshed] = createSignal(false);
   let spinTimer: ReturnType<typeof setTimeout> | undefined;
   let doneTimer: ReturnType<typeof setTimeout> | undefined;
+  let resolveSpin: (() => void) | undefined;
   let disposed = false;
 
   const clearTimers = () => {
@@ -22,6 +23,9 @@ export function useRefreshFeedback() {
     clearTimeout(doneTimer);
     spinTimer = undefined;
     doneTimer = undefined;
+    const settle = resolveSpin;
+    resolveSpin = undefined;
+    settle?.();
   };
 
   onCleanup(() => {
@@ -43,10 +47,12 @@ export function useRefreshFeedback() {
       ok = false;
     }
     const remaining = Math.max(0, MIN_REFRESH_SPIN_MS - (Date.now() - startedAt));
-    if (remaining > 0) {
+    if (remaining > 0 && !disposed) {
       await new Promise<void>((resolve) => {
+        resolveSpin = resolve;
         spinTimer = setTimeout(() => {
           spinTimer = undefined;
+          resolveSpin = undefined;
           resolve();
         }, remaining);
       });

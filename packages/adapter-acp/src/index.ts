@@ -41,7 +41,6 @@ interface SessionState {
   turnId: string | undefined;
   msgSeq: number;
   callMsgId: string | undefined;
-  callOrder: number;
   buffer: ContentBlock[];
   lastCostUsd: number | undefined;
   calls: Map<string, TrackedCall>;
@@ -85,7 +84,6 @@ export class AcpRecorder implements Client {
       turnId: undefined,
       msgSeq: 0,
       callMsgId: undefined,
-      callOrder: 0,
       buffer: [],
       lastCostUsd: undefined,
       calls: new Map(),
@@ -136,7 +134,6 @@ export class AcpRecorder implements Client {
     s.buffer = [];
     const msgId = `${s.turnId ?? "turn"}:m${s.msgSeq++}`;
     s.callMsgId = final ? undefined : msgId;
-    s.callOrder = 0;
     this.opts.sink.append([
       this.ev(s, "turn.assistant", {
         turn_id: s.turnId ?? "",
@@ -156,7 +153,6 @@ export class AcpRecorder implements Client {
     s.turnId = undefined;
     s.msgSeq = 0;
     s.callMsgId = undefined;
-    s.callOrder = 0;
   }
 
   endSession(acpSessionId: string, reason: "completed" | "cancelled" | "error", error?: string) {
@@ -202,7 +198,10 @@ export class AcpRecorder implements Client {
             call_id: u.toolCallId,
             tool: call.tool,
             input: call.input,
-            ...(s.callMsgId !== undefined ? { msg_id: s.callMsgId, order: s.callOrder++ } : {}),
+            // ACP streams tool calls strictly in execution order; omit `order`
+            // so the projector keeps arrival order even when an opening tool
+            // call precedes any assistant text chunk (no `callMsgId` yet).
+            ...(s.callMsgId !== undefined ? { msg_id: s.callMsgId } : {}),
           },
           `${u.toolCallId}:tool.call`,
         ),
@@ -269,7 +268,6 @@ export class AcpRecorder implements Client {
       case "agent_message_chunk":
       case "agent_thought_chunk": {
         s.callMsgId = undefined;
-        s.callOrder = 0;
         const raw = toBlock(u.content);
         if (!raw) return;
         const block: ContentBlock =
@@ -501,7 +499,6 @@ export async function connectAcpAgent(opts: {
       s.turnId = turnId;
       s.msgSeq = 0;
       s.callMsgId = undefined;
-      s.callOrder = 0;
       opts.sink.append([
         recorder.ev(s, "turn.user", {
           turn_id: turnId,

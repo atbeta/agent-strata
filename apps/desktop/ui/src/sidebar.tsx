@@ -338,7 +338,15 @@ export function Sidebar(props: {
     const group = list()
       .groups()
       .find((g) => g.rows.some((r) => r.summary.session_id === id));
-    if (!group) return;
+    if (!group) {
+      // If the session is already present in the unfiltered list, a sidebar
+      // filter is hiding it; clear the stale focus request so clearing the
+      // filter later does not jump unexpectedly to an old session.
+      if (list().sidebarSessions().some((s) => s.summary.session_id === id)) {
+        props.clearFocusSession?.();
+      }
+      return;
+    }
 
     if (group.dir !== undefined && props.ws.worktreeOf(group.dir) !== undefined) {
       setWorktreesOpen(true);
@@ -350,29 +358,42 @@ export function Sidebar(props: {
     if (idx >= PAGE && !expanded().has(group.key)) {
       setExpanded((s) => new Set([...s, group.key]));
     }
-    props.clearFocusSession?.();
 
     if (sessionRaf1 !== undefined) cancelAnimationFrame(sessionRaf1);
     if (sessionRaf2 !== undefined) cancelAnimationFrame(sessionRaf2);
+    const locate = (attemptsLeft: number) => {
+      const root = scroller ?? document;
+      const row = [...root.querySelectorAll<HTMLElement>("[data-session-id]")].find(
+        (el) => el.dataset.sessionId === id,
+      );
+      if (!row) {
+        if (attemptsLeft > 0) {
+          sessionRaf2 = requestAnimationFrame(() => {
+            sessionRaf2 = undefined;
+            locate(attemptsLeft - 1);
+          });
+          return;
+        }
+        props.clearFocusSession?.();
+        return;
+      }
+      props.clearFocusSession?.();
+      if (scroller) {
+        const sRect = scroller.getBoundingClientRect();
+        const rRect = row.getBoundingClientRect();
+        const visible =
+          sRect.height > 0 &&
+          rRect.top >= sRect.top + 8 &&
+          rRect.bottom <= sRect.bottom - 8;
+        if (visible) return;
+      }
+      row.scrollIntoView?.({ block: "center" });
+    };
     sessionRaf1 = requestAnimationFrame(() => {
       sessionRaf1 = undefined;
       sessionRaf2 = requestAnimationFrame(() => {
         sessionRaf2 = undefined;
-        const root = scroller ?? document;
-        const row = [...root.querySelectorAll<HTMLElement>("[data-session-id]")].find(
-          (el) => el.dataset.sessionId === id,
-        );
-        if (!row) return;
-        if (scroller) {
-          const sRect = scroller.getBoundingClientRect();
-          const rRect = row.getBoundingClientRect();
-          const visible =
-            sRect.height > 0 &&
-            rRect.top >= sRect.top + 8 &&
-            rRect.bottom <= sRect.bottom - 8;
-          if (visible) return;
-        }
-        row.scrollIntoView?.({ block: "center" });
+        locate(3);
       });
     });
   });

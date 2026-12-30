@@ -169,6 +169,7 @@ export interface RunningService {
   store: Store;
   sink: BackendSink;
   startupTimings: StartupTimings;
+  pluginsReady: Promise<void>;
   stop: () => void;
 }
 
@@ -1407,9 +1408,14 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     process.env.STRATA_SAFE_MODE === "1" ||
     existsSync(join(desktopDir, "safe-mode"));
   const pluginsInitStart = performance.now();
-  const pluginsReady = plugins.startAll({ safeMode }).catch((error: unknown) => {
-    console.error("plugins failed to start:", error);
-  });
+  const pluginsReady = plugins
+    .startAll({ safeMode })
+    .catch((error: unknown) => {
+      console.error("plugins failed to start:", error);
+    })
+    .finally(() => {
+      startupTimings.pluginsInitMs = Math.round(performance.now() - pluginsInitStart);
+    });
   const pluginsInitMs = Math.round(performance.now() - pluginsInitStart);
 
   const pluginProbes = createPluginProbes(pluginsReady, () => plugins.toolTable());
@@ -1601,6 +1607,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     store,
     sink,
     startupTimings,
+    pluginsReady,
     stop: () => {
       if (stopped) return;
       stopped = true;
@@ -1654,8 +1661,11 @@ export function main(): void {
     });
     const t = svc.startupTimings;
     console.log(
-      `agent-strata service listening on http://${exposed.bindHost}:${svc.port} (db: ${db}) [startup: total=${t.totalMs}ms, store=${t.storeMs}ms, recover=${t.recoverMs}ms, plugins_init=${t.pluginsInitMs}ms, listen=${t.listenMs}ms]`,
+      `agent-strata service listening on http://${exposed.bindHost}:${svc.port} (db: ${db}) [startup: total=${t.totalMs}ms, store=${t.storeMs}ms, recover=${t.recoverMs}ms, plugins_kickoff=${t.pluginsInitMs}ms, listen=${t.listenMs}ms]`,
     );
+    void svc.pluginsReady.then(() => {
+      console.log(`agent-strata plugins ready in ${svc.startupTimings.pluginsInitMs}ms`);
+    });
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     noteCrash(db, detail);

@@ -696,6 +696,14 @@ fn plan_opencode_supervisor(
 ) -> Option<PlannedOpencode> {
     let status_path = data.join("opencode-status.json");
     let pid_path = data.join("opencode.pid");
+    // A previous run may have left its embedded server behind. Reap it even if
+    // the configured binary is now missing so an orphaned server does not keep
+    // holding its port until the binary is restored.
+    if let Some(pid) = cleanup_stale_opencode(&pid_path) {
+        eprintln!("agent-strata: stopped stale opencode process {pid}");
+        log_note(log, &format!("stopped stale opencode process {pid}"));
+    }
+
     // Re-resolve rather than trusting the launch result: a binary chosen or
     // installed while the app was open should not need a relaunch. This stays
     // a path check only — the version probe that would park on a fork's domain
@@ -715,13 +723,6 @@ fn plan_opencode_supervisor(
         log_note(log, "no opencode binary found for embedded mode");
         return None;
     };
-
-    // A previous run may have left its embedded server behind. Reap it before
-    // planning so the last port is free again.
-    if let Some(pid) = cleanup_stale_opencode(&pid_path) {
-        eprintln!("agent-strata: stopped stale opencode process {pid}");
-        log_note(log, &format!("stopped stale opencode process {pid}"));
-    }
     // The last run's port, if it is still free. A different port every launch
     // would leave the app with a new remembered address every time it opened.
     // A listener without a verified recovery record is left alone; the planner
@@ -1197,6 +1198,11 @@ impl Sidecars {
                         );
                     }
                 }
+            } else {
+                // Paths that stop our own service first (such as backup restore
+                // or forced retry) remove `service.pid` before calling start;
+                // give the kernel a short window to finish releasing the socket.
+                let _ = wait_port_closed(port, Duration::from_millis(600), &self.shutdown);
             }
         }
 

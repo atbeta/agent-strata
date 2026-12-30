@@ -310,4 +310,53 @@ describe("AcpRecorder unit", () => {
     });
     expect(res.outcome).toEqual({ outcome: "selected", optionId: "once" });
   });
+
+  test("tool -> text -> tool turn preserves true tool call order in projection", async () => {
+    const store = openStore(":memory:");
+    const r = new AcpRecorder({ agentName: "m", sink: store });
+    const sid = "acp:m:order";
+    const s = r.startSession("order", sid);
+    s.turnId = "turn-1";
+    store.append([
+      r.ev(s, "session.started", { workspace: "/tmp" }),
+      r.ev(s, "turn.user", { turn_id: "turn-1", content: [{ type: "text", text: "do two steps" }] }),
+    ]);
+    // First tool call arrives before any assistant text chunk (no msg_id/order).
+    await r.sessionUpdate({
+      sessionId: "order",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "c1",
+        title: "first",
+        kind: "execute",
+        status: "completed",
+        rawInput: { command: "echo 1" },
+      },
+    });
+    // Assistant text arrives between the two calls -> next flush mints msg_id.
+    await r.sessionUpdate({
+      sessionId: "order",
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "continuing" },
+      },
+    });
+    // Second tool call gets msg_id + order: 0.
+    await r.sessionUpdate({
+      sessionId: "order",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "c2",
+        title: "second",
+        kind: "execute",
+        status: "completed",
+        rawInput: { command: "echo 2" },
+      },
+    });
+    r.endTurn("order", "end_turn");
+
+    const view = projectSession(store.read({ session_id: sid }));
+    expect(view.turns[0]!.tool_calls.map((c) => c.call_id)).toEqual(["c1", "c2"]);
+    store.close();
+  });
 });

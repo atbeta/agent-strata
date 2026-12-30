@@ -143,6 +143,7 @@ export function useConnections(opts: {
               name: connName().trim() || undefined,
               username: connUser() || undefined,
               password: connPass() || undefined,
+              placement: "external",
             },
       );
       chooseNewConn(id);
@@ -437,6 +438,7 @@ export function ConnectionsFooter(props: { conns: ConnectionsCtl }) {
     on(
       () => [c().connected(), headline()] as const,
       ([connected, h]) => {
+        if (!connected) setOpen(false);
         if (connected || (h !== "failed" && h !== "unreachable")) {
           setDiagReason(undefined);
           return;

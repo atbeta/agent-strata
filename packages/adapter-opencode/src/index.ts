@@ -378,6 +378,28 @@ export async function connectOpencode(opts: TransportOptions & {
       onComplete: (() => void)[];
     }
   >();
+  const isV2ActiveWorkEvent = (evt: Event): boolean => {
+    const evtType = evt.type as string;
+    if (
+      evtType === "message.updated" ||
+      evtType === "message.part.updated" ||
+      evtType === "message.part.delta" ||
+      evtType === "permission.asked" ||
+      evtType === "question.asked" ||
+      evtType === "session.step.ended"
+    ) {
+      return true;
+    }
+    if (evtType === "session.status") {
+      const statusType = (evt.properties as { status?: { type?: unknown } } | undefined)?.status?.type;
+      return statusType !== undefined && statusType !== "idle";
+    }
+    return false;
+  };
+  const cancelV2IdleCallbacks = (sessionID: string) => {
+    const state = v2Refreshes.get(sessionID);
+    if (state?.onComplete.length) state.onComplete.splice(0);
+  };
   const refreshV2 = (sessionID: string, delayMs = 150, rebuild = false, onComplete?: () => void) => {
     if (opts.apiVersion !== "v2") return;
     const state = v2Refreshes.get(sessionID) ?? {
@@ -513,6 +535,13 @@ export async function connectOpencode(opts: TransportOptions & {
           }
           refreshV2(sid, 150, true);
           return;
+        }
+        if (opts.apiVersion === "v2" && isV2ActiveWorkEvent(evt)) {
+          // A new run started (e.g. a queued follow-up landed inside the 1s
+          // idle debounce or while a rebuild was in flight). Drop any pending
+          // idle callback from the finished run so it cannot overwrite the new
+          // run's busy state.
+          cancelV2IdleCallbacks(sid);
         }
         if (evt.type !== "message.part.updated" && evt.type !== "message.part.delta" && (evt.type as string) !== "session.step.ended") {
           refreshV2(sid);

@@ -1657,4 +1657,80 @@ describe("v2 session update", () => {
       store.close();
     }
   });
+
+  test("a new v2 run inside the idle debounce window cancels the stale idle callback", async () => {
+    const enc = new TextEncoder();
+    let streamCtrl: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const fakeFetch = async (input: Request | URL | string) => {
+      const req = requestOf(input);
+      const path = new URL(req.url).pathname;
+      if (path === "/api/event") {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(ctrl) {
+              streamCtrl = ctrl;
+              ctrl.enqueue(enc.encode(`data: ${JSON.stringify({ id: "connected", type: "server.connected", data: {} })}\n\n`));
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        );
+      }
+      if (path === `/api/session/${info.id}/message`) {
+        return Response.json({ data: [user], cursor: { previous: null, next: null } });
+      }
+      if (path === "/api/session") return Response.json({ data: [info], cursor: { next: null } });
+      return Response.json({ data: [] });
+    };
+    const store = openStore(":memory:");
+    const conn = await connectOpencode({
+      baseUrl: "http://fake",
+      apiVersion: "v2",
+      directory: "/repo",
+      sink: store,
+      fetch: fakeFetch as typeof fetch,
+      connectTimeoutMs: 5_000,
+    });
+    const push = (payload: unknown) => {
+      streamCtrl?.enqueue(enc.encode(`data: ${JSON.stringify(payload)}\n\n`));
+    };
+    try {
+      await conn.refreshSessions();
+      // First run ends -> schedules 1s debounced idle rebuild + idle status callback.
+      push({ id: "e_idle", type: "session.idle", data: { sessionID: info.id } });
+      await Bun.sleep(100);
+      // Before the 1s debounce completes, a new prompt starts running.
+      push({
+        id: "e_new_user",
+        type: "message.updated",
+        data: {
+          sessionID: info.id,
+          info: { id: "msg_user_2", role: "user", sessionID: info.id, time: { created: 10 } },
+        },
+      });
+      push({
+        id: "e_new_asst",
+        type: "message.updated",
+        data: {
+          sessionID: info.id,
+          info: {
+            id: "msg_asst_2",
+            role: "assistant",
+            parentID: "msg_user_2",
+            sessionID: info.id,
+            time: { created: 11 },
+            providerID: "p",
+            modelID: "m",
+          },
+        },
+      });
+      // Wait past the 1s idle debounce + rebuild completion.
+      await Bun.sleep(1_250);
+      const events = store.read({ session_id: `opencode:${info.id}` });
+      const view = projectSession(events);
+      expect(view.busy).toBe(true);
+    } finally {
+      conn.stop();
+      store.close();
+    }
+  });
 });

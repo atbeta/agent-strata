@@ -191,6 +191,10 @@ export function useSessionComposer(args: {
    * to clear it, because the flag was one boolean for the whole composer.
    */
   const queueHolds = new Map<string, "stopped" | "send">();
+  /** Picked paths & attachments from withdrawals that finished while away from a session. */
+  const pendingWithdrawn = new Map<string, Outgoing[]>();
+  /** Errors (such as a failed revert) that settled while another session was on screen. */
+  const pendingErrors = new Map<string, string>();
   const [queueHold, setQueueHold] = createSignal<"stopped" | "send" | null>(null);
   const applyHold = (id: string, hold: "stopped" | "send" | null) => {
     if (hold) queueHolds.set(id, hold);
@@ -883,6 +887,16 @@ export function useSessionComposer(args: {
   const restoreWithdrawn = (sessionId: string, out: Outgoing) => {
     if (!showing(sessionId)) {
       writeDraft(sessionId, joinQueued(readDraft(sessionId), [out.text]));
+      if (out.picked.length > 0 || out.attachments.length > 0) {
+        const list = pendingWithdrawn.get(sessionId) ?? [];
+        list.push({
+          text: "",
+          picked: [...out.picked],
+          attachments: [...out.attachments],
+          sessionId,
+        });
+        pendingWithdrawn.set(sessionId, list);
+      }
       return;
     }
     const back = restoreFailed(out, { text: draft(), picked: picked(), attachments: attachments() });
@@ -915,6 +929,7 @@ export function useSessionComposer(args: {
       await revertSession(sessionId, turnId, { abortIfBusy: generating() });
     } catch (err) {
       if (showing(sessionId)) throw err;
+      pendingErrors.set(sessionId, explain(err, "error.command"));
       return;
     }
     if (text.trim()) restoreWithdrawn(sessionId, { text, picked: [], attachments: [] });
@@ -990,12 +1005,24 @@ export function useSessionComposer(args: {
     // the words back in the draft on the way back.
     const queuedNow = sessionQueues.switch(id);
     setQueuedSignal(queuedNow);
-    const restored = deliveries.restore(id, {
+    let restored = deliveries.restore(id, {
       text: readDraft(id),
       picked: [],
       attachments: [],
       sessionId: id,
     });
+    const withdrawn = pendingWithdrawn.get(id);
+    if (withdrawn?.length) {
+      pendingWithdrawn.delete(id);
+      let nextDraft = restored.draft;
+      let dropped = restored.dropped;
+      for (const item of withdrawn) {
+        const merged = restoreFailed(item, nextDraft);
+        nextDraft = merged.draft;
+        dropped += merged.dropped;
+      }
+      restored = { draft: nextDraft, dropped };
+    }
     // A queue still in memory is the queue. Storage is only the restart
     // copy, and taking it now would put the same words in the draft as well.
     // After a restart the memory queue is empty, so the words come back here.
@@ -1005,6 +1032,9 @@ export function useSessionComposer(args: {
     setHistIndex(-1);
     setHistSaved("");
     setNotice("");
+    const deferredErr = pendingErrors.get(id);
+    if (deferredErr !== undefined) pendingErrors.delete(id);
+    setSendErr(deferredErr ?? "");
     closeHandover();
     // Hide the echo that belonged to the session being left. Its entry stays
     // in the map; the effect puts it back when this session's view is the one

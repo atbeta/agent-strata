@@ -1264,6 +1264,7 @@ export async function connectBackend(body: {
   directory?: string;
   username?: string;
   password?: string;
+  placement?: "embed" | "external";
 }): Promise<string> {
   const res = await apiFetch("/connect", {
     method: "POST",

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 include!(concat!(env!("OUT_DIR"), "/extension_files.rs"));
 
@@ -30,16 +30,29 @@ static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 /// Short backoff when an AV / EDR / DLP minifilter holds a newly written file
 /// briefly after close (most commonly on Windows).
 const RETRY_DELAYS_MS: &[u64] = &[20, 40, 80, 160, 320];
+/// Minimum age before a `<file>.<pid>.<seq>.tmp` belonging to another process
+/// is treated as orphaned, so two concurrent shells sharing the data dir do
+/// not delete each other's in-flight staging files.
+const STALE_TEMP_AGE: Duration = Duration::from_secs(30);
 
 fn is_retryable_fs_error(err: &io::Error) -> bool {
-    if matches!(
-        err.kind(),
-        io::ErrorKind::PermissionDenied | io::ErrorKind::AlreadyExists | io::ErrorKind::Interrupted
-    ) {
+    if err.kind() == io::ErrorKind::Interrupted {
         return true;
     }
-    // Windows: ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33).
-    matches!(err.raw_os_error(), Some(5 | 32 | 33))
+    #[cfg(windows)]
+    {
+        if matches!(
+            err.kind(),
+            io::ErrorKind::PermissionDenied | io::ErrorKind::AlreadyExists
+        ) {
+            return true;
+        }
+        // Windows: ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33).
+        if matches!(err.raw_os_error(), Some(5 | 32 | 33)) {
+            return true;
+        }
+    }
+    false
 }
 
 fn retry_fs<F>(mut op: F) -> io::Result<()>
@@ -80,6 +93,28 @@ fn unique_temp_path(path: &Path) -> PathBuf {
     PathBuf::from(temp)
 }
 
+fn temp_owner_pid(name: &str) -> Option<u32> {
+    let stem = name.strip_suffix(".tmp")?;
+    let (before_seq, seq) = stem.rsplit_once('.')?;
+    seq.parse::<u64>().ok()?;
+    let (_, pid) = before_seq.rsplit_once('.')?;
+    pid.parse::<u32>().ok()
+}
+
+fn is_fresh_foreign_temp(path: &Path, name: &str) -> bool {
+    let Some(pid) = temp_owner_pid(name) else {
+        return false;
+    };
+    if pid == std::process::id() {
+        return false;
+    }
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|mtime| SystemTime::now().duration_since(mtime).ok())
+        .is_some_and(|age| age < STALE_TEMP_AGE)
+}
+
 /// Remove orphaned `*.tmp` files in `dir` left behind by an interrupted or
 /// security-blocked previous install (such as a stranded `INSTALL.txt.tmp`).
 fn clean_stale_temps(dir: &Path) {
@@ -92,11 +127,10 @@ fn clean_stale_temps(dir: &Path) {
             clean_stale_temps(&path);
             continue;
         }
-        let is_tmp = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.ends_with(".tmp"));
-        if is_tmp {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if name.ends_with(".tmp") && !is_fresh_foreign_temp(&path, name) {
             clear_readonly(&path);
             let _ = fs::remove_file(&path);
         }
@@ -111,8 +145,9 @@ fn clean_stale_temps(dir: &Path) {
 ///   so Chrome never sees a loadable folder before its scripts and icons exist.
 /// - On an update (`path.exists()`), stage to a unique sibling temp file and
 ///   rename over `path` with short retries for transient AV scan locks. If
-///   `rename` still fails (for example, an EDR/DLP policy forbids `.tmp`
-///   renames), remove the temp file and fall back to overwriting `path`
+///   staging itself fails (e.g. ENOSPC), abort without touching the existing
+///   good file. If `rename` fails (for example, an EDR/DLP policy forbids
+///   `.tmp` renames), remove the temp file and fall back to overwriting `path`
 ///   directly instead of aborting the whole extension install.
 fn write_file_resilient(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if !path.exists() {
@@ -120,19 +155,19 @@ fn write_file_resilient(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
 
     let temp = unique_temp_path(path);
-    let staged = retry_fs(|| fs::write(&temp, bytes));
-    if staged.is_ok() {
-        let renamed = retry_fs(|| {
-            clear_readonly(path);
-            fs::rename(&temp, path)
-        });
-        if renamed.is_ok() {
-            return Ok(());
-        }
+    if let Err(err) = retry_fs(|| fs::write(&temp, bytes)) {
         let _ = fs::remove_file(&temp);
-    } else {
-        let _ = fs::remove_file(&temp);
+        return Err(err);
     }
+
+    let renamed = retry_fs(|| {
+        clear_readonly(path);
+        fs::rename(&temp, path)
+    });
+    if renamed.is_ok() {
+        return Ok(());
+    }
+    let _ = fs::remove_file(&temp);
 
     retry_fs(|| {
         clear_readonly(path);
@@ -301,6 +336,42 @@ mod tests {
         install(&data).expect("install should overwrite readonly file");
         assert!(fs::read_to_string(&popup).expect("popup").contains("Agent Handoff"));
 
+        // A fresh `<file>.<other-pid>.<seq>.tmp` belongs to another concurrent
+        // shell process and must not be deleted during cleanup.
+        let other_pid = std::process::id().wrapping_add(1);
+        let foreign_tmp = dir.join(format!("background.js.{other_pid}.0.tmp"));
+        fs::write(&foreign_tmp, b"in-flight").expect("foreign tmp");
+        clean_stale_temps(&dir);
+        assert!(foreign_tmp.exists(), "fresh foreign process temp must be preserved");
+        let _ = fs::remove_file(&foreign_tmp);
+
         let _ = fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn write_file_resilient_does_not_truncate_existing_file_when_staging_fails() {
+        let _guard = INSTALL_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = std::env::temp_dir().join(format!("strata-chrome-ext-stage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        let target = dir.join("manifest.json");
+        fs::write(&target, b"original-good-copy").expect("seed target");
+
+        // Block the exact next unique temp path by placing a directory there so
+        // staging `fs::write(&temp, ...)` fails without touching `target`.
+        let next_seq = TEMP_SEQ.load(Ordering::Relaxed);
+        let mut blocker = target.as_os_str().to_os_string();
+        blocker.push(format!(".{}.{}.tmp", std::process::id(), next_seq));
+        fs::create_dir_all(&blocker).expect("block temp path");
+
+        let err = write_file_resilient(&target, b"new-copy");
+        assert!(err.is_err(), "staging write failure should propagate");
+        assert_eq!(
+            fs::read(&target).expect("target intact"),
+            b"original-good-copy",
+            "existing file must stay intact when staging fails"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
