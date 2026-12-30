@@ -215,13 +215,13 @@ export function SessionHeader(props: {
           {(ws) => (
             <Tip
               label={copied() === "path" ? t("message.copied") : ws()}
-              class="min-w-0 max-w-[21%] @max-[360px]/identity:hidden"
+              class="min-w-0 shrink-[2] @max-[360px]/identity:hidden"
             >
               <Button
                 type="button"
                 variant="quiet"
                 size="xs"
-                class="min-w-0 max-w-40 px-1.5 font-mono text-2xs font-normal hover:bg-secondary"
+                class="min-w-0 max-w-full px-1.5 font-mono text-2xs font-normal hover:bg-secondary"
                 aria-label={copied() === "path" ? t("message.copied") : t("header.copyPath")}
                 onClick={() => void copyChip("path", ws())}
               >
@@ -241,13 +241,13 @@ export function SessionHeader(props: {
           {(branch) => (
             <Tip
               label={copied() === "branch" ? t("message.copied") : branch()}
-              class="min-w-0 max-w-[19%] @max-[440px]/identity:hidden"
+              class="min-w-0 shrink-[3] @max-[440px]/identity:hidden"
             >
               <Button
                 type="button"
                 variant="quiet"
                 size="xs"
-                class="min-w-0 max-w-32 gap-1 px-1.5 font-mono text-2xs font-normal hover:bg-secondary"
+                class="min-w-0 max-w-full gap-1 px-1.5 font-mono text-2xs font-normal hover:bg-secondary"
                 aria-label={copied() === "branch" ? t("message.copied") : t("header.copyBranch")}
                 onClick={() => void copyChip("branch", branch())}
               >
