@@ -289,6 +289,10 @@ fn cleanup_stale(path: &Path) -> Option<u32> {
     }
 
     kill_tree(pid);
+    // Give the OS a brief moment to reap the terminated process before the
+    // first lookup, avoiding an unnecessary identity query (e.g. cold
+    // PowerShell CIM on Windows) while the exit is still finishing.
+    std::thread::sleep(Duration::from_millis(25));
     for _ in 0..40 {
         match lookup_process(pid) {
             ProcessLookup::Live(identity) if record.owns(&identity) => {

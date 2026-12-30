@@ -97,6 +97,8 @@ function backupNonRebuildable(srcPath: string, targetPath: string): { path: stri
       );
       CREATE INDEX events_session_flags ON events(session_id, seq)
         WHERE type IN ('session.updated', 'session.deleted');
+      CREATE INDEX events_session_status ON events(session_id, seq)
+        WHERE type IN ('session.status', 'session.ended', 'session.error', 'session.deleted');
       CREATE TABLE sessions(
         session_id TEXT PRIMARY KEY,
         backend TEXT,

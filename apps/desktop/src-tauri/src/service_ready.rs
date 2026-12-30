@@ -15,6 +15,27 @@ pub(super) fn port_open(port: u16) -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
 }
 
+/// Wait briefly for a port whose stale holder we just killed to finish closing.
+///
+/// Reaping a process does not guarantee the kernel has torn down its listening
+/// socket before the next syscall; checking immediately caused false
+/// `portInUse` failures on relaunch.
+pub(super) fn wait_port_closed(port: u16, deadline: Duration, shutdown: &AtomicBool) -> bool {
+    let start = Instant::now();
+    loop {
+        if shutdown.load(Ordering::SeqCst) {
+            return false;
+        }
+        if !port_open(port) {
+            return true;
+        }
+        if start.elapsed() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Whether the service is answering on this port, not merely bound to it.
 ///
 /// `spawn` returning `Ok` means a process was created, which is not the same
@@ -223,6 +244,25 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    #[test]
+    fn wait_port_closed_succeeds_once_listener_drops() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let shutdown = AtomicBool::new(false);
+        let dropper = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            drop(listener);
+        });
+        assert!(super::wait_port_closed(
+            port,
+            Duration::from_secs(2),
+            &shutdown
+        ));
+        dropper.join().unwrap();
     }
 
     #[test]

@@ -156,10 +156,19 @@ export interface ServiceOpts {
   safeMode?: boolean;
 }
 
+export interface StartupTimings {
+  totalMs: number;
+  storeMs: number;
+  recoverMs: number;
+  pluginsInitMs: number;
+  listenMs: number;
+}
+
 export interface RunningService {
   port: number;
   store: Store;
   sink: BackendSink;
+  startupTimings: StartupTimings;
   stop: () => void;
 }
 
@@ -200,6 +209,7 @@ function noteCrash(db: string, detail: string): void {
 }
 
 export function startService(opts: ServiceOpts = {}): RunningService {
+  const bootStarted = performance.now();
   const dbPath = opts.db ?? ":memory:";
   // STRATA_DESKTOP_DIR exists mostly for tests: without it a suite on a dev
   // machine reads the real ~/.agent-strata — a running embedded server there
@@ -274,7 +284,9 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   process.on("uncaughtException", onUncaughtException);
 
   const web = resolveWeb(opts);
+  const storeStart = performance.now();
   const store = openStore(opts.db ?? ":memory:", { migrationBackupDir: maintenanceDirsInfo.backupDir });
+  const storeMs = Math.round(performance.now() - storeStart);
   const schemaInfo = (): StoreSchemaInfo =>
     store.schemaInfo?.() ?? { version: SCHEMA_VERSION, supported: SCHEMA_VERSION, newerThanSupported: false };
   if (schemaInfo().newerThanSupported) {
@@ -1102,7 +1114,9 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   // After the prune: the address the previous run used is gone by now, and
   // counting it would make a store with one opencode look like it has two —
   // which is what keeps the records nobody claims from being corrected.
+  const recoverStart = performance.now();
   recoverEmbedded();
+  const recoverMs = Math.round(performance.now() - recoverStart);
   const boot: ConnectBody[] = opts.autoConnect
     ? [
         {
@@ -1126,7 +1140,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
             mode === "once" ? { ...body, connectTimeoutMs: REMEMBERED_PROBE_MS } : body,
           );
           memory.remember(body);
-          console.log(`auto-connected backend ${id}`);
+          console.log(`auto-connected backend ${id} (+${Math.round(performance.now() - bootStarted)}ms)`);
           return;
         } catch (error) {
           if (mode === "once" || Date.now() > deadline) {
@@ -1145,9 +1159,9 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     })();
   }
 
-  const reconcileEmbedded = () => {
+  const reconcileEmbedded = (skipRecover = false) => {
     if (stopped || readOpencodeMode(desktopDir) !== "embed") return;
-    recoverEmbedded();
+    if (!skipRecover) recoverEmbedded();
     const status = readOpencodeStatus(desktopDir);
     const url = status.url;
     if (status.state !== "running" || !url || !status.username || !status.password) return;
@@ -1185,9 +1199,9 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   } catch {
     // No desktop directory to watch; the interval below still catches up.
   }
-  const reconcilePoll = setInterval(reconcileEmbedded, 10_000);
+  const reconcilePoll = setInterval(() => reconcileEmbedded(false), 10_000);
   reconcilePoll.unref?.();
-  reconcileEmbedded();
+  reconcileEmbedded(true);
 
   async function route(req: Request, url: URL): Promise<Response> {
     const path = url.pathname;
@@ -1373,12 +1387,15 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     opts.safeMode === true ||
     process.env.STRATA_SAFE_MODE === "1" ||
     existsSync(join(desktopDir, "safe-mode"));
+  const pluginsInitStart = performance.now();
   const pluginsReady = plugins.startAll({ safeMode }).catch((error: unknown) => {
     console.error("plugins failed to start:", error);
   });
+  const pluginsInitMs = Math.round(performance.now() - pluginsInitStart);
 
   const pluginProbes = createPluginProbes(pluginsReady, () => plugins.toolTable());
 
+  const listenStart = performance.now();
   const server = Bun.serve<TerminalLink | PluginSocketLink>({
     hostname: web.bindHost,
     port: opts.port ?? 0,
@@ -1530,6 +1547,15 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     },
   });
 
+  const listenMs = Math.round(performance.now() - listenStart);
+  const startupTimings: StartupTimings = {
+    totalMs: Math.round(performance.now() - bootStarted),
+    storeMs,
+    recoverMs,
+    pluginsInitMs,
+    listenMs,
+  };
+
   // The search index predates the CJK segmentation on an existing store, and
   // rebuilding it takes seconds on a large one (18.6 s at 300k events). That
   // must not sit in front of the window, so it runs here — after the port is
@@ -1555,6 +1581,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     port: server.port ?? (opts.port ?? 0),
     store,
     sink,
+    startupTimings,
     stop: () => {
       if (stopped) return;
       stopped = true;
@@ -1606,7 +1633,10 @@ export function main(): void {
       webHosts: exposed.webHosts,
       webPassword: exposed.webPassword,
     });
-    console.log(`agent-strata service listening on http://${exposed.bindHost}:${svc.port} (db: ${db})`);
+    const t = svc.startupTimings;
+    console.log(
+      `agent-strata service listening on http://${exposed.bindHost}:${svc.port} (db: ${db}) [startup: total=${t.totalMs}ms, store=${t.storeMs}ms, recover=${t.recoverMs}ms, plugins_init=${t.pluginsInitMs}ms, listen=${t.listenMs}ms]`,
+    );
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     noteCrash(db, detail);

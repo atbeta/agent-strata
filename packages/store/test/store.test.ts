@@ -37,6 +37,16 @@ describe("store", () => {
       )
       .all() as { detail: string }[];
     expect(plan.map((row) => row.detail).join("\n")).toContain("events_session_flags");
+    const statusPlan = db
+      .query(
+        `EXPLAIN QUERY PLAN SELECT e.session_id AS sid FROM events e
+         JOIN (SELECT session_id, MAX(seq) AS seq FROM events
+               WHERE type IN ('session.status','session.ended','session.error','session.deleted')
+               GROUP BY session_id) last
+           ON last.session_id = e.session_id AND last.seq = e.seq`,
+      )
+      .all() as { detail: string }[];
+    expect(statusPlan.map((row) => row.detail).join("\n")).toContain("events_session_status");
     db.close();
     rmSync(dir, { recursive: true, force: true });
   });

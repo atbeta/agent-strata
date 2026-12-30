@@ -197,6 +197,11 @@ export function openStore(path: string | ":memory:", opts?: { migrationBackupDir
     -- just those rows, and IF NOT EXISTS covers a store created before it.
     CREATE INDEX IF NOT EXISTS events_session_flags ON events(session_id, seq)
       WHERE type IN ('session.updated', 'session.deleted');
+    -- sessionRunning and runningSessions read only the four status/ending
+    -- types. Without this partial index, startup and periodic reconciliation
+    -- scan every event in the database to find the latest status per session.
+    CREATE INDEX IF NOT EXISTS events_session_status ON events(session_id, seq)
+      WHERE type IN ('session.status', 'session.ended', 'session.error', 'session.deleted');
     CREATE TABLE IF NOT EXISTS sessions(
       session_id TEXT PRIMARY KEY,
       backend TEXT,

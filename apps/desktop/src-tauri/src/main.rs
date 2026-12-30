@@ -44,7 +44,10 @@ use embed::{
     AUTH_REFUSED,
 };
 
-use service_ready::{port_open, recent_service_crash_detail, wait_service_ready, SERVICE_READY_TIMEOUT};
+use service_ready::{
+    port_open, recent_service_crash_detail, wait_port_closed, wait_service_ready,
+    SERVICE_READY_TIMEOUT,
+};
 use std::thread::JoinHandle;
 
 use tauri::{Emitter, Manager};
@@ -1033,7 +1036,7 @@ impl Sidecars {
     /// manages this struct so a slow first-launch pre-migration snapshot
     /// (`VACUUM INTO` + `integrity_check`, bounded at 180s) never keeps the
     /// hidden main window from appearing or freezes the AppKit main thread.
-    fn prepare() -> Self {
+    fn prepare(ext_install_ms: u128) -> Self {
         let shutdown = Arc::new(AtomicBool::new(false));
         let restart = Arc::new(AtomicBool::new(false));
         let opencode = Arc::new(Mutex::new(None));
@@ -1045,7 +1048,10 @@ impl Sidecars {
             return Sidecars::empty();
         };
         let log: Log = Arc::new(Mutex::new(log_file));
-        log_note(&log, "---- agent-strata shell starting ----");
+        log_note(
+            &log,
+            &format!("---- agent-strata shell starting (ext_install={ext_install_ms}ms) ----"),
+        );
         // Drop any stale failure note from an earlier launch before the webview
         // mounts and polls `service_error`, while `bring_up()` runs off-thread.
         let _ = fs::remove_file(data.join("service-error.json"));
@@ -1143,6 +1149,7 @@ impl Sidecars {
     }
 
     fn bring_up_inner(&self) -> Result<(), String> {
+        let bring_up_started = Instant::now();
         let Some(log) = self.log.clone() else {
             return Err("the service log is not open".into());
         };
@@ -1165,6 +1172,7 @@ impl Sidecars {
         let mut extras: Vec<(String, String)> = Vec::new();
         let mut pending_opencode: Option<PlannedOpencode> = None;
 
+        let stale_service_started = Instant::now();
         if port_open(port) {
             // Most of the time this is our own service from a run that was
             // killed rather than closed. Reaping it is what makes the next
@@ -1178,6 +1186,16 @@ impl Sidecars {
                     &log,
                     &format!("stopped stale service {pid} holding port {port}"),
                 );
+                let release_started = Instant::now();
+                if wait_port_closed(port, Duration::from_millis(1500), &self.shutdown) {
+                    let waited = release_started.elapsed().as_millis();
+                    if waited > 0 {
+                        log_note(
+                            &log,
+                            &format!("stale service {pid} released port {port} in {waited}ms"),
+                        );
+                    }
+                }
             }
         }
 
@@ -1208,21 +1226,13 @@ impl Sidecars {
             record_shell_error(&data, "shell.port_in_use", &detail, "env");
             return Err("portInUse".into());
         }
+        let stale_service_ms = stale_service_started.elapsed().as_millis();
 
         // This attempt has the port. A note from the attempt that did not
         // would keep the screen saying it is taken while this one starts.
         let _ = fs::remove_file(data.join("service-error.json"));
 
-        // A previous run may have left its embedded server behind (a crash, a
-        // killed dev process, a rebuild). Reap it before planning, so the last
-        // port is free again and the next launch reuses it instead of opening a
-        // second server and remembering a third address.
-        let pid_path = data.join("opencode.pid");
-        if let Some(pid) = cleanup_stale_opencode(&pid_path) {
-            eprintln!("agent-strata: stopped stale opencode process {pid}");
-            log_note(&log, &format!("stopped stale opencode process {pid}"));
-        }
-
+        let shim_started = Instant::now();
         let status_path = data.join("opencode-status.json");
         // Installed for every mode, and outside the match below on purpose: the
         // whole point of a global plugin is that the OpenCode the reader started
@@ -1251,8 +1261,19 @@ impl Sidecars {
                 }
             }
         }
+        let shim_ms = shim_started.elapsed().as_millis();
+
+        let plan_opencode_started = Instant::now();
         match mode {
             OpencodeMode::External => {
+                // Switching from embed to external may leave a previous embedded
+                // server behind; reap it once here. Embed mode reaps inside
+                // `plan_opencode_supervisor` (only when not already supervised).
+                let pid_path = data.join("opencode.pid");
+                if let Some(pid) = cleanup_stale_opencode(&pid_path) {
+                    eprintln!("agent-strata: stopped stale opencode process {pid}");
+                    log_note(&log, &format!("stopped stale opencode process {pid}"));
+                }
                 let _ = write_status(&status_path, mode, OpencodeState::External, None, None);
                 for key in [
                     "STRATA_OPENCODE_URL",
@@ -1296,6 +1317,7 @@ impl Sidecars {
                 }
             }
         }
+        let plan_opencode_ms = plan_opencode_started.elapsed().as_millis();
 
         let mut envs: Vec<(&str, String)> = vec![
             ("STRATA_DB", db.clone()),
@@ -1324,6 +1346,7 @@ impl Sidecars {
         let root = repo_root();
         let service = root.join("packages/service/src/index.ts");
         let spawn_time = std::time::SystemTime::now();
+        let spawn_started = Instant::now();
         // The window used to wait here, up to eight seconds, before the webview
         // could paint. The page retries the first read instead.
         let service_child = if !cfg!(debug_assertions) {
@@ -1358,12 +1381,14 @@ impl Sidecars {
             log_note(&log, "bun not found on PATH");
             None
         };
+        let spawn_ms = spawn_started.elapsed().as_millis();
 
         // A spawned process is not a running service. The port can already be
         // taken — by the last run that did not exit cleanly, or by anything
         // else on the machine — and then the child prints `EADDRINUSE` and
         // exits while the handle stays `Some`. Everything below used to treat
         // that handle as proof and carry on.
+        let wait_ready_started = Instant::now();
         let service_child = match service_child {
             Some(mut child) => {
                 if wait_service_ready(&mut child, port, SERVICE_READY_TIMEOUT, &self.shutdown) {
@@ -1436,6 +1461,8 @@ impl Sidecars {
             None => None,
         };
 
+        let wait_ready_ms = wait_ready_started.elapsed().as_millis();
+        let handshake_started = Instant::now();
         // The handshake a globally loaded plugin reads. Written only once the
         // service is up: a file pointing at a port nothing listens on is worse
         // than no file, because every OpenCode on the machine probes it first.
@@ -1474,7 +1501,15 @@ impl Sidecars {
         } else {
             owner_only(&token_path);
         }
+        let handshake_ms = handshake_started.elapsed().as_millis();
+        let total_ms = bring_up_started.elapsed().as_millis();
         let started = service_child.is_some();
+        log_note(
+            &log,
+            &format!(
+                "startup timing (shell): ok={started} total={total_ms}ms (stale_service={stale_service_ms}ms, shim={shim_ms}ms, plan_opencode={plan_opencode_ms}ms, spawn={spawn_ms}ms, wait_ready={wait_ready_ms}ms, handshake={handshake_ms}ms)"
+            ),
+        );
         *self.handshake.lock().unwrap_or_else(|e| e.into_inner()) = handshake;
         *self.service.lock().unwrap_or_else(|e| e.into_inner()) = service_child;
         if started {
@@ -1794,9 +1829,15 @@ fn main() {
     // skipped, it is under a process lock) and runs again in setup and on
     // each settings-page request as a repair.
     let initial_data = data_dir();
-    if let Err(error) = chrome_extension::install(&initial_data) {
-        log_chrome_extension_error(&initial_data, &error);
-    }
+    let ext_started = Instant::now();
+    let ext_ok = match chrome_extension::install(&initial_data) {
+        Ok(_) => true,
+        Err(error) => {
+            log_chrome_extension_error(&initial_data, &error);
+            false
+        }
+    };
+    let ext_install_ms = ext_started.elapsed().as_millis();
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
@@ -1835,7 +1876,7 @@ fn main() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             // macOS keeps the overlay title bar and traffic lights. Windows
             // drops the native caption so the webview's drag strip and caption
             // buttons own the top edge. The thick frame stays, so the window
@@ -1927,15 +1968,17 @@ fn main() {
             }
 
             // `main` already wrote the bundled Chrome extension before any
-            // window existed; write it again here as a repair in case that
-            // early call failed. Failure is not fatal to the app; the page's
-            // own call will retry and report it.
-            let setup_data = data_dir();
-            if let Err(error) = chrome_extension::install(&setup_data) {
-                log_chrome_extension_error(&setup_data, &error);
+            // window existed; only retry here if that early call failed.
+            // Failure is not fatal to the app; the page's own call will retry
+            // and report it.
+            if !ext_ok {
+                let setup_data = data_dir();
+                if let Err(error) = chrome_extension::install(&setup_data) {
+                    log_chrome_extension_error(&setup_data, &error);
+                }
             }
 
-            app.manage(Sidecars::prepare());
+            app.manage(Sidecars::prepare(ext_install_ms));
             let launch_handle = app.handle().clone();
             std::thread::spawn(move || {
                 if let Some(sidecars) = launch_handle.try_state::<Sidecars>() {
