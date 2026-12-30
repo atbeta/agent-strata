@@ -369,31 +369,50 @@ export async function connectOpencode(opts: TransportOptions & {
   const lastEventAt = new Map<string, number>();
   const v2Refreshes = new Map<
     string,
-    { timer?: ReturnType<typeof setTimeout>; running: boolean; again: boolean; rebuild: boolean; notBefore: number }
+    {
+      timer?: ReturnType<typeof setTimeout>;
+      running: boolean;
+      again: boolean;
+      rebuild: boolean;
+      notBefore: number;
+      onComplete: (() => void)[];
+    }
   >();
   const refreshV2 = (sessionID: string, delayMs = 150, rebuild = false, onComplete?: () => void) => {
     if (opts.apiVersion !== "v2") return;
-    const state = v2Refreshes.get(sessionID) ?? { running: false, again: false, rebuild: false, notBefore: 0 };
+    const state = v2Refreshes.get(sessionID) ?? {
+      running: false,
+      again: false,
+      rebuild: false,
+      notBefore: 0,
+      onComplete: [],
+    };
     v2Refreshes.set(sessionID, state);
     state.again = true;
     state.rebuild = state.rebuild || rebuild;
+    if (onComplete) state.onComplete.push(onComplete);
     state.notBefore = Math.max(state.notBefore, Date.now() + delayMs);
     if (state.timer) clearTimeout(state.timer);
     state.timer = setTimeout(() => {
       state.timer = undefined;
       const run = async () => {
-        if (state.running) return;
+        if (state.running || !state.again) return;
         state.running = true;
         try {
           do {
             state.again = false;
+            if (state.timer) {
+              clearTimeout(state.timer);
+              state.timer = undefined;
+            }
             const doRebuild = state.rebuild;
             state.rebuild = false;
             if (doRebuild && opts.sink.replaceSession) await sessionImport.rebuildSession(sessionID, opts.directory);
             else await sessionImport.importSession(sessionID, opts.directory, { force: true });
             if (state.again) await Bun.sleep(Math.max(0, state.notBefore - Date.now()));
           } while (state.again && !abort.signal.aborted);
-          onComplete?.();
+          const callbacks = state.onComplete.splice(0);
+          for (const cb of callbacks) cb();
         } catch (err) {
           if (!abort.signal.aborted) console.error(`opencode v2 refresh failed for ${sessionID}:`, err);
         } finally {

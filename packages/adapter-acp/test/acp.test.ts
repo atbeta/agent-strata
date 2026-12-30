@@ -71,6 +71,11 @@ describe("adapter-acp integration (real subprocess)", () => {
     });
     expect(view.totals.cost_usd).toBeCloseTo(0.0123);
     expect(t.tool_calls[0]!.status).toBe("ok");
+    // Tool call attaches to the message flushed before it, ahead of the final "done." reply.
+    expect(t.assistant[0]!.msg_id).toBeDefined();
+    expect(t.assistant[1]!.msg_id).toBeDefined();
+    expect(t.assistant[0]!.msg_id).not.toBe(t.assistant[1]!.msg_id);
+    expect(t.tool_calls[0]!.msg_id).toBe(t.assistant[0]!.msg_id);
     expect(view.status).toBe("completed");
   });
 

@@ -45,6 +45,33 @@ describe("a transcript hit handed to a session", () => {
     expect(locateHit([turn], { ...output, call_id: "loose" }, [])?.rowId).toBe("turn#2");
   });
 
+  test("locates an unattributed tool call placed ahead of a later message", () => {
+    const earlier = "msg_27614e67e0016N2wRI0CymPylr";
+    const finalMsg = "msg_276151ff6001z6VHuejGGFs5Gc";
+    const t: Turn = {
+      turn_id: "t-order",
+      assistant: [{ msg_id: finalMsg, seq: 2, content: [{ type: "text", text: "done" }] }],
+      tool_calls: [{ call_id: "c-early", msg_id: earlier, tool: "bash", input: {}, status: "ok" }],
+    };
+    const out: GlobalSearchHit = {
+      event_id: "e2",
+      seq: 3,
+      message_id: null,
+      ts: "",
+      type: "tool.result",
+      turn_id: "t-order",
+      call_id: "c-early",
+      snippet: "ok",
+    };
+    expect(locateHit([t], out, [])).toEqual({
+      rowId: "t-order",
+      kind: "tool",
+      run: "c-early",
+      call: "c-early",
+      output: true,
+    });
+  });
+
   test("prefers visible text and full-query matches over partial thinking matches", () => {
     const mixed: Turn = {
       turn_id: "t-mixed",

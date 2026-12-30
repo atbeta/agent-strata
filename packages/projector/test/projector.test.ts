@@ -192,6 +192,40 @@ describe("projector", () => {
     expect(v.turns[0]!.tool_calls.map((c) => c.call_id)).toEqual(["a0", "b0", "orphan"]);
   });
 
+  test("a late assistant final for an earlier tool step stays ahead of the final reply", () => {
+    // Step m1 declared its tool first, step m2 wrote the final answer and
+    // completed, and m1's own turn.assistant only landed at idle close.
+    const v = projectSession([
+      mk("s", "tool.call", { turn_id: "t", call_id: "c1", tool: "bash", input: {}, order: 0, msg_id: "m1" }),
+      mk("s", "tool.result", { call_id: "c1", status: "ok", output: "ok" }),
+      mk("s", "turn.assistant", {
+        turn_id: "t",
+        msg_id: "m2",
+        content: [{ type: "text", text: "Final answer" }],
+        stop_reason: "stop",
+      }),
+      mk("s", "turn.assistant", { turn_id: "t", msg_id: "m1", content: [], stop_reason: "interrupted" }),
+    ]);
+    expect(v.turns[0]!.assistant.map((a) => a.msg_id)).toEqual(["m1", "m2"]);
+    expect(v.turns[0]!.tool_calls.map((c) => c.call_id)).toEqual(["c1"]);
+  });
+
+  test("backfilled OpenCode ascending assistant ids sort before a later reply", () => {
+    const earlier = "msg_27614e67e0016N2wRI0CymPylr";
+    const later = "msg_276151ff6001z6VHuejGGFs5Gc";
+    const v = projectSession([
+      mk("s", "turn.assistant", {
+        turn_id: "t",
+        msg_id: later,
+        content: [{ type: "text", text: "Final answer" }],
+        stop_reason: "stop",
+      }),
+      mk("s", "tool.call", { turn_id: "t", call_id: "c1", tool: "bash", input: {}, order: 0, msg_id: earlier }),
+      mk("s", "turn.assistant", { turn_id: "t", msg_id: earlier, content: [], stop_reason: "tool-calls" }),
+    ]);
+    expect(v.turns[0]!.assistant.map((a) => a.msg_id)).toEqual([earlier, later]);
+  });
+
   test("orphan tool.result", () => {
     const v = projectSession([
       mk("s", "tool.result", { call_id: "ghost", status: "ok", output: "?" }),

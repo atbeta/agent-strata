@@ -50,4 +50,37 @@ describe("which call belongs to which message", () => {
     expect(attributionOf(a).byMessage.get(0)!.length).toBe(1);
     expect(attributionOf(b).byMessage.get(0)!.length).toBe(2);
   });
+
+  test("an unmatched call with an earlier OpenCode ascending msg_id lands before the final reply", () => {
+    const earlier = "msg_27614e67e0016N2wRI0CymPylr";
+    const finalMsg = "msg_276151ff6001z6VHuejGGFs5Gc";
+    const afterFinal = "msg_276152aa0001z6VHuejGGFs5Gc";
+    const t = turn(
+      [{ msg_id: finalMsg }],
+      [call("c-early", earlier), call("c-late", afterFinal)],
+    );
+    const { beforeMessage, byMessage, loose } = attributionOf(t);
+    expect(beforeMessage.get(0)!.map((c) => c.call_id)).toEqual(["c-early"]);
+    expect(byMessage.size).toBe(0);
+    expect(loose.map((c) => c.call_id)).toEqual(["c-late"]);
+  });
+
+  test("an unattributed call proven earlier by clock sits ahead of the later reply, not ahead of its own preamble", () => {
+    const t = {
+      turn_id: "t1",
+      assistant: [
+        { msg_id: "m0", ts: "2026-12-30T08:00:05.000Z", latency_ms: 5000, content: [{ type: "text", text: "checking" }] },
+        { msg_id: "m1", ts: "2026-12-30T08:00:10.000Z", latency_ms: 1000, content: [{ type: "text", text: "done" }] },
+      ],
+      tool_calls: [
+        { call_id: "c-mid", tool: "bash", input: {}, status: "ok", ts: "2026-12-30T08:00:02.000Z" },
+        { call_id: "c-end", tool: "bash", input: {}, status: "ok", ts: "2026-12-30T08:00:11.000Z" },
+      ],
+    } as unknown as Turn;
+    const { beforeMessage, loose } = attributionOf(t);
+    // m0 started at 08:00:00 (ts - latency_ms), so c-mid (08:00:02) stays after m0 and lands before m1 (08:00:09).
+    expect(beforeMessage.has(0)).toBe(false);
+    expect(beforeMessage.get(1)!.map((c) => c.call_id)).toEqual(["c-mid"]);
+    expect(loose.map((c) => c.call_id)).toEqual(["c-end"]);
+  });
 });

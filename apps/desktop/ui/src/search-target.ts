@@ -45,9 +45,14 @@ export function locateHit(turns: readonly Turn[], hit: SearchHit, terms: string[
   if (!turn) return;
   const row = (index: number) => segmentId(turn.turn_id, Math.floor(index / SEGMENT_MESSAGES));
   if (hit.call_id) {
-    const { byMessage, loose } = attributionOf(turn);
+    const { beforeMessage, byMessage, loose } = attributionOf(turn);
     const call = hit.call_id;
     const output = hit.type === "tool.result";
+    for (const [index, calls] of beforeMessage) {
+      if (calls.some((c) => c.call_id === call)) {
+        return { rowId: row(index), kind: "tool", run: calls[0]!.call_id, call, output };
+      }
+    }
     for (const [index, calls] of byMessage) {
       if (calls.some((c) => c.call_id === call)) {
         return { rowId: row(index), kind: "tool", run: calls[0]!.call_id, call, output };

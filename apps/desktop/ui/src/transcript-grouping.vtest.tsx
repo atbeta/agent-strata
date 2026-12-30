@@ -161,3 +161,32 @@ test("an activity run with an attention-needing child stays expanded until the c
     host.remove();
   }
 });
+
+test.each(["plain", "grouped"] as const)(
+  "TurnBlock (%s) renders earlier unattributed tool calls before the final reply",
+  (mode) => {
+    setLocale("en");
+    const earlier = "msg_27614e67e0016N2wRI0CymPylr";
+    const finalMsg = "msg_276151ff6001z6VHuejGGFs5Gc";
+    const turn: Turn = {
+      turn_id: "t-order",
+      assistant: [{ msg_id: finalMsg, content: [{ type: "text", text: "All checks passed." }] }],
+      tool_calls: [
+        { call_id: "c-early", msg_id: earlier, tool: "bash", input: { command: "bun test" }, status: "ok" },
+      ],
+    };
+    const host = document.body.appendChild(document.createElement("div"));
+    const dispose = render(() => <TurnBlock turn={turn} part={whole(turn, mode)} />, host);
+    try {
+      const callEl = host.querySelector<HTMLElement>('[data-call-id="c-early"]')!;
+      const msgEl = host.querySelector<HTMLElement>('[data-message-role="assistant"]')!;
+      expect(callEl).not.toBeNull();
+      expect(msgEl).not.toBeNull();
+      // Tool call must precede the final assistant output in DOM order.
+      expect(Boolean(callEl.compareDocumentPosition(msgEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  },
+);

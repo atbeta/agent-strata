@@ -1876,9 +1876,11 @@ export function TurnBlock(props: {
     // msg_id names an absolute message index. It is built once per turn and
     // shared by the turn's segments, so each one emits only its own slice and
     // the loose calls land in the part that ends the turn.
-    const { byMessage, loose } = attributionOf(props.turn);
+    const { beforeMessage, byMessage, loose } = attributionOf(props.turn);
     const rows: FlowRow[] = [];
     for (let i = from; i < to; i++) {
+      const before = beforeMessage.get(i);
+      if (before?.length) rows.push({ kind: "tools", id: runKey(before), calls: before });
       rows.push({ kind: "message", id: `m${i}`, message: msgs[i]!, index: i });
       const mine = byMessage.get(i);
       if (mine?.length) rows.push({ kind: "tools", id: runKey(mine), calls: mine });

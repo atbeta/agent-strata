@@ -285,6 +285,13 @@ export function emptySessionView(sessionId: string, backend: string): SessionVie
   };
 }
 
+/** OpenCode mints fixed-width, timestamp-prefixed ascending message ids (`msg_<12 hex>...`). */
+const ASCENDING_MSG_ID = /^msg_[0-9a-f]{12}/;
+
+function isAscendingMsgId(id: string | undefined): id is string {
+  return id !== undefined && ASCENDING_MSG_ID.test(id);
+}
+
 export function projectSession(events: Event[]): SessionView {
   const sorted = [...events].sort((a, b) => a.seq - b.seq);
   if (sorted.length === 0) throw new Error("no events");
@@ -307,6 +314,20 @@ export function projectSession(events: Event[]): SessionView {
   };
 
   const turns = new Map<string, Turn>();
+  // Earliest event seq where each msg_id appeared within a turn (assistant or tool.call).
+  // A late-arriving assistant final (e.g. closed at idle or appended by a sync) must not
+  // push an earlier tool-calling step behind the final reply that already landed.
+  const firstMsgSeq = new Map<string, Map<string, number>>();
+  const noteMsgSeq = (turnId: string, msgId: string | undefined, seq: number) => {
+    if (msgId === undefined) return;
+    let byMsg = firstMsgSeq.get(turnId);
+    if (!byMsg) {
+      byMsg = new Map();
+      firstMsgSeq.set(turnId, byMsg);
+    }
+    const prev = byMsg.get(msgId);
+    if (prev === undefined || seq < prev) byMsg.set(msgId, seq);
+  };
   const calls = new Map<string, ToolCallView>();
   const requests = new Map<string, PermissionInfo>();
   // permission.requested can arrive before its tool.call (opencode emits
@@ -423,6 +444,7 @@ export function projectSession(events: Event[]): SessionView {
       case "turn.assistant": {
         delete view.session_error;
         const t = getTurn(e.data.turn_id);
+        noteMsgSeq(t.turn_id, e.data.msg_id, e.seq);
         const addUsage = (sign: 1 | -1, u?: Usage, cost?: number) => {
           if (u) {
             view.totals.input += sign * u.input;
@@ -503,6 +525,7 @@ export function projectSession(events: Event[]): SessionView {
           break;
         }
         const t = getTurn(e.data.turn_id);
+        noteMsgSeq(t.turn_id, e.data.msg_id, e.seq);
         const call: ToolCallView = {
           call_id: e.data.call_id,
           tool: e.data.tool,
@@ -612,7 +635,31 @@ export function projectSession(events: Event[]): SessionView {
   // messages with each other. So the message is the outer key and the ordinal
   // the inner one, which is also the grouping the transcript needs to put a
   // call beside the words that asked for it.
+  // Keep assistant steps in their true execution order even when an earlier
+  // step's durable final arrives late (idle close or append-mode catch-up after
+  // the final reply already landed). When every entry carries OpenCode's
+  // monotonic ascending id, that id orders even backfilled steps; otherwise the
+  // earliest seq at which each msg_id appeared (including its tool.call) does.
   for (const t of view.turns) {
+    if (t.assistant.length > 1) {
+      const allAscending = t.assistant.every((a) => isAscendingMsgId(a.msg_id));
+      const seen = firstMsgSeq.get(t.turn_id);
+      t.assistant = t.assistant
+        .map((a, i) => ({
+          a,
+          i,
+          orderSeq: a.msg_id !== undefined ? (seen?.get(a.msg_id) ?? a.seq ?? i) : (a.seq ?? i),
+        }))
+        .sort((x, y) => {
+          if (allAscending) {
+            if (x.a.msg_id! < y.a.msg_id!) return -1;
+            if (x.a.msg_id! > y.a.msg_id!) return 1;
+            return x.i - y.i;
+          }
+          return x.orderSeq - y.orderSeq || x.i - y.i;
+        })
+        .map(({ a }) => a);
+    }
     if (!t.tool_calls.some((c) => c.order !== undefined)) continue;
     const messageAt = new Map<string, number>();
     t.assistant.forEach((a, i) => {

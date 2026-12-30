@@ -157,4 +157,17 @@ describe("grouped quiet-step flow", () => {
     expect(run.runKeys).toEqual([]);
     expect(run.entries.map((entry) => entry.type)).toEqual(["thinking", "thinking"]);
   });
+
+  test("earlier unattributed tool calls render ahead of the final prose reply", () => {
+    const earlier = "msg_27614e67e0016N2wRI0CymPylr";
+    const finalMsg = "msg_276151ff6001z6VHuejGGFs5Gc";
+    const t = turn(
+      [message(finalMsg, [text("final answer")])],
+      [call("c-early", earlier)],
+    );
+    expect(groupedFlow(t, 0, 1).map((row) => [row.kind, row.id])).toEqual([
+      ["tools", "run:c-early"],
+      ["message", "m0"],
+    ]);
+  });
 });

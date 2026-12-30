@@ -39,6 +39,9 @@ interface SessionState {
   acpSessionId: string;
   casfSessionId: string;
   turnId: string | undefined;
+  msgSeq: number;
+  callMsgId: string | undefined;
+  callOrder: number;
   buffer: ContentBlock[];
   lastCostUsd: number | undefined;
   calls: Map<string, TrackedCall>;
@@ -80,6 +83,9 @@ export class AcpRecorder implements Client {
       acpSessionId,
       casfSessionId,
       turnId: undefined,
+      msgSeq: 0,
+      callMsgId: undefined,
+      callOrder: 0,
       buffer: [],
       lastCostUsd: undefined,
       calls: new Map(),
@@ -128,9 +134,13 @@ export class AcpRecorder implements Client {
       return;
     const content = s.buffer;
     s.buffer = [];
+    const msgId = `${s.turnId ?? "turn"}:m${s.msgSeq++}`;
+    s.callMsgId = final ? undefined : msgId;
+    s.callOrder = 0;
     this.opts.sink.append([
       this.ev(s, "turn.assistant", {
         turn_id: s.turnId ?? "",
+        msg_id: msgId,
         content,
         usage,
         cost_usd: final?.cost_usd,
@@ -144,6 +154,9 @@ export class AcpRecorder implements Client {
     if (!s) return;
     this.flush(s, { stop_reason: stopReason, usage, cost_usd: s.lastCostUsd });
     s.turnId = undefined;
+    s.msgSeq = 0;
+    s.callMsgId = undefined;
+    s.callOrder = 0;
   }
 
   endSession(acpSessionId: string, reason: "completed" | "cancelled" | "error", error?: string) {
@@ -184,7 +197,13 @@ export class AcpRecorder implements Client {
         this.ev(
           s,
           "tool.call",
-          { turn_id: s.turnId ?? "", call_id: u.toolCallId, tool: call.tool, input: call.input },
+          {
+            turn_id: s.turnId ?? "",
+            call_id: u.toolCallId,
+            tool: call.tool,
+            input: call.input,
+            ...(s.callMsgId !== undefined ? { msg_id: s.callMsgId, order: s.callOrder++ } : {}),
+          },
           `${u.toolCallId}:tool.call`,
         ),
       ]);
@@ -249,6 +268,8 @@ export class AcpRecorder implements Client {
     switch (u.sessionUpdate) {
       case "agent_message_chunk":
       case "agent_thought_chunk": {
+        s.callMsgId = undefined;
+        s.callOrder = 0;
         const raw = toBlock(u.content);
         if (!raw) return;
         const block: ContentBlock =
@@ -478,6 +499,9 @@ export async function connectAcpAgent(opts: {
       if (!s) throw new Error(`unknown session ${sessionId}`);
       const turnId = ulid();
       s.turnId = turnId;
+      s.msgSeq = 0;
+      s.callMsgId = undefined;
+      s.callOrder = 0;
       opts.sink.append([
         recorder.ev(s, "turn.user", {
           turn_id: turnId,

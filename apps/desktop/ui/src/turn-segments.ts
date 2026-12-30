@@ -87,9 +87,11 @@ function estimateFresh(seg: TurnSegment): number {
       if (b.type === "text" || b.type === "thinking") chars += b.text.length;
     }
   }
-  const { byMessage } = attributionOf(seg.turn);
+  const { beforeMessage, byMessage } = attributionOf(seg.turn);
   let calls = 0;
-  for (let i = seg.msgFrom; i < seg.msgTo; i++) calls += byMessage.get(i)?.length ?? 0;
+  for (let i = seg.msgFrom; i < seg.msgTo; i++) {
+    calls += (beforeMessage.get(i)?.length ?? 0) + (byMessage.get(i)?.length ?? 0);
+  }
   // Whole pixels: a fractional height puts the prefix sum off a pixel
   // boundary, and the browser rounds the rows onto the device grid, so the
   // content moves under a reader who is only scrolling.

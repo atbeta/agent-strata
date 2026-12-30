@@ -84,7 +84,7 @@ function runKey(calls: readonly ToolCallView[]): string {
 export function groupedFlow(turn: Turn, msgFrom = 0, msgTo = turn.assistant.length): GroupedRow[] {
   const msgs = turn.assistant;
   const to = Math.min(msgTo, msgs.length);
-  const { byMessage, loose } = attributionOf(turn);
+  const { beforeMessage, byMessage, loose } = attributionOf(turn);
   const rows: GroupedRow[] = [];
   let activity:
     | {
@@ -123,9 +123,11 @@ export function groupedFlow(turn: Turn, msgFrom = 0, msgTo = turn.assistant.leng
 
   for (let i = msgFrom; i < to; i++) {
     const message = msgs[i]!;
+    const before = beforeMessage.get(i) ?? [];
     const mine = byMessage.get(i) ?? [];
     if (quietMessage(message)) {
       activity ??= { firstIndex: i, messageIndexes: [], entries: [], calls: [], runKeys: [] };
+      if (before.length) appendCalls(before);
       activity.messageIndexes.push(i);
       message.content.forEach((block, blockIndex) => {
         if (block.type !== "thinking" || block.text.trim() === "") return;
@@ -133,6 +135,10 @@ export function groupedFlow(turn: Turn, msgFrom = 0, msgTo = turn.assistant.leng
       });
       appendCalls(mine);
       continue;
+    }
+    if (before.length) {
+      if (activity) appendCalls(before);
+      else rows.push({ kind: "tools", id: runKey(before), calls: before });
     }
     flush();
     rows.push({ kind: "message", id: `m${i}`, message, index: i });
