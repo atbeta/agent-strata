@@ -117,10 +117,23 @@ export function SessionDock(props: {
           </div>
         </Show>
         <Show when={props.disconnected}>
-          <p class="mb-1.5 flex items-center gap-1.5 px-1 text-2xs text-status-cancelled">
-            <Icon name="plug" class="size-3 shrink-0" />
-            {t("composer.disconnected")}
-          </p>
+          <div class="mb-1.5 flex items-center justify-between gap-2 px-1 text-2xs">
+            <p class="flex min-w-0 items-center gap-1.5 text-status-cancelled">
+              <Icon name="plug" class="size-3 shrink-0" />
+              <span class="truncate">{t("composer.disconnected")}</span>
+            </p>
+            <Button
+              type="button"
+              variant="quiet"
+              size="xs"
+              class="h-auto shrink-0 px-0 py-0 text-2xs font-medium text-muted-foreground hover:text-foreground"
+              onClick={() => {
+                location.hash = "/settings/backends";
+              }}
+            >
+              {t("startup.settings")}
+            </Button>
+          </div>
         </Show>
         {props.children}
       </div>

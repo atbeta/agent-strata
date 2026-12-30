@@ -1035,14 +1035,14 @@ function ToolCallCard(props: {
             )}
           </Show>
           <span
-            class={cn("inline-flex shrink-0 text-muted-foreground transition-transform", canCopy() && "ml-7")}
+            class={cn("inline-flex shrink-0 text-muted-foreground transition-transform", canCopy() && "ml-8")}
             style={{ transform: open() ? "none" : "rotate(-90deg)" }}
           >
             <Icon name="chevron" class="size-3" />
           </span>
         </ListRow>
         <Show when={canCopy()}>
-          <div class="tool-copy pointer-events-none absolute right-7 top-1/2 flex -translate-y-1/2 opacity-0 transition-opacity group-hover/tool:pointer-events-auto group-hover/tool:opacity-100 group-focus-within/tool:pointer-events-auto group-focus-within/tool:opacity-100">
+          <div class="tool-copy pointer-events-none absolute right-6 top-1/2 flex -translate-y-1/2 opacity-0 transition-opacity group-hover/tool:pointer-events-auto group-hover/tool:opacity-100 group-focus-within/tool:pointer-events-auto group-focus-within/tool:opacity-100">
             <CopyButton
               iconLabel={output() ? t("tool.copyOutput") : t("tool.copyCommand")}
               text={stripAnsi(output() || shellCommand() || "")}

@@ -1197,7 +1197,7 @@ export function SessionDetail(props: {
                 )}
               />
 
-              <div class="relative shrink-0">
+              <div class="session-dock-host relative shrink-0">
                 <Show
                   when={!replaying()}
                   fallback={

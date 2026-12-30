@@ -409,8 +409,9 @@ export function PromptNavigator(props: {
   return (
     <div
       ref={nav}
-      class="prompt-nav group absolute left-2 top-1/2 z-10 flex -translate-y-1/2 flex-col items-center"
+      class="prompt-nav group absolute top-1/2 z-10 flex -translate-y-1/2 flex-col items-center"
       style={{
+        left: "max(0.5rem, calc(50% - var(--reading-width, 48rem) / 2 - 4rem))",
         "--nav-count": props.entries.length,
         "--nav-row-size": `${rowPx()}px`,
         height: chrome()

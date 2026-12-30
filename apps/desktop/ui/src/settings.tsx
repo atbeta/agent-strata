@@ -161,17 +161,20 @@ function FontPicker(props: {
 function ThemeSwatch(props: { theme: Theme; scheme: ResolvedScheme }) {
   const colors = () => props.theme.swatch[props.scheme];
   return (
-    <span class="flex shrink-0 items-center -space-x-1" aria-hidden="true">
+    <span
+      class="inline-flex shrink-0 items-center -space-x-0.5 rounded-full bg-foreground/[0.06] p-[2px] ring-1 ring-border/70"
+      aria-hidden="true"
+    >
       <span
-        class="size-3 rounded-full ring-1 ring-inset ring-foreground/15"
+        class="size-3 rounded-full ring-1 ring-inset ring-foreground/25"
         style={{ background: colors().background }}
       />
       <span
-        class="size-3 rounded-full ring-1 ring-inset ring-foreground/15"
+        class="size-3 rounded-full ring-1 ring-inset ring-foreground/25"
         style={{ background: colors().surface }}
       />
       <span
-        class="size-3 rounded-full ring-1 ring-inset ring-foreground/15"
+        class="size-3 rounded-full ring-1 ring-inset ring-foreground/25"
         style={{ background: colors().accent }}
       />
     </span>
@@ -381,13 +384,10 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
   const navDividerBefore = new Set(["backends", "about"]);
 
   return (
-    // Anchored to the left edge rather than centred: a settings page is a
-    // document, and a fixed measure floating in the middle of a wide window
-    // reads as unfinished. The rail takes the space the measure used to waste.
-    <div ref={page} class="flex w-full flex-col items-start gap-5 px-5 py-6 @min-[880px]/main:flex-row @min-[880px]/main:gap-8 @min-[880px]/main:p-8">
+    <div ref={page} class="mx-auto flex w-full max-w-[78rem] flex-col items-start gap-5 px-5 py-6 @min-[880px]/main:flex-row @min-[880px]/main:gap-8 @min-[880px]/main:p-8">
       {/* Pin the flex item itself. A sticky nav in a wrapper of the same
           height has no room to travel. Narrow windows keep wrapping tabs. */}
-      <div class="w-full shrink-0 @min-[880px]/main:sticky @min-[880px]/main:top-8 @min-[880px]/main:w-fit @min-[880px]/main:min-w-44">
+      <div class="w-full shrink-0 @min-[880px]/main:sticky @min-[880px]/main:top-8 @min-[880px]/main:w-fit @min-[880px]/main:min-w-44 @min-[880px]/main:border-r @min-[880px]/main:border-border/55 @min-[880px]/main:pr-6">
         <nav class="flex flex-wrap gap-1 @min-[880px]/main:flex-col @min-[880px]/main:gap-0.5" role="tablist" aria-label={t("settings.title")}>
           <For each={SETTINGS_SECTIONS}>
             {(item, index) => (
@@ -429,7 +429,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
       </div>
 
       <div class={`w-full min-w-0 flex-1 ${wideSection() ? "max-w-5xl" : "max-w-3xl"}`}>
-        <header class="mb-6 border-b border-border/60 pb-3.5">
+        <header class="mb-6 border-b border-border/60 pt-1 pb-3.5">
           <h1 class="text-base font-semibold tracking-tight text-foreground">
             {t(activeMeta().label)}
           </h1>

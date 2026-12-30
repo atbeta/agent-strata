@@ -567,11 +567,11 @@ textarea {
   /* Share the live outline's gutter with the dock. A split has one shared
      dock, so only a single or maximised transcript can set its inset. */
   [data-with-outline],
-  .transcript-view:has(> [data-with-outline]) + .session-dock,
-  .pane-stage:has([data-zoomed-pane] [data-with-outline]) + .session-dock {
+  .transcript-view:has(> [data-with-outline]) + :is(.session-dock, .session-dock-host),
+  .pane-stage:has([data-zoomed-pane] [data-with-outline]) + :is(.session-dock, .session-dock-host) {
     --outline-gutter: 2.75rem;
   }
-  .pane-stage:has([data-zoomed-pane]) + .session-dock {
+  .pane-stage:has([data-zoomed-pane]) + :is(.session-dock, .session-dock-host) {
     /* PaneStage's p-2.5 and the pane border. */
     --pane-inset: calc(0.625rem + 1px);
   }
@@ -580,7 +580,7 @@ textarea {
   .jump-to-latest {
     bottom: 0.5rem;
   }
-  .transcript-view:has(+ .session-dock) > .jump-to-latest {
+  .transcript-view:has(+ :is(.session-dock, .session-dock-host)) > .jump-to-latest {
     bottom: -1rem;
   }
   .reading-column {

@@ -198,7 +198,11 @@ export function TranscriptView(props: {
 
   const paneKey = () => layoutKey(props.paneId, props.sessionId);
   return (
-    <div class={`transcript-view relative flex flex-1 flex-col ${props.class ?? ""}`} ref={(el) => (column = el)}>
+    <div
+      class={`transcript-view relative flex flex-1 flex-col ${props.class ?? ""}`}
+      style={{ "--reading-width": `${contentW()}px` }}
+      ref={(el) => (column = el)}
+    >
       {/* Each replay starts at its own tail, even after scrolling up or
           selecting another event in the same turn. Keep its partial row
           heights and reading out of the live pane's cache. */}
@@ -487,7 +491,7 @@ export function TranscriptView(props: {
               />
               <div
                 aria-hidden="true"
-                class="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-background via-background/75 to-transparent"
+                class="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-background via-background/85 to-transparent"
               />
 
               <Show when={showNav()}>
@@ -516,7 +520,7 @@ export function TranscriptView(props: {
                     size="icon"
                     aria-label={t("nav.latest")}
                     aria-description={props.generating ? t("status.running") : undefined}
-                    class="group/latest surface-popover size-8 rounded-full border border-border/80 bg-card/95 text-foreground/80 hover:bg-card hover:text-foreground"
+                    class="group/latest surface-popover size-8 rounded-full border border-input bg-popover text-foreground/85 hover:border-foreground/25 hover:bg-popover hover:text-foreground"
                     onClick={() => {
                       wheel?.cancel();
                       owner.toLatest();
