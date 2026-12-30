@@ -18,7 +18,7 @@ import { createEffect, createMemo, createSignal, onCleanup, Show, untrack, type 
 import type { ContentBlock, SearchHit, Turn } from "./api";
 import { clearSearchTarget, locateHit, searchTarget, searchTerms } from "./search-target";
 import { revealHit } from "./search-reveal";
-import { Virtual } from "./virtual";
+import { Virtual, type MissedHeight } from "./virtual";
 import { warmMarkdown } from "./md";
 import { readThinkingOpen } from "./thinking";
 import { createRowLayout } from "./row-layout";
@@ -49,6 +49,7 @@ import { t } from "./i18n";
 import { createIds } from "./turn-ids";
 import { estimateSegmentHeight, turnSegments, type TurnPart, type TurnSegment } from "./turn-segments";
 import { explain, fadeSignal } from "./errors";
+import { recordError } from "./error-log";
 import { PathActions, resolveTarget, revealResolved, type PathApi } from "./path-link";
 
 export interface TranscriptApi {
@@ -75,6 +76,9 @@ type PathNotice = { text: string; x: number; y: number; centered: boolean };
  * sentence, short enough that it is not there when they look again.
  */
 const NOTICE_MS = 4_000;
+
+/** One missed-height record a minute is enough to know the safety net fired. */
+const MISSED_HEIGHT_LOG_MS = 60_000;
 
 export function TranscriptView(props: {
   paneId: string;
@@ -380,6 +384,22 @@ export function TranscriptView(props: {
             untrack(() => handle.jumpToHit(target.hit, target.query));
           });
 
+          // The repair already happened by the time this fires; the record is
+          // for knowing how often the observer missed, not for fixing the row.
+          let missedHeightLoggedAt: number | undefined;
+          const logMissedHeight = (m: MissedHeight) => {
+            const at = Date.now();
+            if (missedHeightLoggedAt !== undefined && at - missedHeightLoggedAt < MISSED_HEIGHT_LOG_MS) return;
+            missedHeightLoggedAt = at;
+            untrack(() => {
+              recordError({
+                kind: "error",
+                error: "transcript row height changed without a ResizeObserver report",
+                where: `sessionId=${props.sessionId} rowId=${m.id} laid=${m.laid} real=${m.real} via=${m.via} sinceReport=${m.sinceReport ?? "never"} following=${owner.following()} generating=${props.generating} gesturing=${gesturing()} document.visibilityState=${document.visibilityState}`,
+              });
+            });
+          };
+
           return (
             <DisclosureContext.Provider value={readDisclosure(key)}>
               <PathActions.Provider value={pathApi}>
@@ -437,6 +457,7 @@ export function TranscriptView(props: {
                           }}
                           viewport={owner.viewport}
                           warm={warmSegment}
+                          missed={logMissedHeight}
                         >
                           {(seg) => (
                             <div data-turn-id={seg().turn.turn_id} data-row-id={seg().id}>

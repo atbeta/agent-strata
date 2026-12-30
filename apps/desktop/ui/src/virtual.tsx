@@ -4,6 +4,18 @@ import { stableKeys } from "./keyed";
 import { aheadOrder, mountedRange, type Range } from "./virtual-window";
 import type { RowLayout } from "./row-layout";
 
+/** A mounted row whose height had moved without a ResizeObserver report. */
+export interface MissedHeight {
+  id: string;
+  laid: number;
+  real: number;
+  via: "mount" | "audit";
+  sinceReport: number | undefined;
+}
+
+/** At most one re-read of the mounted rows per this long, and only after something changed. */
+const AUDIT_MS = 1_000;
+
 /**
  * Windowed list for rows of unknown height — a renderer only.
  *
@@ -36,6 +48,8 @@ export function Virtual<T>(props: {
    * height change can never be mistaken for a scroll.
    */
   commit: (heights: ReadonlyMap<string, number>) => void;
+  /** A mounted row's height had moved and the observer never said so. Already corrected; this is for the record. */
+  missed?: (m: MissedHeight) => void;
   /** Scroll offset the window is built on, list-relative. */
   top: () => number;
   /** Height of the scrolling ancestor. */
@@ -71,6 +85,75 @@ export function Virtual<T>(props: {
    * element renders one row for its whole life and its id never goes stale.
    */
   const observed = new Map<Element, string>();
+  /** When the observer last said anything, for the record a missed height leaves. */
+  let lastReport: number | undefined;
+  type Suspect = MissedHeight & { frames: number };
+  const suspects = new Map<Element, Suspect>();
+  let confirming = 0;
+  let auditTimer: ReturnType<typeof setTimeout> | undefined;
+  const confirmSuspects = () => {
+    confirming = 0;
+    const due: [Element, Suspect][] = [];
+    for (const [el, suspect] of suspects) {
+      if (!el.isConnected || !observed.has(el)) {
+        suspects.delete(el);
+        continue;
+      }
+      suspect.frames -= 1;
+      if (suspect.frames <= 0) due.push([el, suspect]);
+    }
+    for (const [el, suspect] of due) {
+      suspects.delete(el);
+      props.missed?.(suspect);
+    }
+    // A suspect added while this chain was pending starts at three frames, so
+    // it cannot be confirmed on the frame that was already owed to an older one.
+    if (suspects.size) confirming = requestAnimationFrame(confirmSuspects);
+  };
+  const armConfirmation = () => {
+    if (!confirming && suspects.size) confirming = requestAnimationFrame(confirmSuspects);
+  };
+  const remeasure = (via: "mount" | "audit") => {
+    const reads: { el: Element; id: string; h: number }[] = [];
+    // Every height first, then every layout question. Interleaving the two
+    // makes each comparison pay for the layout the previous read invalidated.
+    for (const [el, id] of observed) {
+      if (!el.isConnected) continue;
+      const h = (el as HTMLElement).offsetHeight;
+      if (!h) continue;
+      reads.push({ el, id, h });
+    }
+    let next: Map<string, number> | undefined;
+    const now = Date.now();
+    for (const { el, id, h } of reads) {
+      if (!props.layout.isMeasured(id)) {
+        next ??= new Map();
+        next.set(id, h);
+        continue;
+      }
+      const index = props.layout.indexOf(id);
+      if (index < 0) continue;
+      const laid = props.layout.heightOf(index);
+      // offsetHeight is rounded while the observer's heights are fractional;
+      // anything under a pixel is the same measurement in another unit.
+      if (Math.abs(h - laid) < 1) continue;
+      next ??= new Map();
+      next.set(id, h);
+      const pending = suspects.get(el);
+      suspects.set(el, {
+        id,
+        laid,
+        real: h,
+        via,
+        sinceReport: lastReport === undefined ? undefined : Math.round(now - lastReport),
+        // A second read of the same suspicion must not keep moving its
+        // confirmation away; only a genuinely new suspect starts at three.
+        frames: pending?.frames ?? 3,
+      });
+    }
+    if (next) props.commit(next);
+    armConfirmation();
+  };
   /**
    * Built before the JSX, not in onMount. Element refs run while the returned
    * markup is being created, so an observer that only existed after mount left
@@ -82,8 +165,12 @@ export function Virtual<T>(props: {
    * watched correctly.
    */
   const ro = new ResizeObserver((entries) => {
+    lastReport = Date.now();
     let next: Map<string, number> | undefined;
     for (const e of entries) {
+      // Any report for the element answers the suspicion, even one this pass
+      // otherwise has no use for: the point is that the observer is alive.
+      suspects.delete(e.target);
       const id = observed.get(e.target);
       if (id === undefined) continue;
       const h = e.borderBoxSize?.[0]?.blockSize ?? (e.target as HTMLElement).offsetHeight;
@@ -192,6 +279,9 @@ export function Virtual<T>(props: {
   onCleanup(() => {
     ro.disconnect();
     observed.clear();
+    if (auditTimer !== undefined) clearTimeout(auditTimer);
+    if (confirming) cancelAnimationFrame(confirming);
+    suspects.clear();
     for (const cancel of queued.values()) cancel();
     queued.clear();
   });
@@ -205,30 +295,46 @@ export function Virtual<T>(props: {
       // One commit for the whole pass. Committing inside the loop gave each
       // row its own invalidation, and every one rebuilt the prefix sum and
       // re-ran the owner's apply effect — N forced layouts on the scroll path.
-      let next: Map<string, number> | undefined;
+      let unmeasured = false;
       for (const [el, id] of [...observed]) {
         if (!el.isConnected) {
           ro.unobserve(el);
           observed.delete(el);
           continue;
         }
-        // A mounted row that has no measurement is being positioned from the
-        // estimate, and the estimate is a guess about a row's height, not a
-        // layout: a guess well under a turn that renders at several hundred
-        // prints the row on top of its neighbours. The observer is best-effort
-        // — an entry can be dropped if the element left `observed` before the
-        // callback was delivered, and `unobserve` above can remove a node Solid
-        // is still holding — and once that happens there may be no further
-        // resize to report. So a mounted row without a measurement is read here
-        // rather than waited on. Anything read too early, the observer corrects.
-        if (props.layout.isMeasured(id)) continue;
-        const h = (el as HTMLElement).offsetHeight;
-        if (!h) continue;
-        next ??= new Map();
-        next.set(id, h);
+        if (!props.layout.isMeasured(id)) unmeasured = true;
       }
-      if (next) props.commit(next);
+      // A mounted row that has no measurement is being positioned from the
+      // estimate, and the estimate is a guess about a row's height, not a
+      // layout: a guess well under a turn that renders at several hundred
+      // prints the row on top of its neighbours. The observer is best-effort
+      // — an entry can be dropped if the element left `observed` before the
+      // callback was delivered, and `unobserve` above can remove a node Solid
+      // is still holding — and once that happens there may be no further
+      // resize to report. So a mounted row without a measurement is read here
+      // rather than waited on; the measured rows are read in the same pass,
+      // because a lost report otherwise leaves one stale until it remounts.
+      // Anything read too early, the observer corrects. When no row is
+      // unmeasured there is no pass at all: that is the scroll path, and an
+      // extra forced layout there is a regression, not insurance.
+      if (unmeasured) remeasure("mount");
     });
+  });
+
+  // The mount pass only runs when the window moves. A row already in it can
+  // still change silently — an image finishes, a font settles — so the list
+  // re-reads itself after activity. This is a throttle rather than a debounce:
+  // a streaming reply changes something constantly, and waiting for quiet
+  // would mean never auditing the rows that change most.
+  createEffect(() => {
+    void props.items;
+    windowIds();
+    props.layout.offsets();
+    if (auditTimer !== undefined) return;
+    auditTimer = setTimeout(() => {
+      auditTimer = undefined;
+      remeasure("audit");
+    }, AUDIT_MS);
   });
 
   return (
