@@ -311,8 +311,11 @@ export async function connectOpencode(opts: TransportOptions & {
   // through: no attempt tracking, no filtering, no recovery path.
   const recoveryEnabled = opts.apiVersion !== "v2" && opts.resetInstance !== undefined;
   const promptAttempts = new Map<string, PromptAttempt>();
-  /** Prompts without a message id still need to arm the directory on abort. */
-  const looseAttempts = new Map<string, { directory?: string; aborted?: boolean }>();
+  /** A session's known directory, for untracked prompts and live-output healing. */
+  const sessionDirectories = new Map<string, string | undefined>();
+  /** Prompt start and last live assistant output, for untracked aborts. */
+  const sessionPromptAt = new Map<string, number>();
+  const sessionOutputAt = new Map<string, number>();
   const suppressedMessages = new Set<string>();
   /**
    * Directories where an early abort has been seen without any assistant
@@ -684,19 +687,14 @@ export async function connectOpencode(opts: TransportOptions & {
   );
 
   /**
-   * Clear a loose prompt's suspect state when live assistant output proves the
-   * directory is healthy. History/replace writes never reach this path.
+   * Clear a session directory's suspect state when live assistant output
+   * proves it healthy. History/replace writes never reach this path.
    */
   function noteLooseLiveOutput(evt: Event): void {
-    if (!recoveryEnabled || looseAttempts.size === 0) return;
+    if (!recoveryEnabled) return;
     const sid = (evt.properties as { sessionID?: unknown } | undefined)?.sessionID;
-    if (typeof sid !== "string" || !looseAttempts.has(sid)) return;
+    if (typeof sid !== "string" || !sessionDirectories.has(sid)) return;
     const props = evt.properties as Record<string, unknown>;
-    if (evt.type === "session.idle" || (evt.type === "session.status" && (props.status as { type?: unknown } | undefined)?.type === "idle")) {
-      const loose = looseAttempts.get(sid);
-      if (loose && !loose.aborted) looseAttempts.delete(sid);
-      return;
-    }
     const roleOf = (messageID: unknown) =>
       typeof messageID === "string" ? mapper.sessions.get(sid)?.messages.get(messageID)?.role : undefined;
     let output = false;
@@ -730,10 +728,8 @@ export async function connectOpencode(opts: TransportOptions & {
       }
     }
     if (!output) return;
-    const loose = looseAttempts.get(sid);
-    if (!loose) return;
-    suspectDirectories.delete(directoryKey(loose.directory));
-    looseAttempts.delete(sid);
+    sessionOutputAt.set(sid, Date.now());
+    suspectDirectories.delete(directoryKey(sessionDirectories.get(sid)));
   }
 
   await runOpencodeStream({
@@ -1130,7 +1126,9 @@ export async function connectOpencode(opts: TransportOptions & {
       abort.abort();
       ingestor.stop();
       promptAttempts.clear();
-      looseAttempts.clear();
+      sessionDirectories.clear();
+      sessionPromptAt.clear();
+      sessionOutputAt.clear();
       suppressedMessages.clear();
       directoryResets.clear();
       clearInterval(restoreTimer);
@@ -1165,9 +1163,10 @@ export async function connectOpencode(opts: TransportOptions & {
     ) {
       const messageId = promptOpts?.messageId;
       const directory = promptOpts?.directory ?? opts.directory;
+      const startedAt = Date.now();
       if (recoveryEnabled) {
-        if (messageId) looseAttempts.delete(sessionID);
-        else looseAttempts.set(sessionID, { directory });
+        sessionDirectories.set(sessionID, directory);
+        if (!messageId) sessionPromptAt.set(sessionID, startedAt);
       }
       const attempt =
         recoveryEnabled && messageId && !promptAttempts.has(messageId)
@@ -1186,6 +1185,7 @@ export async function connectOpencode(opts: TransportOptions & {
       if (attempt) promptAttempts.set(attempt.messageId, attempt);
       try {
         const sent = await sendPromptOnce(sessionID, parts, promptOpts);
+        if (recoveryEnabled && messageId && sent) sessionPromptAt.set(sessionID, startedAt);
         if (!sent && attempt) removeAttempt(attempt);
       } catch (error) {
         if (isAbortOrTimeout(error)) {
@@ -1194,7 +1194,7 @@ export async function connectOpencode(opts: TransportOptions & {
           suspectDirectories.add(directoryKey(directory));
         }
         if (attempt && !attempt.retrying) removeAttempt(attempt);
-        if (recoveryEnabled && !messageId && !isAbortOrTimeout(error)) looseAttempts.delete(sessionID);
+        if (recoveryEnabled && !messageId && !isAbortOrTimeout(error)) sessionPromptAt.delete(sessionID);
         throw error;
       }
     },
@@ -1371,21 +1371,23 @@ export async function connectOpencode(opts: TransportOptions & {
     },
     async abort(sessionID: string, directory?: string) {
       const dir = directory ?? opts.directory;
-      let sawAttempt = false;
+      let tracked = false;
       for (const attempt of promptAttempts.values()) {
         if (attempt.sessionID !== sessionID) continue;
-        sawAttempt = true;
+        tracked = true;
         attempt.aborted = true;
         // Still holding an attempt means no assistant output has landed, so
         // this is the early-cancel shape that can poison a 1.x instance.
         suspectDirectories.add(directoryKey(attempt.directory));
       }
-      if (!sawAttempt) {
-        const loose = looseAttempts.get(sessionID);
-        if (loose && !loose.aborted) {
-          loose.aborted = true;
-          suspectDirectories.add(directoryKey(loose.directory));
-        }
+      const sessionDirectory = sessionDirectories.get(sessionID) ?? directory ?? opts.directory;
+      const startedAt = sessionPromptAt.get(sessionID);
+      const untrackedWithoutOutput =
+        !tracked &&
+        startedAt !== undefined &&
+        (sessionOutputAt.get(sessionID) ?? 0) < startedAt;
+      if (untrackedWithoutOutput && sessionDirectory !== undefined) {
+        suspectDirectories.add(directoryKey(sessionDirectory));
       }
       console.info("opencode abort requested:", { sessionID, directory: dir });
       const started = performance.now();
