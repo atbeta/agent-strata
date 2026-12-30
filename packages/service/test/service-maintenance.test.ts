@@ -88,13 +88,15 @@ describe("store and diagnostics summary", () => {
         ),
       ]);
       const body = (await fetch(`${base}/workspaces`).then((r) => r.json())) as {
-        workspaces: { directory: string; sessions: number; dormant?: boolean }[];
+        workspaces: { directory: string; sessions: number; last_ts?: string; dormant?: boolean }[];
       };
       const row = (directory: string) => body.workspaces.find((w) => w.directory === directory);
-      expect(row("/repo")).toMatchObject({ sessions: 2 });
+      expect(row("/repo")).toMatchObject({ sessions: 2, last_ts: "2026-01-02T00:00:00Z" });
       expect(row("/repo")?.dormant).toBeUndefined();
       expect(row("/archived")).toMatchObject({ sessions: 0, dormant: true });
+      expect(row("/archived")?.last_ts).toBeUndefined();
       expect(row("/gone")).toMatchObject({ sessions: 0, dormant: true });
+      expect(row("/gone")?.last_ts).toBeUndefined();
       const page = (await fetch(
         `${base}/sessions?roots=1&limit=50&workspace=${encodeURIComponent("/repo")}`,
       ).then((r) => r.json())) as { sessions: { summary: { session_id: string } }[] };

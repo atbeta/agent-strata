@@ -615,3 +615,113 @@ test("a background session that finishes revalidates its cached view", async () 
   await vi.waitFor(() => expect(peekView(id)?.view.busy).toBe(false));
   expect(urls.some((url) => url.includes("/sessions/opencode%3Abg-cache-finish/view?tail=3"))).toBe(true);
 });
+
+test("expanding the last off-page directory keeps the project order stable", async () => {
+  const recent: SessionRow = {
+    ...row,
+    summary: { ...row.summary, session_id: "opencode:recent", workspace: "/recent", last_ts: "2026-03-01T00:00:00Z" },
+  };
+  const midRow: SessionRow = {
+    ...row,
+    summary: { ...row.summary, session_id: "opencode:mid", workspace: "/mid", last_ts: "2026-02-01T00:00:00Z" },
+  };
+  const oldestRow: SessionRow = {
+    ...row,
+    summary: { ...row.summary, session_id: "opencode:oldest", workspace: "/oldest", last_ts: "2026-01-01T00:00:00Z" },
+  };
+  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("workspace=%2Foldest")) return Promise.resolve(Response.json({ sessions: [oldestRow], more: false }));
+    if (url.includes("workspace=%2Fmid")) return Promise.resolve(Response.json({ sessions: [midRow], more: false }));
+    return Promise.resolve(
+      Response.json({
+        sessions: [recent],
+        aggregate: { total: { cost_usd: 0, input: 0, output: 0 } },
+        more: true,
+      }),
+    );
+  });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  let ctl: SessionListCtl | undefined;
+  dispose = render(() => {
+    ctl = useSessionList({
+      extraDirs: () => ["/oldest", "/empty", "/mid"],
+      dirSessions: () => new Map([["/recent", 1], ["/mid", 2], ["/oldest", 3]]),
+      dirLastTs: () =>
+        new Map([
+          ["/recent", "2026-03-01T00:00:00Z"],
+          ["/mid", "2026-02-01T00:00:00Z"],
+          ["/oldest", "2026-01-01T00:00:00Z"],
+        ]),
+      clock: () => 0,
+      activeId: () => undefined,
+    });
+    return <></>;
+  }, host);
+  await vi.waitFor(() =>
+    expect(ctl!.groups().map((g) => g.key)).toEqual(["/recent", "/mid", "/oldest", "/empty"]),
+  );
+
+  await ctl!.loadDirectory("/oldest");
+  expect(ctl!.groups().map((g) => g.key)).toEqual(["/recent", "/mid", "/oldest", "/empty"]);
+  expect(ctl!.groups().find((g) => g.key === "/oldest")?.rows.map((r) => r.summary.session_id)).toEqual([
+    "opencode:oldest",
+  ]);
+
+  await ctl!.loadDirectory("/mid");
+  expect(ctl!.groups().map((g) => g.key)).toEqual(["/recent", "/mid", "/oldest", "/empty"]);
+});
+
+test("expanding an off-page directory whose newest session is pinned does not move it", async () => {
+  const pinnedInA: SessionRow = {
+    ...row,
+    summary: { ...row.summary, session_id: "opencode:a-pin", workspace: "/proj-a", last_ts: "2026-03-01T00:00:00Z" },
+  };
+  const olderInA: SessionRow = {
+    ...row,
+    summary: { ...row.summary, session_id: "opencode:a-old", workspace: "/proj-a", last_ts: "2026-01-01T00:00:00Z" },
+  };
+  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("workspace=%2Fproj-a")) {
+      return Promise.resolve(Response.json({ sessions: [pinnedInA, olderInA], more: false }));
+    }
+    return Promise.resolve(
+      Response.json({
+        sessions: [pinnedInA],
+        aggregate: { total: { cost_usd: 0, input: 0, output: 0 } },
+        more: true,
+      }),
+    );
+  });
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  let ctl: SessionListCtl | undefined;
+  dispose = render(() => {
+    ctl = useSessionList({
+      extraDirs: () => ["/proj-a", "/proj-b"],
+      dirSessions: () => new Map([["/proj-a", 2], ["/proj-b", 1]]),
+      dirLastTs: () =>
+        new Map([
+          ["/proj-a", "2026-03-01T00:00:00Z"],
+          ["/proj-b", "2026-02-01T00:00:00Z"],
+        ]),
+      clock: () => 0,
+      activeId: () => undefined,
+    });
+    return <></>;
+  }, host);
+  await vi.waitFor(() => expect(ctl!.groups().map((g) => g.key)).toEqual(["/proj-a", "/proj-b"]));
+
+  ctl!.togglePinned("opencode:a-pin");
+  await vi.waitFor(() =>
+    expect(ctl!.groups().map((g) => g.key)).toEqual(["__pinned__", "/proj-a", "/proj-b"]),
+  );
+
+  await ctl!.loadDirectory("/proj-a");
+  expect(ctl!.groups().map((g) => g.key)).toEqual(["__pinned__", "/proj-a", "/proj-b"]);
+  expect(ctl!.groups().find((g) => g.key === "/proj-a")?.rows.map((r) => r.summary.session_id)).toEqual([
+    "opencode:a-old",
+  ]);
+});

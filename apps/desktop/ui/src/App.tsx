@@ -116,6 +116,7 @@ export function App() {
     projectPins: ws.projectPins,
     hiddenDirs: ws.hiddenDirs,
     dirSessions: () => ws.dirSessions(),
+    dirLastTs: () => ws.dirLastTs(),
     dormantDirs: () => ws.dormantDirs(),
     keepDir: () => ws.lastDir() ?? undefined,
     isWorktree: (dir) => ws.worktreeOf(dir) !== undefined,

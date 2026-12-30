@@ -222,14 +222,16 @@ export interface Store {
     origin?: string;
   }[];
   /**
-   * Visible root sessions per directory, and the directories with none left.
+   * Visible root sessions per directory, their latest timestamp, and the
+   * directories with none left.
    *
    * The sidebar pages the newest roots, and a directory whose sessions are all
    * older than that page would otherwise look empty. `sessions` is the tally
    * of the roots that page would show — not archived, not deleted, not a
-   * child — so the directory can say how many it holds without projecting
-   * every session. Archived and deleted live on `session.updated` and
-   * `session.deleted`; a later update clears a deletion, the same way the
+   * child — and `lastTs` is the latest `last_ts` among those roots, so the
+   * directory can say how many it holds and keep its recency place without
+   * projecting every session. Archived and deleted live on `session.updated`
+   * and `session.deleted`; a later update clears a deletion, the same way the
    * projection does when a backend speaks for the session again.
    *
    * `dormant` is a directory whose roots are all archived or deleted. That is
@@ -238,6 +240,7 @@ export interface Store {
    */
   workspaceTallies(opts?: { exceptOrigins?: readonly string[] }): {
     sessions: Map<string, number>;
+    lastTs: Map<string, string>;
     dormant: Set<string>;
   };
   search(

@@ -32,7 +32,7 @@ import {
 import { t } from "./i18n";
 import { explain, fadeSignal } from "./errors";
 import { displayTitle } from "./session-title";
-import { compareProjectRows, rememberBusySince } from "./session-order";
+import { compareProjectEntries, compareProjectRows, rememberBusySince } from "./session-order";
 import { windowTitle } from "./permission-card";
 import { inDesktopShell } from "./shell";
 import {
@@ -151,6 +151,14 @@ export function useSessionList(opts: {
    * keeps it from being drawn as a place that never held a session.
    */
   dirSessions?: () => ReadonlyMap<string, number>;
+  /**
+   * Latest visible root timestamp per directory, from the workspace list.
+   *
+   * Lets off-page directories sit in their true recency position before their
+   * rows are fetched, so expanding a lower directory never jumps it past
+   * unloaded siblings.
+   */
+  dirLastTs?: () => ReadonlyMap<string, string>;
   /** Directories whose roots are all archived or deleted — not places to list. */
   dormantDirs?: () => ReadonlySet<string>;
   /** The project the reader is standing in — a lens never takes it away. */
@@ -486,9 +494,15 @@ export function useSessionList(opts: {
     // with a project group's rows alone would claim there is always more to
     // load in a project that has a pinned session.
     const loadedByWs = new Map<string, number>();
+    const loadedLastTsByWs = new Map<string, string>();
     for (const row of rows) {
       const ws = sessionWorkspace(row) ?? "";
       loadedByWs.set(ws, (loadedByWs.get(ws) ?? 0) + 1);
+      const ts = row.summary.last_ts;
+      if (ts) {
+        const prev = loadedLastTsByWs.get(ws);
+        if (!prev || ts > prev) loadedLastTsByWs.set(ws, ts);
+      }
     }
 
     // Three lanes, each row in exactly one: pinned first, then what is waiting
@@ -531,7 +545,7 @@ export function useSessionList(opts: {
     out.push(
       ...(lensNow.groupBy === "day"
         ? dayGroups(loose, lensNow, now)
-        : projectGroups(loose, lensNow, now, loadedByWs)),
+        : projectGroups(loose, lensNow, now, loadedByWs, loadedLastTsByWs)),
     );
     return out;
   };
@@ -542,6 +556,7 @@ export function useSessionList(opts: {
     lensNow: ProjectLens,
     now: number,
     loadedByWs: ReadonlyMap<string, number>,
+    loadedLastTsByWs: ReadonlyMap<string, string>,
   ): SidebarGroup[] => {
     const byWs = new Map<string, SessionRow[]>();
     for (const s of rest) {
@@ -553,21 +568,18 @@ export function useSessionList(opts: {
     for (const list of byWs.values()) {
       list.sort((a, b) => compareProjectRows(a, b, busySince));
     }
-    const sorted = [...byWs.entries()].sort((a, b) => {
-      const firstA = a[1][0];
-      const firstB = b[1][0];
-      return firstA && firstB ? compareProjectRows(firstA, firstB, busySince) : 0;
-    });
     // A project with no sessions still gets a group — the service's workspace
     // list and the reader's own additions are places work can start, and a
     // "+" needs somewhere to point. One the page did not reach is not that:
     // `held` is how many roots it actually has.
     const counts = opts.dirSessions?.();
+    const lastTs = opts.dirLastTs?.();
     const dormant = opts.dormantDirs?.();
     const standing = opts.keepDir?.();
     const fresh = opts.freshDirs?.() ?? [];
     const freshIndex = new Map(fresh.map((dir, i) => [dir, i]));
     const freshEmpty: [string, SessionRow[]][] = [];
+    const sorted: [string, SessionRow[]][] = [...byWs.entries()];
     for (const dir of opts.extraDirs()) {
       if (!dir || byWs.has(dir) || hiddenProject(dir)) continue;
       // The place a new session is aimed at stays, even when its old roots are all archived.
@@ -583,6 +595,12 @@ export function useSessionList(opts: {
         sorted.push([dir, []]);
       }
     }
+    const orderEntry = ([ws, list]: [string, SessionRow[]]) => ({
+      dir: ws,
+      first: list[0],
+      lastTs: loadedLastTsByWs.get(ws) ?? (ws ? lastTs?.get(ws) : undefined),
+    });
+    sorted.sort((a, b) => compareProjectEntries(orderEntry(a), orderEntry(b), busySince));
     if (freshEmpty.length > 0) {
       freshEmpty.sort((a, b) => (freshIndex.get(b[0]) ?? 0) - (freshIndex.get(a[0]) ?? 0));
       sorted.unshift(...freshEmpty);

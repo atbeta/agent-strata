@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  compareProjectEntries,
   compareProjectRows,
   rememberBusySince,
+  type ProjectOrderEntry,
   type SessionOrderRow,
 } from "./session-order";
 
@@ -105,5 +107,40 @@ describe("project session order", () => {
 
     const idle = [row("b", "2026-10-30T12:00:00.000Z"), row("a", "2026-10-30T12:00:00.000Z")];
     expect(order(idle, busySince)).toEqual(["a", "b"]);
+  });
+});
+
+describe("project directory order", () => {
+  const orderDirs = (entries: readonly ProjectOrderEntry[], busySince: ReadonlyMap<string, string>) =>
+    [...entries].sort((a, b) => compareProjectEntries(a, b, busySince)).map((e) => e.dir);
+
+  test("orders loaded and off-page directories together by recency and keeps empty ones after", () => {
+    const busySince = new Map<string, string>();
+    const entries: ProjectOrderEntry[] = [
+      { dir: "/empty-b" },
+      { dir: "/oldest", lastTs: "2026-01-01T00:00:00.000Z" },
+      { dir: "/empty-a" },
+      { dir: "/mid", lastTs: "2026-02-01T00:00:00.000Z" },
+      { dir: "/recent", first: row("r1", "2026-03-01T00:00:00.000Z"), lastTs: "2026-03-01T00:00:00.000Z" },
+    ];
+    expect(orderDirs(entries, busySince)).toEqual(["/recent", "/mid", "/oldest", "/empty-b", "/empty-a"]);
+
+    // Loading /oldest gives it a first row with the same timestamp — its place must not move.
+    const expanded = entries.map((e) =>
+      e.dir === "/oldest" ? { ...e, first: row("o1", "2026-01-01T00:00:00.000Z") } : e,
+    );
+    expect(orderDirs(expanded, busySince)).toEqual(["/recent", "/mid", "/oldest", "/empty-b", "/empty-a"]);
+  });
+
+  test("keeps busy projects ahead of idle and off-page ones, breaking timestamp ties by dir", () => {
+    const busySince = new Map<string, string>();
+    const running = row("b1", "2026-01-01T00:00:00.000Z", true);
+    rememberBusySince(busySince, [running]);
+    const entries: ProjectOrderEntry[] = [
+      { dir: "/tie-b", lastTs: "2026-02-01T00:00:00.000Z" },
+      { dir: "/tie-a", first: row("z9", "2026-02-01T00:00:00.000Z"), lastTs: "2026-02-01T00:00:00.000Z" },
+      { dir: "/busy", first: running, lastTs: "2026-01-01T00:00:00.000Z" },
+    ];
+    expect(orderDirs(entries, busySince)).toEqual(["/busy", "/tie-a", "/tie-b"]);
   });
 });

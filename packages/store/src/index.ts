@@ -1022,7 +1022,7 @@ export function openStore(path: string | ":memory:", opts?: { migrationBackupDir
     },
 
     workspaceTallies({ exceptOrigins } = {}) {
-      let sql = `SELECT session_id, workspace FROM sessions
+      let sql = `SELECT session_id, workspace, last_ts FROM sessions
         WHERE parent_session_id IS NULL
           AND workspace IS NOT NULL
           AND workspace != ''
@@ -1033,10 +1033,15 @@ export function openStore(path: string | ":memory:", opts?: { migrationBackupDir
         sql += ` AND (origin IS NULL OR origin NOT IN (${exceptOrigins.map(() => "?").join(",")}))`;
         params.push(...exceptOrigins);
       }
-      const roots = db.query(sql).all(...params) as { session_id: string; workspace: string }[];
+      const roots = db.query(sql).all(...params) as {
+        session_id: string;
+        workspace: string;
+        last_ts: string | null;
+      }[];
       const sessions = new Map<string, number>();
+      const lastTs = new Map<string, string>();
       const dormant = new Set<string>();
-      if (roots.length === 0) return { sessions, dormant };
+      if (roots.length === 0) return { sessions, lastTs, dormant };
       const rootIds = new Set(roots.map((root) => root.session_id));
       // The partial index holds only these two types, so this does not read
       // transcripts. Root-hood is applied here: putting the session list in
@@ -1074,10 +1079,14 @@ export function openStore(path: string | ":memory:", opts?: { migrationBackupDir
           continue;
         }
         sessions.set(root.workspace, (sessions.get(root.workspace) ?? 0) + 1);
+        if (root.last_ts) {
+          const prev = lastTs.get(root.workspace);
+          if (!prev || root.last_ts > prev) lastTs.set(root.workspace, root.last_ts);
+        }
       }
       // One live root keeps the directory. Dormant is what has nothing left to show.
       for (const workspace of hidden) if (!sessions.has(workspace)) dormant.add(workspace);
-      return { sessions, dormant };
+      return { sessions, lastTs, dormant };
     },
 
     deletedSessions() {

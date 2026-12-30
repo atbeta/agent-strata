@@ -44,23 +44,29 @@ describe("store", () => {
   test("visible roots per directory skip archived, deleted, and child sessions", () => {
     const s = openStore(":memory:");
     s.append([
-      mk("live", "session.started", { workspace: "/repo" }),
-      mk("also", "session.started", { workspace: "/repo" }),
-      mk("boxed", "session.started", { workspace: "/old" }),
-      mk("boxed", "session.updated", { archived: true }),
-      mk("gone", "session.started", { workspace: "/gone" }),
-      mk("gone", "session.deleted", {}),
-      mk("back", "session.started", { workspace: "/back" }),
-      mk("back", "session.deleted", {}),
-      mk("back", "session.updated", { title: "back" }),
-      mk("child", "session.started", { workspace: "/repo", parent_session_id: "live" }),
-      mk("nowhere", "session.started", { workspace: "unknown" }),
+      mk("live", "session.started", { workspace: "/repo" }, "2026-01-01T00:00:00Z"),
+      mk("also", "session.started", { workspace: "/repo" }, "2026-01-02T00:00:00Z"),
+      mk("boxed", "session.started", { workspace: "/old" }, "2026-01-03T00:00:00Z"),
+      mk("boxed", "session.updated", { archived: true }, "2026-01-03T00:00:01Z"),
+      mk("gone", "session.started", { workspace: "/gone" }, "2026-01-04T00:00:00Z"),
+      mk("gone", "session.deleted", {}, "2026-01-04T00:00:01Z"),
+      mk("back", "session.started", { workspace: "/back" }, "2026-01-05T00:00:00Z"),
+      mk("back", "session.deleted", {}, "2026-01-05T00:00:01Z"),
+      mk("back", "session.updated", { title: "back" }, "2026-01-05T00:00:02Z"),
+      mk("child", "session.started", { workspace: "/repo", parent_session_id: "live" }, "2026-01-09T00:00:00Z"),
+      mk("nowhere", "session.started", { workspace: "unknown" }, "2026-01-10T00:00:00Z"),
     ]);
     const tally = s.workspaceTallies();
     expect(tally.sessions).toEqual(
       new Map([
         ["/repo", 2],
         ["/back", 1],
+      ]),
+    );
+    expect(tally.lastTs).toEqual(
+      new Map([
+        ["/repo", "2026-01-02T00:00:00Z"],
+        ["/back", "2026-01-05T00:00:02Z"],
       ]),
     );
     expect([...tally.dormant].sort()).toEqual(["/gone", "/old"]);

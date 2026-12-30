@@ -128,6 +128,15 @@ export function useWorkspace() {
     return map;
   };
 
+  /** Latest visible root timestamp per directory, so off-page directories keep their place when expanded. */
+  const dirLastTs = (): Map<string, string> => {
+    const map = new Map<string, string>();
+    for (const w of settled(wsList)?.workspaces ?? []) {
+      if (w.directory && typeof w.last_ts === "string" && w.last_ts) map.set(w.directory, w.last_ts);
+    }
+    return map;
+  };
+
   /**
    * Directories whose sessions are all archived or deleted.
    *
@@ -265,6 +274,7 @@ export function useWorkspace() {
     hiddenDirs,
     setProjectHidden,
     dirSessions,
+    dirLastTs,
     dormantDirs,
     worktreeOf,
     repoOf,

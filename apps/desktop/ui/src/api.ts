@@ -293,6 +293,8 @@ export interface WorkspaceInfo {
   repo?: string;
   /** Visible root sessions in this directory, including ones the sidebar page has not loaded. */
   sessions?: number;
+  /** Latest timestamp among visible root sessions in this directory, so off-page directories keep their recency order. */
+  last_ts?: string;
   /** Every root here is archived or deleted. The archive holds what is left; the project list does not. */
   dormant?: boolean;
 }
