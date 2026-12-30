@@ -41,6 +41,7 @@ export type Name =
   | "scroll-text"
   | "gear"
   | "more"
+  | "square-slash"
   | "terminal"
   | "globe"
   | "list"
@@ -550,6 +551,15 @@ function glyphFor(name: Name, cls: string | undefined): JSX.Element {
         <circle cx="5" cy="12" r="1" />
       </Glyph>
     );
+  // Lucide `square-slash` (24 grid, verbatim): slash commands (`/`) in the
+  // composer menu, pairing with `terminal` (`!`) right beneath it.
+  if (name === "square-slash")
+    return (
+      <Glyph class={cls} box="0 0 24 24" weight="2.25">
+        <rect width="18" height="18" x="3" y="3" rx="2" />
+        <line x1="9" x2="15" y1="15" y2="9" />
+      </Glyph>
+    );
   if (name === "terminal")
     return (
       <Glyph class={cls} box="0 0 24 24" weight="2.25">
@@ -872,12 +882,14 @@ function glyphFor(name: Name, cls: string | undefined): JSX.Element {
       </Glyph>
     );
   // Concentric rings with a filled centre: the mark a session goal is aimed at.
+  // Lucide `goal` (24 grid, verbatim): flag planted in target rings for
+  // session goals.
   if (name === "target")
     return (
-      <Glyph class={cls}>
-        <circle cx="8" cy="8" r="5.5" />
-        <circle cx="8" cy="8" r="2.75" />
-        <circle cx="8" cy="8" r="0.6" fill="currentColor" stroke="none" />
+      <Glyph class={cls} box="0 0 24 24" weight="2.25">
+        <path d="M12 13V2l8 4-8 4" />
+        <path d="M20.561 10.222a9 9 0 1 1-12.55-5.29" />
+        <path d="M8.002 9.997a5 5 0 1 0 8.9 2.02" />
       </Glyph>
     );
   // Lucide `pin` (24 grid, verbatim): a session kept in reach.

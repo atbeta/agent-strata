@@ -1405,7 +1405,7 @@ export function SessionComposer(props: {
                 id: "commands",
                 label: t("composer.actions.commands"),
                 detail: "/",
-                icon: "spark",
+                icon: "square-slash",
                 onSelect: () => c().startInput("/"),
               } satisfies ComposerAction]
             : []),

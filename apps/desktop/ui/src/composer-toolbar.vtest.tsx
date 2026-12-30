@@ -149,7 +149,7 @@ test("a composer without available actions has no empty plus menu", () => {
   expect(host.querySelector(`button[aria-label="${t("composer.actions")}"]`)).toBeNull();
 });
 
-test("context gauge sits beside the model controls before send, and disabled send stays muted", () => {
+test("context gauge sits just left of the model controls, and disabled send stays muted", () => {
   host = document.body.appendChild(document.createElement("div"));
   dispose = render(
     () => (
@@ -174,8 +174,8 @@ test("context gauge sits beside the model controls before send, and disabled sen
   const send = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("composer.type")}"]`)!;
 
   expect(perm.compareDocumentPosition(agent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(agent.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(model.compareDocumentPosition(ctx) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(ctx.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(agent.compareDocumentPosition(ctx) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(ctx.compareDocumentPosition(model) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(model.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(send.className).not.toContain("disabled:opacity-100");
 });

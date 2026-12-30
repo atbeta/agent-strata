@@ -64,6 +64,7 @@ export function ComposerToolbar(props: {
       {props.goal?.()}
       <span class="composer-wide-slot">{props.agent?.()}</span>
       <div class="ml-auto flex min-w-0 items-center gap-1">
+        <span class="mr-0.5 flex shrink-0 items-center">{props.context()}</span>
         <span class="min-w-0">{props.model?.()}</span>
         <span class="composer-wide-slot">{props.effort?.()}</span>
         <Show when={gear()}>
@@ -92,7 +93,6 @@ export function ComposerToolbar(props: {
             </Popover>
           </span>
         </Show>
-        {props.context()}
         <Show when={props.generating}>
           <Tip label={props.stopping ? t("composer.stopping") : t("composer.stop")}>
             <Button
