@@ -833,6 +833,7 @@ fn start_opencode_supervisor(
         // and only once, because each probe spawns the binary.
         let reprobed = Arc::new(AtomicBool::new(false));
         let wait_shutdown = shutdown.clone();
+        let wait_restart = restart.clone();
         let wait_slot = opencode.clone();
         let exited = Arc::new(AtomicBool::new(false));
         let wait_exited = exited.clone();
@@ -984,7 +985,7 @@ fn start_opencode_supervisor(
             move |d| {
                 let start = Instant::now();
                 while start.elapsed() < d {
-                    if wait_shutdown.load(Ordering::SeqCst) {
+                    if wait_shutdown.load(Ordering::SeqCst) || wait_restart.load(Ordering::SeqCst) {
                         return;
                     }
                     if let Ok(mut guard) = wait_slot.lock() {

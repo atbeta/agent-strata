@@ -283,4 +283,43 @@ describe("embedded reconcile", () => {
     const revived = await untilConnected(svc, fake.baseUrl, 12_000);
     expect(revived.connections).toHaveLength(1);
   }, 25_000);
+
+  test("a failed embedded attempt keeps placement=embed and clears once a live embedded server connects", async () => {
+    dir = tempDir();
+    fake = fakeOpencode();
+    const dead = Bun.serve({ port: 0, fetch: () => new Response() });
+    const deadUrl = `http://127.0.0.1:${dead.port}`;
+    dead.stop(true);
+    // Start with a dead embedded port so boot records an embedded failure.
+    svc = startService({
+      db: join(dir, "events.db"),
+      port: 0,
+      desktopDir: dir,
+      autoConnect: deadUrl,
+      autoConnectPlacement: "embed",
+      autoConnectTimeoutMs: -1,
+    });
+    const base = `http://127.0.0.1:${svc.port}`;
+    type ConnResp = {
+      connections: { baseUrl: string; placement?: string }[];
+      attempts: { endpoint: string; phase: string; placement?: string }[];
+    };
+    let before: ConnResp = { connections: [], attempts: [] };
+    for (let i = 0; i < 240; i++) {
+      before = (await fetch(`${base}/connections`).then((r) => r.json())) as ConnResp;
+      if (before.attempts.some((a) => a.endpoint === deadUrl && a.phase === "failed")) break;
+      await Bun.sleep(50);
+    }
+    expect(before.attempts).toEqual([
+      expect.objectContaining({ endpoint: deadUrl, phase: "failed", placement: "embed" }),
+    ]);
+
+    // Now the embedded server comes up on a different port: reconcile connects
+    // to the live port and clears the stale embedded attempt.
+    writeStatus(dir, "running", fake.baseUrl, "pair-fresh");
+    await untilConnected(svc, fake.baseUrl, 12_000);
+    const after = (await fetch(`${base}/connections`).then((r) => r.json())) as ConnResp;
+    expect(after.connections).toHaveLength(1);
+    expect(after.attempts).toEqual([]);
+  }, 25_000);
 });

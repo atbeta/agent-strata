@@ -1,4 +1,4 @@
-import { createEffect, createResource, createSignal, Show } from "solid-js";
+import { createEffect, createResource, createSignal, onCleanup, Show } from "solid-js";
 import {
   readOpencodeLaunch,
   saveOpencodeMode,
@@ -49,9 +49,23 @@ export function ManagedEngineRow(props: {
   const [initialApiVersion, setInitialApiVersion] = createSignal<OpencodeApiVersion>("v1");
   const [runtime, setRuntime] = createSignal<OpencodeRuntime>();
   const [runtimeBusy, setRuntimeBusy] = createSignal(false);
+  const [restarting, setRestarting] = createSignal<"restart" | "start" | undefined>();
   const [runtimeErr, setRuntimeErr] = fadeSignal("");
   const [runtimeNote, setRuntimeNote] = fadeSignal("");
   const [restartArmed, setRestartArmed] = createSignal(false);
+  let armTimer: ReturnType<typeof setTimeout> | undefined;
+  let refetchTimer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+  const disarmRestart = () => {
+    clearTimeout(armTimer);
+    armTimer = undefined;
+    setRestartArmed(false);
+  };
+  onCleanup(() => {
+    disposed = true;
+    clearTimeout(armTimer);
+    clearTimeout(refetchTimer);
+  });
   const [hydrated, setHydrated] = createSignal(false);
   const [saveErr, setSaveErr] = fadeSignal("");
   const [loginUser, setLoginUser] = createSignal("");
@@ -103,6 +117,7 @@ export function ManagedEngineRow(props: {
   };
   const runtimeTone = () => {
     if (hydrated() && mode() === "external") return "bg-muted-foreground/40";
+    if (restarting()) return "bg-status-cancelled motion-safe:animate-pulse";
     switch (launchData()?.state) {
       case "running":
         return "bg-status-active";
@@ -120,6 +135,8 @@ export function ManagedEngineRow(props: {
   };
   const runtimeState = () => {
     if (hydrated() && mode() === "external") return t("settings.opencode.state.external");
+    if (restarting() === "start") return t("settings.opencode.state.starting");
+    if (restarting() === "restart") return t("settings.opencode.state.restarting");
     switch (launchData()?.state) {
       case "starting":
         return t("settings.opencode.state.starting");
@@ -193,21 +210,37 @@ export function ManagedEngineRow(props: {
     }
   };
   const restartRuntime = async () => {
+    const wasRunning = launchData()?.state === "running";
+    disarmRestart();
+    setRestarting(wasRunning ? "restart" : "start");
     setRuntimeBusy(true);
     setRuntimeErr("");
     setRuntimeNote("");
-    setRestartArmed(false);
+    const startedAt = Date.now();
+    // When restarting a live engine, wait until the supervisor actually leaves
+    // `running` (enters restarting/starting) before accepting `running` again,
+    // so an early poll against the old child never flashes "restarted" early.
+    let sawLeave = !wasRunning;
     try {
       await restartOpencode();
-      for (let i = 0; i < 30; i += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
+      for (let i = 0; i < 50; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        if (disposed) return;
         const next = await readOpencodeLaunch();
-        if (next.state === "running") {
+        if (disposed) return;
+        if (next.state !== "running") sawLeave = true;
+        if (next.state === "running" && (sawLeave || Date.now() - startedAt >= 4_000)) {
+          const remaining = Math.max(0, 600 - (Date.now() - startedAt));
+          if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+          if (disposed) return;
           setRuntime(next.runtime);
           await refetchLaunch();
           setRuntimeNote(t("settings.opencode.restarted"));
           props.conns.refetchConns();
-          setTimeout(() => props.conns.refetchConns(), 2_500);
+          clearTimeout(refetchTimer);
+          refetchTimer = setTimeout(() => {
+            if (!disposed) props.conns.refetchConns();
+          }, 2_500);
           return;
         }
         if (next.state === "missing" || next.state === "stopped") {
@@ -222,16 +255,21 @@ export function ManagedEngineRow(props: {
     } catch (e) {
       setRuntimeErr(explain(e, "settings.opencode.restartFailed"));
     } finally {
+      setRestarting(undefined);
       setRuntimeBusy(false);
     }
   };
   const armRestart = () => {
     if (!restartArmed()) {
+      clearTimeout(armTimer);
       setRestartArmed(true);
-      setTimeout(() => setRestartArmed(false), 4000);
+      armTimer = setTimeout(() => {
+        armTimer = undefined;
+        setRestartArmed(false);
+      }, 4_000);
       return;
     }
-    setRestartArmed(false);
+    disarmRestart();
     void restartRuntime();
   };
   const submitLogin = async () => {
@@ -364,23 +402,48 @@ export function ManagedEngineRow(props: {
               </Show>
 
               <Show when={hydrated() && mode() !== "external" && !parked()}>
+                <Show when={restartArmed() && !restarting()}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="quiet"
+                    onClick={disarmRestart}
+                  >
+                    {t("confirm.cancel")}
+                  </Button>
+                </Show>
                 <Tip
                   label={
-                    launchData()?.state === "running" ? t("settings.opencode.restartHint") : ""
+                    !restarting() && launchData()?.state === "running"
+                      ? t("settings.opencode.restartHint")
+                      : ""
                   }
                 >
                   <Button
                     type="button"
                     size="sm"
-                    variant={launchData()?.state === "running" && restartArmed() ? "destructive" : "outline"}
+                    variant={
+                      !restarting() && launchData()?.state === "running" && restartArmed()
+                        ? "destructive"
+                        : "outline"
+                    }
+                    class="gap-1.5"
+                    aria-busy={Boolean(restarting())}
                     disabled={runtimeBusy() || !inDesktopShell()}
                     onClick={() => (launchData()?.state === "running" ? armRestart() : void restartRuntime())}
                   >
-                    {launchData()?.state === "running"
-                      ? restartArmed()
-                        ? t("settings.opencode.restartConfirm")
-                        : t("settings.opencode.restart")
-                      : t("settings.opencode.start")}
+                    <Show when={restarting()}>
+                      <Icon name="refresh" class="size-3.5 motion-safe:animate-spin" />
+                    </Show>
+                    {restarting() === "restart"
+                      ? `${t("settings.opencode.state.restarting")}…`
+                      : restarting() === "start"
+                        ? `${t("settings.opencode.state.starting")}…`
+                        : launchData()?.state === "running"
+                          ? restartArmed()
+                            ? t("settings.opencode.restartConfirm")
+                            : t("settings.opencode.restart")
+                          : t("settings.opencode.start")}
                   </Button>
                 </Tip>
               </Show>

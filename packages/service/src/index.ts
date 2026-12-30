@@ -897,19 +897,29 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     return endpoints.size <= 1;
   };
   const attempts = new Map<string, ConnectionAttempt>();
+  const attemptPlacement = (body: ConnectBody): "embed" | "external" | undefined =>
+    body.placement ?? (looksEmbedded(body) ? "embed" : undefined);
   const beginAttempt = (body: ConnectBody) => {
     const endpoint = endpointOf(body);
-    attempts.set(endpoint, { endpoint, backend: body.backend ?? "opencode", phase: "retrying" });
+    const placement = attemptPlacement(body);
+    attempts.set(endpoint, {
+      endpoint,
+      backend: body.backend ?? "opencode",
+      phase: "retrying",
+      ...(placement ? { placement } : {}),
+    });
   };
   const failAttempt = (body: ConnectBody, error: unknown, settle: boolean) => {
     const endpoint = endpointOf(body);
     const current = attempts.get(endpoint);
     if (current?.phase === "retrying" && !settle) return;
     const message = error instanceof Error ? error.message : String(error);
+    const placement = attemptPlacement(body) ?? current?.placement;
     attempts.set(endpoint, {
       endpoint,
       backend: body.backend ?? "opencode",
       phase: "failed",
+      ...(placement ? { placement } : {}),
       error: message.slice(0, 240),
     });
     collector.record({
@@ -922,6 +932,11 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   };
   const finishAttempt = (endpoint: string) => {
     attempts.delete(endpoint);
+  };
+  const clearEmbeddedAttempts = (exceptEndpoint?: string) => {
+    for (const [ep, attempt] of attempts) {
+      if (attempt.placement === "embed" && ep !== exceptEndpoint) attempts.delete(ep);
+    }
   };
 
   const inflightConnects = new Map<string, Promise<{ id: string; indexed: number }>>();
@@ -1165,6 +1180,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     const status = readOpencodeStatus(desktopDir);
     const url = status.url;
     if (status.state !== "running" || !url || !status.username || !status.password) return;
+    clearEmbeddedAttempts(url);
     if (dismissedEmbedded.get(url) === status.password) return;
     const current = [...conns.values()].find((conn) => conn.baseUrl === url);
     if (current) {
@@ -1173,7 +1189,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
       conns.remove(current.id);
       claims.release(current.id);
     }
-    if (attempts.has(url)) return;
+    if (attempts.get(url)?.phase === "retrying") return;
     const body: ConnectBody = {
       baseUrl: url,
       username: status.username,
@@ -1183,7 +1199,10 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     };
     beginAttempt(body);
     void connectBackend(body)
-      .then(() => memory.remember(body))
+      .then(() => {
+        clearEmbeddedAttempts();
+        memory.remember(body);
+      })
       .catch((error) => failAttempt(body, error, true));
   };
   const statusFile = join(desktopDir, "opencode-status.json");

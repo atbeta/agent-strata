@@ -1,6 +1,6 @@
 import { connectionPhase, connectionPlacement, sameEndpoint } from "./connection-phase";
 import { REMEMBERED_PROBE_MS } from "./boot-connect";
-import { endpointOf, machineTier, type ConnectBody, type connectionMemory } from "./connections";
+import { endpointOf, looksEmbedded, machineTier, type ConnectBody, type connectionMemory } from "./connections";
 import type { ConnectionRegistry } from "./connection-registry";
 import type { BackendDriver, ModelChoice } from "./driver";
 import type { SessionClaims } from "./identity";
@@ -11,6 +11,7 @@ export interface ConnectionAttempt {
   endpoint: string;
   backend: string;
   phase: "retrying" | "failed";
+  placement?: "embed" | "external";
   error?: string;
 }
 
@@ -51,16 +52,27 @@ export async function connectionRoute(
 
   if (path === "/sync" && req.method === "POST") {
     if (deps.connections.size === 0) {
+      const launch = readOpencodeStatus(deps.desktopDir);
       await Promise.all(
         deps.memory.saved().map(async (saved) => {
+          const ep = endpointOf(saved);
+          const embedded = saved.placement === "embed" || looksEmbedded(saved);
+          if (embedded) {
+            if (launch.url && !sameEndpoint(ep, launch.url)) {
+              deps.memory.forget(ep);
+              deps.attempts.delete(ep);
+              return;
+            }
+            if (launch.state !== "running") return;
+          }
           try {
             await deps.connectBackend({
               ...deps.withEmbeddedCredentials(saved),
               connectTimeoutMs: REMEMBERED_PROBE_MS,
             });
           } catch (error) {
-            console.error(`reconnect ${endpointOf(saved)} failed: ${error}`);
-            deps.failAttempt(saved, error, false);
+            console.error(`reconnect ${ep} failed: ${error}`);
+            if (!embedded) deps.failAttempt(saved, error, false);
           }
         }),
       );
@@ -86,7 +98,7 @@ export async function connectionRoute(
     const launch = readOpencodeStatus(deps.desktopDir);
     const listed = [...deps.attempts.values()].map((attempt) => ({
       ...attempt,
-      placement: connectionPlacement(attempt.backend, attempt.endpoint, launch),
+      placement: attempt.placement ?? connectionPlacement(attempt.backend, attempt.endpoint, launch),
     }));
     const connections = [...deps.connections.values()].map((conn) => ({
       id: conn.id,

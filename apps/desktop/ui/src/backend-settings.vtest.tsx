@@ -6,6 +6,10 @@ import { t } from "./i18n";
 import type { ConnectionsCtl } from "./use-connections";
 import type { Connection } from "./api";
 
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(async () => undefined),
+}));
+
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
@@ -38,6 +42,7 @@ function ctl(connections: Connection[]) {
       connect: async () => true,
       disconnect: async () => {},
       forget: () => {},
+      refetchConns: () => {},
       chooseNewConn: () => {},
       newSessionConnection: () => connections[0]?.id,
     } as unknown as ConnectionsCtl,
@@ -291,4 +296,76 @@ test("a pair that is filled in says so on the fold instead of hiding", async () 
   const { fold, host } = await authFold({ ...base.ctl, connUser: () => "someone" } as unknown as ConnectionsCtl);
   expect(fold.textContent).toContain(t("connect.form.authFilled"));
   expect(host.querySelector("#connect-user")).toBeNull();
+});
+
+test("restarting the managed engine shows live progress until the engine leaves running and comes back", async () => {
+  const prevTauri = (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  try {
+    let polls = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      if (!String(input).includes("/desktop/opencode")) return Response.json([]);
+      polls += 1;
+      // Poll 1: initial hydration ("running")
+      // Poll 2: stale pre-restart "running" right after confirm (must NOT settle early)
+      // Poll 3: supervisor entered "restarting"
+      // Poll 4+: restarted and back to "running"
+      const state = polls === 3 ? "restarting" : "running";
+      return Response.json({ ...running, state });
+    });
+
+    const { ctl: c } = ctl([engine]);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    dispose = render(() => <BackendSettings conns={c} />, host);
+    await vi.waitFor(() => expect(host.textContent).toContain(t("settings.opencode.state.running")));
+
+    const findBtn = (label: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === label);
+
+    // Step 1: Arming shows confirm + cancel, and cancel disarms cleanly.
+    findBtn(t("settings.opencode.restart"))!.click();
+    expect(findBtn(t("settings.opencode.restartConfirm"))).toBeTruthy();
+    expect(findBtn(t("confirm.cancel"))).toBeTruthy();
+    findBtn(t("confirm.cancel"))!.click();
+    expect(findBtn(t("settings.opencode.restart"))).toBeTruthy();
+
+    // Step 2: Re-arm and confirm → immediately enters spinning Restarting state.
+    findBtn(t("settings.opencode.restart"))!.click();
+    findBtn(t("settings.opencode.restartConfirm"))!.click();
+    const busy = host.querySelector<HTMLButtonElement>("button[aria-busy='true']")!;
+    expect(busy).toBeTruthy();
+    expect(busy.textContent).toContain(t("settings.opencode.state.restarting"));
+    expect(busy.querySelector("svg")?.getAttribute("class")).toContain("animate-spin");
+    expect(host.textContent).toContain(t("settings.opencode.state.restarting"));
+
+    // Step 3: Finishes only after passing through `restarting` and returning to `running`.
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain(t("settings.opencode.restarted"));
+    }, { timeout: 4_000 });
+    expect(polls).toBeGreaterThanOrEqual(4);
+    expect(findBtn(t("settings.opencode.restart"))?.getAttribute("aria-busy")).toBe("false");
+  } finally {
+    if (prevTauri === undefined) delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    else (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = prevTauri;
+  }
+});
+
+test("failed embedded attempts stay hidden while failed external servers still offer Forget", async () => {
+  launchIs(running);
+  const base = ctl([engine]);
+  const withAttempts = {
+    ...base.ctl,
+    attempts: () => [
+      { endpoint: "http://127.0.0.1:62847", backend: "opencode", phase: "failed", placement: "embed" },
+      { endpoint: "http://192.168.5.101:14198", backend: "opencode", phase: "failed", placement: "external" },
+    ],
+  } as unknown as ConnectionsCtl;
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(() => <BackendSettings conns={withAttempts} />, host);
+  await vi.waitFor(() => expect(host.textContent).toContain(t("settings.opencode.state.running")));
+  expect(host.textContent).not.toContain("62847");
+  expect(host.textContent).toContain("192.168.5.101:14198");
+  expect(host.textContent).toContain(t("settings.backends.forget"));
 });

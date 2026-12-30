@@ -124,7 +124,13 @@ export function BackendSettings(props: { conns: ConnectionsCtl }) {
   const live = () => settled(c().conns)?.connections ?? [];
   const servers = () => live().filter((conn) => conn.placement !== "embed");
   const pending = () =>
-    c().attempts().filter((attempt) => !live().some((conn) => conn.baseUrl === attempt.endpoint));
+    c()
+      .attempts()
+      .filter(
+        (attempt) =>
+          attempt.placement !== "embed" &&
+          !live().some((conn) => conn.baseUrl === attempt.endpoint),
+      );
 
   const [managedShown, setManagedShown] = createSignal(true);
   const [addOpen, setAddOpen] = createSignal(false);
