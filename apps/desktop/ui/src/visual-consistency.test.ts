@@ -133,4 +133,12 @@ describe("quiet visual consistency", () => {
     expect(footer).not.toContain("endpointShort(conn.baseUrl)");
     expect(footer).not.toContain("endpointHost(conn.baseUrl)}</span>");
   });
+
+  test("lifted elevation keeps light selections bright and transcript blocks below the composer", () => {
+    const theme = read("theme.css");
+    expect(theme).toContain('[data-shape="lifted"][data-scheme="light"] :is(');
+    expect(theme).toContain("--accent: var(--card);");
+    expect(theme).toContain('[data-shape="lifted"] .md :is(pre, .md-table, .diagram-holder)');
+    expect(theme).toContain('[data-shape="lifted"][data-scheme="dark"] .surface-composer');
+  });
 });

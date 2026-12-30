@@ -682,6 +682,15 @@ textarea {
       0 0 0 1px var(--border),
       0 1px 3px color-mix(in srgb, var(--shadow-color) 18%, transparent);
   }
+  [data-shape="lifted"][data-scheme="light"] :is(
+    .bg-sidebar :is([aria-current="true"], [aria-current="page"], [aria-pressed="true"]),
+    nav[role="tablist"] [aria-selected="true"]
+  ) {
+    box-shadow:
+      inset 0 1px 0 var(--lift-highlight),
+      0 0 0 1px var(--border),
+      0 1px 2px color-mix(in srgb, var(--shadow-color) 9%, transparent);
+  }
 
   /* An inset edge stays visible when a neighbouring row is hovered. Leave
      the utility layer free to draw keyboard focus over it. */
@@ -788,6 +797,30 @@ textarea {
 [data-shape="lifted"][data-scheme="dark"] :is(.surface-popover, .surface-dialog) {
   --accent: var(--background);
 }
+/* Dark canvases swallow light drop shadows: calibrate card and composer
+   elevation with a clearer top rim and deeper grounding shadow while keeping
+   focus-within and dragover ring composition intact via the variables. */
+[data-shape="lifted"][data-scheme="dark"] .surface-card {
+  --card-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--foreground) 12%, transparent),
+    0 1px 3px color-mix(in srgb, var(--shadow-color) 28%, transparent),
+    0 8px 22px -6px color-mix(in srgb, var(--shadow-color) 42%, transparent);
+}
+[data-shape="lifted"][data-scheme="dark"] .surface-composer {
+  --composer-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--foreground) 18%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--foreground) 11%, transparent),
+    0 2px 6px -1px color-mix(in srgb, var(--shadow-color) 34%, transparent),
+    0 14px 36px -6px color-mix(in srgb, var(--shadow-color) 52%, transparent);
+}
+/* On light paper, a raised selection should sit lighter than the rail behind
+   it — casting an outer drop shadow from a darker grey fill reads as muddy. */
+[data-shape="lifted"][data-scheme="light"] :is(
+  .bg-sidebar :is([aria-current="true"], [aria-current="page"], [aria-pressed="true"]),
+  nav[role="tablist"] [aria-selected="true"]
+) {
+  --accent: var(--card);
+}
 .surface-action {
   transition-property: color, background-color, opacity, box-shadow, translate;
 }
@@ -799,6 +832,16 @@ textarea {
 }
 [data-shape="lifted"] .segment-indicator {
   box-shadow: inset 0 1px 0 var(--lift-highlight), 0 1px 3px color-mix(in srgb, var(--shadow-color) 18%, transparent);
+}
+[data-shape="lifted"][data-scheme="light"] .segments {
+  background-color: var(--muted);
+}
+[data-shape="lifted"][data-scheme="light"] .segment-indicator {
+  background-color: var(--card);
+  box-shadow:
+    inset 0 1px 0 var(--lift-highlight),
+    0 0 0 0.5px var(--border),
+    0 1px 2px color-mix(in srgb, var(--shadow-color) 10%, transparent);
 }
 .surface-popover {
   background-color: var(--popover-fill);
@@ -1026,6 +1069,13 @@ textarea {
   }
   .md :is(pre, .md-table, .diagram-holder) {
     box-shadow: var(--card-shadow);
+  }
+  /* Inline transcript blocks stay grounded in the reading flow rather than
+     casting full floating card shadows that compete with the composer dock. */
+  [data-shape="lifted"] .md :is(pre, .md-table, .diagram-holder) {
+    box-shadow:
+      inset 0 1px 0 color-mix(in srgb, var(--lift-highlight) 36%, transparent),
+      0 1px 2px color-mix(in srgb, var(--shadow-color) 6%, transparent);
   }
   .md pre {
     @apply my-3 overflow-x-auto rounded-lg border border-border bg-code-surface p-3;
