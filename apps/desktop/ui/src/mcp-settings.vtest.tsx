@@ -258,3 +258,35 @@ test("a local server without inventory also triggers probing", async () => {
   );
   await vi.waitFor(() => expect(host.textContent).toContain("1 个工具"));
 });
+
+test("clicking refresh spins while reloading and shows a brief checkmark when done", async () => {
+  setLocale("zh");
+  const listing: ManagedMcpListing = {
+    connection: { id: "local-1", name: "Local OpenCode", local: true },
+    globalAvailable: true,
+    workspace: null,
+    workspaces: [],
+    servers: [],
+  };
+  const { host } = mount(
+    [{ id: "local-1", backend: "opencode", baseUrl: "http://127.0.0.1:4096" }],
+    listing,
+  );
+  const btn = () =>
+    host.querySelector<HTMLButtonElement>("button[aria-busy]")!;
+  await vi.waitFor(() => {
+    expect(btn()).toBeTruthy();
+    expect(btn().getAttribute("aria-label")).toBe("刷新 MCP");
+    expect(btn().disabled).toBe(false);
+  });
+
+  btn().click();
+  expect(btn().getAttribute("aria-busy")).toBe("true");
+  expect(btn().getAttribute("aria-label")).toBe("刷新中…");
+  expect(btn().querySelector("svg")?.getAttribute("class")).toContain("animate-spin");
+
+  await vi.waitFor(() => {
+    expect(btn().getAttribute("aria-busy")).toBe("false");
+    expect(btn().getAttribute("aria-label")).toBe("已刷新");
+  }, { timeout: 2_000 });
+});

@@ -510,3 +510,58 @@ test("deleting a directory-form skill names the exact directory and cancel write
   await vi.waitFor(() => expect(activeDialog()).toBeUndefined());
   expect(seen.some((line) => line.startsWith("DELETE"))).toBe(false);
 });
+
+test("clicking refresh spins while reloading and shows a brief checkmark when done", async () => {
+  const workspace = "/repo";
+  vi.stubGlobal("fetch", (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url === "/api/skills?connection=conn") {
+      return Promise.resolve(Response.json({
+        workspaces: [{ directory: workspace, name: "Repo" }],
+        connection: { id: "conn", local: true },
+        globalAvailable: true,
+      }));
+    }
+    if (url.startsWith("/api/skills?")) {
+      return Promise.resolve(Response.json({
+        workspace,
+        connection: { id: "conn", local: true },
+        globalAvailable: true,
+        skills: [],
+      }));
+    }
+    return Promise.reject(new Error(`unexpected ${url}`));
+  });
+  const conns = {
+    conns: {
+      latest: {
+        connections: [{
+          id: "conn",
+          backend: "opencode",
+          baseUrl: "http://127.0.0.1:4096",
+          directory: workspace,
+          capabilities: { extension: "opencode" },
+        }],
+      },
+    },
+  } as unknown as ConnectionsCtl;
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  dispose = render(() => <SkillSettings conns={conns} />, host);
+  const btn = () => host.querySelector<HTMLButtonElement>("button[aria-busy]")!;
+  await vi.waitFor(() => {
+    expect(btn()).toBeTruthy();
+    expect(btn().getAttribute("aria-label")).toBe(t("skills.refresh"));
+    expect(btn().disabled).toBe(false);
+  });
+
+  btn().click();
+  expect(btn().getAttribute("aria-busy")).toBe("true");
+  expect(btn().getAttribute("aria-label")).toBe(t("common.refreshing"));
+  expect(btn().querySelector("svg")?.getAttribute("class")).toContain("animate-spin");
+
+  await vi.waitFor(() => {
+    expect(btn().getAttribute("aria-busy")).toBe("false");
+    expect(btn().getAttribute("aria-label")).toBe(t("common.refreshed"));
+  }, { timeout: 2_000 });
+});

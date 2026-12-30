@@ -74,6 +74,8 @@ export default {
   // Session rows
   "common.untitled": "Untitled",
   "common.retry": "Retry",
+  "common.refreshing": "Refreshing…",
+  "common.refreshed": "Refreshed",
   "sidebar.session.actions": "Session actions",
   "sidebar.session.rename": "Rename",
   "sidebar.session.pin": "Pin to top",

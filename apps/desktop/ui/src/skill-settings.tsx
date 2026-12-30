@@ -36,7 +36,9 @@ import { settled } from "./resource";
 import { t } from "./i18n";
 import { Icon } from "./icons";
 import { Tip } from "./tip";
+import { useRefreshFeedback } from "./use-refresh";
 import type { ConnectionsCtl } from "./use-connections";
+import { cn } from "@/lib/utils";
 import { connectionName } from "./connection-name";
 import { Card, Group, Segmented, pickerTrigger } from "./settings-blocks";
 import { SkillDetail } from "./skill-detail";
@@ -194,12 +196,23 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
     return t(skill.directoryForm ? "skills.deleteWarning" : "skills.deleteBody", { path });
   };
 
-  const refresh = async () => {
-    setError("");
-    setNote("");
-    await refetchTargets();
-    if (workspace()) await refetchSkills();
-  };
+  const refreshFeedback = useRefreshFeedback();
+  const refreshBusy = () => targets.loading || listing.loading || refreshFeedback.refreshing();
+  const refreshLabel = () =>
+    refreshFeedback.refreshing()
+      ? t("common.refreshing")
+      : refreshFeedback.refreshed()
+        ? t("common.refreshed")
+        : t("skills.refresh");
+
+  const refresh = () =>
+    refreshFeedback.run(async () => {
+      setError("");
+      setNote("");
+      await refetchTargets();
+      if (workspace()) await refetchSkills();
+      return !targets.error && !listing.error;
+    });
 
   const beginCreate = () => withDraftGuard(() => {
     setError("");
@@ -402,16 +415,27 @@ export function SkillSettings(props: { conns: ConnectionsCtl; skillId?: string }
               </DropdownMenuContent>
             </DropdownMenu>
             <div class="ml-auto flex items-center gap-1.5">
-              <Tip label={t("skills.refresh")}>
+              <Tip label={refreshLabel()}>
                 <Button
                   type="button"
                   size="icon-sm"
                   variant="icon"
-                  aria-label={t("skills.refresh")}
-                  disabled={!connectionId() || targets.loading || listing.loading}
+                  aria-label={refreshLabel()}
+                  aria-busy={refreshBusy()}
+                  disabled={!connectionId() || refreshBusy()}
                   onClick={() => void refresh()}
                 >
-                  <Icon name="refresh" class="size-3.5" />
+                  <Show
+                    when={refreshFeedback.refreshed()}
+                    fallback={
+                      <Icon
+                        name="refresh"
+                        class={cn("size-3.5", refreshBusy() && "motion-safe:animate-spin")}
+                      />
+                    }
+                  >
+                    <Icon name="check" class="size-3.5 text-status-active" />
+                  </Show>
                 </Button>
               </Tip>
               <Button

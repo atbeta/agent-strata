@@ -75,6 +75,8 @@ export default {
   // Session rows
   "common.untitled": "未命名",
   "common.retry": "重试",
+  "common.refreshing": "刷新中…",
+  "common.refreshed": "已刷新",
   "sidebar.session.actions": "会话操作",
   "sidebar.session.rename": "重命名",
   "sidebar.session.pin": "置顶",

@@ -33,7 +33,9 @@ import { settled } from "./resource";
 import { Card, Group, pickerTrigger, Segmented } from "./settings-blocks";
 import { inDesktopShell } from "./shell";
 import { Tip } from "./tip";
+import { useRefreshFeedback } from "./use-refresh";
 import type { ConnectionsCtl } from "./use-connections";
+import { cn } from "@/lib/utils";
 
 interface KvRow {
   key: string;
@@ -232,11 +234,22 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
       ? t("settings.mcp.toolsAndResources", { tools: inv.tools.length, resources: inv.resources })
       : t("settings.mcp.toolsCount", { tools: inv.tools.length });
 
-  const refreshAll = async () => {
-    lastInspectedKey = "";
-    await refetch();
-    await runInspect(true);
-  };
+  const refreshFeedback = useRefreshFeedback();
+  const refreshBusy = () => listing.loading || refreshFeedback.refreshing();
+  const refreshLabel = () =>
+    refreshFeedback.refreshing()
+      ? t("common.refreshing")
+      : refreshFeedback.refreshed()
+        ? t("common.refreshed")
+        : t("settings.mcp.refresh");
+
+  const refreshAll = () =>
+    refreshFeedback.run(async () => {
+      lastInspectedKey = "";
+      await refetch();
+      await runInspect(true);
+      return !listing.error;
+    });
   const canCreate = () => {
     const d = data();
     if (!d || !d.connection.local) return false;
@@ -531,16 +544,27 @@ export function McpSettings(props: { conns: ConnectionsCtl }) {
           </Show>
 
           <div class="ml-auto flex items-center gap-1.5">
-            <Tip label={t("settings.mcp.refresh")}>
+            <Tip label={refreshLabel()}>
               <Button
                 type="button"
                 size="icon-sm"
                 variant="icon"
-                aria-label={t("settings.mcp.refresh")}
-                disabled={listing.loading}
+                aria-label={refreshLabel()}
+                aria-busy={refreshBusy()}
+                disabled={refreshBusy()}
                 onClick={() => void refreshAll()}
               >
-                <Icon name="refresh" class="size-3.5" />
+                <Show
+                  when={refreshFeedback.refreshed()}
+                  fallback={
+                    <Icon
+                      name="refresh"
+                      class={cn("size-3.5", refreshBusy() && "motion-safe:animate-spin")}
+                    />
+                  }
+                >
+                  <Icon name="check" class="size-3.5 text-status-active" />
+                </Show>
               </Button>
             </Tip>
             <Show when={canCreate()}>
