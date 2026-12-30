@@ -640,7 +640,7 @@ export function McpPanel(props: {
               </Show>
             </div>
             <Show when={m().mcpPairsOpen() && m().mcpPairs().length > 0}>
-              <div class="mt-1.5 max-h-28 space-y-1 overflow-y-auto">
+              <div class="-mx-1 -mb-1 mt-0.5 max-h-28 space-y-1 overflow-y-auto px-1 py-1">
                 <Index each={m().mcpPairs()}>
                   {(row, idx) => (
                     <div class="flex items-center gap-1">
