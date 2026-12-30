@@ -13,14 +13,148 @@
 // "Reload" in chrome://extensions after an app update.
 
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
 
 include!(concat!(env!("OUT_DIR"), "/extension_files.rs"));
 
 /// One writer at a time: process start and a settings-page command can both
-/// call `install`, and both writing the same `.tmp` file would race its rename.
+/// call `install`, and both writing the same file would race.
 static INSTALL_LOCK: Mutex<()> = Mutex::new(());
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Short backoff when an AV / EDR / DLP minifilter holds a newly written file
+/// briefly after close (most commonly on Windows).
+const RETRY_DELAYS_MS: &[u64] = &[20, 40, 80, 160, 320];
+
+fn is_retryable_fs_error(err: &io::Error) -> bool {
+    if matches!(
+        err.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::AlreadyExists | io::ErrorKind::Interrupted
+    ) {
+        return true;
+    }
+    // Windows: ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33).
+    matches!(err.raw_os_error(), Some(5 | 32 | 33))
+}
+
+fn retry_fs<F>(mut op: F) -> io::Result<()>
+where
+    F: FnMut() -> io::Result<()>,
+{
+    let mut last_err = match op() {
+        Ok(()) => return Ok(()),
+        Err(err) => err,
+    };
+    for &delay_ms in RETRY_DELAYS_MS {
+        if !is_retryable_fs_error(&last_err) {
+            return Err(last_err);
+        }
+        thread::sleep(Duration::from_millis(delay_ms));
+        match op() {
+            Ok(()) => return Ok(()),
+            Err(err) => last_err = err,
+        }
+    }
+    Err(last_err)
+}
+
+fn clear_readonly(path: &Path) {
+    if let Ok(meta) = fs::metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+        }
+    }
+}
+
+fn unique_temp_path(path: &Path) -> PathBuf {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let mut temp = path.as_os_str().to_os_string();
+    temp.push(format!(".{}.{}.tmp", std::process::id(), seq));
+    PathBuf::from(temp)
+}
+
+/// Remove orphaned `*.tmp` files in `dir` left behind by an interrupted or
+/// security-blocked previous install (such as a stranded `INSTALL.txt.tmp`).
+fn clean_stale_temps(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            clean_stale_temps(&path);
+            continue;
+        }
+        let is_tmp = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".tmp"));
+        if is_tmp {
+            clear_readonly(&path);
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+/// Write `bytes` to `path`, tolerating antivirus / EDR / DLP minifilters.
+///
+/// - On a fresh install (`!path.exists()`), write directly to `path` rather
+///   than staging through `*.tmp`: corporate DLP/EDR drivers often hook `.tmp`
+///   files or block `.tmp` -> target renames. `manifest.json` is written last
+///   so Chrome never sees a loadable folder before its scripts and icons exist.
+/// - On an update (`path.exists()`), stage to a unique sibling temp file and
+///   rename over `path` with short retries for transient AV scan locks. If
+///   `rename` still fails (for example, an EDR/DLP policy forbids `.tmp`
+///   renames), remove the temp file and fall back to overwriting `path`
+///   directly instead of aborting the whole extension install.
+fn write_file_resilient(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if !path.exists() {
+        return retry_fs(|| fs::write(path, bytes));
+    }
+
+    let temp = unique_temp_path(path);
+    let staged = retry_fs(|| fs::write(&temp, bytes));
+    if staged.is_ok() {
+        let renamed = retry_fs(|| {
+            clear_readonly(path);
+            fs::rename(&temp, path)
+        });
+        if renamed.is_ok() {
+            return Ok(());
+        }
+        let _ = fs::remove_file(&temp);
+    } else {
+        let _ = fs::remove_file(&temp);
+    }
+
+    retry_fs(|| {
+        clear_readonly(path);
+        fs::write(path, bytes)
+    })
+}
+
+fn is_optional_file(relative: &str) -> bool {
+    relative == "INSTALL.txt"
+}
+
+fn write_entry(dir: &Path, relative: &str, bytes: &[u8]) -> io::Result<()> {
+    let path = dir.join(relative);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if fs::read(&path).map(|existing| existing == bytes).unwrap_or(false) {
+        return Ok(());
+    }
+    write_file_resilient(&path, bytes)
+        .map_err(|err| io::Error::new(err.kind(), format!("write {relative}: {err}")))
+}
 
 /// Where the shell materialises the extension for Chrome to load.
 ///
@@ -33,38 +167,42 @@ pub fn folder(data_dir: &Path) -> PathBuf {
 
 /// Write the embedded extension into `data_dir/chrome-extension`.
 ///
-/// Files whose bytes already match are left untouched. Changed files are
-/// written to a sibling temp file and renamed over the old one, so Chrome
-/// never sees a half-written script.
-pub fn install(data_dir: &Path) -> std::io::Result<PathBuf> {
+/// Files whose bytes already match are left untouched. Required assets are
+/// written before `manifest.json` so a partial copy never looks loadable;
+/// `INSTALL.txt` is human-only and written last on a best-effort basis so a
+/// `.txt`-targeted DLP rule cannot prevent the extension itself from landing.
+pub fn install(data_dir: &Path) -> io::Result<PathBuf> {
     let _guard = INSTALL_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if !EXTENSION_FILES.iter().any(|(relative, _)| *relative == "manifest.json") {
-        return Err(std::io::Error::other("the bundled Chrome extension has no manifest"));
-    }
+    let Some((_, manifest_bytes)) = EXTENSION_FILES
+        .iter()
+        .find(|(relative, _)| *relative == "manifest.json")
+    else {
+        return Err(io::Error::other("the bundled Chrome extension has no manifest"));
+    };
     let dir = folder(data_dir);
     fs::create_dir_all(&dir)?;
+    clean_stale_temps(&dir);
+
     for (relative, bytes) in EXTENSION_FILES {
-        let path = dir.join(relative);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        if fs::read(&path).map(|existing| existing == *bytes).unwrap_or(false) {
+        if *relative == "manifest.json" || is_optional_file(relative) {
             continue;
         }
-        let mut temp = path.as_os_str().to_os_string();
-        temp.push(".tmp");
-        let temp = PathBuf::from(temp);
-        fs::write(&temp, bytes)?;
-        // std::fs::rename replaces an existing file on Unix but not on Windows.
-        #[cfg(target_os = "windows")]
-        {
-            let _ = fs::remove_file(&path);
-        }
-        fs::rename(&temp, &path)?;
+        write_entry(&dir, relative, bytes)?;
     }
+    write_entry(&dir, "manifest.json", manifest_bytes)?;
+
+    for (relative, bytes) in EXTENSION_FILES {
+        if !is_optional_file(relative) {
+            continue;
+        }
+        if let Err(err) = write_entry(&dir, relative, bytes) {
+            eprintln!("agent-strata: optional Chrome extension file skipped: {err}");
+        }
+    }
+
     // Never hand Chrome (or the settings page) a folder that cannot load.
     if !dir.join("manifest.json").is_file() {
-        return Err(std::io::Error::other(
+        return Err(io::Error::other(
             "the Chrome extension folder has no manifest after install",
         ));
     }
@@ -131,6 +269,37 @@ mod tests {
         assert!(fs::read_to_string(folder(&data).join("manifest.json"))
             .expect("manifest")
             .contains("\"manifest_version\": 3"));
+
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn install_cleans_stale_tmp_and_survives_readonly_or_blocked_readme() {
+        let data = std::env::temp_dir().join(format!("strata-chrome-ext-resilient-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&data);
+        let dir = folder(&data);
+        fs::create_dir_all(&dir).expect("create extension dir");
+
+        // Simulate a stranded `INSTALL.txt.tmp` left by an earlier blocked rename,
+        // plus an unwritable `INSTALL.txt` (directory collision) like a DLP-locked
+        // `.txt` path: required extension files must still be installed cleanly.
+        fs::write(dir.join("INSTALL.txt.tmp"), b"stranded").expect("stale tmp");
+        fs::create_dir_all(dir.join("INSTALL.txt")).expect("block INSTALL.txt");
+
+        install(&data).expect("install should succeed without INSTALL.txt");
+        assert!(!dir.join("INSTALL.txt.tmp").exists(), "stale tmp should be cleaned up");
+        assert!(dir.join("manifest.json").is_file());
+        assert!(dir.join("background.js").is_file());
+
+        // Read-only existing files are still updated cleanly.
+        let popup = dir.join("popup.html");
+        fs::write(&popup, b"old").expect("corrupt popup");
+        let mut perms = fs::metadata(&popup).expect("meta").permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&popup, perms).expect("set readonly");
+
+        install(&data).expect("install should overwrite readonly file");
+        assert!(fs::read_to_string(&popup).expect("popup").contains("Agent Handoff"));
 
         let _ = fs::remove_dir_all(&data);
     }

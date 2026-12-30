@@ -1774,6 +1774,16 @@ fn confirm_quit(app: tauri::AppHandle) {
     finish_quit(app);
 }
 
+fn log_chrome_extension_error(data: &Path, error: &std::io::Error) {
+    let message = format!("agent-strata: could not prepare the Chrome extension: {error}");
+    eprintln!("{message}");
+    record_shell_error(data, "chrome_extension_install", &message, "error");
+    if let Some(file) = open_log(&data.join("service.log")) {
+        let log = Arc::new(Mutex::new(file));
+        log_line(&log, &message);
+    }
+}
+
 fn main() {
     // Materialise the bundled Chrome extension before Tauri creates any
     // window or webview. Setup also runs before the reader can use the app,
@@ -1783,8 +1793,9 @@ fn main() {
     // is still missing or empty. The call is idempotent (unchanged files are
     // skipped, it is under a process lock) and runs again in setup and on
     // each settings-page request as a repair.
-    if let Err(error) = chrome_extension::install(&data_dir()) {
-        eprintln!("agent-strata: could not prepare the Chrome extension: {error}");
+    let initial_data = data_dir();
+    if let Err(error) = chrome_extension::install(&initial_data) {
+        log_chrome_extension_error(&initial_data, &error);
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -1919,8 +1930,9 @@ fn main() {
             // window existed; write it again here as a repair in case that
             // early call failed. Failure is not fatal to the app; the page's
             // own call will retry and report it.
-            if let Err(error) = chrome_extension::install(&data_dir()) {
-                eprintln!("agent-strata: could not prepare the Chrome extension: {error}");
+            let setup_data = data_dir();
+            if let Err(error) = chrome_extension::install(&setup_data) {
+                log_chrome_extension_error(&setup_data, &error);
             }
 
             app.manage(Sidecars::prepare());
