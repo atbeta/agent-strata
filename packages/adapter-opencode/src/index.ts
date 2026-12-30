@@ -312,7 +312,7 @@ export async function connectOpencode(opts: TransportOptions & {
   const recoveryEnabled = opts.apiVersion !== "v2" && opts.resetInstance !== undefined;
   const promptAttempts = new Map<string, PromptAttempt>();
   /** Prompts without a message id still need to arm the directory on abort. */
-  const looseAttempts = new Map<string, { directory?: string }>();
+  const looseAttempts = new Map<string, { directory?: string; aborted?: boolean }>();
   const suppressedMessages = new Set<string>();
   /**
    * Directories where an early abort has been seen without any assistant
@@ -692,19 +692,41 @@ export async function connectOpencode(opts: TransportOptions & {
     const sid = (evt.properties as { sessionID?: unknown } | undefined)?.sessionID;
     if (typeof sid !== "string" || !looseAttempts.has(sid)) return;
     const props = evt.properties as Record<string, unknown>;
+    if (evt.type === "session.idle" || (evt.type === "session.status" && (props.status as { type?: unknown } | undefined)?.type === "idle")) {
+      const loose = looseAttempts.get(sid);
+      if (loose && !loose.aborted) looseAttempts.delete(sid);
+      return;
+    }
     const roleOf = (messageID: unknown) =>
       typeof messageID === "string" ? mapper.sessions.get(sid)?.messages.get(messageID)?.role : undefined;
     let output = false;
     if (evt.type === "message.part.delta") {
-      output = roleOf(props.messageID) === "assistant";
+      output =
+        typeof props.delta === "string" && props.delta.length > 0 && roleOf(props.messageID) === "assistant";
     } else if (evt.type === "message.part.updated") {
-      const part = props.part as { messageID?: unknown; type?: unknown } | undefined;
-      output = part?.type !== "step-start" && roleOf(part?.messageID) === "assistant";
+      const part = props.part as
+        | { messageID?: unknown; type?: unknown; text?: unknown }
+        | undefined;
+      if (roleOf(part?.messageID) === "assistant") {
+        if (part?.type === "text" || part?.type === "reasoning") {
+          output = typeof part.text === "string" && part.text.length > 0;
+        } else if (part?.type === "tool" || part?.type === "file" || part?.type === "subtask") {
+          output = true;
+        }
+      }
     } else if (evt.type === "message.updated") {
       const info = props.info as { id?: unknown; role?: unknown } | undefined;
       if (info?.role === "assistant" && typeof info.id === "string") {
         const message = mapper.sessions.get(sid)?.messages.get(info.id);
-        output = message !== undefined && (message.parts.size > 0 || message.toolParts.size > 0);
+        output =
+          message !== undefined &&
+          ([...message.parts.values()].some(
+            (block) =>
+              ((block.type === "text" || block.type === "thinking") && block.text.length > 0) ||
+              block.type === "image" ||
+              block.type === "file_ref",
+          ) ||
+            message.toolParts.size > 0);
       }
     }
     if (!output) return;
@@ -1143,6 +1165,10 @@ export async function connectOpencode(opts: TransportOptions & {
     ) {
       const messageId = promptOpts?.messageId;
       const directory = promptOpts?.directory ?? opts.directory;
+      if (recoveryEnabled) {
+        if (messageId) looseAttempts.delete(sessionID);
+        else looseAttempts.set(sessionID, { directory });
+      }
       const attempt =
         recoveryEnabled && messageId && !promptAttempts.has(messageId)
           ? {
@@ -1158,7 +1184,6 @@ export async function connectOpencode(opts: TransportOptions & {
             }
           : undefined;
       if (attempt) promptAttempts.set(attempt.messageId, attempt);
-      if (recoveryEnabled && !messageId) looseAttempts.set(sessionID, { directory });
       try {
         const sent = await sendPromptOnce(sessionID, parts, promptOpts);
         if (!sent && attempt) removeAttempt(attempt);
@@ -1357,7 +1382,8 @@ export async function connectOpencode(opts: TransportOptions & {
       }
       if (!sawAttempt) {
         const loose = looseAttempts.get(sessionID);
-        if (loose) {
+        if (loose && !loose.aborted) {
+          loose.aborted = true;
           suspectDirectories.add(directoryKey(loose.directory));
         }
       }
