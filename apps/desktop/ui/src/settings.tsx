@@ -84,9 +84,8 @@ const UI_PRESETS = [
 ];
 
 const PREVIEW_CODE = `const greeting = "你好";
-function width(ch: string) {
-  return ch.codePointAt(0)! >= 255 ? 2 : 1;
-}`;
+const width = (ch: string) =>
+  ch.codePointAt(0)! >= 255 && ch !== " " ? 2 : 1;`;
 
 // The source link comes from the brand, so a white-label build points wherever
 // its own build points rather than at the upstream repository.
@@ -102,6 +101,7 @@ function FontPicker(props: {
   value: string;
   defaultLabel: string;
   presets: string[];
+  mono?: boolean;
   onChange: (family: string) => void;
 }) {
   const [editing, setEditing] = createSignal(false);
@@ -117,18 +117,29 @@ function FontPicker(props: {
           <span class={`truncate ${missing() ? "text-destructive" : ""}`}>{chosen()}</span>
           <Icon name="chevron" class="size-3 shrink-0 text-muted-foreground" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuItem onSelect={() => props.onChange("")}>
-            {props.defaultLabel}
+        <DropdownMenuContent class="max-h-72 w-[var(--kb-popper-anchor-width)] overflow-y-auto">
+          <DropdownMenuItem class="justify-between gap-2" onSelect={() => props.onChange("")}>
+            <span class="truncate">{props.defaultLabel}</span>
+            <Show when={props.value === ""}>
+              <Icon name="check" class="size-3 shrink-0 text-foreground" />
+            </Show>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <For each={available()}>
             {(name) => (
               <DropdownMenuItem
-                class="font-mono text-xs"
+                class="justify-between gap-2 text-xs"
                 onSelect={() => props.onChange(name)}
               >
-                {name}
+                <span
+                  class="truncate"
+                  style={{ "font-family": `"${name}", ${props.mono ? "monospace" : "sans-serif"}` }}
+                >
+                  {name}
+                </span>
+                <Show when={props.value === name}>
+                  <Icon name="check" class="size-3 shrink-0 text-foreground" />
+                </Show>
               </DropdownMenuItem>
             )}
           </For>
@@ -310,6 +321,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
   const [diagNote, setDiagNote] = fadeSignal("");
   const [diagErr, setDiagErr] = fadeSignal("");
   const [fonts, setFonts] = createSignal<FontChoice>(readFonts());
+  const [fontPreviewOpen, setFontPreviewOpen] = createSignal(false);
   const [webRequired] = createResource(async () => (inDesktopShell() ? false : (await webSession()).required));
 
   const patchFonts = (patch: Partial<FontChoice>) => {
@@ -511,16 +523,38 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
         </Card>
       </Group>
 
-      <Group label={t("settings.font.group")} hint={t("settings.font.hint")}>
+      <Group
+        label={t("settings.font.group")}
+        hint={t("settings.font.hint")}
+        aside={
+          <Button
+            type="button"
+            size="xs"
+            variant="quiet"
+            class="gap-1 text-2xs text-muted-foreground hover:text-foreground"
+            aria-expanded={fontPreviewOpen()}
+            onClick={() => setFontPreviewOpen((open) => !open)}
+          >
+            <Icon name={fontPreviewOpen() ? "eye-off" : "eye"} class="size-3.5" />
+            {fontPreviewOpen() ? t("settings.font.previewHide") : t("settings.font.previewShow")}
+          </Button>
+        }
+      >
         <Card>
-          {/* Size the label column to the current language. Keep both samples
-              visible while the reader adjusts the controls below. */}
-          <div class="sticky top-0 z-10 grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2.5 bg-card py-4">
-            <span class="text-2xs text-faint-foreground">{t("settings.font.ui")}</span>
-            <span class="truncate text-sm text-foreground">{t("settings.font.sample")}</span>
-            <span class="text-2xs text-faint-foreground">{t("settings.font.code")}</span>
-            <pre class="code-content overflow-x-auto rounded-md bg-secondary/35 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre">{PREVIEW_CODE}</pre>
-          </div>
+          <Show when={fontPreviewOpen()}>
+            {/* Size the label column to the current language. Full-bleed sticky
+                header keeps interface, prose, and code samples visible while
+                adjusting the controls below without leaking scrolling rows at
+                the card edges. */}
+            <div class="sticky top-0 z-10 -mx-4 grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2.5 rounded-t-lg bg-card px-4 py-4">
+              <span class="text-2xs text-faint-foreground">{t("settings.font.ui")}</span>
+              <span class="truncate text-sm text-foreground">{t("settings.font.sample")}</span>
+              <span class="text-2xs text-faint-foreground">{t("settings.font.prose")}</span>
+              <span class="md truncate text-sm text-foreground">{t("settings.font.proseSample")}</span>
+              <span class="text-2xs text-faint-foreground">{t("settings.font.code")}</span>
+              <pre class="code-content overflow-x-auto rounded-md bg-secondary/35 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre">{PREVIEW_CODE}</pre>
+            </div>
+          </Show>
 
           <Row label={t("settings.font.ui")}>
             <FontPicker
@@ -538,6 +572,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
               value={fonts().code}
               defaultLabel={t("settings.font.bundled", { name: BUNDLED_MONO_FONT })}
               presets={CODE_PRESETS}
+              mono
               onChange={(code) => patchFonts({ code })}
             />
           </Row>
@@ -546,12 +581,9 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
             <FontPicker
               label={t("settings.font.terminal")}
               value={fonts().terminal}
-              defaultLabel={
-                fonts().code
-                  ? t("settings.font.followCode", { name: fonts().code })
-                  : t("settings.font.bundled", { name: BUNDLED_MONO_FONT })
-              }
+              defaultLabel={t("settings.font.followCode", { name: fonts().code || BUNDLED_MONO_FONT })}
               presets={CODE_PRESETS}
+              mono
               onChange={(terminal) => patchFonts({ terminal })}
             />
           </Row>
@@ -583,7 +615,7 @@ export function SettingsPage(props: { section?: string; plugin?: string; skill?:
             />
           </Row>
 
-          <Row label={t("settings.font.ligatures")}>
+          <Row label={t("settings.font.ligatures")} hint={t("settings.font.ligatures.hint")}>
             <Switch
               checked={fonts().ligatures}
               aria-label={t("settings.font.ligatures")}
