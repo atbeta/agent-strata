@@ -105,11 +105,13 @@ function StatusRow(props: {
   return (
     <RowButton
       class={cn(
-        "h-8 items-center gap-2 px-2",
+        "h-7 items-center justify-center gap-1.5 rounded-md border px-2 text-xs",
         props.active
-          ? "bg-accent text-foreground hover:bg-accent"
-          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-        !live() && !props.active ? "opacity-60" : "",
+          ? "border-border bg-accent font-medium text-foreground hover:bg-accent"
+          : live()
+            ? "border-border/75 bg-secondary/45 text-foreground/90 hover:bg-secondary/75"
+            : "border-border/50 bg-transparent text-muted-foreground hover:border-border/80 hover:bg-secondary/50 hover:text-foreground",
+        !live() && !props.active ? "opacity-65" : "",
       )}
       aria-pressed={props.active}
       onClick={props.onClick}
@@ -122,7 +124,7 @@ function StatusRow(props: {
       <Show when={live()}>
         <span
           class={cn(
-            "ml-auto shrink-0 text-2xs tabular-nums",
+            "shrink-0 text-2xs font-medium tabular-nums",
             props.active ? "text-foreground" : props.tone,
           )}
         >
@@ -950,45 +952,33 @@ export function Sidebar(props: {
           />
         </div>
       </Show>
-      {/* The window's own views.
-          They sit above the list because they are about the list: the overview
-          is the fleet page, and the two counts answer what the list itself
-          cannot — whether something is waiting on a person, and what is still
-          working. A rule closes the block, so the views read as a block and the
-          sessions below read as another thing. */}
-      <nav class="flex flex-col gap-px border-b border-border px-1.5 pt-2 pb-1.5">
-        <div class="flex items-center gap-1">
-          <RowButton
-            class={cn(
-              "h-8 min-w-0 flex-1 items-center px-2",
-              props.fleetActive
-                ? "bg-accent text-foreground hover:bg-accent"
-                : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-            )}
-            aria-current={props.fleetActive ? "page" : undefined}
-            onClick={() => props.onOpenFleet()}
-          >
-            <Icon
-              name="overview"
-              class={`size-3.5 shrink-0 ${props.fleetActive ? "text-foreground" : "text-faint-foreground"}`}
-            />
-            <span class="truncate">{t("fleet.nav")}</span>
-          </RowButton>
-          {/* A new session belongs to wherever the reader is standing, and the
-              reader is standing in the list. This is the one place that says so
-              without asking which project first. */}
-          <Tip label={t("action.newSession")}>
-            <Button
-              type="button"
-              variant="icon"
-              size="icon-sm"
-              aria-label={t("action.newSession")}
-              onClick={() => props.onNewSession()}
-            >
-              <Icon name="plus" class="size-4" />
-            </Button>
-          </Tip>
-        </div>
+      {/* The window's primary destinations and new-session entry. All rows share
+          one full width so selection pills never form a jagged right edge, and
+          list filters sit below the divider beside the list they cut. */}
+      <nav class="flex flex-col gap-0.5 border-b border-border px-1.5 pt-2 pb-2">
+        <RowButton
+          class="mb-1.5 h-8 items-center gap-2 border border-border/65 bg-secondary/50 px-2 font-medium text-foreground hover:bg-secondary/85"
+          onClick={() => props.onNewSession()}
+        >
+          <Icon name="plus" class="size-3.5 shrink-0 text-muted-foreground" />
+          <span class="truncate">{t("action.newSession")}</span>
+        </RowButton>
+        <RowButton
+          class={cn(
+            "h-8 items-center gap-2 px-2",
+            props.fleetActive
+              ? "bg-accent text-foreground hover:bg-accent"
+              : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+          )}
+          aria-current={props.fleetActive ? "page" : undefined}
+          onClick={() => props.onOpenFleet()}
+        >
+          <Icon
+            name="overview"
+            class={`size-3.5 shrink-0 ${props.fleetActive ? "text-foreground" : "text-faint-foreground"}`}
+          />
+          <span class="truncate">{t("fleet.nav")}</span>
+        </RowButton>
         <RowButton
           class={cn(
             "h-8 items-center gap-2 px-2",
@@ -1010,6 +1000,8 @@ export function Sidebar(props: {
             </span>
           </Show>
         </RowButton>
+      </nav>
+      <div class="grid grid-cols-2 gap-1.5 px-2 pt-2 pb-0.5">
         <StatusRow
           label={t("sidebar.status.waiting")}
           count={waitingCount()}
@@ -1026,7 +1018,7 @@ export function Sidebar(props: {
           active={list().lens().status === "busy"}
           onClick={toggleStatus("busy")}
         />
-      </nav>
+      </div>
       <Show when={props.worktreeJob()}>
         {(job) => (
           <p role="status" class="flex items-center gap-1.5 px-3 pb-1.5 text-2xs text-muted-foreground">
@@ -1102,8 +1094,9 @@ export function Sidebar(props: {
               </Tip>
             </Show>
             {/* The lens on this section, and the directory that adds to it.
-                Both are about which projects are here, so they sit together. */}
+                Separate view controls from the add-folder action with a quiet rule. */}
             <ProjectLensMenu list={props.list} ws={props.ws} />
+            <span aria-hidden="true" class="mx-0.5 h-3 w-px shrink-0 bg-border/75" />
             {/* Open a directory that has no sessions yet — the one place a
               project the list does not already know can enter it. In the
               desktop shell the button goes straight to the native picker; a

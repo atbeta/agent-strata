@@ -211,7 +211,7 @@ export function useSessionAsks(
         }`}
         onClick={() => (window.location.hash = "#/settings/permission")}
       >
-        <Icon name="shield" class="size-4" />
+        <Icon name={posture === "allow" ? "shield-check" : "shield"} class="size-4" />
         <span class="composer-permission-label">
           {t(posture === "allow" ? "header.posture.allow.short" : "header.posture.deny.short")}
         </span>
@@ -254,7 +254,7 @@ export function useSessionAsks(
           }`}
           onClick={() => void toggleAutoAccept()}
         >
-          <Icon name="shield" class="size-4" />
+          <Icon name="shield-check" class="size-4" />
           <Show when={autoAcceptOn() && !autoAcceptErr() && autoAccept()?.mode !== "unknown"}>
             <span class="composer-permission-label">{t("header.autoAccept.short")}</span>
           </Show>

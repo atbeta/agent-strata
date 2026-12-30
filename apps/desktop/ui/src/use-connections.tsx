@@ -459,7 +459,19 @@ export function ConnectionsFooter(props: { conns: ConnectionsCtl }) {
           <Show
             when={c().connected()}
             fallback={
-              <p class={`truncate px-1.5 py-1 text-xs ${headlineTone()}`}>{t(HEADLINE_KEY[headline()])}</p>
+              <p class={`flex items-center gap-1.5 truncate px-1.5 py-1 text-xs ${headlineTone()}`}>
+                <span
+                  aria-hidden="true"
+                  class={`size-1.5 shrink-0 rounded-full ${
+                    headline() === "failed" || headline() === "unreachable"
+                      ? "bg-destructive"
+                      : headline() === "connecting"
+                        ? "bg-status-pending motion-safe:animate-pulse"
+                        : "bg-muted-foreground/45"
+                  }`}
+                />
+                <span class="truncate">{t(HEADLINE_KEY[headline()])}</span>
+              </p>
             }
           >
             <For each={settled(c().conns)?.connections ?? []}>
