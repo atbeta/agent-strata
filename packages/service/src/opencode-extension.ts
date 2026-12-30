@@ -32,7 +32,13 @@ export const OPENCODE_EXTENSION_PATHS: ReadonlySet<string> = new Set([
   "/plugin",
 ]);
 
-const TIMEOUT_MS = 15_000;
+// A cold directory instance bootstraps plugins, MCP servers, commands and
+// language servers before it answers the first read. On Windows that can
+// comfortably outlast 15s; aborting the read then only turns a slow first
+// load into a failed panel, and an aborted request can leave the in-flight
+// bootstrap looking like a cancelled run. Callers can still cancel sooner
+// through their own request signal.
+const TIMEOUT_MS = 60_000;
 
 export interface OpencodeExtensionTransport {
   readonly base: string;
