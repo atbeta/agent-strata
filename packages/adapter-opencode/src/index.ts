@@ -352,11 +352,15 @@ export async function connectOpencode(opts: TransportOptions & {
   };
   const settleAttempt = (messageId: string) => {
     const attempt = promptAttempts.get(messageId);
-    if (attempt) removeAttempt(attempt);
+    if (!attempt) return;
+    sessionPromptAt.delete(attempt.sessionID);
+    removeAttempt(attempt);
   };
   const settleWithOutput = (messageId: string) => {
     const attempt = promptAttempts.get(messageId);
-    if (attempt) suspectDirectories.delete(directoryKey(attempt.directory));
+    if (!attempt) return;
+    suspectDirectories.delete(directoryKey(attempt.directory));
+    sessionOutputAt.set(attempt.sessionID, Date.now());
     settleAttempt(messageId);
   };
 
@@ -713,7 +717,7 @@ export async function connectOpencode(opts: TransportOptions & {
         }
       }
     } else if (evt.type === "message.updated") {
-      const info = props.info as { id?: unknown; role?: unknown } | undefined;
+      const info = props.info as { id?: unknown; role?: unknown; time?: { completed?: unknown } } | undefined;
       if (info?.role === "assistant" && typeof info.id === "string") {
         const message = mapper.sessions.get(sid)?.messages.get(info.id);
         output =
@@ -725,10 +729,12 @@ export async function connectOpencode(opts: TransportOptions & {
               block.type === "file_ref",
           ) ||
             message.toolParts.size > 0);
+        if (info.time?.completed !== undefined) sessionPromptAt.delete(sid);
       }
     }
     if (!output) return;
     sessionOutputAt.set(sid, Date.now());
+    sessionPromptAt.delete(sid);
     suspectDirectories.delete(directoryKey(sessionDirectories.get(sid)));
   }
 
@@ -1389,6 +1395,7 @@ export async function connectOpencode(opts: TransportOptions & {
       if (untrackedWithoutOutput && sessionDirectory !== undefined) {
         suspectDirectories.add(directoryKey(sessionDirectory));
       }
+      sessionPromptAt.delete(sessionID);
       console.info("opencode abort requested:", { sessionID, directory: dir });
       const started = performance.now();
       const res = await client.session.abort(
