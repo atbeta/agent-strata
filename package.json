@@ -26,7 +26,7 @@
     "sidecar:force": "bun run scripts/build-sidecar.ts --force",
     "icons:providers": "bun run scripts/provider-icons.ts",
     "icons:windows": "bun run scripts/generate-windows-icon.ts",
-    "lint": "oxlint --deny-warnings && bun run scripts/check-boundaries.ts",
+    "lint": "oxlint --deny-warnings && bun run scripts/check-boundaries.ts && bun run scripts/check-file-budget.ts",
     "typecheck": "bun run scripts/typecheck.ts"
   },
   "devDependencies": {

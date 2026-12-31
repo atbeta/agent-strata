@@ -64,5 +64,7 @@ export function rememberSearch(draft: SearchHistoryDraft, storage?: Storage): Se
 export function clearSearchHistory(storage?: Storage): void {
   try {
     (storage ?? globalThis.localStorage)?.removeItem(STORAGE_KEY);
-  } catch {}
+  } catch {
+    // Ignore storage removal errors in restricted or private browsing environments.
+  }
 }

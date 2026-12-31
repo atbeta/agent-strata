@@ -85,7 +85,9 @@ async function call(path, init) {
     if (fresh) {
       try {
         await response.body?.cancel()
-      } catch {}
+      } catch {
+        // Ignore stream cancellation errors when retrying with a fresh token.
+      }
       response = await send(path, init, fresh)
     }
   }

@@ -2,7 +2,7 @@
 
 ## Checks
 - `bun run typecheck` (root): every package, the desktop UI, and `apps/desktop/ui/bench`.
-- `bun run lint` (root): oxlint over the same trees and `scripts`. Warnings fail the run.
+- `bun run lint` (root): oxlint (`--deny-warnings`, including `no-empty` and production `typescript/no-explicit-any`), `scripts/check-boundaries.ts`, and `scripts/check-file-budget.ts` (1,000 LOC default cap with shrinking baseline allowlist). Warnings fail the run.
 - `bun run audit` (root): `bun audit` for the single workspace install (`apps/desktop/ui` is a workspace member; the root lockfile covers it); critical/high advisories fail unless a dated exception with a reason is listed in `scripts/audit.ts`.
 - `bun test packages`: all package tests.
 - `bun run test:ui`: desktop UI tests — `bun test` for pure logic (includes `apps/desktop/ui/bench/metrics.test.ts`), then `vitest run` for component mounts.
@@ -23,6 +23,11 @@
 - Import workspace packages by name (`@agent-strata/*`), never by path. A specifier containing `packages/` fails `no-restricted-imports`; a relative hop into another package's directory fails `scripts/check-boundaries.ts` (runs inside `bun run lint`).
 - Each package's `package.json` `exports` map is the whole reachable surface. To expose a module outside `src/index.ts`, add a subpath there (see `@agent-strata/service`'s `./prompt-parts`); deep imports not listed fail resolution.
 - `@agent-strata/*` imports must be declared in the importer's `package.json`; the boundary check verifies both the declaration and the exports-map entry.
+
+## Desktop UI organization (`apps/desktop/ui/src`)
+- New or refactored UI modules belong in domain subfolders (`src/api/`, `src/composer/`, `src/components/ui/`, or feature subfolders) with thin root barrels where needed to preserve imports. Do not do a mass rename/move of existing root files in one PR.
+- Do not refactor `src/transcript.tsx` without before/after Playwright WebKit transcript bench numbers (`cd apps/desktop/ui && bun run bench --engines webkit`).
+- Prefer behavioral component tests (`*.vtest.tsx` via Vitest) or pure-logic unit tests over `readFileSync` source-text substring assertions. Keep `readFileSync` tests only for genuine static engineering invariants (e.g., icon stroke weights, bundle fonts, brand naming).
 
 ## Chrome browser extension (`packages/plugin-browser/extension`)
 - `bun run extension` builds `extension/dist/` (gitignored; its manifest gets `key` from `extension/store-key.txt` when that exists) and the Chrome Web Store upload zip `extension/strata-extension-<version>.zip` (gitignored; the zip's manifest never has `key` because the Web Store rejects it). `build.rs` runs the same build before compiling the shell, which embeds every dist file (`chrome_extension.rs`) and writes it to `<dataDir>/chrome-extension` for Chrome's Load unpacked; `chrome://extensions` → Reload after it changes. There is no hot reload for the extension.
