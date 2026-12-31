@@ -32,6 +32,13 @@ export async function connectOpencodeDriver(opts: {
   onError?: (entry: OpencodeStreamError) => void;
 }): Promise<BackendDriver> {
   let syncing: Promise<number> | undefined;
+  const extension = opencodeExtension({
+    baseUrl: opts.baseUrl,
+    apiVersion: opts.apiVersion,
+    directory: opts.directory,
+    username: opts.username,
+    password: opts.password,
+  });
   const conn = await connectOpencode({
     baseUrl: opts.baseUrl,
     apiVersion: opts.apiVersion,
@@ -48,6 +55,10 @@ export async function connectOpencodeDriver(opts: {
     onSettled: opts.onSettled,
     onQuestionSettled: opts.onQuestionSettled,
     onError: opts.onError,
+    resetInstance: async (directory) => {
+      if (!directory) throw new Error("no directory to reset");
+      await extension.dispose!(directory);
+    },
   });
   const id = `${PREFIX}${opts.baseUrl}`;
   return {
@@ -76,13 +87,7 @@ export async function connectOpencodeDriver(opts: {
       // until the agent reaches it, and only the v2 API can take one back.
       inbox: opts.apiVersion === "v2",
     },
-    extension: opencodeExtension({
-      baseUrl: opts.baseUrl,
-      apiVersion: opts.apiVersion,
-      directory: opts.directory,
-      username: opts.username,
-      password: opts.password,
-    }),
+    extension,
     stop: () => conn.stop(),
     async createSession(sess) {
       const created = await conn.createSession(sess);
