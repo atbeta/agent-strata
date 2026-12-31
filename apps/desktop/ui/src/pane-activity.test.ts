@@ -172,7 +172,7 @@ describe("a peer pane that cannot be frozen by a hand-off failing silently", () 
   });
 
   test("the head probe lives in the API module, shared, not copy-pasted per pane", () => {
-    expect(read("api.ts")).toContain("export async function readHead");
+    expect(read("api/sessions.ts")).toContain("export async function readHead");
     // One definition. Two copies of an index probe is one too many.
     expect(read("session-detail.tsx")).not.toContain("async function readHead");
   });

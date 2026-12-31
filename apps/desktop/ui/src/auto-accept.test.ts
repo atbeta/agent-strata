@@ -62,7 +62,7 @@ describe("the per-session auto-accept switch", () => {
     // A `known: false` answer, an error swallowed into "inherit", a field that
     // arrives missing — all of them mean the same thing, and guessing "auto"
     // on any of them would silently unlock a session nobody switched on.
-    const api = read("api.ts");
+    const api = read("api/sessions.ts");
     const fn = api.slice(api.indexOf("export async function readSessionPolicy"));
     expect(fn.slice(0, fn.indexOf("\n}"))).toContain('body.mode === "auto" ? "auto" : "inherit"');
   });

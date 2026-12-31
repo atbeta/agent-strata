@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Connection } from "./api";
 
 const read = (name: string) => readFileSync(join(import.meta.dir, name), "utf8");
 
@@ -50,13 +51,13 @@ describe("the snapshot's sync flag", () => {
   });
 
   test("the stream asks the check again as soon as it reconnects", () => {
-    const app = read("App.tsx");
+    const stream = read("use-app-stream.ts");
     // The browser reconnects on its own; a socket that broke mid-sync never
     // delivered sync.finished. Reconciling at once is the difference between
     // a tick that clears itself and one that holds the list still for good.
-    expect(app).toContain("es.onerror = () => {");
-    expect(app).toContain("es.onopen = () => {");
-    expect(app).toContain("void conns.reconcileTicks();");
+    expect(stream).toContain("es.onerror = () => {");
+    expect(stream).toContain("es.onopen = () => {");
+    expect(stream).toContain("void conns.reconcileTicks();");
   });
 
   test("the overview and the workspace list move when the sync ends, not only on the event", () => {
@@ -69,26 +70,26 @@ describe("the snapshot's sync flag", () => {
   });
 
   test("the slow pull is covered: a click, a reconnect and a finished turn each refresh on their own", () => {
-    const app = read("App.tsx");
+    const stream = read("use-app-stream.ts");
     // The footer's dot reaches the window's own pull, and any pull restarts the pace.
-    expect(app).toContain('conns.bindSyncNow(() => pull("manual"));');
-    expect(app).toContain("if (!pullDue({ reason, connected: conns.connected(), sinceLast })) return;");
+    expect(stream).toContain('conns.bindSyncNow(() => pull("manual"));');
+    expect(stream).toContain("if (!pullDue({ reason, connected: conns.connected(), sinceLast })) return;");
     // Only a pull that landed moves the pace; a failed one is retried on the next tick.
-    const settled = app.slice(app.indexOf("const job = syncBackend();"), app.indexOf("() => {\n            if (manual) conns.settleManualSync({ phase: \"failed\" });"));
+    const settled = stream.slice(stream.indexOf("const job = syncBackend();"), stream.indexOf("() => {\n            if (manual) conns.settleManualSync({ phase: \"failed\" });"));
     expect(settled).toContain("conns.setLastPullAt(Date.now());");
-    expect(app.slice(app.indexOf("const pull = ("), app.indexOf("const job = syncBackend();"))).not.toContain("setLastPullAt");
+    expect(stream.slice(stream.indexOf("const pull = ("), stream.indexOf("const job = syncBackend();"))).not.toContain("setLastPullAt");
     // A click that launch or a running sync holds back is run once they clear, not dropped.
-    expect(app).toContain("setManualHeld(true);");
-    expect(app).toContain("if (!manualHeld() || !boot.ready() || conns.syncTicks().size > 0) return;");
-    expect(app).toContain('untrack(() => pull("manual"));');
-    expect(app).toContain("setInterval(() => pull(\"timer\"), PULL_TICK_MS)");
+    expect(stream).toContain("setManualHeld(true);");
+    expect(stream).toContain("if (!manualHeld() || !ready() || conns.syncTicks().size > 0) return;");
+    expect(stream).toContain('untrack(() => pull("manual"));');
+    expect(stream).toContain('setInterval(() => pull("timer"), PULL_TICK_MS)');
     // A stream that comes back missed what was said while it was down.
-    const reopen = app.slice(app.indexOf("es.onopen = () => {"), app.indexOf("opened = true;"));
+    const reopen = stream.slice(stream.indexOf("es.onopen = () => {"), stream.indexOf("opened = true;"));
     expect(reopen).toContain("if (opened) {");
     expect(reopen).toContain("list.refetch();");
     // The usage buckets move when a turn ends, not only when a sync does.
-    expect(app).toContain("usageStale = true;");
-    expect(app).toContain("if (usageStale) {");
+    expect(stream).toContain("usageStale = true;");
+    expect(stream).toContain("if (usageStale) {");
   });
 
   test("the startup gate does not wait on a sync at all", () => {
@@ -103,9 +104,16 @@ describe("the snapshot's sync flag", () => {
   });
 
   test("the connection type carries the fields /connections now sends", () => {
-    const src = read("api.ts");
-    expect(src).toContain('sync?: "starting" | "syncing" | "idle"');
-    expect(src).toContain("syncDone?: number");
-    expect(src).toContain("syncTotal?: number");
+    const sample: Connection = {
+      id: "c1",
+      backend: "opencode",
+      baseUrl: "http://127.0.0.1:4096",
+      sync: "syncing",
+      syncDone: 2,
+      syncTotal: 5,
+    };
+    expect(sample.sync).toBe("syncing");
+    expect(sample.syncDone).toBe(2);
+    expect(sample.syncTotal).toBe(5);
   });
 });
