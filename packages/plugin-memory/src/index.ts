@@ -257,8 +257,8 @@ export const manifest: PluginManifest = {
 const TOOLS = new Set(["add", "list", "search", "update", "remove"]);
 
 export interface MemoryPluginOptions {
-  /** Where a session's workspace is; a session without one can only keep global memories. */
-  workspaceOf(sessionId: string): string | undefined;
+  /** Where a session's workspace is; optional when running inside PluginHost with `workspace` capability. */
+  workspaceOf?(sessionId: string): string | undefined;
   /** A store to use instead of the default one. Tests use it; production does not. */
   store?: MemoryStore;
 }
@@ -269,9 +269,10 @@ interface Target {
   key?: string;
 }
 
-export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
+export function createMemoryPlugin(options: MemoryPluginOptions = {}): StrataPlugin {
   let context: PluginContext | undefined;
   let store: MemoryStore | undefined;
+  let workspaceLookup: (sessionId: string) => string | undefined = options.workspaceOf ?? (() => undefined);
 
   const memory = (): MemoryStore => {
     if (!store) throw new Error("the memory plugin was called before it initialized");
@@ -285,12 +286,12 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
 
   /** The workspace a session works in, and the key its notes are filed under. */
   const workspaceOf = (sessionId: string): Target => {
-    const path = options.workspaceOf(sessionId);
+    const path = workspaceLookup(sessionId);
     if (!path) return { scope: "global" };
     return { scope: "workspace", key: workspaceKey(path) };
   };
 
-  const pathOf = (sessionId: string): string | undefined => options.workspaceOf(sessionId);
+  const pathOf = (sessionId: string): string | undefined => workspaceLookup(sessionId);
 
   const entriesOf = (scope: MemoryScope, key?: string): MemoryEntry[] =>
     memory().read(scope, key).memories;
@@ -559,6 +560,10 @@ export function createMemoryPlugin(options: MemoryPluginOptions): StrataPlugin {
   return {
     async initialize(ctx: PluginContext) {
       context = ctx;
+      if (!options.workspaceOf) {
+        const ws = ctx.capability?.<{ workspaceOf?: (sessionId: string) => string | undefined }>("workspace");
+        if (ws?.workspaceOf) workspaceLookup = ws.workspaceOf;
+      }
       store =
         options.store ??
         new MemoryStore({

@@ -222,14 +222,15 @@ function readiness(info: DevProcess): string {
 export interface DevPluginOptions {
   /** Where the live process table is written; the service data directory. */
   pidFile?: string;
-  /** Where to read a session's workspace from. */
-  workspaceOf: (sessionId: string) => string | undefined;
+  /** Where to read a session's workspace from (optional when running inside PluginHost with `workspace` capability). */
+  workspaceOf?: (sessionId: string) => string | undefined;
 }
 
-export function createDevPlugin(options: DevPluginOptions): StrataPlugin {
+export function createDevPlugin(options: DevPluginOptions = {}): StrataPlugin {
   let dev: DevManager | undefined;
   /** Installed by initialize; the panel's routes translate session ids through it. */
   let resolveSession: (given: string) => string = (given) => given;
+  let workspaceLookup: (sessionId: string) => string | undefined = options.workspaceOf ?? (() => undefined);
 
   /** The manager, once initialize has run. A call before that is a bug, not a race. */
   const manager = (): DevManager => {
@@ -238,7 +239,7 @@ export function createDevPlugin(options: DevPluginOptions): StrataPlugin {
   };
 
   const workspace = (sessionId: string): string => {
-    const dir = options.workspaceOf(sessionId);
+    const dir = workspaceLookup(sessionId);
     if (!dir) throw new Error("this session has no workspace, so there is nowhere to run a command");
     return dir;
   };
@@ -259,6 +260,10 @@ export function createDevPlugin(options: DevPluginOptions): StrataPlugin {
   return {
     async initialize(context: PluginContext) {
       resolveSession = (given) => context.resolveSession(given);
+      if (!options.workspaceOf) {
+        const ws = context.capability?.<{ workspaceOf?: (sessionId: string) => string | undefined }>("workspace");
+        if (ws?.workspaceOf) workspaceLookup = ws.workspaceOf;
+      }
       dev = createDevManager({ pidFile: options.pidFile });
       dev.subscribe((event: DevEvent) => {
         // The UI already listens for `dev.*` on /stream. Forwarding keeps that

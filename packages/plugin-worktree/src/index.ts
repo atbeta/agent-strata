@@ -59,20 +59,30 @@ function err(message: string): ToolCallResult {
   return { output: `error: ${message}`, isError: true };
 }
 
-export function createWorktreePlugin(host: WorktreeHost): StrataPlugin {
+export function createWorktreePlugin(host?: Partial<WorktreeHost>): StrataPlugin {
+  let workspaceOf: WorktreeHost["workspaceOf"] | undefined = host?.workspaceOf;
+  let delegate: WorktreeHost["delegate"] | undefined = host?.delegate;
   return {
-    async initialize(_ctx: PluginContext) {},
+    async initialize(ctx: PluginContext) {
+      if (!workspaceOf) {
+        workspaceOf = ctx.capability?.<{ workspaceOf?: WorktreeHost["workspaceOf"] }>("workspace")?.workspaceOf;
+      }
+      if (!delegate) {
+        delegate = ctx.capability?.<{ delegate?: WorktreeHost["delegate"] }>("worktree.delegate")?.delegate;
+      }
+    },
     listTools() {
       return manifest.tools.map((tool) => ({ name: tool.name, description: tool.description, input: tool.input }));
     },
     async callTool(req) {
       if (req.tool !== "delegate") return err(`unknown tool: ${req.tool}`);
+      if (!workspaceOf || !delegate) return err("worktree plugin is not initialized");
       const task = typeof req.input.task === "string" ? req.input.task.trim() : "";
       if (!task) return err("task is required");
-      if (!host.workspaceOf(req.sessionId)) return err("this session has no workspace");
+      if (!workspaceOf(req.sessionId)) return err("this session has no workspace");
       const name = typeof req.input.name === "string" && req.input.name.trim() ? req.input.name.trim() : undefined;
       try {
-        const result = await host.delegate(req.sessionId, task, name);
+        const result = await delegate(req.sessionId, task, name);
         return {
           output: [
             `session_id: ${result.sessionId}`,

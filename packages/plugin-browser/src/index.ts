@@ -28,12 +28,29 @@ export interface BrowserPluginOptions {
 export function createBrowserPlugin(options: BrowserPluginOptions = {}): StrataPlugin {
   let bridge: BrowserBridge | undefined;
   let sweep: ReturnType<typeof setInterval> | undefined;
+  let sessionBlocked = options.sessionBlocked;
   return {
     async initialize(ctx) {
+      if (!sessionBlocked) {
+        const locality = ctx.capability?.<{ webMode?: boolean; isLocalSession: (sessionId: string) => boolean }>(
+          "session.locality",
+        );
+        if (locality) {
+          sessionBlocked = (sessionId) => {
+            if (locality.webMode === true) {
+              return "The web UI cannot control Chrome on this machine by default. Use the desktop app to grant a page.";
+            }
+            if (!locality.isLocalSession(sessionId)) {
+              return "This session's backend runs on another machine, so it cannot control Chrome on this machine.";
+            }
+            return undefined;
+          };
+        }
+      }
       bridge = new BrowserBridge({
         dataDir: ctx.dataDir,
         logger: options.logger ?? ctx.logger,
-        sessionBlocked: options.sessionBlocked,
+        sessionBlocked,
         now: options.now,
         idleMs: options.idleMs,
         pairingTtlMs: options.pairingTtlMs,
@@ -86,7 +103,7 @@ export function createBrowserPlugin(options: BrowserPluginOptions = {}): StrataP
     },
 
     async systemPrompt(sessionId) {
-      if (options.sessionBlocked?.(sessionId)) return undefined;
+      if (sessionBlocked?.(sessionId)) return undefined;
       return [
         "Chrome workflow: choose a page with browser_status/browser_tabs, take a fresh browser_snapshot_page (pass filter to narrow dense pages), then act with expect when the result matters. Use browser_assert before claiming success.",
         'Minimize round trips: use browser_batch to chain 1–12 same-page steps (snapshot/read/fill/insert_html/click/hover/press_key/scroll/wait/assert). Always wrap each step\'s arguments in its "input" object, e.g. { steps: [{ tool: "click_element", input: { selector: "#save" } }] } — selector/ref at the step root is invalid and stripped by tool runtimes. Each step is independently approved and stops on failure or navigation. Use browser_fill_element({ fields: [{ ref|selector, value|paths, mode? }] }) for multi-field forms, browser_press_key({ ref|selector, text, delay_ms }) or fields[].mode:\'keys\' to type full strings into typeahead/chip inputs in one call, and browser_insert_html({ ref|selector, html, replace: false, at: \'new-block\' }) to append an independent rich-text block after existing content or lists.',

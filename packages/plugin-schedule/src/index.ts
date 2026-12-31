@@ -284,7 +284,8 @@ function parseWhen(input: Record<string, unknown>): When | string {
   return "unreachable";
 }
 
-export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
+export function createSchedulePlugin(explicitHost?: ScheduleHost): StrataPlugin {
+  let host = explicitHost as ScheduleHost;
   let ctx: PluginContext;
   let file: SchedulesFile;
   let runs: ScheduleRunsFile;
@@ -610,6 +611,51 @@ export function createSchedulePlugin(host: ScheduleHost): StrataPlugin {
   return {
     async initialize(pluginCtx) {
       ctx = pluginCtx;
+      if (!explicitHost) {
+        const ws = pluginCtx.capability?.<{
+          workspaceOf: ScheduleHost["workspaceOf"];
+          workspaces: ScheduleHost["workspaces"];
+        }>("workspace");
+        const read = pluginCtx.capability?.<{
+          sessions: {
+            list(opts: {
+              sessionId?: string;
+              workspace?: string;
+              limit?: number;
+              exceptOrigins?: readonly string[];
+            }): { session_id: string; title?: string | null; workspace?: string | null }[];
+            view: ScheduleHost["view"];
+          };
+          hiddenOrigins?: () => readonly string[];
+        }>("sessions.read");
+        const acting = pluginCtx.capability?.<{
+          control: ScheduleControl;
+          isPending?: ScheduleHost["isPending"];
+          pendingToolAsk?: ScheduleHost["pendingToolAsk"];
+        }>("sessions.control");
+        if (!ws || !read || !acting) {
+          throw new Error("schedule plugin requires workspace, sessions.read, and sessions.control capabilities");
+        }
+        host = {
+          control: acting.control,
+          view: read.sessions.view,
+          workspaceOf: ws.workspaceOf,
+          workspaces: ws.workspaces,
+          isPending: acting.isPending,
+          pendingToolAsk: acting.pendingToolAsk,
+          listSessions: (opts) =>
+            read.sessions
+              .list({
+                ...opts,
+                ...(read.hiddenOrigins ? { exceptOrigins: read.hiddenOrigins() } : {}),
+              })
+              .map((s) => ({
+                session_id: s.session_id,
+                title: s.title,
+                workspace: s.workspace,
+              })),
+        };
+      }
       file = new SchedulesFile(join(ctx.dataDir, "schedules.json"));
       runs = new ScheduleRunsFile(join(ctx.dataDir, "runs.json"));
       engine = new ScheduleEngine({

@@ -328,7 +328,8 @@ function err(message: string): ToolCallResult {
   return { output: `error: ${message}`, isError: true };
 }
 
-export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
+export function createSessionsPlugin(explicitHost?: SessionsHost): StrataPlugin {
+  let host = explicitHost as SessionsHost;
   let ctx: PluginContext;
   /** The reader's choices: the manifest's defaults over the host's state. */
   let settings: Record<string, unknown> = {};
@@ -568,6 +569,44 @@ export function createSessionsPlugin(host: SessionsHost): StrataPlugin {
     async initialize(pluginCtx) {
       ctx = pluginCtx;
       settings = pluginCtx.config;
+      if (!explicitHost) {
+        const ws = pluginCtx.capability?.<{ workspaceOf: (sessionId: string) => string | undefined }>("workspace");
+        const read = pluginCtx.capability?.<{
+          sessions: Pick<SessionsHost, "list" | "searchSessions" | "indexState" | "view">;
+        }>("sessions.read");
+        const acting = pluginCtx.capability?.<{
+          control: {
+            connections(): { id: string; agent: string; canPrompt: boolean }[];
+            connectionOf(sessionId: string): string | undefined;
+            create: SessionsControl["create"];
+            prompt: SessionsControl["prompt"];
+            archive: SessionsControl["archive"];
+          };
+          isAutonomousSession?: SessionsHost["isAutonomousSession"];
+          pendingToolAsk?: SessionsHost["pendingToolAsk"];
+        }>("sessions.control");
+        if (!ws || !read || !acting) {
+          throw new Error("sessions plugin requires workspace, sessions.read, and sessions.control capabilities");
+        }
+        host = {
+          ...read.sessions,
+          workspaceOf: ws.workspaceOf,
+          isAutonomousSession: acting.isAutonomousSession,
+          pendingToolAsk: acting.pendingToolAsk,
+          control: {
+            connectionOf: (sessionId) => acting.control.connectionOf(sessionId),
+            connectionOnline: (connectionId) =>
+              acting.control.connections().some((conn) => conn.id === connectionId),
+            canPrompt: (connectionId) =>
+              acting.control.connections().find((conn) => conn.id === connectionId)?.canPrompt === true,
+            create: (opts, signal) => acting.control.create(opts, signal),
+            prompt: (sessionId, text, opts) => acting.control.prompt(sessionId, text, opts),
+            archive: acting.control.archive
+              ? (sessionId, archived) => acting.control.archive!(sessionId, archived)
+              : undefined,
+          },
+        };
+      }
       relay = new SessionRelay(host, new LinksFile(join(pluginCtx.dataDir, "links.json"), pluginCtx.logger), () => ctx);
       relay.recover();
     },

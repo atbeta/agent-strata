@@ -191,7 +191,7 @@ const KEY_SEQUENCES: Record<TerminalKey, string> = {
 };
 
 export interface TerminalPluginOptions {
-  workspaceOf(sessionId: string): string | undefined;
+  workspaceOf?(sessionId: string): string | undefined;
   /**
    * The backend binding for a session whose workspace lives on the backend's
    * machine, or undefined for anything local. A session with a binding gets
@@ -203,13 +203,15 @@ export interface TerminalPluginOptions {
   remoteManager?: RemotePtyManager;
 }
 
-export function createTerminalPlugin(options: TerminalPluginOptions): StrataPlugin {
+export function createTerminalPlugin(options: TerminalPluginOptions = {}): StrataPlugin {
   let terminals: PtyManager | undefined;
   let remoteTerminals: RemotePtyManager | undefined;
   let contextResolver: (given: string) => string = (given) => given;
+  let workspaceLookup: (sessionId: string) => string | undefined = options.workspaceOf ?? (() => undefined);
+  let remoteLookup: TerminalPluginOptions["remoteOf"] = options.remoteOf;
 
   const manager = (sessionId: string): PtyManager | RemotePtyManager => {
-    const remote = options.remoteOf?.(sessionId);
+    const remote = remoteLookup?.(sessionId);
     if (remote) {
       if (!remoteTerminals) throw new Error("the terminal plugin was called before it initialized");
       return remoteTerminals;
@@ -222,7 +224,7 @@ export function createTerminalPlugin(options: TerminalPluginOptions): StrataPlug
     [terminals, remoteTerminals].filter((m): m is PtyManager | RemotePtyManager => m !== undefined);
 
   const workspace = (sessionId: string): string => {
-    const directory = options.workspaceOf(sessionId);
+    const directory = workspaceLookup(sessionId);
     if (!directory) throw new Error("this session has no workspace, so there is nowhere to open a terminal");
     return directory;
   };
@@ -232,7 +234,7 @@ export function createTerminalPlugin(options: TerminalPluginOptions): StrataPlug
     input: { command?: string; workdir?: string; shell?: unknown; title?: unknown; rows?: unknown; cols?: unknown },
     origin: "agent" | "user",
   ): Promise<PtyInfo> => {
-    const remote = options.remoteOf?.(sessionId);
+    const remote = remoteLookup?.(sessionId);
     const shells = remote ? await remote.api.shells(remote.directory).catch(() => [] as PtyShell[]) : listShells();
     if (remote && shells.length === 0) throw new Error("the backend did not offer any shells");
     const platform: NodeJS.Platform = remote ? shellsPlatform(shells) : process.platform;
@@ -263,6 +265,14 @@ export function createTerminalPlugin(options: TerminalPluginOptions): StrataPlug
   return {
     async initialize(context: PluginContext) {
       contextResolver = context.resolveSession;
+      if (!options.workspaceOf) {
+        const ws = context.capability?.<{ workspaceOf?: (sessionId: string) => string | undefined }>("workspace");
+        if (ws?.workspaceOf) workspaceLookup = ws.workspaceOf;
+      }
+      if (!options.remoteOf) {
+        const remote = context.capability?.<{ remoteOf?: TerminalPluginOptions["remoteOf"] }>("terminal.remote");
+        if (remote?.remoteOf) remoteLookup = remote.remoteOf;
+      }
       terminals = options.manager ?? new PtyManager();
       remoteTerminals = options.remoteManager ?? new RemotePtyManager();
       const announce = (info: PtyInfo) => {

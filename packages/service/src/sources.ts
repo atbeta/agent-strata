@@ -1,24 +1,10 @@
+import type { SessionSource } from "@agent-strata/api";
 import { isEmbeddedOrigin } from "./connections";
+
+export type { SessionSource };
 
 /** How many colours the UI has for servers; past that they repeat. */
 export const SOURCE_COLORS = 5;
-
-/**
- * Which server a stored session came from, as a reader tells servers apart.
- *
- * Read from the session's recorded origin, not from whichever connection owns
- * it now: a server that is disconnected still produced its sessions, and that
- * is when the reader most needs to see which ones they are. The local engine
- * carries no colour — it is the default, and every other server is told apart
- * from it.
- */
-export interface SessionSource {
-  local?: true;
-  /** index into the UI's palette, absent for the local engine */
-  color?: number;
-  name: string;
-  connected: boolean;
-}
 
 const OPENCODE = "opencode:";
 

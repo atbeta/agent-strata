@@ -166,15 +166,7 @@ export function builtinCapabilities(options: BuiltinOptions): BuiltinCapabilityM
   };
 }
 
-type CapabilityResolver = <K extends keyof BuiltinCapabilityMap>(
-  pluginId: string,
-  name: K,
-) => BuiltinCapabilityMap[K];
-
-function buildBuiltinPlugins(
-  dataDir: string,
-  cap: CapabilityResolver,
-): RegisteredPlugin[] {
+function buildBuiltinPlugins(dataDir: string): RegisteredPlugin[] {
   return [
     {
       manifest: backgroundManifest,
@@ -182,132 +174,49 @@ function buildBuiltinPlugins(
     },
     {
       manifest: devManifest,
-      // dev servers are the app's own long-lived processes, so the pid table
-      // sits where the old service-level manager kept it
-      create: () => {
-        const ws = cap("dev", "workspace");
-        return createDevPlugin({ pidFile: `${dataDir}/dev-processes.json`, workspaceOf: ws.workspaceOf });
-      },
+      // Dev servers are the app's own long-lived processes, so the pid table
+      // sits where the old service-level manager kept it. Capabilities are
+      // resolved inside `initialize(ctx)` via `ctx.capability(...)`.
+      create: () => createDevPlugin({ pidFile: `${dataDir}/dev-processes.json` }),
     },
     {
       manifest: terminalManifest,
-      create: () => {
-        const ws = cap("terminal", "workspace");
-        const remote = cap("terminal", "terminal.remote");
-        return createTerminalPlugin({ workspaceOf: ws.workspaceOf, remoteOf: remote.remoteOf });
-      },
+      create: () => createTerminalPlugin(),
     },
     {
       manifest: browserManifest,
-      create: () => {
-        const locality = cap("browser", "session.locality");
-        return createBrowserPlugin({
-          sessionBlocked: (sessionId) => browserSessionBlocked(locality, sessionId),
-        });
-      },
+      create: () => createBrowserPlugin(),
     },
     {
       manifest: memoryManifest,
-      // the notes live in the plugin's own data directory, so the only thing
-      // it needs from the host is which workspace a session works in
-      create: () => {
-        const ws = cap("memory", "workspace");
-        return createMemoryPlugin({ workspaceOf: ws.workspaceOf });
-      },
+      create: () => createMemoryPlugin(),
     },
     {
       manifest: sessionsManifest,
-      // store reads plus the acting surface the schedule plugin also gets;
-      // writes reach only the sessions the caller created, on its connection;
-      // another workspace is selectable only when the plugin's scope allows it
-      create: () => {
-        const ws = cap("sessions", "workspace");
-        const read = cap("sessions", "sessions.read");
-        const acting = cap("sessions", "sessions.control");
-        return createSessionsPlugin({
-          ...read.sessions,
-          workspaceOf: ws.workspaceOf,
-          isAutonomousSession: acting.isAutonomousSession,
-          pendingToolAsk: acting.pendingToolAsk,
-          control: {
-            connectionOf: (sessionId) => acting.control.connectionOf(sessionId),
-            connectionOnline: (connectionId) =>
-              acting.control.connections().some((conn) => conn.id === connectionId),
-            canPrompt: (connectionId) =>
-              acting.control.connections().find((conn) => conn.id === connectionId)?.canPrompt === true,
-            create: (opts, signal) => acting.control.create(opts, signal),
-            prompt: (sessionId, text, opts) => acting.control.prompt(sessionId, text, opts),
-            archive: (sessionId, archived) => acting.control.archive(sessionId, archived),
-          },
-        });
-      },
+      create: () => createSessionsPlugin(),
     },
     {
       manifest: worktreeManifest,
-      create: () => {
-        const ws = cap("worktree", "workspace");
-        const wt = cap("worktree", "worktree.delegate");
-        return createWorktreePlugin({ workspaceOf: ws.workspaceOf, delegate: wt.delegate });
-      },
+      create: () => createWorktreePlugin(),
     },
     {
       manifest: scheduleManifest,
-      // the acting surface, not the read one — its timer may only do what a
-      // user prompt already does
-      create: () => {
-        const ws = cap("schedule", "workspace");
-        const read = cap("schedule", "sessions.read");
-        const acting = cap("schedule", "sessions.control");
-        return createSchedulePlugin({
-          control: acting.control,
-          view: read.sessions.view,
-          workspaceOf: ws.workspaceOf,
-          workspaces: ws.workspaces,
-          isPending: acting.isPending,
-          pendingToolAsk: acting.pendingToolAsk,
-          // Picker and exact handoff lookups both exclude forgotten origins.
-          listSessions: (opts) =>
-            read.sessions
-              .list({
-                ...opts,
-                ...(read.hiddenOrigins ? { exceptOrigins: read.hiddenOrigins() } : {}),
-              })
-              .map((s) => ({
-                session_id: s.session_id,
-                title: s.title,
-                workspace: s.workspace,
-              })),
-        });
-      },
+      create: () => createSchedulePlugin(),
     },
   ];
 }
 
 /**
- * @deprecated Prefer `registerBuiltinPlugins(host, options)` so every capability
- * lookup is checked against `manifest.permissions.capabilities`. Kept only for
- * hostless unit tests.
- */
-export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {
-  const table = builtinCapabilities(options);
-  return buildBuiltinPlugins(options.dataDir, (_pluginId, name) => table[name]);
-}
-
-/**
- * Provide host capabilities on `host` and register every builtin plugin so each
- * capability access is checked against `manifest.permissions.capabilities`.
+ * Provide host capabilities on `host` and register every builtin plugin. Each
+ * plugin acquires its declared capabilities inside `initialize(ctx)` through
+ * `ctx.capability(...)`, checked against `manifest.permissions.capabilities`.
  */
 export function registerBuiltinPlugins(host: PluginHost, options: BuiltinOptions): void {
   const table = builtinCapabilities(options);
   for (const [name, value] of Object.entries(table)) {
     host.provideCapability(name, value);
   }
-  const entries = buildBuiltinPlugins(options.dataDir, (pluginId, name) => {
-    const value = host.capabilityFor<BuiltinCapabilityMap[typeof name]>(pluginId, name);
-    if (value === undefined) throw new Error(`missing host capability "${name}" for plugin "${pluginId}"`);
-    return value;
-  });
-  for (const entry of entries) {
+  for (const entry of buildBuiltinPlugins(options.dataDir)) {
     host.register(entry);
   }
 }

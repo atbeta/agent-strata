@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { OpencodeApiVersion, OpencodeLaunchMode, OpencodeLaunchState } from "@agent-strata/api";
+import type {
+  OpencodeApiVersion,
+  OpencodeLaunchMode,
+  OpencodeLaunchState,
+  OpencodeRuntime,
+  OpencodeRuntimeSource,
+} from "@agent-strata/api";
 import { sameEndpoint } from "./connection-phase";
 
 export function isOpencodeMode(value: unknown): value is OpencodeLaunchMode {
@@ -75,16 +81,6 @@ export function autoConnectPlacement(
   const launch = readOpencodeStatus(desktopDir);
   if (launch.url && opts.autoConnect && sameEndpoint(launch.url, opts.autoConnect)) return "embed";
   return "external";
-}
-
-type OpencodeRuntimeSource = "setting" | "env" | "path" | "missing" | "external";
-
-interface OpencodeRuntime {
-  source: OpencodeRuntimeSource;
-  bin?: string;
-  version?: string;
-  error?: string;
-  checked_at?: number;
 }
 
 function isRuntimeSource(value: unknown): value is OpencodeRuntimeSource {
