@@ -1,0 +1,47 @@
+name: 问题反馈 / Bug Report
+description: 反馈客户端崩溃、会话异常、OpenCode 连接或内置插件问题（建议附带一键脱敏诊断包）
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前可先查阅 [自助排障与恢复指南](https://github.com/atbeta/agent-strata/blob/main/docs/troubleshooting.md)。
+        为减少来回确认环境与版本的时间，请尽量在应用中导出并附上**脱敏诊断包**：
+        **设置 → 关于 → 问题反馈 → 导出诊断包**（导出前可预览文件清单与摘要；默认不包含会话正文、源代码、API 密钥、Cookie 或浏览器标签页地址）。
+
+  - type: dropdown
+    id: severity
+    attributes:
+      label: 影响程度
+      options:
+        - P0 - 阻断使用（无法启动、数据/消息异常、升级后核心会话不可用）
+        - P1 - 影响日常工作（卡顿、断连、特定插件或工具调用异常）
+        - P2 - 体验与细节问题（样式、文案、交互不便）
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: 问题现象与复现步骤
+      description: 简述发生了什么、如何触发，以及预期应该看到什么。
+      placeholder: |
+        1. 打开 ...
+        2. 执行 ...
+        3. 实际出现 ...（预期为 ...）
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: 环境补充（如已上传诊断包可留空）
+      placeholder: "例如：macOS 15.3 / Windows 11，Agent Strata v0.61.1，OpenCode v1.19.6 或 v2.4.3"
+
+  - type: textarea
+    id: bundle
+    attributes:
+      label: 脱敏诊断包与截图
+      description: 将导出的 `strata-report-*.zip` 或界面截图直接拖入下方输入框上传。
+      placeholder: "在此拖入 strata-report-*.zip 或报错截图"

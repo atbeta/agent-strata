@@ -335,6 +335,10 @@ describe("diagnostic bundle Chrome summary, preview and extended redaction", () 
     const dir = mkdtempSync(join(tmpdir(), "strata-preview-"));
     const secret = "preview-secret-token-123456";
     writeFileSync(join(dir, "service.log"), `token=${secret}\n`);
+    writeFileSync(
+      join(dir, "opencode-runtime.json"),
+      JSON.stringify({ source: "path", bin: "/usr/local/bin/opencode", version: "1.18.20", checked_at: 1_700_000_000 }),
+    );
     const svc = startService({ db: join(dir, "events.db"), port: 0, desktopDir: dir, apiToken: secret });
     const base = `http://127.0.0.1:${svc.port}`;
     const auth = { authorization: `Bearer ${secret}`, "content-type": "application/json" };
@@ -351,6 +355,7 @@ describe("diagnostic bundle Chrome summary, preview and extended redaction", () 
       };
       expect(preview.files.length).toBeGreaterThanOrEqual(8);
       expect(preview.summaryText).toContain("Agent Strata");
+      expect(preview.summaryText).toContain("compatibility: outdated (baseline >= 1.18.29)");
       expect(preview.summaryText).not.toContain(secret);
       const reportsDir = join(dir, "diagnostics", "reports");
       const zipsBefore = existsSync(reportsDir)

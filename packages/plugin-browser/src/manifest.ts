@@ -107,7 +107,7 @@ export const manifest: PluginManifest = {
   entry: { kind: "builtin" },
   provides: ["tools"],
   resources: [],
-  permissions: { browser: true, net: ["*"], fs: [], shell: false },
+  permissions: { browser: true, net: ["*"], fs: [], shell: false, capabilities: ["session.locality"] },
   hooks: { systemPrompt: true, beforeTool: [] },
   settings: {
     type: "object",

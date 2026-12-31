@@ -27,7 +27,7 @@ export const manifest: PluginManifest = {
   ui: { settings: { component: "worktree" }, toolRenderers: {} },
   entry: { kind: "builtin" },
   provides: ["tools"],
-  permissions: {},
+  permissions: { capabilities: ["workspace", "worktree.delegate"] },
   resources: [],
   tools: [
     {

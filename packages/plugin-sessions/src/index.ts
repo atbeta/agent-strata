@@ -73,7 +73,7 @@ export const manifest: PluginManifest = {
   icon: "message",
   entry: { kind: "builtin" },
   provides: ["tools", "resources"],
-  permissions: {},
+  permissions: { capabilities: ["workspace", "sessions.read", "sessions.control"] },
   resources: [
     {
       key: "links",

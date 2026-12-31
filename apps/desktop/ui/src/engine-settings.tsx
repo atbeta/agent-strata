@@ -1,5 +1,9 @@
 import { createEffect, createResource, createSignal, onCleanup, Show } from "solid-js";
 import {
+  evaluateOpencodeVersion,
+  OPENCODE_VERIFIED_BASELINES,
+} from "@agent-strata/api";
+import {
   readOpencodeLaunch,
   saveOpencodeMode,
   type Connection,
@@ -100,6 +104,36 @@ export function ManagedEngineRow(props: {
   const showPanel = () => settingsOpen() || binaryTrouble();
   const modeDirty = () => hydrated() && mode() !== initialMode();
   const apiVersionDirty = () => hydrated() && apiVersion() !== initialApiVersion();
+  const compatibility = () => {
+    if (!hydrated() || mode() === "external" || runtime()?.error) return undefined;
+    return evaluateOpencodeVersion(runtime()?.version, apiVersion());
+  };
+  const compatNotice = () => {
+    const c = compatibility();
+    if (!c) return "";
+    if (c.status === "outdated") {
+      return t("settings.opencode.compat.outdated", {
+        version: c.version,
+        baseline: c.baseline ?? "",
+      });
+    }
+    if (c.status === "prerelease") {
+      return t("settings.opencode.compat.prerelease", { baseline: c.baseline ?? "" });
+    }
+    if (c.status === "major_mismatch") {
+      return t("settings.opencode.compat.majorMismatch", {
+        version: c.version,
+        api: c.apiVersion ?? apiVersion(),
+      });
+    }
+    if (c.status === "unverified_major") {
+      return t("settings.opencode.compat.unverifiedMajor", {
+        v1: OPENCODE_VERIFIED_BASELINES.v1,
+        v2: OPENCODE_VERIFIED_BASELINES.v2,
+      });
+    }
+    return "";
+  };
 
   const runtimeSource = () => {
     switch (runtime()?.source) {
@@ -504,6 +538,12 @@ export function ManagedEngineRow(props: {
               {t("settings.backends.schemaDrift")}
             </p>
           </Show>
+          <Show when={!showPanel() && compatibility()?.status === "outdated"}>
+            <p class="mt-1.5 flex items-start gap-1.5 text-2xs leading-4 text-muted-foreground">
+              <Icon name="alert" class="mt-0.5 size-3 shrink-0" />
+              <span>{compatNotice()}</span>
+            </p>
+          </Show>
           <Show when={hydrated() && mode() !== "external" && launchData()?.state === "missing"}>
             <p class="mt-1.5 flex items-center gap-1.5 text-2xs text-muted-foreground">
               <Icon name="alert" class="size-3 shrink-0" />
@@ -635,6 +675,19 @@ export function ManagedEngineRow(props: {
                           {" · "}
                           {t("settings.opencode.checkedAt", { at: stamp(runtime()!.checked_at! * 1000) })}
                         </Show>
+                      </p>
+                    </Show>
+                    <Show when={compatNotice()}>
+                      <p class="mt-1.5 flex items-start gap-1.5 text-2xs leading-4 text-muted-foreground">
+                        <Show
+                          when={
+                            compatibility()?.status === "outdated" ||
+                            compatibility()?.status === "major_mismatch"
+                          }
+                        >
+                          <Icon name="alert" class="mt-0.5 size-3 shrink-0" />
+                        </Show>
+                        <span>{compatNotice()}</span>
                       </p>
                     </Show>
                     <Show when={!inDesktopShell()}>

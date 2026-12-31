@@ -167,6 +167,41 @@ describe("manifest defaults", () => {
       ui: { settings: { component: "memory" } },
     })).toThrow(/only available to builtin/);
   });
+
+  test("capability and peer permissions validate names and reject self-peers", () => {
+    const ok = loadManifest({
+      id: "verify",
+      name: "Verify",
+      version: "1",
+      entry: { kind: "builtin" },
+      permissions: {
+        capabilities: ["workspace", "sessions.read"],
+        peers: ["browser", "sessions"],
+      },
+    });
+    expect(ok.permissions.capabilities).toEqual(["workspace", "sessions.read"]);
+    expect(ok.permissions.peers).toEqual(["browser", "sessions"]);
+
+    expect(() =>
+      loadManifest({
+        id: "verify",
+        name: "Verify",
+        version: "1",
+        entry: { kind: "builtin" },
+        permissions: { peers: ["verify"] },
+      }),
+    ).toThrow(/cannot declare itself/);
+
+    expect(() =>
+      loadManifest({
+        id: "verify",
+        name: "Verify",
+        version: "1",
+        entry: { kind: "builtin" },
+        permissions: { capabilities: ["BAD_CAPABILITY"] },
+      }),
+    ).toThrow();
+  });
 });
 
 describe("the one reading of a URL", () => {

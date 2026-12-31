@@ -17,7 +17,7 @@
 // prompt, and its panel would add a tab nobody asked for. Tests register it
 // through `ServiceOpts.plugins`.
 
-import type { RegisteredPlugin } from "./host";
+import type { PluginHost, RegisteredPlugin } from "./host";
 import { manifest as backgroundManifest, createBackgroundPlugin } from "@agent-strata/plugin-background";
 import { manifest as browserManifest, createBrowserPlugin } from "@agent-strata/plugin-browser";
 import { manifest as devManifest, createDevPlugin } from "@agent-strata/plugin-dev-process";
@@ -110,7 +110,71 @@ export function browserSessionBlocked(
   return undefined;
 }
 
-export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {
+export interface BuiltinCapabilityMap {
+  workspace: {
+    workspaceOf: BuiltinOptions["workspaceOf"];
+    workspaces: BuiltinOptions["workspaces"];
+  };
+  "terminal.remote": {
+    remoteOf: BuiltinOptions["terminalRemoteOf"];
+  };
+  "session.locality": {
+    webMode?: boolean;
+    isLocalSession: BuiltinOptions["isLocalSession"];
+  };
+  "sessions.read": {
+    sessions: BuiltinOptions["sessions"];
+    hiddenOrigins?: BuiltinOptions["hiddenOrigins"];
+  };
+  "sessions.control": {
+    control: BuiltinOptions["sessionControl"];
+    isAutonomousSession?: BuiltinOptions["isAutonomousSession"];
+    isPending?: BuiltinOptions["isPending"];
+    pendingToolAsk?: BuiltinOptions["pendingToolAsk"];
+  };
+  "worktree.delegate": {
+    delegate: BuiltinOptions["worktree"]["delegate"];
+  };
+}
+
+export function builtinCapabilities(options: BuiltinOptions): BuiltinCapabilityMap {
+  return {
+    workspace: {
+      workspaceOf: options.workspaceOf,
+      workspaces: options.workspaces,
+    },
+    "terminal.remote": {
+      remoteOf: options.terminalRemoteOf,
+    },
+    "session.locality": {
+      webMode: options.webMode,
+      isLocalSession: options.isLocalSession,
+    },
+    "sessions.read": {
+      sessions: options.sessions,
+      hiddenOrigins: options.hiddenOrigins,
+    },
+    "sessions.control": {
+      control: options.sessionControl,
+      isAutonomousSession: options.isAutonomousSession,
+      isPending: options.isPending,
+      pendingToolAsk: options.pendingToolAsk,
+    },
+    "worktree.delegate": {
+      delegate: options.worktree.delegate,
+    },
+  };
+}
+
+type CapabilityResolver = <K extends keyof BuiltinCapabilityMap>(
+  pluginId: string,
+  name: K,
+) => BuiltinCapabilityMap[K];
+
+function buildBuiltinPlugins(
+  dataDir: string,
+  cap: CapabilityResolver,
+): RegisteredPlugin[] {
   return [
     {
       manifest: backgroundManifest,
@@ -120,77 +184,130 @@ export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {
       manifest: devManifest,
       // dev servers are the app's own long-lived processes, so the pid table
       // sits where the old service-level manager kept it
-      create: () => createDevPlugin({ pidFile: `${options.dataDir}/dev-processes.json`, workspaceOf: options.workspaceOf }),
+      create: () => {
+        const ws = cap("dev", "workspace");
+        return createDevPlugin({ pidFile: `${dataDir}/dev-processes.json`, workspaceOf: ws.workspaceOf });
+      },
     },
     {
       manifest: terminalManifest,
-      create: () => createTerminalPlugin({ workspaceOf: options.workspaceOf, remoteOf: options.terminalRemoteOf }),
+      create: () => {
+        const ws = cap("terminal", "workspace");
+        const remote = cap("terminal", "terminal.remote");
+        return createTerminalPlugin({ workspaceOf: ws.workspaceOf, remoteOf: remote.remoteOf });
+      },
     },
     {
       manifest: browserManifest,
-      create: () =>
-        createBrowserPlugin({
-          sessionBlocked: (sessionId) => browserSessionBlocked(options, sessionId),
-        }),
+      create: () => {
+        const locality = cap("browser", "session.locality");
+        return createBrowserPlugin({
+          sessionBlocked: (sessionId) => browserSessionBlocked(locality, sessionId),
+        });
+      },
     },
     {
       manifest: memoryManifest,
       // the notes live in the plugin's own data directory, so the only thing
       // it needs from the host is which workspace a session works in
-      create: () => createMemoryPlugin({ workspaceOf: options.workspaceOf }),
+      create: () => {
+        const ws = cap("memory", "workspace");
+        return createMemoryPlugin({ workspaceOf: ws.workspaceOf });
+      },
     },
     {
       manifest: sessionsManifest,
       // store reads plus the acting surface the schedule plugin also gets;
       // writes reach only the sessions the caller created, on its connection;
       // another workspace is selectable only when the plugin's scope allows it
-      create: () =>
-        createSessionsPlugin({
-          ...options.sessions,
-          workspaceOf: options.workspaceOf,
-          isAutonomousSession: options.isAutonomousSession,
-          pendingToolAsk: options.pendingToolAsk,
+      create: () => {
+        const ws = cap("sessions", "workspace");
+        const read = cap("sessions", "sessions.read");
+        const acting = cap("sessions", "sessions.control");
+        return createSessionsPlugin({
+          ...read.sessions,
+          workspaceOf: ws.workspaceOf,
+          isAutonomousSession: acting.isAutonomousSession,
+          pendingToolAsk: acting.pendingToolAsk,
           control: {
-            connectionOf: (sessionId) => options.sessionControl.connectionOf(sessionId),
+            connectionOf: (sessionId) => acting.control.connectionOf(sessionId),
             connectionOnline: (connectionId) =>
-              options.sessionControl.connections().some((conn) => conn.id === connectionId),
+              acting.control.connections().some((conn) => conn.id === connectionId),
             canPrompt: (connectionId) =>
-              options.sessionControl.connections().find((conn) => conn.id === connectionId)?.canPrompt === true,
-            create: (opts, signal) => options.sessionControl.create(opts, signal),
-            prompt: (sessionId, text, opts) => options.sessionControl.prompt(sessionId, text, opts),
-            archive: (sessionId, archived) => options.sessionControl.archive(sessionId, archived),
+              acting.control.connections().find((conn) => conn.id === connectionId)?.canPrompt === true,
+            create: (opts, signal) => acting.control.create(opts, signal),
+            prompt: (sessionId, text, opts) => acting.control.prompt(sessionId, text, opts),
+            archive: (sessionId, archived) => acting.control.archive(sessionId, archived),
           },
-        }),
+        });
+      },
     },
     {
       manifest: worktreeManifest,
-      create: () => createWorktreePlugin({ workspaceOf: options.workspaceOf, delegate: options.worktree.delegate }),
+      create: () => {
+        const ws = cap("worktree", "workspace");
+        const wt = cap("worktree", "worktree.delegate");
+        return createWorktreePlugin({ workspaceOf: ws.workspaceOf, delegate: wt.delegate });
+      },
     },
     {
       manifest: scheduleManifest,
       // the acting surface, not the read one — its timer may only do what a
       // user prompt already does
-      create: () =>
-        createSchedulePlugin({
-          control: options.sessionControl,
-          view: options.sessions.view,
-          workspaceOf: options.workspaceOf,
-          workspaces: options.workspaces,
-          isPending: options.isPending,
-          pendingToolAsk: options.pendingToolAsk,
+      create: () => {
+        const ws = cap("schedule", "workspace");
+        const read = cap("schedule", "sessions.read");
+        const acting = cap("schedule", "sessions.control");
+        return createSchedulePlugin({
+          control: acting.control,
+          view: read.sessions.view,
+          workspaceOf: ws.workspaceOf,
+          workspaces: ws.workspaces,
+          isPending: acting.isPending,
+          pendingToolAsk: acting.pendingToolAsk,
           // Picker and exact handoff lookups both exclude forgotten origins.
           listSessions: (opts) =>
-            options.sessions
+            read.sessions
               .list({
                 ...opts,
-                ...(options.hiddenOrigins ? { exceptOrigins: options.hiddenOrigins() } : {}),
+                ...(read.hiddenOrigins ? { exceptOrigins: read.hiddenOrigins() } : {}),
               })
               .map((s) => ({
                 session_id: s.session_id,
                 title: s.title,
                 workspace: s.workspace,
               })),
-        }),
+        });
+      },
     },
   ];
+}
+
+/**
+ * @deprecated Prefer `registerBuiltinPlugins(host, options)` so every capability
+ * lookup is checked against `manifest.permissions.capabilities`. Kept only for
+ * hostless unit tests.
+ */
+export function builtinPlugins(options: BuiltinOptions): RegisteredPlugin[] {
+  const table = builtinCapabilities(options);
+  return buildBuiltinPlugins(options.dataDir, (_pluginId, name) => table[name]);
+}
+
+/**
+ * Provide host capabilities on `host` and register every builtin plugin so each
+ * capability access is checked against `manifest.permissions.capabilities`.
+ */
+export function registerBuiltinPlugins(host: PluginHost, options: BuiltinOptions): void {
+  const table = builtinCapabilities(options);
+  for (const [name, value] of Object.entries(table)) {
+    host.provideCapability(name, value);
+  }
+  const entries = buildBuiltinPlugins(options.dataDir, (pluginId, name) => {
+    const value = host.capabilityFor<BuiltinCapabilityMap[typeof name]>(pluginId, name);
+    if (value === undefined) throw new Error(`missing host capability "${name}" for plugin "${pluginId}"`);
+    return value;
+  });
+  for (const entry of entries) {
+    host.register(entry);
+  }
 }

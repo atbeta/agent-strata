@@ -24,11 +24,11 @@ mod desktop_actions;
 mod embed;
 mod plugin_install;
 mod service_ready;
+mod shell_log;
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -40,8 +40,13 @@ use embed::{
     spawn_retrying_busy, supervise, write_pid, write_pid_plain, write_runtime, write_status,
     write_status_with_generation,
     Attention, OpencodeApiVersion, OpencodeMode, OpencodePlan, OpencodeState, Probe, Spawned,
-    AUTH_PROMPT,
-    AUTH_REFUSED,
+};
+
+#[cfg(test)]
+use shell_log::{auth_scan, rotate_log};
+use shell_log::{
+    answer_login, auth_scan_into, log_chrome_extension_error, log_note, log_startup_env, open_log,
+    owner_only, pipe_to_log, pipe_to_log_scanned, record_shell_error, Log, LoginPipe, Scan,
 };
 
 use service_ready::{
@@ -265,49 +270,6 @@ fn home_dir() -> PathBuf {
     PathBuf::from(".")
 }
 
-fn log_startup_env(log: &Log, data_dir: &Path, opencode_config_dir: Option<&Path>) {
-    let mut parts = vec![
-        format!("data_dir={}", data_dir.display()),
-        format!(
-            "opencode_config_dir={}",
-            opencode_config_dir
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "<none>".into())
-        ),
-    ];
-    for (label, key) in [
-        ("localappdata", "LOCALAPPDATA"),
-        ("xdg_config_home", "XDG_CONFIG_HOME"),
-        ("opencode_config_dir_env", "OPENCODE_CONFIG_DIR"),
-    ] {
-        if let Ok(val) = std::env::var(key) {
-            if !val.is_empty() {
-                parts.push(format!("{label}={val}"));
-            }
-        }
-    }
-    log_note(log, &format!("env summary: {}", parts.join(", ")));
-
-    let home = std::env::var("HOME").ok().filter(|v| !v.is_empty());
-    let userprofile = std::env::var("USERPROFILE").ok().filter(|v| !v.is_empty());
-    if let (Some(h), Some(up)) = (home, userprofile) {
-        let same = if cfg!(windows) {
-            h.eq_ignore_ascii_case(&up)
-        } else {
-            h == up
-        };
-        if !same {
-            log_note(
-                log,
-                &format!(
-                    "env notice: HOME ({h}) differs from USERPROFILE ({up}); using {}",
-                    home_dir().display()
-                ),
-            );
-        }
-    }
-}
-
 fn which(name: &str) -> Option<PathBuf> {
     let names: Vec<String> = if cfg!(windows) {
         vec![name.to_string(), format!("{name}.exe")]
@@ -347,225 +309,6 @@ fn data_dir() -> PathBuf {
     let dir = home_dir().join(brand::get().data_dir);
     let _ = fs::create_dir_all(&dir);
     dir
-}
-
-const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
-
-/// Rotate `service.log` to `service.log.1` when it reaches `max_bytes`.
-/// Keeps at most two files (`.log` and `.log.1`). Errors are ignored so a
-/// rotation glitch never blocks startup.
-fn rotate_log(path: &Path, max_bytes: u64) {
-    let Ok(meta) = fs::metadata(path) else { return };
-    if meta.len() < max_bytes {
-        return;
-    }
-    let mut rotated = path.as_os_str().to_os_string();
-    rotated.push(".1");
-    let backup = PathBuf::from(rotated);
-    let _ = fs::remove_file(&backup);
-    let _ = fs::rename(path, &backup);
-}
-
-fn open_log(path: &Path) -> Option<File> {
-    rotate_log(path, MAX_LOG_BYTES);
-    OpenOptions::new().create(true).append(true).open(path).ok()
-}
-
-/// Append a structured shell-side error into `diagnostics/shell-errors.jsonl`.
-/// The local service ingests and clears this file at startup so shell failures
-/// join the same aggregated error record as service and UI errors.
-fn record_shell_error(data: &Path, code: &str, message: &str, kind: &str) {
-    let dir = data.join("diagnostics");
-    if fs::create_dir_all(&dir).is_err() {
-        return;
-    }
-    let path = dir.join("shell-errors.jsonl");
-    let at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-    let line = serde_json::json!({
-        "code": code,
-        "message": message,
-        "kind": kind,
-        "at": at,
-    });
-    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{line}");
-    }
-}
-
-/// Keep a file to its owner.
-///
-/// The handshake carries the capability token, and the token file carries
-/// nothing else. A mode that lets another account read them is a secret on
-/// disk, so the mode is set after the write rather than left to the umask.
-#[cfg(unix)]
-fn owner_only(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-}
-
-/// Windows has no unix mode to set; the file inherits the directory's ACL.
-#[cfg(not(unix))]
-fn owner_only(_path: &Path) {}
-
-type Log = Arc<Mutex<File>>;
-
-/// One line, one timestamp, one lock. Child stdout and stderr both come
-/// through here, so a log line cannot be split by the other stream.
-fn log_line(log: &Log, line: &str) {
-    let stamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
-    if let Ok(mut file) = log.lock() {
-        let _ = writeln!(file, "{stamp} | {line}");
-    }
-}
-
-fn log_note(log: &Log, line: &str) {
-    log_line(log, line);
-}
-
-fn pipe_to_log<R: Read + Send + 'static>(reader: R, log: Log) {
-    std::thread::spawn(move || {
-        for line in BufReader::new(reader).lines() {
-            match line {
-                Ok(line) => log_line(&log, &line),
-                Err(_) => break,
-            }
-        }
-    });
-}
-
-/// Watches a child's raw stdout/stderr before the log sees it. Chunks arrive
-/// unsplit — a prompt that never ends in a newline still reaches the watcher.
-type Scan = Arc<dyn Fn(&[u8]) + Send + Sync>;
-
-/// A stdin kept open for the fork's login prompt, plus the stage the output
-/// scanner reports into. Answering the prompt writes to `stdin` and drops
-/// `stage` back to 1 so a previous refusal clears while it is checked.
-/// `prompts` counts how many prompt markers the child has printed — the fork
-/// asks twice, so the account line and the password line can be staged. It is
-/// wider than `stage` on purpose: `stage` holds a state, this one counts, and a
-/// counter that wraps would make `answer_login` wait for a marker it has
-/// already passed.
-struct LoginPipe {
-    stdin: ChildStdin,
-    stage: Arc<AtomicU8>,
-    prompts: Arc<AtomicU32>,
-    /// Whether the prompt is drawn by a TUI rather than read line by line.
-    ///
-    /// It decides what "Enter" is. A TUI puts the terminal in raw mode, where
-    /// the submit key is a bare CR; a line prompt reads a line and wants LF. A
-    /// TUI handed LF shows the typed text and then sits there — which reads as
-    /// "the login button does nothing".
-    tui: Arc<AtomicBool>,
-}
-
-/// Report prompt markers into `stage`: 1 while parked, 2 once a refusal is
-/// seen. The refusal is sticky — a re-prompt after it does not clear the error
-/// on screen; only a fresh answer through `LoginPipe` does. `prompts` counts
-/// each marker shown, so an answer knows when the password prompt is really
-/// on screen rather than written into a buffer the fork will flush.
-// The shell always passes a slot, because it needs to see more than a login.
-// This form exists for the tests that assert the login stages alone, and
-// marking it test-only keeps the release build from carrying a second entry
-// point nobody calls.
-#[cfg(test)]
-fn auth_scan(stage: Arc<AtomicU8>, prompts: Arc<AtomicU32>, tui: Arc<AtomicBool>) -> Scan {
-    // Nothing reads the slot in this form; it exists so the login-only callers
-    // keep working unchanged.
-    auth_scan_into(stage, prompts, tui, Arc::new(Mutex::new(None)))
-}
-
-/// The same scanner, also recording what the child is asking.
-///
-/// `stage` only distinguishes "login" from "login refused". That was the whole
-/// vocabulary, so a build that started rejecting its own version — printing a
-/// question and waiting for a keypress — reached neither branch and looked
-/// exactly like a hang. The slot receives the classifier's answer, message and
-/// all, and the supervisor holds on it instead of respawning.
-fn auth_scan_into(
-    stage: Arc<AtomicU8>,
-    prompts: Arc<AtomicU32>,
-    tui: Arc<AtomicBool>,
-    attention: Arc<Mutex<Option<Attention>>>,
-) -> Scan {
-    let tail = Mutex::new(String::new());
-    Arc::new(move |chunk: &[u8]| {
-        // A redraw is the tell. A line prompt prints text and waits; a TUI
-        // hides the cursor and repaints in place, which no line-oriented
-        // prompt has a reason to do.
-        if chunk.contains(&0x1b) {
-            tui.store(true, Ordering::SeqCst);
-        }
-        let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
-        let hay = format!("{}{}", tail.as_str(), String::from_utf8_lossy(chunk));
-        // Occurrences already counted live in the tail; only the growth is new.
-        let seen = hay.matches(AUTH_PROMPT).count();
-        let prior = tail.matches(AUTH_PROMPT).count();
-        if seen > prior {
-            prompts.fetch_add((seen - prior) as u32, Ordering::SeqCst);
-        }
-        if hay.contains(AUTH_REFUSED) {
-            stage.store(2, Ordering::SeqCst);
-        } else if hay.contains(AUTH_PROMPT) {
-            let _ = stage.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst);
-        }
-        // A question, if this build recognises one. Only recognised kinds are
-        // recorded: a healthy server prints plenty and then falls quiet, and
-        // treating that as "asking" would park a working process.
-        if let Some(found) = embed::classify(&hay) {
-            if let Ok(mut slot) = attention.lock() {
-                *slot = Some(found);
-            }
-        }
-        // Four kilobytes rather than 64 bytes: the tail is what a message is
-        // cut from now, and one line of a vendor's sentence does not fit in 64.
-        let keep = hay.len().min(4096);
-        let mut cut = hay.len() - keep;
-        while !hay.is_char_boundary(cut) {
-            cut += 1;
-        }
-        *tail = hay[cut..].to_string();
-    })
-}
-
-/// Log output line-wise like `pipe_to_log`, but hand every raw chunk to `scan`
-/// first: a login prompt ends mid-line, so line buffering would hide it.
-fn pipe_to_log_scanned<R: Read + Send + 'static>(mut reader: R, log: Log, scan: Scan) {
-    std::thread::spawn(move || {
-        let mut buf = [0u8; 4096];
-        let mut pending: Vec<u8> = Vec::new();
-        // A TUI repaints in place and ends its lines with a bare CR, never an
-        // LF. Splitting only on LF left everything a prompt drew sitting in
-        // `pending` — which is why a second login attempt produced no log at
-        // all: the output existed, it just never reached a line boundary.
-        let flush = |pending: &mut Vec<u8>, upto: usize, log: &Log| {
-            let mut line: Vec<u8> = pending.drain(..=upto).collect();
-            while matches!(line.last(), Some(b'\n' | b'\r')) {
-                line.pop();
-            }
-            // A CRLF boundary would otherwise leave an empty line per redraw.
-            if !line.is_empty() {
-                log_line(log, &String::from_utf8_lossy(&line));
-            }
-        };
-        loop {
-            match reader.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    scan(&buf[..n]);
-                    pending.extend_from_slice(&buf[..n]);
-                    while let Some(pos) = pending.iter().position(|b| *b == b'\n' || *b == b'\r') {
-                        flush(&mut pending, pos, &log);
-                    }
-                }
-            }
-        }
-        if !pending.is_empty() {
-            log_line(&log, &String::from_utf8_lossy(&pending));
-        }
-    });
 }
 
 fn spawn(
@@ -1568,56 +1311,6 @@ fn opencode_login(
     answer_login(&state.login, &username, &password)
 }
 
-fn answer_login(
-    login: &Mutex<Option<LoginPipe>>,
-    username: &str,
-    password: &str,
-) -> Result<(), String> {
-    let mut guard = login.lock().map_err(|_| "login state is poisoned")?;
-    let Some(pipe) = guard.as_mut() else {
-        return Err("the embedded OpenCode server is not waiting for a login".into());
-    };
-    // What "Enter" means depends on who is asking.
-    //
-    // A TUI puts the terminal in raw mode and submits on a bare CR; a line
-    // prompt reads a line and wants LF. Handing LF to a TUI shows the typed
-    // text and then waits forever, which reads exactly like a login button
-    // that does nothing — the text appears, nothing is submitted.
-    let submit = if pipe.tui.load(Ordering::SeqCst) {
-        "\r"
-    } else {
-        "\n"
-    };
-    // Both halves go in with the same terminator: a raw-mode reader that never
-    // sees CR leaves the field open and swallows the password into it.
-    let write = |stdin: &mut ChildStdin, value: &str| -> Result<(), String> {
-        // No `writeln!`: its LF is the whole problem on a TUI. The CR is
-        // written as part of the value, and the pipe is flushed because
-        // `ChildStdin` does not buffer for us.
-        stdin
-            .write_all(value.as_bytes())
-            .and_then(|()| stdin.write_all(submit.as_bytes()))
-            .and_then(|()| stdin.flush())
-            .map_err(|e| format!("could not answer the login prompt: {e}"))
-    };
-    // The fork asks twice — account, then password — and may flush pending
-    // input or read raw bytes between them, so the two lines are staged: the
-    // password goes in only once a fresh prompt is actually on screen. The
-    // deadline keeps an upstream binary or a changed prompt from hanging the
-    // command; a fork that never re-asks still gets both lines.
-    let prompts_seen = pipe.prompts.load(Ordering::SeqCst);
-    write(&mut pipe.stdin, username)?;
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while pipe.prompts.load(Ordering::SeqCst) <= prompts_seen && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    write(&mut pipe.stdin, password)?;
-    // A refusal stays on screen until an answer actually goes in — this is the
-    // point it becomes a fresh attempt, so the status flips back to waiting.
-    pipe.stage.store(1, Ordering::SeqCst);
-    Ok(())
-}
-
 /// The capability token the service expects, for the page that talks to it.
 ///
 /// The service asks for the token on every request but the health check, and
@@ -1814,16 +1507,6 @@ fn finish_quit(app: tauri::AppHandle) {
 #[tauri::command]
 fn confirm_quit(app: tauri::AppHandle) {
     finish_quit(app);
-}
-
-fn log_chrome_extension_error(data: &Path, error: &std::io::Error) {
-    let message = format!("agent-strata: could not prepare the Chrome extension: {error}");
-    eprintln!("{message}");
-    record_shell_error(data, "chrome_extension_install", &message, "error");
-    if let Some(file) = open_log(&data.join("service.log")) {
-        let log = Arc::new(Mutex::new(file));
-        log_line(&log, &message);
-    }
 }
 
 fn main() {

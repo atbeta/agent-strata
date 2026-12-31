@@ -67,7 +67,7 @@ export const manifest: PluginManifest = {
   icon: "clock",
   entry: { kind: "builtin" },
   provides: ["tools", "resources"],
-  permissions: {},
+  permissions: { capabilities: ["workspace", "sessions.read", "sessions.control"] },
   hooks: { systemPrompt: true, beforeTool: [] },
   tools: [
     {

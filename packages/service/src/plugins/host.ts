@@ -15,12 +15,10 @@
 // policy point" checkable by reading one file.
 
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join } from "node:path";
 import {
   acceptedSettings,
-  hostAllowed,
   loadManifest,
-  parseHttpUrl,
   qualifiedToolName,
   satisfiesRange,
   settingsInForce,
@@ -29,14 +27,17 @@ import {
   type PluginContext,
   type PluginEvent,
   type PluginManifest,
+  type PluginPeerAccess,
   type PluginSummary,
   type PluginUpgradeResult,
   type StrataPlugin,
   type ToolCallResult,
   type ToolEntry,
-  type ToolGuard,
 } from "@agent-strata/plugin-sdk";
 import { writeSecureJson } from "../secure-write";
+import { checkPluginGuards, GuardError, safeJson, withTimeout } from "./guards";
+
+export { GuardError } from "./guards";
 
 export type PluginState = "disabled" | "starting" | "running" | "stopping" | "failed";
 
@@ -90,6 +91,8 @@ export interface PluginHostOptions {
   initTimeoutMs?: number;
   /** Max time a shutdown() may run before stop proceeds (default 10s). */
   shutdownTimeoutMs?: number;
+  /** Named host capabilities made available only to plugins that declare them in `permissions.capabilities`. */
+  capabilities?: Record<string, unknown>;
   /**
    * A tool's progress, for the live channel.
    *
@@ -145,13 +148,70 @@ export class PluginHost {
   private readonly generations = new Map<string, GenerationEntry>();
   private readonly stoppingOps = new Map<string, Promise<void>>();
   private readonly disableSeq = new Map<string, number>();
+  private readonly capabilities = new Map<string, unknown>();
   private stopping = false;
 
   constructor(private readonly options: PluginHostOptions) {
     this.stateFile = options.stateFile ?? join(options.dataDir, "plugins-state.json");
     this.initTimeoutMs = options.initTimeoutMs ?? DEFAULT_INIT_TIMEOUT_MS;
     this.shutdownTimeoutMs = options.shutdownTimeoutMs ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+    for (const [name, value] of Object.entries(options.capabilities ?? {})) {
+      this.capabilities.set(name, value);
+    }
     this.loadState();
+  }
+
+  /** Provide or update a named host capability brokered through `ctx.capability(...)`. */
+  provideCapability(name: string, value: unknown): void {
+    this.capabilities.set(name, value);
+  }
+
+  /**
+   * Resolve a named host capability for `pluginId`, enforcing that the plugin
+   * explicitly declared `name` in `manifest.permissions.capabilities`.
+   */
+  capabilityFor<T = unknown>(pluginId: string, name: string): T | undefined {
+    const record = this.records.get(pluginId) ?? this.registered.get(pluginId);
+    if (!record) throw new Error(`no plugin "${pluginId}"`);
+    const declared = record.manifest.permissions.capabilities ?? [];
+    if (!declared.includes(name)) {
+      throw new Error(`plugin "${pluginId}" did not declare capability "${name}" in permissions.capabilities`);
+    }
+    return this.capabilities.get(name) as T | undefined;
+  }
+
+  private peerAccessFor(pluginId: string, manifest: PluginManifest, signal: AbortSignal): PluginPeerAccess {
+    const checkPeer = (peerId: string) => {
+      const declared = manifest.permissions.peers ?? [];
+      if (!declared.includes(peerId)) {
+        throw new Error(`plugin "${pluginId}" did not declare peer "${peerId}" in permissions.peers`);
+      }
+    };
+    return {
+      isRunning: (peerId) => {
+        checkPeer(peerId);
+        if (signal.aborted) return false;
+        return this.isRunning(peerId);
+      },
+      readResource: async (peerId, key, sessionId) => {
+        checkPeer(peerId);
+        if (signal.aborted) {
+          throw new Error(`plugin "${pluginId}" is no longer running`);
+        }
+        return this.readResource(peerId, key, sessionId);
+      },
+      subscribe: (peerId, listener) => {
+        checkPeer(peerId);
+        if (signal.aborted) return () => {};
+        const unsub = this.subscribe(peerId, listener);
+        const onAbort = () => unsub();
+        signal.addEventListener("abort", onAbort, { once: true });
+        return () => {
+          signal.removeEventListener("abort", onAbort);
+          unsub();
+        };
+      },
+    };
   }
 
   private beginGeneration(id: string, abort?: AbortController): GenerationEntry {
@@ -203,19 +263,21 @@ export class PluginHost {
   }
 
   /**
-   * Start every plugin that runs by default, in registration order. In safe
-   * mode, skip autostart without touching saved enable/disable choices; the
-   * reader can enable plugins one at a time from Settings to isolate a
-   * faulty one.
+   * Start every plugin that runs by default, concurrently. Registration order
+   * still governs listing, tool tables and hooks, while one slow or hung
+   * `initialize()` cannot stall sibling plugins. In safe mode, skip autostart
+   * without touching saved enable/disable choices.
    */
   async startAll(opts?: { safeMode?: boolean }): Promise<void> {
     if (opts?.safeMode) return;
-    for (const id of this.registered.keys()) {
-      if (!this.runsByDefault(id)) continue;
-      await this.enable(id).catch((e: unknown) => {
-        this.options.logger.error(`could not enable plugin ${id}`, e);
-      });
-    }
+    const ids = [...this.registered.keys()].filter((id) => this.runsByDefault(id));
+    await Promise.all(
+      ids.map((id) =>
+        this.enable(id).catch((e: unknown) => {
+          this.options.logger.error(`could not enable plugin ${id}`, e);
+        }),
+      ),
+    );
   }
 
   /**
@@ -264,6 +326,8 @@ export class PluginHost {
       },
       emit: (event) => sink.emit(event),
       signal: abort.signal,
+      capability: <T = unknown>(name: string) => this.capabilityFor<T>(id, name),
+      peers: this.peerAccessFor(id, record.manifest, abort.signal),
     };
 
     // A fresh instance on every start: a plugin that failed half-way through
@@ -328,12 +392,10 @@ export class PluginHost {
     await this.enable(id);
   }
 
-  /** Stop everything. Called when the service shuts down. */
+  /** Stop everything concurrently. Called when the service shuts down. */
   async stopAll(): Promise<void> {
     this.stopping = true;
-    for (const record of this.records.values()) {
-      await this.stopRecord(record);
-    }
+    await Promise.all([...this.records.values()].map((record) => this.stopRecord(record)));
   }
 
   private async stopRecord(record: PluginRecord): Promise<void> {
@@ -573,7 +635,13 @@ export class PluginHost {
     const found = this.resolveTool(pluginId, tool);
     if (!found) throw new Error(`no tool ${pluginId}_${tool}`);
     const { record, entry } = found;
-    const guardError = this.checkGuards(pluginId, entry.guards ?? {}, req.input, req.sessionId);
+    const guardError = checkPluginGuards({
+      manifest: record.manifest,
+      guards: entry.guards ?? {},
+      input: req.input,
+      sessionId: req.sessionId,
+      workspaceOf: (sid) => this.options.workspaceOf(sid),
+    });
     if (guardError) throw new GuardError(guardError);
 
     const timeout = entry.timeout_ms ?? DEFAULT_TIMEOUT_MS;
@@ -883,45 +951,6 @@ export class PluginHost {
   }
 
   // -------------------------------------------------------------------------
-  // Guards
-  // -------------------------------------------------------------------------
-
-  private checkGuards(
-    pluginId: string,
-    guards: Record<string, ToolGuard>,
-    input: Record<string, unknown>,
-    sessionId: string,
-  ): string | undefined {
-    for (const [field, guard] of Object.entries(guards)) {
-      const value = input[field];
-      if (value === undefined) continue;
-      if (guard === "workspace") {
-        if (typeof value !== "string") return `${field} must be a path`;
-        const root = this.options.workspaceOf(sessionId);
-        if (!root) return `this session has no workspace, so ${field} cannot be checked`;
-        if (!insidePath(root, value)) return `${field} must stay inside the session workspace`;
-        continue;
-      }
-      if (guard === "net") {
-        // The same parse the plugin itself uses, so a tool documented to take
-        // `host:port` is not refused here before the plugin sees it.
-        const parsed = parseHttpUrl(value);
-        if (parsed.error) return `${field}: ${parsed.error}`;
-        const host = parsed.host!;
-        const allowed = this.records.get(pluginId)?.manifest.permissions.net;
-        // No allowlist means the manifest did not say which hosts are its
-        // business; the guard then only holds the scheme and credential rules,
-        // which is what a declaration of `net` without entries means.
-        if (allowed && allowed.length > 0 && !hostAllowed(host, allowed)) {
-          return `${field}: ${host} is not in this plugin's network allowlist`;
-        }
-        continue;
-      }
-    }
-    return undefined;
-  }
-
-  // -------------------------------------------------------------------------
   // State
   // -------------------------------------------------------------------------
 
@@ -977,47 +1006,6 @@ export class PluginHost {
     this.options.logger[level](`[plugin:${id}] ${message}${suffix}`);
   }
 }
-
-/** A guard refused the call. The route turns this into a 403, not a tool error. */
-export class GuardError extends Error {}
-
-function safeJson(value: unknown): string {
-  try {
-    const text = JSON.stringify(value);
-    return text.length > 2_000 ? `${text.slice(0, 2_000)}…` : text;
-  } catch {
-    return String(value);
-  }
-}
-
-function withTimeout<T>(promise: Promise<T>, ms: number, label?: string, onTimeout?: () => void): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      onTimeout?.();
-      reject(new Error(label ? `${label} timed out after ${ms}ms` : `timed out after ${ms}ms`));
-    }, ms);
-    (timer as unknown as { unref?: () => void }).unref?.();
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
-}
-
-/** Whether `target` (a relative or absolute path) stays inside `root`. */
-function insidePath(root: string, target: string): boolean {
-  const base = resolve(root);
-  const full = isAbsolute(target) ? resolve(target) : resolve(base, target);
-  const rel = relative(base, full);
-  return rel === "" || (!rel.startsWith("..") && !rel.includes(`..${sep}`));
-}
-
 
 /** Load and register manifests given as data — the entry point `builtin.ts` uses. */
 export function manifestOf(raw: unknown): PluginManifest {

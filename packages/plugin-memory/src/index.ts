@@ -49,7 +49,7 @@ export const manifest: PluginManifest = {
   default: "disabled",
   entry: { kind: "builtin" },
   provides: ["tools", "resources"],
-  permissions: {},
+  permissions: { capabilities: ["workspace"] },
   hooks: { beforeTool: [], systemPrompt: true },
   tools: [
     {

@@ -336,6 +336,145 @@ describe("PluginHost lifecycle hardening", () => {
     expect(host2.toolTable().map((t) => t.name)).toContain("alpha_ping");
     await host2.stopAll();
   });
+
+  test("startAll and stopAll run concurrently without losing registration order or isolating hung siblings", async () => {
+    const dir = tempDir();
+    const slowGate = deferred();
+    const fastRunning = deferred();
+    const bothStopping = deferred();
+    const releaseStop = deferred();
+    let inFlightStops = 0;
+    let maxConcurrentStops = 0;
+    const host = makeHost(dir, { initTimeoutMs: 2_000, shutdownTimeoutMs: 2_000 });
+
+    const concurrentShutdown = async () => {
+      inFlightStops += 1;
+      maxConcurrentStops = Math.max(maxConcurrentStops, inFlightStops);
+      if (inFlightStops === 2) bothStopping.resolve();
+      await releaseStop.promise;
+      inFlightStops -= 1;
+    };
+
+    host.register({
+      manifest: manifestOf("slowfirst"),
+      create: () => basePlugin(() => slowGate.promise, concurrentShutdown),
+    });
+    host.register({
+      manifest: manifestOf("fastsecond"),
+      create: () => basePlugin(async () => {}, concurrentShutdown),
+    });
+
+    const unsub = host.onChange(() => {
+      if (host.get("fastsecond")?.state === "running") fastRunning.resolve();
+    });
+
+    const booting = host.startAll();
+    await fastRunning.promise;
+    unsub();
+    expect(host.get("slowfirst")?.state).toBe("starting");
+    expect(host.get("fastsecond")?.state).toBe("running");
+    expect(host.toolTable().map((t) => t.name)).toEqual(["fastsecond_ping"]);
+
+    slowGate.resolve();
+    await booting;
+    expect(host.get("slowfirst")?.state).toBe("running");
+    expect(host.get("fastsecond")?.state).toBe("running");
+    // Registration order (slowfirst, then fastsecond) is preserved even though fastsecond finished first.
+    expect(host.toolTable().map((t) => t.name)).toEqual(["slowfirst_ping", "fastsecond_ping"]);
+
+    const stopping = host.stopAll();
+    await bothStopping.promise;
+    expect(maxConcurrentStops).toBe(2);
+    releaseStop.resolve();
+    await stopping;
+    expect(host.get("slowfirst")?.state).toBe("disabled");
+    expect(host.get("fastsecond")?.state).toBe("disabled");
+  });
+
+  test("capability and peer access enforce manifest permissions and clean peer subscriptions on stop", async () => {
+    const dir = tempDir();
+    const host = new PluginHost({
+      dataDir: dir,
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+      workspaceOf: () => undefined,
+      resolveSession: (id) => id,
+      capabilities: { "workspace.info": { root: "/repo" } },
+    });
+
+    let emitFromProducer!: (type: string, data?: unknown) => void;
+    host.register({
+      manifest: {
+        ...manifestOf("producer"),
+        provides: ["tools", "resources"],
+        resources: [{ key: "status", mime: "application/json", scope: "global" }],
+      } as unknown as PluginManifest,
+      create: () => ({
+        initialize: async (ctx) => {
+          emitFromProducer = (type, data) => ctx.emit({ type, data });
+        },
+        shutdown: async () => {},
+        listTools: () => [{ name: "ping", description: "ping", input: { type: "object" } }],
+        callTool: async () => ({ output: "pong" }),
+        readResource: async () => ({ mime: "application/json", body: '{"ok":true}' }),
+      }),
+    });
+
+    let consumerCtx!: PluginContext;
+    const seenEvents: unknown[] = [];
+    host.register({
+      manifest: {
+        ...manifestOf("consumer"),
+        permissions: {
+          capabilities: ["workspace.info"],
+          peers: ["producer"],
+        },
+      } as unknown as PluginManifest,
+      create: () =>
+        basePlugin(
+          async (ctx) => {
+            consumerCtx = ctx;
+            ctx.peers?.subscribe("producer", (ev) => seenEvents.push(ev));
+          },
+          async () => {},
+        ),
+    });
+
+    await host.startAll();
+    expect(consumerCtx.capability?.<{ root: string }>("workspace.info")).toEqual({ root: "/repo" });
+    expect(() => consumerCtx.capability?.("undeclared.cap")).toThrow(/did not declare capability/);
+
+    expect(consumerCtx.peers?.isRunning("producer")).toBe(true);
+    expect(() => consumerCtx.peers?.isRunning("other")).toThrow(/did not declare peer/);
+    expect(await consumerCtx.peers?.readResource("producer", "status")).toEqual({
+      mime: "application/json",
+      body: '{"ok":true}',
+    });
+
+    emitFromProducer("tick", 1);
+    expect(seenEvents).toEqual([{ type: "tick", data: 1 }]);
+
+    // Disabling the producer makes peer resource reads fail cleanly rather than reading stale state.
+    await host.disable("producer");
+    expect(consumerCtx.peers?.isRunning("producer")).toBe(false);
+    await expect(consumerCtx.peers?.readResource("producer", "status")).rejects.toThrow(/no plugin "producer"/);
+
+    // Re-enabling producer still delivers to running consumer, until consumer itself is disabled.
+    await host.enable("producer");
+    emitFromProducer("tick", 2);
+    expect(seenEvents).toEqual([
+      { type: "tick", data: 1 },
+      { type: "tick", data: 2 },
+    ]);
+
+    await host.disable("consumer");
+    emitFromProducer("tick", 3);
+    expect(seenEvents).toHaveLength(2);
+    expect(consumerCtx.peers?.isRunning("producer")).toBe(false);
+    await expect(consumerCtx.peers?.readResource("producer", "status")).rejects.toThrow(
+      /no longer running/,
+    );
+    await host.stopAll();
+  });
 });
 
 describe("service safe-mode entry", () => {

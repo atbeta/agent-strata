@@ -48,7 +48,7 @@ export const manifest: PluginManifest = {
   icon: "activity",
   entry: { kind: "builtin" },
   provides: ["tools", "resources"],
-  permissions: { shell: false },
+  permissions: { shell: false, capabilities: ["workspace"] },
   hooks: { beforeTool: [...SHELL_TOOL_IDS], systemPrompt: true },
   tools: [
     {

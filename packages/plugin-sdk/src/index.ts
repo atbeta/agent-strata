@@ -31,6 +31,14 @@ export const ToolName = z
   .string()
   .regex(/^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*$/, "tool name must match [a-z][a-z0-9]*(-|_)[a-z0-9]*");
 
+/** A named host capability a plugin asks to consume (e.g. "workspace", "sessions.read"). */
+export const CapabilityName = z
+  .string()
+  .regex(
+    /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$/,
+    "capability name must match dot/hyphen-separated lowercase segments",
+  );
+
 /** JSON Schema for a tool's input. Kept as a loose record: the backend owns it. */
 export const InputSchema = z.record(z.unknown());
 
@@ -203,6 +211,10 @@ export const PluginManifestSchema = z
         net: z.array(z.string()).optional(),
         fs: z.array(z.string()).optional(),
         shell: z.boolean().optional(),
+        /** named host capabilities this plugin may request via `ctx.capability(...)` */
+        capabilities: z.array(CapabilityName).optional(),
+        /** sibling plugin ids whose public resources/events this plugin may access via `ctx.peers` */
+        peers: z.array(PluginId).optional(),
       })
       .default({}),
     tools: z.array(PluginToolManifest).default([]),
@@ -336,6 +348,13 @@ export const PluginManifestSchema = z
     if (m.hooks?.beforeTool.length && m.hooks.beforeTool.some((t) => !/^[a-z][a-z0-9_-]*$/i.test(t))) {
       ctx.addIssue({ code: "custom", path: ["hooks", "beforeTool"], message: "invalid tool name" });
     }
+    if (m.permissions.peers?.includes(m.id)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["permissions", "peers"],
+        message: `plugin "${m.id}" cannot declare itself in permissions.peers`,
+      });
+    }
   });
 
 export type PluginManifest = z.infer<typeof PluginManifestSchema>;
@@ -430,6 +449,26 @@ export interface Logger {
   error(message: string, data?: unknown): void;
 }
 
+/**
+ * Read-only access to sibling plugins declared in `permissions.peers`.
+ *
+ * Plugins start concurrently during `startAll()`, so during `initialize()` a
+ * peer may still be `"starting"`: register event listeners with `subscribe()`
+ * during startup, and check `isRunning()` / call `readResource()` on demand.
+ */
+export interface PluginPeerAccess {
+  /** Whether a declared sibling plugin is currently running. */
+  isRunning(peerId: string): boolean;
+  /** Read a declared public resource from a running sibling plugin. */
+  readResource(
+    peerId: string,
+    key: string,
+    sessionId?: string,
+  ): Promise<{ mime: string; body: Uint8Array | string }>;
+  /** Subscribe to a declared sibling plugin's public event stream. */
+  subscribe(peerId: string, listener: (event: PluginEvent) => void): () => void;
+}
+
 export interface PluginContext {
   pluginId: string;
   /**
@@ -460,6 +499,17 @@ export interface PluginContext {
    * pending init work early.
    */
   signal?: AbortSignal;
+  /**
+   * Request a named host capability declared in `permissions.capabilities`.
+   * Throws when the plugin did not declare `name`; returns undefined if the
+   * host has not provided it.
+   */
+  capability?<T = unknown>(name: string): T | undefined;
+  /**
+   * Access sibling plugins declared in `permissions.peers` through their
+   * public resources and event streams, without touching private plugin files.
+   */
+  peers?: PluginPeerAccess;
 }
 
 export interface PluginEvent {

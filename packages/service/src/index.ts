@@ -16,7 +16,6 @@ import { PermissionRequests } from "./permission-requests";
 import { listRowOf } from "./session-list";
 import { ConnectionRegistry } from "./connection-registry";
 import { GoalRunner } from "./goal-runner";
-import { sessionAutonomous } from "./goal";
 import type { BackendDriver, BackendSink } from "./driver";
 import { connectOpencodeDriver } from "./opencode-driver";
 import { LiveOverlay } from "./live";
@@ -32,16 +31,13 @@ import {
   connectionMemory,
   endpointOf,
   isEmbeddedOrigin,
-  isLoopback,
   looksEmbedded,
-  machineTier,
   sameServer,
   sessionOrigin,
   type ConnectBody,
 } from "./connections";
 import { extensionRoute } from "./extension-route";
 import { providerRoute } from "./provider-auth";
-import { createPluginProbes } from "./plugin-probe";
 import { maintenanceDirs } from "./maintenance";
 import { createHousekeeping } from "./housekeeping";
 import { createErrorCollector } from "./diagnostics/collector";
@@ -62,19 +58,15 @@ import {
 import { queryTokenOk, readApiToken, tokenOk } from "./api-token";
 import { writeSecureJson } from "./secure-write";
 import { terminalClose, terminalMessage, terminalOpen, terminalRoute, terminalUpgrade, type TerminalLink } from "./terminal";
-import { pathInside } from "./path-inside";
-import { PluginHost, type RegisteredPlugin } from "./plugins/host";
-import { builtinPlugins } from "./plugins/builtin";
-import { pluginRoute } from "./plugins/routes";
+import { assemblePluginPlatform } from "./plugins/assembly";
+import type { RegisteredPlugin } from "./plugins/host";
 import { isPluginSocketLink, pluginUpgrade, type PluginSocketLink } from "./plugins/upgrade";
-import { mcpRoute } from "./plugins/mcp";
-import { createMcpTickets } from "./plugins/tickets";
+import { releaseDirectorySessions } from "./release-directory";
 import { SessionClaims } from "./identity";
 import { promptRoute } from "./prompt-routes";
 import { makeSessionControl } from "./session-ops";
 import { sessionRoute } from "./session-routes";
 import { searchRoute } from "./search-routes";
-import { delegateWorktree } from "./worktree-delegate";
 import { skillRoute } from "./skill-routes";
 import { mcpManageRoute } from "./mcp-routes";
 import { eventRoute } from "./event-routes";
@@ -86,17 +78,6 @@ import {
   readOpencodeStatus,
   readWorktreeRoot,
 } from "./opencode-status";
-
-function logLine(message: string, data?: unknown): string {
-  if (data === undefined) return message;
-  let text: string;
-  try {
-    text = JSON.stringify(data);
-  } catch {
-    text = String(data);
-  }
-  return text.length > 2_000 ? `${message} ${text.slice(0, 2_000)}…` : `${message} ${text}`;
-}
 
 const MAX_REQUEST_BODY_BYTES = 80 * 1024 * 1024;
 
@@ -394,55 +375,6 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   };
   const live = new LiveOverlay();
   const views = new ViewCache(store);
-  const plugins = new PluginHost({
-    dataDir: desktopDir,
-    logger: {
-      info: (message, data) => console.log(logLine(message, data)),
-      warn: (message, data) => console.warn(logLine(message, data)),
-      error: (message, data) => {
-        const formatted = logLine(message, data);
-        console.error(formatted);
-        const match = /^\[plugin:([^\]]+)\]/.exec(message) ?? /\bplugin\s+([a-z0-9._-]+)\b/i.exec(message);
-        const pluginId = match?.[1];
-        collector.record({
-          source: pluginId ? `plugin:${pluginId}` : "service",
-          error: data instanceof Error ? data : new Error(formatted),
-          context: pluginId ? { plugin: pluginId } : undefined,
-        });
-      },
-    },
-    workspaceOf: (sessionId) => directoryOf(sessionId) ?? driverFor(sessionId)?.directory,
-    resolveSession: (given) => resolveSessionId(given),
-    pendingCall: (sessionId, toolName) => {
-      try {
-        const view = sessionView(sessionId);
-        let found: { call_id: string; ts?: string } | undefined;
-        for (const turn of view.turns) {
-          for (const call of turn.tool_calls) {
-            if (call.tool !== toolName || call.status !== "pending") continue;
-            found = { call_id: call.call_id, ts: call.ts };
-          }
-        }
-        return found?.call_id;
-      } catch {
-        return undefined;
-      }
-    },
-    onStreamEvent: (event) => broadcast(event),
-    onProgress: (progress) => {
-      broadcast({
-        type: "tool.progress",
-        session_id: progress.session_id,
-        plugin_id: progress.plugin_id,
-        tool: progress.tool,
-        call_id: progress.call_id,
-        message: progress.message,
-        percent: progress.percent,
-        data: progress.data,
-      });
-    },
-  });
-  for (const extra of opts.plugins ?? []) plugins.register(extra);
   const sessionControl = makeSessionControl({
     connections: conns,
     claims,
@@ -452,85 +384,27 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     directoryOf: (sessionId) => directoryOf(sessionId),
     driverFor: (sessionId) => driverFor(sessionId),
   });
-  for (const builtin of builtinPlugins({
-    dataDir: desktopDir,
-    webMode: web.enabled,
-    isLocalSession: (sessionId) => {
-      const driver = driverFor(sessionId);
-      if (driver?.nativeId(sessionId)) return machineTier(driver.backend, driver.baseUrl) === "local";
-      // No live driver (the backend is gone, or a test seeded a finished
-      // session): fall back to the origin recorded with the session. An
-      // unknown origin is not local — this gate only fails closed.
-      const origin = store.listSessions({ sessionId, limit: 1 })[0]?.origin;
-      if (!origin) return false;
-      if (isEmbeddedOrigin(origin) || origin.startsWith("acp:")) return true;
-      return origin.startsWith("opencode:") && isLoopback(origin.slice("opencode:".length));
-    },
-    isAutonomousSession: (sessionId) => {
-      try {
-        return sessionAutonomous(sessionView(sessionId));
-      } catch {
-        return false;
-      }
-    },
-    workspaceOf: (sessionId) => directoryOf(sessionId) ?? driverFor(sessionId)?.directory,
-    workspaces: async () => [...(await knownDirs()).keys()],
-    isPending: (sessionId, requestId) => permissionRequests.pendingAsks.get(requestId)?.session_id === sessionId,
-    pendingToolAsk: (sessionId, session) => permissionRequests.pendingToolAsk(sessionId, session),
-    // Declared further down in this function, so it is read lazily — the
-    // plugin asks per request, long after startService has finished.
-    hiddenOrigins: () => hiddenOrigins(),
-    terminalRemoteOf: (sessionId) => {
-      const driver = driverFor(sessionId);
-      const terminal = driver?.extension?.terminal;
-      if (!driver?.nativeId(sessionId) || !terminal) return undefined;
-      // A loopback backend shares this machine — a local spawn is both
-      // correct there and strictly more capable (signals, exit codes).
-      if (isLoopback(driver.baseUrl)) return undefined;
-      const directory = directoryOf(sessionId) ?? driver.directory;
-      return directory ? { api: terminal, directory } : undefined;
-    },
-    sessions: {
-      list: (opts) => store.listSessions(opts),
-      searchSessions: (query, opts) =>
-        store.searchSessionsAsync(query, { ...opts, exceptOrigins: hiddenOrigins() }),
-      indexState: () => ({
-        partial: store.reindexing(),
-        syncing: activeSyncs.size > 0 || pendingSyncs.size > 0,
-      }),
-      view: (sessionId) => sessionView(sessionId),
-    },
-    worktree: {
-      delegate: async (sessionId, task, name) => {
-        const directory = directoryOf(sessionId) ?? driverFor(sessionId)?.directory;
-        if (!directory) throw new Error("this session has no workspace");
-        const connectionId = sessionControl.connectionOf(sessionId);
-        if (!connectionId) throw new Error("this session has no connected backend");
-        const driver = conns.get(connectionId);
-        if (!driver) throw new Error("this session has no connected backend");
-        return delegateWorktree({
-          directory,
-          connectionId,
-          backend: driver.backend,
-          baseUrl: driver.baseUrl,
-          task,
-          name,
-          stateDir: desktopDir,
-          root: readWorktreeRoot(desktopDir),
-          control: sessionControl,
-        });
-      },
-    },
-    sessionControl,
-  })) {
-    plugins.register(builtin);
-  }
-  plugins.onChange(() => broadcast({ type: "plugins.changed" }));
-
-  const mcpTickets = createMcpTickets({
-    baseUrl: () => `http://127.0.0.1:${server.port ?? 0}`,
-  });
   const activeSyncs = new Map<string, { done: number; total: number }>();
+  const { plugins, mcpTickets, bootPlugins, handlePluginRoute } = assemblePluginPlatform({
+    desktopDir,
+    webMode: web.enabled,
+    extraPlugins: opts.plugins,
+    safeModeOpt: opts.safeMode,
+    store,
+    connections: conns,
+    sessionControl,
+    permissionRequests,
+    collector,
+    broadcast,
+    sessionView: (sessionId) => sessionView(sessionId),
+    directoryOf: (sessionId) => directoryOf(sessionId),
+    driverFor: (sessionId) => driverFor(sessionId),
+    resolveSessionId: (given) => resolveSessionId(given),
+    knownDirs: () => knownDirs(),
+    hiddenOrigins: () => hiddenOrigins(),
+    isSyncing: () => activeSyncs.size > 0 || pendingSyncs.size > 0,
+    mcpBaseUrl: () => `http://127.0.0.1:${server.port ?? 0}`,
+  });
   const housekeeping = createHousekeeping({
     dbPath: maintenanceDirsInfo.dbPath,
     dir: maintenanceDirsInfo.dir,
@@ -763,74 +637,15 @@ export function startService(opts: ServiceOpts = {}): RunningService {
   const policySourceFor = (casfId: string): ((sessionId: string) => Policy | undefined) | undefined =>
     conns.policySourceFor(casfId);
 
-  const settle = async (sessionId: string): Promise<void> => {
-    const until = Date.now() + 5_000;
-    while (Date.now() < until) {
-      try {
-        if (!sessionView(sessionId).busy) return;
-      } catch {
-        return;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 150));
-    }
-  };
-
-  const releaseInside = async (dir: string): Promise<void> => {
-    const disposed = new Set<string>();
-    const terminalsClosed = new Set<string>();
-    await plugins.releaseDirectory(dir);
-    const sessions = store.listSessions();
-    const parents = new Map<string, string | undefined>();
-    for (const summary of sessions) {
-      try {
-        parents.set(summary.session_id, sessionView(summary.session_id).parent_session_id);
-      } catch {
-        // a session with no events yet has no parent to read
-      }
-    }
-    const doomed = new Set(
-      sessions.filter((summary) => summary.workspace && pathInside(dir, summary.workspace)).map((summary) => summary.session_id),
-    );
-    let grew = doomed.size > 0;
-    while (grew) {
-      grew = false;
-      for (const summary of sessions) {
-        const parent = parents.get(summary.session_id);
-        if (parent && doomed.has(parent) && !doomed.has(summary.session_id)) {
-          doomed.add(summary.session_id);
-          grew = true;
-        }
-      }
-    }
-    for (const summary of sessions) {
-      if (!doomed.has(summary.session_id)) continue;
-      const workspace =
-        summary.workspace && summary.workspace !== "unknown" && summary.workspace !== "no workspace"
-          ? summary.workspace
-          : undefined;
-      const inFolder = workspace !== undefined && pathInside(dir, workspace);
-      const where = workspace ?? directoryOf(summary.session_id);
-      goalRunner.pause(summary.session_id);
-      const conn = driverFor(summary.session_id);
-      if (!conn) continue;
-      const terminal = conn.extension?.terminal;
-      if (terminal && workspace && inFolder && !terminalsClosed.has(workspace)) {
-        terminalsClosed.add(workspace);
-        const shells = await terminal.list(workspace).catch(() => []);
-        for (const shell of shells) await terminal.remove(workspace, shell.id).catch(() => {});
-      }
-      if (!conn.capabilities.abort) continue;
-      const native = conn.nativeId(summary.session_id);
-      if (!native) continue;
-      await conn.abort(native, where).catch(() => {});
-      await settle(summary.session_id);
-      if (inFolder && workspace && !disposed.has(workspace)) {
-        disposed.add(workspace);
-        await conn.extension?.dispose?.(workspace).catch(() => {});
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 300));
-  };
+  const releaseInside = (dir: string): Promise<void> =>
+    releaseDirectorySessions(dir, {
+      plugins,
+      store,
+      goalRunner,
+      sessionView,
+      directoryOf,
+      driverFor,
+    });
 
   const parentOf = (casfId: string): string | undefined => {
     try {
@@ -1350,31 +1165,7 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     const terminal = await terminalRoute(req, url, ownedTerminal);
     if (terminal) return terminal;
 
-    const pluginHit = await pluginRoute(req, url, {
-      host: plugins,
-      resolveSession: resolveSessionId,
-      mcp: (request, target) =>
-        mcpRoute(request, target, {
-          host: plugins,
-          tools: () => plugins.toolTable(),
-          execute: async (pluginId, tool, sessionId, input, signal, callId) => {
-            const found = plugins.resolveTool(pluginId, tool);
-            if (!found) throw new Error(`no tool ${pluginId}_${tool}`);
-            const verdict = await authorize(sessionId, found.entry, input);
-            if (!verdict.allow) throw new Error(verdict.error);
-            const result = await plugins.callTool(pluginId, tool, { callId, sessionId, input, signal });
-            return { output: result.output, isError: result.isError, attachments: result.attachments };
-          },
-          sessionOf: (ticket) => mcpTickets.sessionOf(ticket),
-          json,
-        }),
-      authorize,
-      directoryOf,
-      json,
-      onChanged: (listener) => plugins.onChange(listener),
-      ready: pluginsReady,
-      onToolsChanged: () => pluginProbes.reload(conns.values()),
-    });
+    const pluginHit = await handlePluginRoute(req, url, { authorize, json });
     if (pluginHit) return pluginHit;
 
     const providers = await providerRoute(req, path, (id) => conns.get(id)?.extension?.providers);
@@ -1403,22 +1194,9 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     return directory ? { directory, terminal } : undefined;
   };
 
-  const safeMode =
-    opts.safeMode === true ||
-    process.env.STRATA_SAFE_MODE === "1" ||
-    existsSync(join(desktopDir, "safe-mode"));
-  const pluginsInitStart = performance.now();
-  const pluginsReady = plugins
-    .startAll({ safeMode })
-    .catch((error: unknown) => {
-      console.error("plugins failed to start:", error);
-    })
-    .finally(() => {
-      startupTimings.pluginsInitMs = Math.round(performance.now() - pluginsInitStart);
-    });
-  const pluginsInitMs = Math.round(performance.now() - pluginsInitStart);
-
-  const pluginProbes = createPluginProbes(pluginsReady, () => plugins.toolTable());
+  const { pluginsReady, pluginsInitMs, pluginProbes } = bootPlugins((ms) => {
+    startupTimings.pluginsInitMs = ms;
+  });
 
   const listenStart = performance.now();
   const server = Bun.serve<TerminalLink | PluginSocketLink>({

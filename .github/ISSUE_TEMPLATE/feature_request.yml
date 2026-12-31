@@ -1,0 +1,32 @@
+name: 需求建议 / Feature Request
+description: 提交新能力构想、工作流打磨或插件扩展建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 所属范围
+      options:
+        - 核心会话与阅读体验（Transcript / Composer / 审批 / 搜索）
+        - 现有内置能力增强（浏览器 / 终端 / 记忆 / 会话管理 / 工作树 / 自动化 / 开发进程）
+        - 新增独立可选插件
+        - 企业内部分发、诊断与治理
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与当前痛点
+      description: 你在什么研发场景下遇到了什么不便？高频程度如何？
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的行为或方案
+      description: 你希望如何操作或看到怎样的结果？如果作为可选插件提供，默认关闭按需启用是否合适？
+    validations:
+      required: true

@@ -18,19 +18,21 @@ const read = (file: string) => readFileSync(join(import.meta.dir, file), "utf8")
  */
 describe("one panel, and every way in leads to it", () => {
   const app = read("App.tsx");
+  const appCommands = read("use-app-commands.ts");
+  const globalSearch = read("use-global-search.ts");
   const sidebar = read("sidebar.tsx");
   const chrome = read("chrome.tsx");
 
   test("Ctrl K opens the panel that lists commands", () => {
     // It used to open a search with no commands in it at all, which is the half
     // of "look things up" that is not looking anything up.
-    const cmd = app.slice(app.indexOf('id: "app.search"'));
+    const cmd = appCommands.slice(appCommands.indexOf('id: "app.search"'));
     expect(cmd.slice(0, 900)).toContain('chord: { key: "k" }');
     expect(cmd.slice(0, 900)).toContain("setPaletteOpen((open) => !open)");
   });
 
   test("Ctrl Shift P opens the same panel", () => {
-    const cmd = app.slice(app.indexOf('id: "app.palette"'));
+    const cmd = appCommands.slice(appCommands.indexOf('id: "app.palette"'));
     expect(cmd.slice(0, 900)).toContain('chord: { key: "p", shift: true }');
     expect(cmd.slice(0, 900)).toContain("setPaletteOpen((open) => !open)");
   });
@@ -61,7 +63,7 @@ describe("one panel, and every way in leads to it", () => {
     // read-only search route rather than filtering the sidebar's loaded page.
     expect(app).toContain('query={query()}');
     expect(app).toContain("onQuery={setQuery}");
-    expect(app).toContain("searchGlobal(request.q, request, controller.signal)");
+    expect(globalSearch).toContain("searchGlobal(request.q, request, controller.signal)");
     const palette = read("palette.tsx");
     expect(palette).not.toContain('createSignal("")');
     expect(palette).toContain("props.onQuery(e.currentTarget.value)");

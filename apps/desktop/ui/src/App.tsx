@@ -1,17 +1,12 @@
-import { createEffect, createResource, createSignal, lazy, on, onCleanup, onMount, Show, Suspense, untrack } from "solid-js";
+import { createEffect, createSignal, lazy, on, onCleanup, onMount, Show, Suspense, untrack } from "solid-js";
 import {
   apiFetch,
   createWorktree,
   removeWorktree,
-  realWorkspace,
-  searchGlobal,
   streamUrl,
   syncBackend,
-  type GlobalSearchKind,
-  type GlobalSearchResponse,
 } from "./api";
 import { settled } from "./resource";
-import { peekView } from "./view-cache";
 import { FleetView } from "./fleet-view";
 import { AutomationsView } from "./automations-view";
 import { useSchedules } from "./use-schedules";
@@ -20,7 +15,7 @@ import { CompareView } from "./compare";
 import { SettingsPage } from "./settings";
 import { applyAppearance, readAppearance, readScheme } from "./theme";
 import { applyFonts, readFonts } from "./font";
-import { commandForChord, registerCommand } from "./commands";
+import { commandForChord } from "./commands";
 import { CommandPalette } from "./palette";
 import { SessionSwitcher } from "./switcher";
 import { PageShell, TopLeftControls, WindowCaptionBar } from "./chrome";
@@ -70,8 +65,9 @@ import {
   pullDue,
   type PullReason,
 } from "./sync-events";
-import { createDebouncer } from "./debounce";
 import { folderConnection } from "./folder-connection";
+import { useGlobalSearch } from "./use-global-search";
+import { registerAppCommands } from "./use-app-commands";
 
 const DevErrorBadge = import.meta.env.DEV ? lazy(() => import("./dev-error-badge")) : () => null;
 
@@ -199,93 +195,31 @@ export function App() {
     setFocusDir(dir);
   };
 
-  const [paletteOpen, setPaletteOpen] = createSignal(false);
-  // A historical hit can be open without being on the sidebar's page.
-  // Never label the most recently used directory as the current project.
-  const searchDirectory = () => {
-    const id = activeId();
-    if (!paletteOpen() || !id) return undefined;
-    const row = list.library().find((s) => s.summary.session_id === id);
-    return realWorkspace(peekView(id)?.view.workspace) ?? (row && list.sessionWorkspace(row));
-  };
-  const [query, setQuery] = createSignal("");
-  const [searchKind, setSearchKind] = createSignal<GlobalSearchKind>("all");
-  const [searchWorkspace, setSearchWorkspace] = createSignal("");
-  const [searchArchived, setSearchArchived] = createSignal(false);
-  const [remoteQuery, setRemoteQuery] = createSignal<{
-    q: string;
-    kind: GlobalSearchKind;
-    workspace?: string;
-    archived: boolean;
-    limit: number;
-    offset: number;
-  }>();
-  const [searchWaiting, setSearchWaiting] = createSignal(false);
-  const searchDebounce = createDebouncer(180);
-  let searchAbort: AbortController | undefined;
-  onCleanup(() => searchAbort?.abort());
-  const sameSearch = (
-    current: { q: string; kind: GlobalSearchKind; workspace?: string; archived: boolean } | undefined,
-    q: string,
-    kind: GlobalSearchKind,
-    workspace: string,
-    archived: boolean,
-  ) =>
-    current !== undefined &&
-    current.q === q &&
-    current.kind === kind &&
-    (current.workspace ?? "") === workspace &&
-    current.archived === archived;
-  createEffect(() => {
-    const open = paletteOpen();
-    const q = query().trim();
-    const kind = searchKind();
-    const workspace = searchWorkspace();
-    const archived = searchArchived();
-    searchDebounce.cancel();
-    if (!q) {
-      searchAbort?.abort();
-      searchAbort = undefined;
-      setSearchWaiting(false);
-      setRemoteQuery(undefined);
-      return;
-    }
-    // Keep previously fetched results intact while closed, without scheduling
-    // new requests (e.g. when a project shortcut restores the prior scope on close).
-    if (!open) {
-      setSearchWaiting(false);
-      return;
-    }
-    if (sameSearch(untrack(remoteQuery), q, kind, workspace, archived)) {
-      setSearchWaiting(false);
-      return;
-    }
-    setSearchWaiting(true);
-    searchDebounce.schedule(() => {
-      setRemoteQuery({ q, kind, workspace: workspace || undefined, archived, limit: 20, offset: 0 });
-      setSearchWaiting(false);
-    });
+  const {
+    paletteOpen,
+    setPaletteOpen,
+    openPalette,
+    query,
+    setQuery,
+    searchKind,
+    setSearchKind,
+    searchWorkspace,
+    searchArchived,
+    setSearchArchived,
+    remoteQuery,
+    searchWaiting,
+    results,
+    refetchSearch,
+    searchDirectory,
+    searchProject,
+    chooseSearchWorkspace,
+    loadMore,
+  } = useGlobalSearch({
+    activeId,
+    library: () => list.library(),
+    sessionWorkspace: list.sessionWorkspace,
   });
-  const [results, { refetch: refetchSearch }] = createResource<GlobalSearchResponse, {
-    q: string;
-    kind: GlobalSearchKind;
-    workspace?: string;
-    archived: boolean;
-    limit: number;
-    offset: number;
-  }>(remoteQuery, async (request, info) => {
-    searchAbort?.abort();
-    const controller = new AbortController();
-    searchAbort = controller;
-    const page = await searchGlobal(request.q, request, controller.signal);
-    if (request.offset > 0 && info.value) {
-      // Active sessions can move across an offset boundary between page reads.
-      const sessions = new Map(info.value.sessions.map((row) => [row.summary.session_id, row]));
-      for (const row of page.sessions) sessions.set(row.summary.session_id, row);
-      return { ...page, sessions: [...sessions.values()] };
-    }
-    return page;
-  });
+
   /**
    * The session a usage comparison starts from. Choosing the other one opens
    * the compare page directly. There is no list mode: that one took over every
@@ -313,27 +247,6 @@ export function App() {
     setSidebarEntering(next);
     setSidebarOpen(next);
   };
-  const openPalette = () => setPaletteOpen(true);
-  // A project shortcut borrows the palette for one visit. Preserve the scope
-  // of the user's regular global searches, including on Escape and shortcuts.
-  let previousScope: string | undefined;
-  const searchProject = (dir: string) => {
-    previousScope = searchWorkspace();
-    setSearchWorkspace(dir);
-    openPalette();
-  };
-  const chooseSearchWorkspace = (dir: string) => {
-    // An explicit scope pick (picker or history entry) supersedes any temporary
-    // project shortcut scope so closing the palette does not overwrite it.
-    previousScope = undefined;
-    setSearchWorkspace(dir);
-  };
-  createEffect(on(paletteOpen, (open) => {
-    if (!open && previousScope !== undefined) {
-      setSearchWorkspace(previousScope);
-      previousScope = undefined;
-    }
-  }));
 
   /**
    * Sessions this window made and never heard a word from. One is reaped as
@@ -951,98 +864,14 @@ export function App() {
     location.hash = `/compare/${encodeURIComponent(anchor)}/${encodeURIComponent(otherId)}`;
   };
 
-  onCleanup(
-    registerCommand({
-      id: "app.palette",
-      title: () => t("palette.title"),
-      chord: { key: "p", shift: true },
-      listed: false,
-      run: () => setPaletteOpen((open) => !open),
-    }),
-  );
-  onCleanup(
-    registerCommand({
-      id: "app.newSession",
-      title: () => t("action.newSession"),
-      icon: "plus",
-      run: requestNewSession,
-    }),
-  );
-  onCleanup(
-    registerCommand({
-      id: "app.search",
-      // One panel. `Ctrl K` used to open a search that found sessions and
-      // transcript but no commands, and `Ctrl Shift P` one that found commands
-      // and sessions but no transcript — so half the time you opened the wrong
-      // one, and the other half you did not know the other existed. Both
-      // chords now open the same list, which answers to all three.
-      title: () => t("palette.title"),
-      icon: "search",
-      chord: { key: "k" },
-      run: () => setPaletteOpen((open) => !open),
-    }),
-  );
-  onCleanup(
-    registerCommand({
-      id: "app.sidebar",
-      title: () => t("sidebar.toggle"),
-      icon: "panel-left",
-      // macOS keeps the traffic lights over that corner, so the column stays
-      // there and the command has nothing to do.
-      enabled: () => canCollapseSidebar(),
-      run: () => toggleSidebar(),
-    }),
-  );
-  onCleanup(
-    registerCommand({
-      id: "app.fleet",
-      title: () => t("fleet.nav"),
-      icon: "overview",
-      run: () => openFleet(),
-    }),
-  );
-  onCleanup(
-    registerCommand({
-      id: "app.settings",
-      title: () => t("settings.title"),
-      icon: "gear",
-      run: () => {
-        location.hash = "/settings";
-      },
-    }),
-  );
-  onCleanup(
-    registerCommand({
-      id: "app.permission",
-      title: () => t("settings.permission.title"),
-      icon: "shield",
-      // Straight to the section, so the keyboard path lands where the eye
-      // does rather than on the first tab with the rules one step away.
-      run: () => {
-        location.hash = "/settings/permission";
-      },
-    }),
-  );
-  onCleanup(
-    registerCommand({
-      id: "app.nextSession",
-      title: () => t("switcher.next"),
-      icon: "arrow-right",
-      chord: { key: "Tab", repeat: true },
-      enabled: () => list.sessions().length >= 2,
-      run: () => switcher.moveSession(1),
-    }),
-  );
-  onCleanup(
-    registerCommand({
-      id: "app.prevSession",
-      title: () => t("switcher.prev"),
-      icon: "arrow-left",
-      chord: { key: "Tab", shift: true, repeat: true },
-      enabled: () => list.sessions().length >= 2,
-      run: () => switcher.moveSession(-1),
-    }),
-  );
+  registerAppCommands({
+    setPaletteOpen,
+    requestNewSession,
+    toggleSidebar,
+    openFleet,
+    sessionCount: () => list.sessions().length,
+    moveSession: (delta) => switcher.moveSession(delta),
+  });
 
   return (
     <div
@@ -1325,10 +1154,7 @@ export function App() {
         searchWaiting={searchWaiting()}
         searchFailed={results.error !== undefined}
         onRetrySearch={refetchSearch}
-        onLoadMore={() => {
-          const current = remoteQuery();
-          if (current && !results.loading) setRemoteQuery({ ...current, offset: current.offset + current.limit });
-        }}
+        onLoadMore={loadMore}
         onOpenSession={(id) => {
           location.hash = `/session/${encodeURIComponent(id)}`;
         }}

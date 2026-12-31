@@ -33,7 +33,7 @@ export const manifest: PluginManifest = {
   icon: "terminal",
   entry: { kind: "builtin" },
   provides: ["tools", "resources", "panel"],
-  permissions: { shell: true },
+  permissions: { shell: true, capabilities: ["workspace", "terminal.remote"] },
   tools: [
     {
       name: "create",

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 自助排障与数据恢复指南
+    url: https://github.com/atbeta/agent-strata/blob/main/docs/troubleshooting.md
+    about: 查看 OpenCode 版本兼容、插件独立关闭、Chrome 扩展配对与本地备份恢复说明

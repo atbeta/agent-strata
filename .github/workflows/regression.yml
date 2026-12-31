@@ -1,0 +1,75 @@
+name: Regression & Bench
+
+# Periodic and on-demand full regression suite.
+#
+# Regular push/PR CI runs typecheck, lint, package/UI tests, cargo test, and
+# real-Chrome browser E2E. Release tags run only_check so transient browser or
+# runner flake cannot strand a tag mid-publish. This workflow covers the full
+# gate plus Playwright WebKit transcript bench correctness checks (cold open,
+# outline jump, live turn entrance, pane zoom) before cutting a release tag
+# or on a weekly cadence.
+on:
+  workflow_dispatch:
+    inputs:
+      bench_flows:
+        description: "Transcript bench flows to run in WebKit (comma-separated)"
+        required: false
+        default: "A,C,F,Z"
+        type: string
+      bench_reps:
+        description: "Repetitions per bench flow"
+        required: false
+        default: "2"
+        type: string
+  schedule:
+    # Weekly on Sunday 20:00 UTC (Monday 04:00 UTC+8)
+    - cron: "0 20 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  full-ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      only_check: false
+
+  webkit-bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Install Linux test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lsof
+
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install Playwright WebKit
+        working-directory: apps/desktop/ui
+        run: bunx playwright install --with-deps webkit
+
+      - name: Run WebKit transcript bench
+        working-directory: apps/desktop/ui
+        env:
+          BENCH_FLOWS: ${{ inputs.bench_flows || 'A,C,F,Z' }}
+          BENCH_REPS: ${{ inputs.bench_reps || '2' }}
+        run: |
+          mkdir -p bench/results
+          bun run bench --engines webkit --flows "$BENCH_FLOWS" --reps "$BENCH_REPS" --out bench/results/regression-webkit.json
+
+      - name: Upload WebKit bench report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webkit-transcript-bench
+          path: apps/desktop/ui/bench/results/regression-webkit.*
+          if-no-files-found: ignore

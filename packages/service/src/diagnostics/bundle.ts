@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { evaluateOpencodeVersion } from "@agent-strata/api";
 import { countBrokenCopies, fileInfo } from "../maintenance";
 import type { HousekeepingController } from "../housekeeping";
+import { readOpencodeApiVersion } from "../opencode-status";
 import type { ErrorCollector } from "./collector";
 import { redactValue } from "./redact";
 import { makeZip } from "./zip";
@@ -134,6 +136,11 @@ function buildSummaryText(deps: DiagnosticBundleDeps, now: Date): string {
   const runtime = readJsonFile(join(deps.desktopDir, "opencode-runtime.json")) as
     | { bin?: string; version?: string; source?: string; error?: string; checked_at?: number }
     | undefined;
+  const apiVersion = readOpencodeApiVersion(deps.desktopDir);
+  const compat = evaluateOpencodeVersion(runtime?.version, apiVersion);
+  const compatText = compat
+    ? `${compat.status}${compat.baseline ? ` (baseline >= ${compat.baseline})` : ""}`
+    : "—";
   const version = deps.appVersion ?? process.env.STRATA_APP_VERSION ?? "unknown";
   const build =
     process.env.STRATA_BUILD === "release" || process.execPath.includes("strata-service")
@@ -145,10 +152,12 @@ function buildSummaryText(deps: DiagnosticBundleDeps, now: Date): string {
     `os: ${process.platform}-${process.arch}`,
     `build: ${build}`,
     `mode: ${status?.mode ?? "—"}`,
+    `api_version: ${apiVersion}`,
     `state: ${status?.state ?? "—"}`,
     `url: ${status?.url ?? "—"}`,
     `opencode: ${runtime?.bin ?? "—"}`,
     `version: ${runtime?.version ?? "—"}`,
+    `compatibility: ${compatText}`,
     `source: ${runtime?.source ?? "—"}`,
     `error: ${runtime?.error ?? "—"}`,
     `checked_at: ${runtime?.checked_at ? new Date(runtime.checked_at * 1000).toISOString() : "—"}`,
