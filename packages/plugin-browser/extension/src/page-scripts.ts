@@ -510,7 +510,9 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
     while (pending.length > 0) {
       try {
         window.__strataTextEvent(pending.shift());
-      } catch {}
+      } catch {
+        // Ignore host binding errors if the debugger detached mid-flush.
+      }
     }
     if (flushTimer !== null) {
       clearInterval(flushTimer);
@@ -523,7 +525,9 @@ export const TEXT_OBSERVER_SCRIPT = `(() => {
       flushPending();
       try {
         window.__strataTextEvent(payload);
-      } catch {}
+      } catch {
+        // Ignore host binding errors if the debugger detached mid-send.
+      }
       return;
     }
     if (pending.length < 50) pending.push(payload);
@@ -795,7 +799,7 @@ export function insertHtmlExpression(
     pasteEvent = new Event("paste", { bubbles: true, cancelable: true, composed: true });
   }
   if (!pasteEvent.clipboardData) {
-    try { Object.defineProperty(pasteEvent, "clipboardData", { value: data }); } catch (error) {}
+    try { Object.defineProperty(pasteEvent, "clipboardData", { value: data }); } catch { /* read-only in some engines */ }
   }
   el.dispatchEvent(pasteEvent);
   const handled = pasteEvent.defaultPrevented === true;
@@ -891,13 +895,13 @@ export function pasteSecretExpression(target: Target, secret: string, replace: b
     event = new Event("paste", { bubbles: true, cancelable: true, composed: true });
   }
   if (!event.clipboardData) {
-    try { Object.defineProperty(event, "clipboardData", { value: data }); } catch {}
+    try { Object.defineProperty(event, "clipboardData", { value: data }); } catch { /* read-only in some engines */ }
   }
   el.dispatchEvent(event);
   const handled = event.defaultPrevented === true;
   let fallback = false;
   if (!handled) {
-    try { fallback = document.execCommand("insertText", false, SECRET) === true; } catch {}
+    try { fallback = document.execCommand("insertText", false, SECRET) === true; } catch { /* execCommand unsupported */ }
   }
   return { ok: true, doc: found.doc, handled, fallback };
 })()`;

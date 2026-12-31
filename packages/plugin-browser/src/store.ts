@@ -240,6 +240,8 @@ export class PairingStore {
     // already existed with looser permissions.
     try {
       chmodSync(this.file, 0o600);
-    } catch {}
+    } catch {
+      // Best-effort permission tightening; filesystems such as Windows ignore POSIX modes.
+    }
   }
 }
