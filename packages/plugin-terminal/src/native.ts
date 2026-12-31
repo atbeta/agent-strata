@@ -98,10 +98,14 @@ export const terminatePty: PtyTerminate = async (child, platform) => {
         windowsHide: true,
       });
       await taskkill.exited;
-    } catch {}
+    } catch {
+      // taskkill may fail if the process tree already exited before termination.
+    }
     try {
       child.kill();
-    } catch {}
+    } catch {
+      // Child process may already have exited after taskkill.
+    }
     exited = await waitExit(1000);
   } else {
     // Capture every process group attached to this PTY (the shell's group plus
@@ -123,11 +127,18 @@ export const terminatePty: PtyTerminate = async (child, platform) => {
       for (const pgid of pgids) {
         try {
           process.kill(-pgid, sig);
-        } catch {}
+        } catch (error) {
+          // ESRCH means the process group has already exited; ignore race during teardown.
+          if ((error as NodeJS.ErrnoException | undefined)?.code !== "ESRCH") {
+            // Best-effort teardown across discovered process groups; EPERM is non-fatal.
+          }
+        }
       }
       try {
         child.kill(sig);
-      } catch {}
+      } catch {
+        // Shell process may already have exited after signaling its group.
+      }
     };
     // Give interactive shells and foreground programs (SSH, editors, DB CLIs)
     // a brief chance to flush state and release locks on SIGHUP/SIGTERM before
@@ -143,7 +154,9 @@ export const terminatePty: PtyTerminate = async (child, platform) => {
   }
   try {
     child.terminal.close();
-  } catch {}
+  } catch {
+    // PTY handle may already be closed when the child exits.
+  }
   return exited ? "exited" : "unconfirmed";
 };
 
