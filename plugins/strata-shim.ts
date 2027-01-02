@@ -158,16 +158,165 @@ async function toolTable() {
 }
 
 /**
+ * OpenCode 1.x's `fromPlugin` only preserves `required` vs optional fields and
+ * avoids double-wrapping `properties` when every entry of `tool.args` is a
+ * Zod v4 schema (`"_zod" in value`). Static imports cannot be used here (rule
+ * 1), so try dynamic resolution at load time and fall back to the raw JSON
+ * Schema when Zod v4 is unavailable.
+ */
+async function loadZod() {
+  const isZodV4 = (candidate) => {
+    if (!candidate || typeof candidate.string !== "function" || typeof candidate.object !== "function") {
+      return false
+    }
+    try {
+      const probe = candidate.string()
+      return Boolean(probe && typeof probe === "object" && "_zod" in probe)
+    } catch {
+      return false
+    }
+  }
+  const loaders = [
+    async () => (await import("@opencode-ai/plugin"))?.tool?.schema,
+    async () => {
+      const mod = await import("zod")
+      return mod?.z ?? mod?.default
+    },
+    async () => {
+      const [{ join }, { pathToFileURL }] = await Promise.all([import("node:path"), import("node:url")])
+      const configDir = process.env.XDG_CONFIG_HOME
+        ? join(process.env.XDG_CONFIG_HOME, "opencode")
+        : process.env.HOME
+          ? join(process.env.HOME, ".config", "opencode")
+          : ""
+      if (!configDir) return undefined
+      const mod = await import(pathToFileURL(join(configDir, "node_modules", "zod", "index.js")).href)
+      return mod?.z ?? mod?.default
+    },
+  ]
+  for (const load of loaders) {
+    try {
+      const z = await load()
+      if (isZodV4(z)) return z
+    } catch {
+      // Try next candidate or fall back cleanly.
+    }
+  }
+  return undefined
+}
+
+function buildObjectShape(z, schema) {
+  const shape = {}
+  const props = schema && typeof schema === "object" && schema.properties && typeof schema.properties === "object"
+    ? schema.properties
+    : {}
+  const required = new Set(Array.isArray(schema?.required) ? schema.required : [])
+  for (const [key, prop] of Object.entries(props)) {
+    let field = jsonSchemaToZod(z, prop)
+    if (!required.has(key) && typeof field.optional === "function") field = field.optional()
+    shape[key] = field
+  }
+  return shape
+}
+
+function jsonSchemaToZod(z, node) {
+  if (!node || typeof node !== "object") return z.unknown()
+  let out
+  const branches = Array.isArray(node.anyOf) ? node.anyOf : Array.isArray(node.oneOf) ? node.oneOf : undefined
+  if (branches && branches.length > 0) {
+    const mapped = branches.map((branch) => jsonSchemaToZod(z, branch))
+    out = mapped.length === 1 ? mapped[0] : z.union(mapped)
+  } else if (Array.isArray(node.enum) && node.enum.length > 0) {
+    if (node.enum.every((item) => typeof item === "string")) {
+      out = z.enum(node.enum)
+    } else if (node.enum.length === 1) {
+      out = z.literal(node.enum[0])
+    } else {
+      out = z.union(node.enum.map((item) => z.literal(item)))
+    }
+  } else {
+    switch (node.type) {
+      case "string": {
+        let s = z.string()
+        if (typeof node.minLength === "number" && typeof s.min === "function") s = s.min(node.minLength)
+        if (typeof node.maxLength === "number" && typeof s.max === "function") s = s.max(node.maxLength)
+        out = s
+        break
+      }
+      case "integer":
+      case "number": {
+        let n = z.number()
+        if (node.type === "integer" && typeof n.int === "function") n = n.int()
+        if (typeof node.minimum === "number" && typeof n.min === "function") n = n.min(node.minimum)
+        if (typeof node.maximum === "number" && typeof n.max === "function") n = n.max(node.maximum)
+        out = n
+        break
+      }
+      case "boolean":
+        out = z.boolean()
+        break
+      case "null":
+        out = z.null()
+        break
+      case "array": {
+        const item = node.items && !Array.isArray(node.items) ? jsonSchemaToZod(z, node.items) : z.unknown()
+        let a = z.array(item)
+        if (typeof node.minItems === "number" && typeof a.min === "function") a = a.min(node.minItems)
+        if (typeof node.maxItems === "number" && typeof a.max === "function") a = a.max(node.maxItems)
+        out = a
+        break
+      }
+      case "object": {
+        if (node.properties && typeof node.properties === "object") {
+          let o = z.object(buildObjectShape(z, node))
+          if (node.additionalProperties === true && typeof o.passthrough === "function") o = o.passthrough()
+          else if (
+            node.additionalProperties &&
+            typeof node.additionalProperties === "object" &&
+            typeof o.catchall === "function"
+          ) {
+            o = o.catchall(jsonSchemaToZod(z, node.additionalProperties))
+          }
+          out = o
+        } else if (node.additionalProperties && typeof node.additionalProperties === "object") {
+          out = z.record(z.string(), jsonSchemaToZod(z, node.additionalProperties))
+        } else {
+          out = z.record(z.string(), z.unknown())
+        }
+        break
+      }
+      default:
+        out = z.unknown()
+        break
+    }
+  }
+  if (typeof node.description === "string" && node.description.length > 0 && typeof out.describe === "function") {
+    out = out.describe(node.description)
+  }
+  return out
+}
+
+function opencodeArgs(z, input) {
+  const fallback = input && typeof input === "object" ? input : { type: "object", properties: {} }
+  if (!z) return fallback
+  try {
+    return buildObjectShape(z, fallback)
+  } catch {
+    return fallback
+  }
+}
+
+/**
  * One OpenCode tool from one table row.
  *
  * The description carries a line naming the plugin: a model looking at
  * `dev_start` should be able to tell it is not a builtin, because the
  * permission card for it names the plugin too.
  */
-function opencodeTool(tool) {
+function opencodeTool(tool, z) {
   return {
     description: tool.description + "\n\n(Provided by the \"" + tool.plugin_id + "\" plugin.)",
-    args: tool.input && typeof tool.input === "object" ? tool.input : { type: "object", properties: {} },
+    args: opencodeArgs(z, tool.input),
     async execute(args, context) {
       const body = {
         session_id: context.sessionID,
@@ -220,13 +369,13 @@ function opencodeTool(tool) {
 }
 
 export default async () => {
-  const tools = await toolTable()
+  const [tools, z] = await Promise.all([toolTable(), loadZod()])
 
   const registered = {}
   for (const tool of tools) {
     if (!tool || typeof tool.name !== "string" || typeof tool.plugin_id !== "string") continue
     if (typeof tool.tool !== "string") continue
-    registered[tool.name] = opencodeTool(tool)
+    registered[tool.name] = opencodeTool(tool, z)
   }
 
   return {

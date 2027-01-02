@@ -378,3 +378,86 @@ test("a stale shim token retries once from the handshake instead of reporting un
     else process.env.STRATA_API_TOKEN = originalToken;
   }
 });
+
+test("v1 shim converts JSON Schema to a Zod v4 raw shape when OpenCode's zod v4 is present", async () => {
+  const desktop = mkdtempSync(join(tmpdir(), "strata-shim-zod-"));
+  const xdg = mkdtempSync(join(tmpdir(), "strata-shim-xdg-"));
+  const zodDir = join(xdg, "opencode", "node_modules", "zod");
+  const { mkdirSync } = await import("node:fs");
+  mkdirSync(zodDir, { recursive: true });
+  // Minimal Zod v4 stub exposing `_zod` so the shim takes its Zod v4 path
+  // without depending on zod v4 being installed in this workspace.
+  writeFileSync(
+    join(zodDir, "index.js"),
+    `
+function node(kind, extra = {}) {
+  const s = {
+    _zod: { def: { type: kind, ...extra } },
+    optional() { return node("optional", { inner: s, description: s.description }); },
+    describe(d) { return Object.assign(node(kind, extra), { description: d }); },
+    int() { return node("int", extra); },
+    min(n) { return node(kind, { ...extra, min: n }); },
+    max(n) { return node(kind, { ...extra, max: n }); },
+    passthrough() { return node(kind, { ...extra, passthrough: true }); },
+    catchall(c) { return node(kind, { ...extra, catchall: c }); },
+  };
+  return s;
+}
+export const z = {
+  string: () => node("string"),
+  number: () => node("number"),
+  boolean: () => node("boolean"),
+  null: () => node("null"),
+  unknown: () => node("unknown"),
+  literal: (v) => node("literal", { value: v }),
+  enum: (values) => node("enum", { values }),
+  array: (item) => node("array", { item }),
+  object: (shape) => node("object", { shape }),
+  record: (k, v) => node("record", { k, v }),
+  union: (options) => node("union", { options }),
+};
+export default z;
+`,
+  );
+  const svc = startService({ db: ":memory:", port: 0, desktopDir: desktop, plugins: echoPlugin() });
+  const base = `http://127.0.0.1:${svc.port}`;
+  const prevXdg = process.env.XDG_CONFIG_HOME;
+  try {
+    for (let i = 0; i < 200; i++) {
+      const listing = (await (await fetch(`${base}/plugins`)).json()) as {
+        plugins: { id: string; state: string }[];
+      };
+      if (listing.plugins.some((p) => p.id === "sessions" && p.state === "running")) break;
+      await Bun.sleep(25);
+    }
+    process.env.XDG_CONFIG_HOME = xdg;
+    withService(base);
+    const plugin = await loadShim();
+    const listArgs = plugin.tool["sessions_list"]!.args as Record<
+      string,
+      { _zod?: { def: { type: string; inner?: { _zod?: { def: { type: string; values?: string[] } } } } }; description?: string }
+    >;
+    expect("properties" in listArgs).toBe(false);
+    expect(Object.keys(listArgs).sort()).toEqual(["created_by", "cursor", "limit", "roots_only"]);
+    expect(listArgs.created_by?._zod?.def.type).toBe("optional");
+    expect(listArgs.created_by?._zod?.def.inner?._zod?.def).toMatchObject({ type: "enum", values: ["current"] });
+
+    const readArgs = plugin.tool["sessions_read"]!.args as Record<
+      string,
+      { _zod?: { def: { type: string; inner?: { _zod?: { def: { type: string; values?: string[] } } } } } }
+    >;
+    expect(readArgs.session_id?._zod?.def.type).toBe("string");
+    expect(readArgs.match?._zod?.def.type).toBe("optional");
+    expect(readArgs.match?._zod?.def.inner?._zod?.def).toMatchObject({ type: "enum", values: ["all", "any"] });
+  } finally {
+    svc.stop();
+    if (prevXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = prevXdg;
+    if (originalUrl === undefined) delete process.env.STRATA_SERVICE_URL;
+    else process.env.STRATA_SERVICE_URL = originalUrl;
+    if (originalToken === undefined) delete process.env.STRATA_API_TOKEN;
+    else process.env.STRATA_API_TOKEN = originalToken;
+    rmSync(desktop, { recursive: true, force: true });
+    rmSync(xdg, { recursive: true, force: true });
+  }
+});

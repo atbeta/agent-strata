@@ -39,8 +39,62 @@ export const CapabilityName = z
     "capability name must match dot/hyphen-separated lowercase segments",
   );
 
-/** JSON Schema for a tool's input. Kept as a loose record: the backend owns it. */
-export const InputSchema = z.record(z.unknown());
+const VALID_JSON_SCHEMA_TYPES = new Set([
+  "object",
+  "string",
+  "number",
+  "integer",
+  "boolean",
+  "array",
+  "null",
+]);
+
+function validateJsonSchemaNode(node: unknown, path: (string | number)[], ctx: z.RefinementCtx): void {
+  if (!node || typeof node !== "object" || Array.isArray(node)) return;
+  const schema = node as Record<string, unknown>;
+  if (schema.type !== undefined) {
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+    for (const t of types) {
+      if (typeof t !== "string" || !VALID_JSON_SCHEMA_TYPES.has(t)) {
+        const hint =
+          t === "enum"
+            ? ' (use type: "string" with enum: [...] — "enum" is only for PluginSettingSchema, not JSON Schema)'
+            : "";
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [...path, "type"],
+          message: `invalid JSON Schema type ${JSON.stringify(t)}${hint}`,
+        });
+      }
+    }
+  }
+  if (schema.properties && typeof schema.properties === "object" && !Array.isArray(schema.properties)) {
+    for (const [key, value] of Object.entries(schema.properties as Record<string, unknown>)) {
+      validateJsonSchemaNode(value, [...path, "properties", key], ctx);
+    }
+  }
+  if (schema.items !== undefined) {
+    if (Array.isArray(schema.items)) {
+      schema.items.forEach((item, i) => validateJsonSchemaNode(item, [...path, "items", i], ctx));
+    } else {
+      validateJsonSchemaNode(schema.items, [...path, "items"], ctx);
+    }
+  }
+  if (schema.additionalProperties && typeof schema.additionalProperties === "object") {
+    validateJsonSchemaNode(schema.additionalProperties, [...path, "additionalProperties"], ctx);
+  }
+  for (const key of ["anyOf", "oneOf", "allOf"] as const) {
+    const list = schema[key];
+    if (Array.isArray(list)) {
+      list.forEach((item, i) => validateJsonSchemaNode(item, [...path, key, i], ctx));
+    }
+  }
+}
+
+/** JSON Schema for a tool's input. Kept loose, but enforces standard JSON Schema `type` values so strict model APIs (e.g. DeepSeek) accept every tool. */
+export const InputSchema = z.record(z.unknown()).superRefine((schema, ctx) => {
+  validateJsonSchemaNode(schema, [], ctx);
+});
 
 export const PolicyDefault = z.enum(["allow", "ask", "deny"]);
 export type PolicyDefault = z.infer<typeof PolicyDefault>;

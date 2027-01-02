@@ -202,6 +202,52 @@ describe("manifest defaults", () => {
       }),
     ).toThrow();
   });
+
+  test("tool input schema rejects non-standard JSON Schema types such as type: enum", () => {
+    const valid = loadManifest({
+      id: "schema-ok",
+      name: "Schema OK",
+      version: "1",
+      entry: { kind: "builtin" },
+      provides: ["tools"],
+      tools: [
+        {
+          name: "search",
+          description: "search items",
+          input: {
+            type: "object",
+            properties: {
+              mode: { type: "string", enum: ["all", "any"] },
+              tags: { type: "array", items: { type: "string" } },
+            },
+          },
+        },
+      ],
+    });
+    expect(valid.tools).toHaveLength(1);
+
+    expect(() =>
+      loadManifest({
+        id: "schema-bad",
+        name: "Schema Bad",
+        version: "1",
+        entry: { kind: "builtin" },
+        provides: ["tools"],
+        tools: [
+          {
+            name: "search",
+            description: "search items",
+            input: {
+              type: "object",
+              properties: {
+                mode: { type: "enum", enum: ["all", "any"] },
+              },
+            },
+          },
+        ],
+      }),
+    ).toThrow(/invalid JSON Schema type "enum"/);
+  });
 });
 
 describe("the one reading of a URL", () => {

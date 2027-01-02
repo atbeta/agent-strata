@@ -614,6 +614,14 @@ describe("manifest", () => {
     );
     expect(manifest.tools.find((t) => t.name === "read")!.input.required).toEqual(["session_id"]);
     expect(manifest.tools.find((t) => t.name === "search")!.input.required).toEqual(["query"]);
+    const listProps = (manifest.tools.find((t) => t.name === "list")!.input as {
+      properties: Record<string, { type?: string; enum?: string[] }>;
+    }).properties;
+    const readProps = (manifest.tools.find((t) => t.name === "read")!.input as {
+      properties: Record<string, { type?: string; enum?: string[] }>;
+    }).properties;
+    expect(listProps.created_by).toMatchObject({ type: "string", enum: ["current"] });
+    expect(readProps.match).toMatchObject({ type: "string", enum: ["all", "any"] });
   });
 
   test("the scope setting is unchanged and the links resource is per session", () => {

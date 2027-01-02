@@ -130,7 +130,7 @@ export const manifest: PluginManifest = {
           cursor: { type: "integer", description: "Page offset from a previous `next_cursor`." },
           roots_only: { type: "boolean", description: "Only sessions without a parent." },
           created_by: {
-            type: "enum",
+            type: "string",
             enum: ["current"],
             description: "\"current\": only sessions this session created with sessions_create.",
           },
@@ -206,7 +206,7 @@ export const manifest: PluginManifest = {
           raw: { type: "boolean", description: "Give the original text instead of a digest of it: per-field cuts are lifted, so a whole file or a whole tool output arrives whole. The page's own size cap still applies." },
           query: { type: "string", description: "Read only the turns that mention this, instead of the whole session. The text is searched as written, not as digested, so a match is never lost to a cut. `next_from_turn` then points at the next turn that matched." },
           context: { type: "integer", description: "Turns to show either side of a matched turn (default 0, max 5)." },
-          match: { type: "enum", enum: ["all", "any"], description: "Whether every word must appear (all, default) or one of them (any)." },
+          match: { type: "string", enum: ["all", "any"], description: "Whether every word must appear (all, default) or one of them (any)." },
         },
         required: ["session_id"],
       },
