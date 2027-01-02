@@ -15,6 +15,8 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute, normalize, parse, sep } from "node:path";
 import type { PluginContext, ToolCallRequest, ToolCallResult } from "@agent-strata/plugin-sdk";
 import type { SessionView } from "@agent-strata/projector";
+import { PeerContactRelay, type ContactScope } from "./contact-relay";
+import type { ContactsFile } from "./contacts";
 import type { DeliveryState, Link, LinksFile } from "./links";
 import { newMessageId } from "./message-id";
 
@@ -120,16 +122,36 @@ export class SessionRelay {
   private readonly creating = new Set<string>();
   /** One send at a time per target, so two calls cannot both pass the busy check. */
   private readonly sending = new Set<string>();
+  private readonly peer?: PeerContactRelay;
 
   constructor(
     private readonly host: RelayHost,
     private readonly links: LinksFile,
     private readonly ctx: () => PluginContext,
-  ) {}
+    private readonly contacts?: ContactsFile,
+    now?: () => number,
+  ) {
+    if (contacts) {
+      this.peer = new PeerContactRelay({
+        host,
+        links,
+        contacts,
+        ctx,
+        sending: this.sending,
+        viewOf: (sessionId, link) => this.viewOf(sessionId, link),
+        waitingOn: (sessionId, view) => this.waitingOn(sessionId, view),
+        landed: (target, messageId) => this.landed(target, messageId) !== undefined,
+        onChanged: (...sessionIds) => this.changed(...sessionIds),
+        now,
+      });
+    }
+  }
 
   /** Settle what the last run left in flight; once, at initialize. */
   recover(): void {
-    this.links.recover((target, messageId) => this.landed(target, messageId) !== undefined);
+    const landed = (target: string, messageId: string) => this.landed(target, messageId) !== undefined;
+    this.links.recover(landed);
+    this.contacts?.recover(landed);
   }
 
   /**
@@ -488,9 +510,27 @@ export class SessionRelay {
   // sessions_send
   // -------------------------------------------------------------------------
 
-  async send(req: ToolCallRequest, scopeWorkspace?: string): Promise<ToolCallResult> {
+  /** Dynamic approval check for `sessions_send`: fresh ask for non-created peers only. */
+  approvalForSend(
+    req: { sessionId: string; input: Record<string, unknown>; callId?: string },
+    contactScope: ContactScope = "created",
+  ): "ask" | undefined {
+    if (!this.peer) return undefined;
+    return this.peer.approvalFor(req, contactScope);
+  }
+
+  async send(
+    req: ToolCallRequest,
+    scopeWorkspace?: string,
+    contactScope: ContactScope = "created",
+  ): Promise<ToolCallResult> {
     const control = this.host.control;
     if (!control) return fail("unsupported", "This build cannot send to sessions from a tool.");
+    if (this.peer && contactScope === "workspace") {
+      const plan = this.peer.evaluate(req, contactScope);
+      if (plan.kind === "replay" || plan.kind === "reject") return plan.result;
+      if (plan.kind === "peer") return this.peer.executePeerSend(req, plan, control);
+    }
     const source = req.sessionId;
     const raw = typeof req.input.session_id === "string" ? req.input.session_id.trim() : "";
     if (!raw) return fail("invalid", "session_id is required.");
@@ -671,7 +711,7 @@ export class SessionRelay {
       }
       const mine = link?.source === req.sessionId && link.state === "created";
       const connectionId = control?.connectionOf(id) ?? link?.connection_id;
-      const last = mine ? link.deliveries.at(-1) : undefined;
+      const last = mine ? link.deliveries.at(-1) : this.contacts?.latestBetween(req.sessionId, id);
       const lastTurn = last ? this.landedIn(view, last.message_id) : undefined;
       return {
         session_id: id,
@@ -730,14 +770,31 @@ export class SessionRelay {
    * already follows them for every session; a resource that repeated them
    * would be stale the moment the target started running.
    */
-  resource(sessionId: string): { created: { session_id: string; title?: string }[]; created_by?: { session_id: string } } {
+  resource(sessionId: string): {
+    created: { session_id: string; title?: string }[];
+    created_by?: { session_id: string };
+    contacted?: { session_id: string }[];
+    contacted_by?: { session_id: string }[];
+  } {
     const parent = this.links.byTarget(sessionId);
+    const created = this.created(sessionId).map((link) => ({
+      session_id: link.target!,
+      ...(link.title ? { title: link.title } : {}),
+    }));
+    const createdIds = new Set(created.map((item) => item.session_id));
+    const parentId = parent?.state === "created" ? parent.source : undefined;
+    const peers = this.contacts?.peersOf(sessionId);
+    const contacted = (peers?.contacted ?? [])
+      .filter((id) => !createdIds.has(id) && id !== parentId)
+      .map((session_id) => ({ session_id }));
+    const contactedBy = (peers?.contacted_by ?? [])
+      .filter((id) => !createdIds.has(id) && id !== parentId)
+      .map((session_id) => ({ session_id }));
     return {
-      created: this.created(sessionId).map((link) => ({
-        session_id: link.target!,
-        ...(link.title ? { title: link.title } : {}),
-      })),
-      ...(parent?.state === "created" ? { created_by: { session_id: parent.source } } : {}),
+      created,
+      ...(parentId ? { created_by: { session_id: parentId } } : {}),
+      ...(contacted.length > 0 ? { contacted } : {}),
+      ...(contactedBy.length > 0 ? { contacted_by: contactedBy } : {}),
     };
   }
 }

@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
-import { respondQuestion, type PendingAsk, type PendingQuestion } from "./api";
+import { folderLabel, respondQuestion, type PendingAsk, type PendingQuestion } from "./api";
 import { Icon } from "./icons";
+import { displayTitle } from "./session-title";
 import { questionAllowsCustom, questionGroups } from "./question-payload";
 import { DiffBlock } from "./diff";
 import { JsonView } from "./json-view";
@@ -47,6 +48,7 @@ function askIcon(
   if (detail.kind === "diff") return "pencil";
   if (detail.kind === "url") return "globe";
   if (detail.kind === "memory") return "list";
+  if (detail.kind === "session_send") return "message";
   return toolIcon(tool, input);
 }
 
@@ -119,6 +121,40 @@ export function AskCard(props: {
         <p class="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-code-surface px-3.5 py-3 text-xs leading-6 text-foreground/90">
           {view.text}
         </p>
+      );
+    }
+    if (view.kind === "session_send") {
+      const targetTitle = displayTitle(view.target?.title) ?? view.sessionId;
+      const targetDir = folderLabel(view.target?.workspace);
+      return (
+        <div class="space-y-2" data-session-send-ask="">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="text-2xs text-muted-foreground">{t("permission.sessionSend.target")}</span>
+            <span class="min-w-0 truncate font-medium text-foreground" data-session-send-target="">
+              {targetTitle}
+            </span>
+            <Show when={targetDir}>
+              <span class="rounded bg-secondary/70 px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
+                {targetDir}
+              </span>
+            </Show>
+          </div>
+          <Show when={view.target?.auto_accept === true}>
+            <div
+              role="note"
+              data-session-send-auto-warning=""
+              class="flex items-start gap-1.5 rounded-md border border-event-permission/30 bg-event-permission/10 px-2.5 py-1.5 text-2xs leading-4 text-foreground"
+            >
+              <Icon name="alert" class="mt-0.5 size-3 shrink-0 text-event-permission" />
+              <span>{t("permission.sessionSend.autoAcceptWarning")}</span>
+            </div>
+          </Show>
+          <Show when={view.message}>
+            <p class="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-code-surface px-3.5 py-2.5 text-xs leading-5 text-foreground/90">
+              {view.message}
+            </p>
+          </Show>
+        </div>
       );
     }
     // A flat object reads as a list of facts, not as a document: the braces,

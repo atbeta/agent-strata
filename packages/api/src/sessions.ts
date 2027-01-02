@@ -71,6 +71,15 @@ export interface TurnPair {
   delta: { input: number; output: number; cost_usd: number; duration_ms: number | null };
 }
 
+/** Authoritative server-resolved target metadata for cross-session asks (never model-supplied). */
+export interface PendingAskTarget {
+  session_id: string;
+  title?: string | null;
+  workspace?: string | null;
+  /** True when the target session runs with auto-accept or a default-allow policy. */
+  auto_accept?: boolean;
+}
+
 export interface PendingAsk {
   /** True for shared-policy requests, false for backend requests. Absent on older services. */
   local?: boolean;
@@ -82,6 +91,8 @@ export interface PendingAsk {
   input: Record<string, unknown>;
   asked_at: string;
   call_id?: string;
+  /** Server-resolved target session info (e.g. for `sessions_send`). */
+  target?: PendingAskTarget;
 }
 
 export interface StrataEvent {

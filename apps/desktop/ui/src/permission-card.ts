@@ -1,3 +1,4 @@
+import type { PendingAskTarget } from "./api";
 import { APP_NAME } from "./app-name";
 
 const SHELL = new Set(["bash", "pwsh", "powershell", "cmd", "shell"]);
@@ -10,6 +11,8 @@ export type PermissionView =
   | { kind: "url"; url: string }
   /** A fact the agent wants to keep: the text itself is the ask. */
   | { kind: "memory"; text: string }
+  /** A peer session message with server-resolved target metadata. */
+  | { kind: "session_send"; sessionId: string; message: string; target?: PendingAskTarget }
   /** Nothing to show: the ask is the tool and its name, and a `{}` box would be
    *  a frame around nothing. */
   | { kind: "empty" }
@@ -87,8 +90,20 @@ function blank(input: Record<string, unknown>): boolean {
 }
 
 /** The one thing the card should show. Anything unrecognised stays a JSON dump. */
-export function permissionView(ask: { tool: string; input: Record<string, unknown> }): PermissionView {
+export function permissionView(ask: {
+  tool: string;
+  input: Record<string, unknown>;
+  target?: PendingAskTarget;
+}): PermissionView {
   const input = ask.input ?? {};
+  if (ask.tool === "sessions_send") {
+    const sessionId =
+      ask.target?.session_id ?? (typeof input.session_id === "string" ? input.session_id : "");
+    const message = typeof input.message === "string" ? input.message : "";
+    if (sessionId || message) {
+      return { kind: "session_send", sessionId, message, ...(ask.target ? { target: ask.target } : {}) };
+    }
+  }
   // A diff is the answer for an edit, and its path field must not be mistaken
   // for a folder list: the patch is what the reader is approving.
   if (ask.tool === "edit" || ask.tool === "write") {

@@ -36,10 +36,15 @@ import type {
   SessionSummary,
 } from "@agent-strata/store";
 import { join } from "node:path";
+import { type ContactScope } from "./contact-relay";
+import { ContactsFile } from "./contacts";
 import { digest } from "./digest";
 import { LinksFile } from "./links";
 import { MAX_OPEN_CREATED, MAX_STATUS, MAX_TEXT, SessionRelay, type SessionsControl } from "./relay";
 
+export type { ContactScope } from "./contact-relay";
+export { MAX_RELAY_HOPS, PAIR_RATE_LIMIT, PAIR_WINDOW_MS } from "./contact-relay";
+export { ContactsFile, type ContactDelivery } from "./contacts";
 export type { SessionsControl } from "./relay";
 
 /**
@@ -91,6 +96,14 @@ export const manifest: PluginManifest = {
         default: "workspace",
         title: "Operation scope",
         description: "Which workspaces the session tools may read and create sessions in",
+      },
+      contactScope: {
+        type: "enum",
+        enum: ["created", "workspace"],
+        default: "created",
+        title: "Messageable sessions",
+        description:
+          "Which sessions sessions_send may message: only sessions this session created (default), or any idle top-level session in the same workspace on the same backend connection (with fresh approval for non-created peers).",
       },
     },
   },
@@ -246,22 +259,29 @@ export const manifest: PluginManifest = {
     {
       name: "send",
       description: [
-        "Send a message to a session this session created with sessions_create, inside",
-        "the plugin's operation scope.",
-        "Only those sessions are reachable, and only while they are idle: a",
-        "session that is running, or waiting for the reader to approve or answer",
+        "Send a message to another session.",
+        "By default (contactScope: created), only sessions this session created with",
+        "sessions_create are reachable. When the reader enables workspace peer contact",
+        "in Settings, any idle top-level non-autonomous session in the same workspace",
+        "on the same backend connection is also reachable — non-created peers always",
+        "require fresh reader approval and are bounded by relay hop and rate limits.",
+        "A session that is running, or waiting for the reader to approve or answer",
         "something, is refused with its state rather than queued.",
         "",
-        "Answers JSON: `session_id`, `delivery` and `message_id`. Errors are JSON",
-        "with an `error` code (not_found, busy, awaiting_permission,",
-        "awaiting_answer, archived, disconnected, moved, too_long, send_failed,",
-        "send_unknown). A send_unknown is never retried automatically — check",
-        "sessions_status before sending again.",
+        "Answers JSON: `session_id`, `delivery` and `message_id` (plus `hop` for peer",
+        "sends). Errors are JSON with an `error` code (not_found, busy,",
+        "awaiting_permission, awaiting_answer, archived, disconnected, moved,",
+        "different_connection, not_root, autonomous, autonomous_target, hop_limit,",
+        "rate_limited, too_long, send_failed, send_unknown). A send_unknown is never",
+        "retried automatically — check sessions_status before sending again.",
       ].join("\n"),
       input: {
         type: "object",
         properties: {
-          session_id: { type: "string", description: "A session id sessions_create returned." },
+          session_id: {
+            type: "string",
+            description: "Target session id (from sessions_create, or from sessions_list/sessions_search when workspace peer contact is enabled).",
+          },
           message: { type: "string", description: `The message, up to ${MAX_TEXT} characters.` },
         },
         required: ["session_id", "message"],
@@ -565,6 +585,8 @@ export function createSessionsPlugin(explicitHost?: SessionsHost): StrataPlugin 
     return relay.status(req, scope.workspace);
   };
 
+  const contactScope = (): ContactScope => (settings.contactScope === "workspace" ? "workspace" : "created");
+
   return {
     async initialize(pluginCtx) {
       ctx = pluginCtx;
@@ -607,11 +629,20 @@ export function createSessionsPlugin(explicitHost?: SessionsHost): StrataPlugin 
           },
         };
       }
-      relay = new SessionRelay(host, new LinksFile(join(pluginCtx.dataDir, "links.json"), pluginCtx.logger), () => ctx);
+      relay = new SessionRelay(
+        host,
+        new LinksFile(join(pluginCtx.dataDir, "links.json"), pluginCtx.logger),
+        () => ctx,
+        new ContactsFile(join(pluginCtx.dataDir, "contacts.json"), pluginCtx.logger),
+      );
       relay.recover();
     },
     listTools(): PluginTool[] {
       return manifest.tools.map((tool) => ({ name: tool.name, description: tool.description, input: tool.input }));
+    },
+    toolApproval(req) {
+      if (req.tool !== "send" || !relay) return undefined;
+      return relay.approvalForSend(req, contactScope());
     },
     async callTool(req) {
       switch (req.tool) {
@@ -627,7 +658,7 @@ export function createSessionsPlugin(explicitHost?: SessionsHost): StrataPlugin 
           {
             const scope = readScope(req);
             if (scope.error) return scope.error;
-            return await relay.send(req, scope.workspace);
+            return await relay.send(req, scope.workspace, contactScope());
           }
         case "status":
           return status(req);

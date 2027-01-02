@@ -1,3 +1,4 @@
+import type { PendingAskTarget } from "@agent-strata/api";
 import { makeEvent, type EventInput } from "@agent-strata/schema";
 import type { Store } from "@agent-strata/store";
 import type { SessionView } from "@agent-strata/projector";
@@ -27,6 +28,8 @@ export interface PendingAsk {
   local?: boolean;
   /** The tool requires fresh approval on every call, so "always allow" cannot apply. */
   fresh?: boolean;
+  /** Server-resolved target session metadata for cross-session approval cards. */
+  target?: PendingAskTarget;
   resolve: (ans: { decision: "allow" | "deny"; scope?: "once" | "always"; external?: boolean }) => void;
 }
 
@@ -71,6 +74,8 @@ export class PermissionRequests {
       directoryOf(sessionId: string): string | undefined;
       /** Persist an explicit allow for a tool this service asked about. */
       rememberAlways?(tool: string): void;
+      /** Resolve authoritative target session metadata for a local ask (never trusts model input). */
+      enrichAsk?(tool: string, input: Record<string, unknown>): PendingAskTarget | undefined;
       /**
        * An ask now blocks on the reader. Every ask is recorded as
        * permission.requested, including the ones a policy settles a moment
@@ -94,6 +99,7 @@ export class PermissionRequests {
     req: Extract<EventInput, { type: "permission.requested" }>,
     local = false,
     fresh = false,
+    target?: PendingAskTarget,
   ): Promise<{ decision: "allow" | "deny"; scope?: "once" | "always"; external?: boolean }> => {
     this.deps.store.append([req]);
     const data = req.data;
@@ -111,6 +117,7 @@ export class PermissionRequests {
         asked_at: req.ts,
         local,
         ...(fresh ? { fresh: true } : {}),
+        ...(target ? { target } : {}),
         resolve,
       });
       this.deps.waiting?.({ session_id: req.session_id, request_id: data.request_id });
@@ -257,7 +264,8 @@ export class PermissionRequests {
     const timed = new Promise<"timeout">((resolve) => {
       timer = setTimeout(() => resolve("timeout"), this.timeoutMs);
     });
-    const answer = await Promise.race([this.onAsk(req, true, options?.fresh === true), timed]);
+    const target = this.deps.enrichAsk?.(tool, input);
+    const answer = await Promise.race([this.onAsk(req, true, options?.fresh === true, target), timed]);
     if (timer) clearTimeout(timer);
     if (answer === "timeout") {
       this.pendingAsks.delete(requestId);

@@ -74,6 +74,7 @@ const SETTING_KEYS: Record<string, MessageKey> = {
   "background.scrim": "plugin.background.scrim",
   "browser.protectedOrigins": "plugin.browser.protectedOrigins",
   "sessions.scope": "plugin.sessions.scope",
+  "sessions.contactScope": "plugin.sessions.contactScope",
   "memory.maxPromptChars": "plugin.memory.maxPromptChars",
   "memory.maxEntries": "plugin.memory.maxEntries",
   "memory.maxEntryChars": "plugin.memory.maxEntryChars",
@@ -86,6 +87,7 @@ const SETTING_DESCRIPTION_KEYS: Record<string, MessageKey> = {
   "background.scrim": "plugin.background.scrim.description",
   "browser.protectedOrigins": "plugin.browser.protectedOrigins.description",
   "sessions.scope": "plugin.sessions.scope.description",
+  "sessions.contactScope": "plugin.sessions.contactScope.description",
   "memory.maxPromptChars": "plugin.memory.maxPromptChars.description",
   "memory.maxEntries": "plugin.memory.maxEntries.description",
   "memory.maxEntryChars": "plugin.memory.maxEntryChars.description",
@@ -96,6 +98,8 @@ const SETTING_VALUE_KEYS: Record<string, MessageKey> = {
   "background.fit.contain": "plugin.background.fit.contain",
   "sessions.scope.workspace": "plugin.sessions.scope.workspace",
   "sessions.scope.global": "plugin.sessions.scope.global",
+  "sessions.contactScope.created": "plugin.sessions.contactScope.created",
+  "sessions.contactScope.workspace": "plugin.sessions.contactScope.workspace",
 };
 
 export function pluginSettingDescription(id: string, setting: string, fallback: string): string {

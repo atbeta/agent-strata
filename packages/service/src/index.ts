@@ -261,6 +261,27 @@ export function startService(opts: ServiceOpts = {}): RunningService {
     driverFor,
     directoryOf: (sessionId) => pipeline.directoryOf(sessionId),
     rememberAlways,
+    enrichAsk: (tool, input) => {
+      if (tool !== "sessions_send") return undefined;
+      const raw = typeof input.session_id === "string" ? input.session_id.trim() : "";
+      if (!raw) return undefined;
+      const targetId = resolveSessionId(raw);
+      try {
+        const view = pipeline.sessionView(targetId);
+        const policySource = policySourceFor(targetId);
+        const effectivePolicy = policySource ? policySource(targetId) : policyRuntime.policyForSession(targetId);
+        const autoAccept =
+          policyRuntime.modeOf(targetId) === "auto" || effectivePolicy?.default === "allow";
+        return {
+          session_id: targetId,
+          title: view.title ?? null,
+          workspace: view.workspace ?? null,
+          auto_accept: autoAccept,
+        };
+      } catch {
+        return { session_id: targetId };
+      }
+    },
     waiting: (ask) => broadcast({ type: "permission.waiting", ...ask }),
     questionTimeoutMs: opts.questionTimeoutMs,
   });

@@ -62,7 +62,14 @@ export function LinkedSessionStrip(props: { sessionId: string; sessions: readonl
   const linked = createMemo(() => linkedSessions(current(), props.sessions));
 
   return (
-    <Show when={linked().created.length > 0 || linked().createdBy}>
+    <Show
+      when={
+        linked().created.length > 0 ||
+        linked().createdBy ||
+        (linked().contacted?.length ?? 0) > 0 ||
+        (linked().contactedBy?.length ?? 0) > 0
+      }
+    >
       <div
         class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-1.5 text-2xs text-muted-foreground"
         data-linked-sessions=""
@@ -79,6 +86,22 @@ export function LinkedSessionStrip(props: { sessionId: string; sessions: readonl
         <Show when={linked().created.length > 0}>
           <span class="shrink-0">{tn("linked.created", linked().created.length)}</span>
           <For each={linked().created}>{(session) => <LinkedSessionLink session={session} />}</For>
+        </Show>
+        <Show when={linked().contactedBy}>
+          {(peers) => (
+            <span class="inline-flex min-w-0 flex-wrap items-center gap-1.5" data-linked-contacted-by="">
+              <span class="shrink-0">{t("linked.contactedBy")}</span>
+              <For each={peers()}>{(session) => <LinkedSessionLink session={session} />}</For>
+            </span>
+          )}
+        </Show>
+        <Show when={linked().contacted}>
+          {(peers) => (
+            <span class="inline-flex min-w-0 flex-wrap items-center gap-1.5" data-linked-contacted="">
+              <span class="shrink-0">{t("linked.contacted")}</span>
+              <For each={peers()}>{(session) => <LinkedSessionLink session={session} />}</For>
+            </span>
+          )}
         </Show>
       </div>
     </Show>

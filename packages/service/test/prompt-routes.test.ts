@@ -530,3 +530,45 @@ test("only a live tool ask without its tool frame is available to the current au
     store.close();
   }
 });
+
+test("askPermission attaches authoritative target metadata on GET /permissions for sessions_send", async () => {
+  const store = openStore(":memory:");
+  const requests = new PermissionRequests({
+    store,
+    sessionView: (id) => emptySessionView(id, "opencode"),
+    driverFor: () => undefined,
+    directoryOf: () => "/repo",
+    enrichAsk: (tool, input) =>
+      tool === "sessions_send" && input.session_id === "opencode:B"
+        ? { session_id: "opencode:B", title: "Target B", workspace: "/repo", auto_accept: true }
+        : undefined,
+  });
+  try {
+    const decision = requests.askPermission(
+      "opencode:A",
+      "sessions_send",
+      { session_id: "opencode:B", message: "hello" },
+      { fresh: true },
+    );
+    const listed = await promptRoute(new Request("http://localhost/permissions"), "/permissions", requests);
+    expect(listed!.status).toBe(200);
+    const pending = ((await listed!.json()) as { pending: PendingAsk[] }).pending;
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.fresh).toBe(true);
+    expect(pending[0]?.target).toEqual({
+      session_id: "opencode:B",
+      title: "Target B",
+      workspace: "/repo",
+      auto_accept: true,
+    });
+    const reqId = pending[0]!.request_id;
+    await promptRoute(
+      post(`/permissions/${reqId}/respond`, { decision: "allow", scope: "once" }),
+      `/permissions/${reqId}/respond`,
+      requests,
+    );
+    expect(await decision).toBe("allow");
+  } finally {
+    store.close();
+  }
+});

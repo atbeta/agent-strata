@@ -24,6 +24,7 @@ export type {
   OptionsResponse,
   PathProbe,
   PendingAsk,
+  PendingAskTarget,
   Policy,
   PolicyCondition,
   PolicyDecision,

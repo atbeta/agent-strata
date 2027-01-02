@@ -46,6 +46,8 @@ export default {
   "permission.scope.backend": "The backend determines the scope and duration of “Always allow”.",
   "permission.scope.unknown": "The scope of “Always allow” is unknown and may include other sessions.",
   "permission.scope.fresh": "This action needs fresh approval on every call and cannot be set to “Always allow”.",
+  "permission.sessionSend.target": "Send to session",
+  "permission.sessionSend.autoAcceptWarning": "Note: The target session has Auto-Accept enabled and may run tools without asking once it receives this message.",
   "permission.deny": "Deny",
 
   // Errors that reach the reader from the network layer.
@@ -94,6 +96,8 @@ export default {
   "linked.created.one": "Started 1 session",
   "linked.created.other": "Started {n} sessions",
   "linked.createdBy": "Started by",
+  "linked.contacted": "Messaged",
+  "linked.contactedBy": "Messaged by",
   "linked.open": "Open session {title}",
   "message.relayed": "From {title}",
   "session.service_unreachable": "Can't reach the local service.",
