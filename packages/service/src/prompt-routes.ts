@@ -13,11 +13,7 @@ export function promptRoute(
   requests: PermissionRequests,
 ): Promise<Response> | Response | undefined {
   if (path === "/permissions" && req.method === "GET") {
-    return Response.json({
-      pending: [...requests.pendingAsks.values()].map(
-        ({ resolve: _resolve, submitting: _submitting, ...pending }) => pending,
-      ),
-    });
+    return Response.json({ pending: requests.pendingAskList() });
   }
 
   const permissionMatch = path.match(/^\/permissions\/([^/]+)\/respond$/);

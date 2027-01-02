@@ -20,6 +20,8 @@ export interface Delivery {
   message_id: string;
   call_id?: string;
   tool: "create" | "send";
+  /** Present when forwarding a peer message through a created session. */
+  chain?: string[];
   state: DeliveryState;
   at: string;
   error?: string;

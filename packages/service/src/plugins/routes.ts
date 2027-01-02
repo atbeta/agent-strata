@@ -12,7 +12,8 @@
 // The old flat `/dev` routes are gone. They were the shape this replaces: a
 // capability that had to be wired into the service and into the shim.
 
-import type { PluginEvent, ToolEntry } from "@agent-strata/plugin-sdk";
+import type { PluginEvent } from "@agent-strata/plugin-sdk";
+import type { createAuthorizer } from "../authorization";
 import { coerceToolInput } from "./args";
 import { readToolCall } from "./call";
 import type { PluginHost } from "./host";
@@ -31,11 +32,7 @@ export interface PluginRouteDeps {
    * service keeps one implementation of "policy + ask" (the same one `/dev`
    * used), instead of this file growing a second.
    */
-  authorize: (
-    sessionId: string,
-    tool: ToolEntry,
-    input: Record<string, unknown>,
-  ) => Promise<{ allow: true } | { allow: false; status: number; error: string }>;
+  authorize: ReturnType<typeof createAuthorizer>;
   /** Where a session's workspace is, for the tool's default cwd. */
   directoryOf: (sessionId: string) => string | undefined;
   json: (data: unknown, status?: number) => Response;
@@ -190,7 +187,9 @@ export async function pluginRoute(
     const input = coerceToolInput(found.entry.input, parsed.input);
     let verdict: Awaited<ReturnType<typeof deps.authorize>>;
     try {
-      verdict = await deps.authorize(parsed.sessionId, found.entry, input);
+      verdict = await deps.authorize(parsed.sessionId, found.entry, input, () =>
+        host.preflightTool(pluginId, tool, { sessionId: parsed.sessionId, input, callId: parsed.callId }),
+      );
     } catch (e) {
       const status = typeof (e as { status?: unknown } | undefined)?.status === "number" ? (e as { status: number }).status : 0;
       if (status >= 400 && status < 500) return json({ error: e instanceof Error ? e.message : String(e) }, status);
@@ -207,7 +206,7 @@ export async function pluginRoute(
     else req.signal.addEventListener("abort", onAbort, { once: true });
 
     try {
-      const result = await host.callTool(pluginId, tool, {
+      const result = verdict.result ?? await host.callTool(pluginId, tool, {
         callId: parsed.callId,
         sessionId: parsed.sessionId,
         input,

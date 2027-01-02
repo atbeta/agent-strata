@@ -475,6 +475,39 @@ describe("PluginHost lifecycle hardening", () => {
     );
     await host.stopAll();
   });
+
+  test("host.preflightTool degrades to undefined when a plugin preflight throws", async () => {
+    const warnings: string[] = [];
+    const host = new PluginHost({
+      dataDir: tempDir(),
+      logger: {
+        info: () => {},
+        warn: (msg) => warnings.push(msg),
+        error: () => {},
+      },
+      workspaceOf: () => undefined,
+      resolveSession: (id) => id,
+    });
+    host.register({
+      manifest: {
+        ...manifestOf("flaky"),
+        tools: [{ name: "ping", description: "ping", input: { type: "object" } }],
+      } as unknown as PluginManifest,
+      create: () => ({
+        ...basePlugin(
+          async () => {},
+          async () => {},
+        ),
+        preflightTool() {
+          throw new Error("boom");
+        },
+      }),
+    });
+    await host.startAll();
+    expect(host.preflightTool("flaky", "ping", { sessionId: "opencode:s1", input: {} })).toBeUndefined();
+    expect(warnings.some((w) => w.includes("preflightTool(ping) failed"))).toBe(true);
+    await host.stopAll();
+  });
 });
 
 describe("service safe-mode entry", () => {

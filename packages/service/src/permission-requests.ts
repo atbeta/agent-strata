@@ -99,7 +99,6 @@ export class PermissionRequests {
     req: Extract<EventInput, { type: "permission.requested" }>,
     local = false,
     fresh = false,
-    target?: PendingAskTarget,
   ): Promise<{ decision: "allow" | "deny"; scope?: "once" | "always"; external?: boolean }> => {
     this.deps.store.append([req]);
     const data = req.data;
@@ -117,7 +116,6 @@ export class PermissionRequests {
         asked_at: req.ts,
         local,
         ...(fresh ? { fresh: true } : {}),
-        ...(target ? { target } : {}),
         resolve,
       });
       this.deps.waiting?.({ session_id: req.session_id, request_id: data.request_id });
@@ -219,6 +217,14 @@ export class PermissionRequests {
     question.resolve({ decision: "reply", external: true });
   };
 
+  pendingAskList(): Omit<PendingAsk, "resolve" | "submitting">[] {
+    return [...this.pendingAsks.values()].map(({ resolve: _resolve, submitting: _submitting, ...ask }) => {
+      // A target's permission mode can change in another pane while this card is open.
+      const target = ask.local ? this.deps.enrichAsk?.(ask.tool, ask.input) : undefined;
+      return target ? { ...ask, target } : ask;
+    });
+  }
+
   pendingQuestionList(limit: number): unknown[] {
     const ids = this.deps.store.listSessions({ limit }).map((summary) => summary.session_id);
     return ids.flatMap((sessionId) =>
@@ -264,8 +270,7 @@ export class PermissionRequests {
     const timed = new Promise<"timeout">((resolve) => {
       timer = setTimeout(() => resolve("timeout"), this.timeoutMs);
     });
-    const target = this.deps.enrichAsk?.(tool, input);
-    const answer = await Promise.race([this.onAsk(req, true, options?.fresh === true, target), timed]);
+    const answer = await Promise.race([this.onAsk(req, true, options?.fresh === true), timed]);
     if (timer) clearTimeout(timer);
     if (answer === "timeout") {
       this.pendingAsks.delete(requestId);

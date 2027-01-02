@@ -32,7 +32,8 @@ describe("plugin display names", () => {
     expect(pluginDisplayDescription("browser")).toContain("Chrome 扩展");
     expect(pluginDisplayDescription("schedule")).toContain("发送消息");
     expect(pluginDisplayDescription("sessions")).toContain("独立会话");
-    expect(pluginDisplaySummary("sessions")).toBe("检索历史会话，另开独立会话");
+    expect(pluginDisplaySummary("sessions")).toContain("发送消息");
+    expect(pluginSettingDescription("sessions", "contactScope", "")).toContain("sessions_send 权限规则");
     expect(pluginSettingDescription("sessions", "scope", "Read scope")).toContain("创建也限定在当前工作区");
     expect(pluginSettingTitle("sessions", "scope", "Read scope")).toBe("操作范围");
     setLocale("en");
@@ -44,6 +45,7 @@ describe("plugin display names", () => {
     expect(pluginDisplayDescription("terminal")).toContain("reconnect");
     expect(pluginSettingDescription("sessions", "scope", "Read scope")).toContain("creating also stays in the caller");
     expect(pluginSettingTitle("sessions", "scope", "Read scope")).toBe("Operation scope");
+    expect(pluginSettingDescription("sessions", "contactScope", "")).toContain("sessions_send permission policy");
   });
 
   test("keeps an unknown plugin's manifest text", () => {

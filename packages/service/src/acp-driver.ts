@@ -75,7 +75,7 @@ export async function connectAcpDriver(opts: {
       const casfId = await agent.newSession(sess?.directory ?? opts.cwd ?? process.cwd());
       return { casfId, nativeId: casfId.slice(prefix.length) };
     },
-    async prompt(nativeId, parts) {
+    async prompt(nativeId, parts, promptOpts) {
       const text = parts.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n\n");
       const casfId = prefix + nativeId;
       if (!agent.recorder.sessionByCasf(casfId)) {
@@ -84,7 +84,7 @@ export async function connectAcpDriver(opts: {
       status(casfId, "busy");
       // ACP's prompt resolves when the turn ends; the HTTP call must not wait for that
       void agent
-        .prompt(casfId, text)
+        .prompt(casfId, text, promptOpts?.messageId)
         .catch((e) => {
           console.error(`acp prompt ${casfId} failed: ${e}`);
           failed(casfId, e);

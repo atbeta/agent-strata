@@ -175,4 +175,38 @@ describe("tool authorization", () => {
       if (!allowed) expect(result).toEqual({ allow: false, status: 403, error: "permission denied" });
     }
   });
+
+  test("beforeAsk short-circuits an ask without prompting or auditing, and never runs on deny", async () => {
+    const audits: Decision[] = [];
+    let asks = 0;
+    let preflights = 0;
+    const shortCircuit = { output: JSON.stringify({ error: "busy" }), isError: true };
+    const authorizeAsk = createAuthorizer({
+      policyFor: () => policy("ask"),
+      askPermission: async () => {
+        asks++;
+        return "allow";
+      },
+      audit: (_session, _tool, verdict) => audits.push(verdict),
+    });
+    const res = await authorizeAsk("opencode:s1", tool(), {}, () => {
+      preflights++;
+      return shortCircuit;
+    });
+    expect(res).toEqual({ allow: true, result: shortCircuit });
+    expect(preflights).toBe(1);
+    expect(asks).toBe(0);
+    expect(audits).toHaveLength(0);
+
+    const authorizeDeny = createAuthorizer({
+      policyFor: () => policy("deny"),
+      askPermission: async () => "allow",
+    });
+    const denied = await authorizeDeny("opencode:s1", tool(), {}, () => {
+      preflights++;
+      return shortCircuit;
+    });
+    expect(denied).toEqual({ allow: false, status: 403, error: "denied: default" });
+    expect(preflights).toBe(1);
+  });
 });

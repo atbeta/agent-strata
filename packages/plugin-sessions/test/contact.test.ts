@@ -137,8 +137,8 @@ function makeHarness(opts: {
       });
       return { res, body: JSON.parse(res.output) as Record<string, unknown> };
     },
-    approval: (sessionId: string, input: Record<string, unknown>) =>
-      plugin.toolApproval?.({ sessionId, tool: "send", input }),
+    preflight: (sessionId: string, input: Record<string, unknown>, callId?: string) =>
+      plugin.preflightTool?.({ sessionId, tool: "send", input, callId }),
   };
 }
 
@@ -147,19 +147,19 @@ describe("authorized peer session contact (Tier 1)", () => {
     const h = makeHarness({ contactScope: "created" });
     await h.init();
 
-    expect(await h.approval("opencode:A", { session_id: "opencode:B", message: "hello" })).toBeUndefined();
+    expect(JSON.parse(h.preflight("opencode:A", { session_id: "opencode:B", message: "hello" })!.output).error).toBe("not_found");
     const { res, body } = await h.call("opencode:A", "send", { session_id: "opencode:B", message: "hello" });
     expect(res.isError).toBe(true);
     expect(body.error).toBe("not_found");
     expect(h.prompts).toHaveLength(0);
   });
 
-  test("contactScope=workspace requires fresh approval for peers, preserves fast path for self-created sessions, and records contacts", async () => {
+  test("contactScope=workspace leaves approval to policy and records contacts", async () => {
     const h = makeHarness({ contactScope: "workspace" });
     await h.init();
 
-    // Non-created peer -> fresh ask via toolApproval
-    expect(await h.approval("opencode:A", { session_id: "opencode:B", message: "check build" })).toBe("ask");
+    // A valid peer send follows the same authorization path as a created session.
+    expect(h.preflight("opencode:A", { session_id: "opencode:B", message: "check build" })).toBeUndefined();
 
     const sent = await h.call("opencode:A", "send", { session_id: "opencode:B", message: "check build" }, "call-1");
     expect(sent.res.isError).toBeFalsy();
@@ -170,6 +170,8 @@ describe("authorized peer session contact (Tier 1)", () => {
     // Idempotent replay with same callId does not re-send.
     const replay = await h.call("opencode:A", "send", { session_id: "opencode:B", message: "check build" }, "call-1");
     expect(replay.body.repeated).toBe(true);
+    const prior = h.preflight("opencode:A", { session_id: "opencode:B", message: "check build" }, "call-1");
+    expect(JSON.parse(prior!.output)).toEqual(replay.body);
     expect(h.prompts).toHaveLength(1);
 
     // Links resource shows contacted / contacted_by on both sides.
@@ -185,10 +187,10 @@ describe("authorized peer session contact (Tier 1)", () => {
     expect((rowB.last_delivery as Record<string, unknown>).delivery).toBe("submitted");
     expect((rowB.last_delivery as Record<string, unknown>).landed).toBe(true);
 
-    // Self-created session still skips forced fresh ask.
+    // A created session follows the same policy.
     const created = await h.call("opencode:A", "create", { title: "Child" });
     const childId = created.body.session_id as string;
-    expect(await h.approval("opencode:A", { session_id: childId, message: "follow up" })).toBeUndefined();
+    expect(h.preflight("opencode:A", { session_id: childId, message: "follow up" })).toBeUndefined();
 
     // sessions_archive remains locked to self-created sessions only.
     const archPeer = await h.call("opencode:A", "archive", { session_id: "opencode:B" });
@@ -242,7 +244,7 @@ describe("authorized peer session contact (Tier 1)", () => {
     ];
 
     for (const [source, target, expectedError] of cases) {
-      expect(await h.approval(source, { session_id: target, message: "hi" })).toBeUndefined();
+      expect(JSON.parse(h.preflight(source, { session_id: target, message: "hi" })!.output).error).toBe(expectedError);
       const { res, body } = await h.call(source, "send", { session_id: target, message: "hi" });
       expect(res.isError).toBe(true);
       expect(body.error).toBe(expectedError);
@@ -258,12 +260,12 @@ describe("authorized peer session contact (Tier 1)", () => {
     expect(hop1.body.hop).toBe(1);
 
     // Hop 2: B replies back to A (B's latest turn is A's relayed message)
-    expect(await h.approval("opencode:B", { session_id: "opencode:A", message: "step 2" })).toBe("ask");
+    expect(h.preflight("opencode:B", { session_id: "opencode:A", message: "step 2" })).toBeUndefined();
     const hop2 = await h.call("opencode:B", "send", { session_id: "opencode:A", message: "step 2" });
     expect(hop2.body.hop).toBe(2);
 
     // Hop 3: A tries to bounce back to B in the same cascade -> blocked before approval card!
-    expect(await h.approval("opencode:A", { session_id: "opencode:B", message: "step 3" })).toBeUndefined();
+    expect(JSON.parse(h.preflight("opencode:A", { session_id: "opencode:B", message: "step 3" })!.output).error).toBe("hop_limit");
     const hop3 = await h.call("opencode:A", "send", { session_id: "opencode:B", message: "step 3" });
     expect(hop3.res.isError).toBe(true);
     expect(hop3.body.error).toBe("hop_limit");
@@ -277,9 +279,30 @@ describe("authorized peer session contact (Tier 1)", () => {
       tool_calls: [],
       steps: [],
     } as unknown as SessionView["turns"][number]);
-    expect(await h.approval("opencode:A", { session_id: "opencode:B", message: "after human" })).toBe("ask");
+    expect(h.preflight("opencode:A", { session_id: "opencode:B", message: "after human" })).toBeUndefined();
     const reset = await h.call("opencode:A", "send", { session_id: "opencode:B", message: "after human" });
     expect(reset.body.hop).toBe(1);
+  });
+
+  test("a relay cannot reset the hop limit by passing through a created session", async () => {
+    const h = makeHarness({ contactScope: "workspace" });
+    await h.init();
+    const send = (from: string, to: string) => h.call(from, "send", { session_id: to, message: "follow up" });
+    const child = (await h.call("opencode:A", "create", { prompt: "start" })).body.session_id as string;
+    expect((await send(child, "opencode:A")).body.hop).toBe(2);
+    expect((await send("opencode:A", child)).body.error).toBe("hop_limit");
+    expect((await h.call("opencode:A", "create", { prompt: "another task" })).body.error).toBe("hop_limit");
+    expect(h.prompts).toHaveLength(2);
+  });
+
+  test("a created session inherits the incoming peer relay depth", async () => {
+    const h = makeHarness({ contactScope: "workspace" });
+    await h.init();
+    await h.call("opencode:A", "send", { session_id: "opencode:B", message: "check" });
+    const child = (await h.call("opencode:B", "create", { prompt: "continue" })).body.session_id as string;
+    const next = await h.call(child, "send", { session_id: "opencode:C", message: "finish" });
+    expect(next.body.error).toBe("hop_limit");
+    expect(h.prompts).toHaveLength(2);
   });
 
   test("per-pair rate limit caps bursts and rejects without popping approval cards", async () => {
@@ -299,7 +322,7 @@ describe("authorized peer session contact (Tier 1)", () => {
       expect(sent.res.isError).toBeFalsy();
     }
 
-    expect(await h.approval("opencode:A", { session_id: "opencode:B", message: "too many" })).toBeUndefined();
+    expect(JSON.parse(h.preflight("opencode:A", { session_id: "opencode:B", message: "too many" })!.output).error).toBe("rate_limited");
     const limited = await h.call("opencode:A", "send", { session_id: "opencode:B", message: "too many" });
     expect(limited.res.isError).toBe(true);
     expect(limited.body.error).toBe("rate_limited");
@@ -346,6 +369,9 @@ describe("authorized peer session contact (Tier 1)", () => {
     const rows = file.all();
     expect(rows.find((r) => r.id === "d1")?.state).toBe("submitted");
     expect(rows.find((r) => r.id === "d2")?.state).toBe("unknown");
+
+    expect(file.peersOf("opencode:C").contacted_by).toEqual([]);
+    expect(file.peersOf("opencode:A").contacted).toEqual(["opencode:B"]);
 
     // Corrupt contacts.json is moved aside cleanly.
     writeFileSync(path, "{broken json");

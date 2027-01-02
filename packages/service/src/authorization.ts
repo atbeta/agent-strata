@@ -1,7 +1,9 @@
 import { evaluate, floorDecision, type Decision, type Policy } from "@agent-strata/policy";
-import type { ToolEntry } from "@agent-strata/plugin-sdk";
+import type { ToolCallResult, ToolEntry } from "@agent-strata/plugin-sdk";
 
-export type AuthorizationResult = { allow: true } | { allow: false; status: number; error: string };
+export type AuthorizationResult =
+  | { allow: true; result?: ToolCallResult }
+  | { allow: false; status: number; error: string };
 
 export function judgeToolCall(
   policy: Policy | undefined,
@@ -35,12 +37,18 @@ export function createAuthorizer(deps: {
     sessionId: string,
     tool: ToolEntry,
     input: Record<string, unknown>,
+    beforeAsk?: () => ToolCallResult | undefined,
   ): Promise<AuthorizationResult> => {
     let verdict = judgeToolCall(deps.policyFor(sessionId), tool, input);
     let fresh = false;
     if (verdict.decision !== "deny" && (await deps.approvalFor?.(sessionId, tool, input)) === "ask") {
       fresh = true;
       verdict = { ...verdict, decision: "ask", reason: "plugin requires fresh approval" };
+    }
+    if (verdict.decision === "ask") {
+      // A denied call never reaches the plugin. A terminal result never prompts, audits as asked, or dispatches.
+      const result = beforeAsk?.();
+      if (result) return { allow: true, result };
     }
     deps.audit?.(sessionId, tool, verdict);
 

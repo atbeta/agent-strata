@@ -428,7 +428,7 @@ export async function connectAcpAgent(opts: {
   openMcp?: () => { name: string; url: string; headers?: Record<string, string>; bind(casfSessionId: string): void } | undefined;
 }): Promise<{
   newSession: (cwd: string) => Promise<string>;
-  prompt: (sessionId: string, text: string) => Promise<PromptResponse>;
+  prompt: (sessionId: string, text: string, messageId?: string) => Promise<PromptResponse>;
   cancel: (sessionId: string) => Promise<void>;
   close: () => Promise<void>;
   recorder: AcpRecorder;
@@ -492,10 +492,11 @@ export async function connectAcpAgent(opts: {
       ]);
       return casfSessionId;
     },
-    async prompt(sessionId, text) {
+    async prompt(sessionId, text, messageId) {
       const s = recorder.sessionByCasf(sessionId);
       if (!s) throw new Error(`unknown session ${sessionId}`);
-      const turnId = ulid();
+      // Preserve a caller-supplied id in the local transcript so relays can match this turn.
+      const turnId = messageId ?? ulid();
       s.turnId = turnId;
       s.msgSeq = 0;
       s.callMsgId = undefined;

@@ -1,18 +1,17 @@
 // Peer session contact validation, anti-loop hop/rate guardrails, and delivery.
 //
-// Tier 1 scope: same workspace + same backend connection + idle root
-// non-autonomous sessions. Non-created targets always require fresh user
-// approval via `toolApproval`.
+// Workspace peers must be idle, non-autonomous root sessions on the caller's connection.
+// The service applies the same sessions_send permission policy to both types of target.
 
 import { randomUUID } from "node:crypto";
 import { isAbsolute, normalize, parse, sep } from "node:path";
 import type { PluginContext, ToolCallRequest, ToolCallResult } from "@agent-strata/plugin-sdk";
 import type { SessionView } from "@agent-strata/projector";
 import type { ContactDelivery, ContactsFile } from "./contacts";
-import type { DeliveryState, Link, LinksFile } from "./links";
+import type { Link, LinksFile } from "./links";
 import { newMessageId } from "./message-id";
 import type { RelayHost, SessionsControl } from "./relay";
-import { MAX_TEXT, relayedText } from "./relay";
+import { relayedText } from "./relay";
 
 /** Maximum unbroken relay hops without a fresh human turn in between. */
 export const MAX_RELAY_HOPS = 2;
@@ -25,8 +24,6 @@ const OPERATION_TIMEOUT_MS = 30_000;
 export type ContactScope = "created" | "workspace";
 
 export type PeerSendPlan =
-  | { kind: "owned_link"; link: Link }
-  | { kind: "replay"; result: ToolCallResult }
   | { kind: "reject"; result: ToolCallResult }
   | {
       kind: "peer";
@@ -37,7 +34,6 @@ export type PeerSendPlan =
       message: string;
       hop: number;
       chain: string[];
-      targetView: SessionView;
     };
 
 const json = (value: unknown): ToolCallResult => ({ output: JSON.stringify(value, null, 2) });
@@ -64,9 +60,6 @@ function bounded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
-const textInput = (value: unknown): string | undefined =>
-  typeof value === "string" && value.trim().length > 0 ? value : undefined;
-
 const usable = (workspace: string | undefined): workspace is string =>
   workspace !== undefined && workspace !== "unknown" && workspace !== "no workspace";
 
@@ -86,10 +79,6 @@ export function sameWorkspaceDir(a: string | undefined, b: string | undefined): 
     return process.platform === "win32" ? normalized.toLowerCase() : normalized;
   };
   return key(a) === key(b);
-}
-
-function publicState(state: DeliveryState): Exclude<DeliveryState, "sending"> {
-  return state === "sending" ? "unknown" : state;
 }
 
 export interface PeerContactDeps {
@@ -132,76 +121,31 @@ export class PeerContactRelay {
     if (createdLink?.state === "created") {
       const linkHit = createdLink.deliveries.find((d) => d.message_id === latestTurnId);
       if (linkHit) {
-        return { hop: 2, chain: [createdLink.source, source] };
+        const chain = [...(linkHit.chain ?? [createdLink.source]), source];
+        return { hop: chain.length, chain };
       }
     }
     return { hop: 1, chain: [source] };
   }
 
-  /**
-   * Validate a `sessions_send` request without mutating state.
-   *
-   * Shared by both `toolApproval` (to avoid popping an approval card for calls
-   * that are doomed to fail) and `send` (re-checked right before dispatch to
-   * close TOCTOU windows while waiting for user approval).
-   */
-  evaluate(
-    req: { sessionId: string; input: Record<string, unknown>; callId?: string },
-    contactScope: ContactScope,
-  ): PeerSendPlan {
-    const control = this.deps.host.control;
-    if (!control) {
-      return { kind: "reject", result: fail("unsupported", "This build cannot send to sessions from a tool.") };
-    }
-    const source = req.sessionId;
-    const raw = typeof req.input.session_id === "string" ? req.input.session_id.trim() : "";
-    if (!raw) return { kind: "reject", result: fail("invalid", "session_id is required.") };
-    const message = textInput(req.input.message);
-    if (message === undefined) return { kind: "reject", result: fail("invalid", "message is required.") };
-    if (message.length > MAX_TEXT) {
-      return {
-        kind: "reject",
-        result: fail("too_long", `message is ${message.length} characters; the limit is ${MAX_TEXT}.`),
-      };
-    }
-    const target = this.deps.ctx().resolveSession(raw);
+  /** Created sessions may reply to their creator, so those edges share the same budget. */
+  nextRelay(
+    source: string,
+    target?: string,
+    view = this.deps.viewOf(source),
+  ): { hop: number; chain: string[] } | ToolCallResult {
+    const lineage = this.relayLineage(source, view);
+    if (lineage.hop <= MAX_RELAY_HOPS) return lineage;
+    return fail(
+      "hop_limit",
+      `This relay chain reached ${MAX_RELAY_HOPS} hops without a new user message. Stop relaying and report to the reader.`,
+      { session_id: target, hop: lineage.hop, max_hops: MAX_RELAY_HOPS },
+    );
+  }
 
-    if (req.callId) {
-      const priorLink = this.deps.links.byCall(source, req.callId);
-      if (priorLink?.delivery?.tool === "send" && priorLink.link.target) {
-        return {
-          kind: "replay",
-          result: json({
-            session_id: priorLink.link.target,
-            delivery: publicState(priorLink.delivery.state),
-            message_id: priorLink.delivery.message_id,
-            repeated: true,
-          }),
-        };
-      }
-      const priorContact = this.deps.contacts.byCall(source, req.callId);
-      if (priorContact) {
-        return {
-          kind: "replay",
-          result: json({
-            session_id: priorContact.target,
-            delivery: publicState(priorContact.state),
-            message_id: priorContact.message_id,
-            repeated: true,
-          }),
-        };
-      }
-    }
-
+  /** Read-only both before the permission prompt and immediately before dispatch. */
+  evaluate(source: string, target: string, rawTarget: string, message: string, control: SessionsControl): PeerSendPlan {
     const link = this.deps.links.byTarget(target);
-    if (link && link.source === source && link.state === "created" && target !== source) {
-      return { kind: "owned_link", link };
-    }
-
-    if (contactScope !== "workspace") {
-      return { kind: "reject", result: fail("not_found", `No session ${raw} that this session created.`) };
-    }
-
     if (target === source) {
       return { kind: "reject", result: fail("invalid", "A session cannot send a message to itself.") };
     }
@@ -237,7 +181,7 @@ export class PeerContactRelay {
     }
 
     // Target guards: must exist, same workspace (invisible outside!), same connection, root, active, idle, non-autonomous.
-    const notFound = fail("not_found", `No reachable session ${raw} in this workspace.`);
+    const notFound = fail("not_found", `No reachable session ${rawTarget} in this workspace.`);
     const targetView = this.deps.viewOf(target, link);
     if (!targetView || !usable(targetView.workspace) || !sameWorkspaceDir(targetView.workspace, callerWorkspace)) {
       return { kind: "reject", result: notFound };
@@ -321,17 +265,9 @@ export class PeerContactRelay {
     }
 
     // Anti-loop & per-pair rate-limit guardrails.
-    const { hop, chain } = this.relayLineage(source, sourceView);
-    if (hop > MAX_RELAY_HOPS) {
-      return {
-        kind: "reject",
-        result: fail(
-          "hop_limit",
-          `This relay chain has reached the maximum depth (${MAX_RELAY_HOPS} hops) without a new user message; stop relaying and report to the reader.`,
-          { session_id: target, hop, max_hops: MAX_RELAY_HOPS },
-        ),
-      };
-    }
+    const lineage = this.nextRelay(source, target, sourceView);
+    if ("output" in lineage) return { kind: "reject", result: lineage };
+    const { hop, chain } = lineage;
     const recent = this.deps.contacts.recentPairCount(source, target, PAIR_WINDOW_MS, this.now());
     if (recent >= PAIR_RATE_LIMIT) {
       return {
@@ -353,24 +289,7 @@ export class PeerContactRelay {
       message,
       hop,
       chain,
-      targetView,
     };
-  }
-
-  /**
-   * Decide whether `sessions_send` needs forced fresh approval.
-   * Fail-closed: unexpected errors return `"ask"` rather than throwing 500.
-   */
-  approvalFor(
-    req: { sessionId: string; input: Record<string, unknown>; callId?: string },
-    contactScope: ContactScope,
-  ): "ask" | undefined {
-    try {
-      const plan = this.evaluate(req, contactScope);
-      return plan.kind === "peer" ? "ask" : undefined;
-    } catch {
-      return "ask";
-    }
   }
 
   /** Execute a validated peer send, recording the durable entry before dispatch. */

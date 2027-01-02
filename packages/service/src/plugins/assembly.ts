@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { SessionView } from "@agent-strata/projector";
 import type { Store } from "@agent-strata/store";
-import type { ToolEntry } from "@agent-strata/plugin-sdk";
+import type { createAuthorizer } from "../authorization";
 import type { ConnectionRegistry } from "../connection-registry";
 import { isEmbeddedOrigin, isLoopback, machineTier } from "../connections";
 import type { ErrorCollector } from "../diagnostics/collector";
@@ -210,11 +210,7 @@ export function assemblePluginPlatform(deps: AssemblePluginsDeps) {
     req: Request,
     url: URL,
     routeDeps: {
-      authorize: (
-        sessionId: string,
-        tool: ToolEntry,
-        input: Record<string, unknown>,
-      ) => Promise<{ allow: true } | { allow: false; status: number; error: string }>;
+      authorize: ReturnType<typeof createAuthorizer>;
       json: (data: unknown, status?: number) => Response;
     },
   ) =>
@@ -228,9 +224,11 @@ export function assemblePluginPlatform(deps: AssemblePluginsDeps) {
           execute: async (pluginId, tool, sessionId, input, signal, callId) => {
             const found = plugins.resolveTool(pluginId, tool);
             if (!found) throw new Error(`no tool ${pluginId}_${tool}`);
-            const verdict = await routeDeps.authorize(sessionId, found.entry, input);
+            const verdict = await routeDeps.authorize(sessionId, found.entry, input, () =>
+              plugins.preflightTool(pluginId, tool, { sessionId, input, callId }),
+            );
             if (!verdict.allow) throw new Error(verdict.error);
-            const result = await plugins.callTool(pluginId, tool, {
+            const result = verdict.result ?? await plugins.callTool(pluginId, tool, {
               callId,
               sessionId,
               input,

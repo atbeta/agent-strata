@@ -131,3 +131,27 @@ test("a relayed message shows who sent it instead of the transport line", () => 
   expect(bubble?.textContent).toContain("分析长会话滚动卡顿");
   expect(bubble?.textContent).not.toContain("[from session:");
 });
+
+test("two-way peers appear once, with an expandable preview of three", async () => {
+  stubService({
+    [A]: {
+      created: [],
+      contacted: [{ session_id: B }, { session_id: "c" }, { session_id: "d" }],
+      contacted_by: [{ session_id: B }, { session_id: "e" }],
+    },
+  });
+  await refreshPlugins();
+  const host = document.createElement("div");
+  document.body.append(host);
+  dispose = render(() => <LinkedSessionStrip sessionId={A} sessions={rows} />, host);
+  await settle();
+  expect(host.querySelectorAll("a")).toHaveLength(3);
+  const button = host.querySelector("button")!;
+  expect(button.textContent).toBe("+1");
+  button.click();
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  expect(host.querySelectorAll("a")).toHaveLength(4);
+  expect(host.querySelectorAll(`a[href="#/session/${encodeURIComponent(B)}"]`)).toHaveLength(1);
+  button.click();
+  expect(host.querySelectorAll("a")).toHaveLength(3);
+});

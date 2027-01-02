@@ -47,7 +47,8 @@ export default {
   "permission.scope.unknown": "无法确认「始终允许」的授权范围，可能影响其他会话。",
   "permission.scope.fresh": "此操作每次调用都需要你重新确认，不能设为「始终允许」。",
   "permission.sessionSend.target": "发送至会话",
-  "permission.sessionSend.autoAcceptWarning": "注意：目标会话已开启「自动允许」，收到消息后可能会不经询问直接执行工具。",
+  "permission.sessionSend.effect": "发送后，目标会话将开始新一轮执行。",
+  "permission.sessionSend.autoAcceptWarning": "目标会话默认允许执行工具，可能不会再次询问。",
   "permission.deny": "拒绝",
 
   // Errors that reach the reader from the network layer.
@@ -96,8 +97,9 @@ export default {
   "linked.created.one": "已创建 1 个会话",
   "linked.created.other": "已创建 {n} 个会话",
   "linked.createdBy": "来源会话",
-  "linked.contacted": "已联络",
-  "linked.contactedBy": "收到联络",
+  "linked.peers": "相关会话",
+  "linked.more": "展开其余 {n} 个相关会话",
+  "linked.less": "收起",
   "linked.open": "打开会话 {title}",
   "message.relayed": "来自 {title}",
   "session.service_unreachable": "无法连接到本地服务。",

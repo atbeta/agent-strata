@@ -30,7 +30,6 @@ const BASELINE_LINE_CAPS: Record<string, number> = {
   "apps/desktop/ui/src/fleet-view.tsx": 1121,
   "apps/desktop/ui/src/mcp-settings.tsx": 1112,
   "apps/desktop/ui/src/trace-model.ts": 1018,
-  "packages/service/src/plugins/host.ts": 1013,
 };
 
 const scannedRoots = ["packages", "apps/desktop/ui/src", "apps/desktop/src-tauri/src", "scripts"];

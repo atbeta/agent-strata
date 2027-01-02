@@ -777,15 +777,13 @@ export function SessionDetail(props: {
           return;
         }
         if (evt.type === "policy.changed") {
+          if (openAsks().some((ask) => ask.target)) refetchAsks();
           refetchAutoAccept();
           return;
         }
         if (evt.type === "session.policy") {
-          // Another window, or another pane of this one, moved the switch. A
-          // read that is only correct because it happens not to be looking
-          // somewhere else is a read that will be wrong the moment someone
-          // glances at the same session twice. Handled here and then ignored
-          // below: permissions are not turns, so nothing in the view moved.
+          // Refresh just the switch and any affected send card, never the transcript.
+          if (openAsks().some((ask) => ask.target?.session_id === evt.session_id)) refetchAsks();
           if (evt.session_id === props.id) refetchAutoAccept();
           return;
         }

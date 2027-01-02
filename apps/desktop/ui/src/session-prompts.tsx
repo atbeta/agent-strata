@@ -130,15 +130,27 @@ export function AskCard(props: {
         <div class="space-y-2" data-session-send-ask="">
           <div class="flex flex-wrap items-center gap-2 text-xs">
             <span class="text-2xs text-muted-foreground">{t("permission.sessionSend.target")}</span>
-            <span class="min-w-0 truncate font-medium text-foreground" data-session-send-target="">
+            <a
+              class="min-w-0 truncate font-medium text-foreground underline underline-offset-2"
+              data-session-send-target=""
+              href={`#/session/${encodeURIComponent(view.sessionId)}`}
+              title={view.sessionId}
+              aria-label={t("linked.open", { title: targetTitle })}
+            >
               {targetTitle}
-            </span>
+            </a>
+            <Show when={view.sessionId && targetTitle !== view.sessionId}>
+              <span class="font-mono text-2xs text-muted-foreground" title={view.sessionId}>
+                {view.sessionId.length > 16 ? `…${view.sessionId.slice(-8)}` : view.sessionId}
+              </span>
+            </Show>
             <Show when={targetDir}>
               <span class="rounded bg-secondary/70 px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
                 {targetDir}
               </span>
             </Show>
           </div>
+          <p class="text-xs text-muted-foreground">{t("permission.sessionSend.effect")}</p>
           <Show when={view.target?.auto_accept === true}>
             <div
               role="note"

@@ -9,6 +9,7 @@ import { runningPlugins } from "./plugin-registry";
 import { settled } from "./resource";
 import { sessionStatus } from "./session-status";
 
+const PEER_PREVIEW = 3;
 const [changes, setChanges] = createSignal(0);
 
 /**
@@ -31,7 +32,7 @@ function LinkedSessionLink(props: { session: LinkedSession }) {
     <a
       href={`#/session/${encodeURIComponent(props.session.id)}`}
       aria-label={t("linked.open", { title: props.session.title })}
-      title={props.session.title}
+      title={`${props.session.title} · ${props.session.id}`}
       class="inline-flex min-w-0 max-w-[16rem] items-center gap-1.5 rounded-sm text-foreground/90 underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
       <Show when={props.session.row}>{(row) => <SessionStatusMark status={sessionStatus(row())} />}</Show>
@@ -61,17 +62,14 @@ export function LinkedSessionStrip(props: { sessionId: string; sessions: readonl
   };
   const linked = createMemo(() => linkedSessions(current(), props.sessions));
 
+  const [expandedFor, setExpandedFor] = createSignal<string>();
+  const expanded = () => expandedFor() === props.sessionId;
+  const peers = () => linked().peers ?? [];
+
   return (
-    <Show
-      when={
-        linked().created.length > 0 ||
-        linked().createdBy ||
-        (linked().contacted?.length ?? 0) > 0 ||
-        (linked().contactedBy?.length ?? 0) > 0
-      }
-    >
+    <Show when={linked().created.length || linked().createdBy || peers().length}>
       <div
-        class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-4 py-1.5 text-2xs text-muted-foreground"
+        class="flex max-h-[20vh] shrink-0 flex-wrap overflow-y-auto items-center gap-x-3 gap-y-1 border-b border-border px-4 py-1.5 text-2xs text-muted-foreground"
         data-linked-sessions=""
       >
         <Icon name="message" class="size-3 shrink-0 text-faint-foreground" />
@@ -87,21 +85,22 @@ export function LinkedSessionStrip(props: { sessionId: string; sessions: readonl
           <span class="shrink-0">{tn("linked.created", linked().created.length)}</span>
           <For each={linked().created}>{(session) => <LinkedSessionLink session={session} />}</For>
         </Show>
-        <Show when={linked().contactedBy}>
-          {(peers) => (
-            <span class="inline-flex min-w-0 flex-wrap items-center gap-1.5" data-linked-contacted-by="">
-              <span class="shrink-0">{t("linked.contactedBy")}</span>
-              <For each={peers()}>{(session) => <LinkedSessionLink session={session} />}</For>
-            </span>
-          )}
-        </Show>
-        <Show when={linked().contacted}>
-          {(peers) => (
-            <span class="inline-flex min-w-0 flex-wrap items-center gap-1.5" data-linked-contacted="">
-              <span class="shrink-0">{t("linked.contacted")}</span>
-              <For each={peers()}>{(session) => <LinkedSessionLink session={session} />}</For>
-            </span>
-          )}
+        <Show when={peers().length > 0}>
+          <span class="shrink-0">{t("linked.peers")}</span>
+          <For each={expanded() ? peers() : peers().slice(0, PEER_PREVIEW)}>
+            {(session) => <LinkedSessionLink session={session} />}
+          </For>
+          <Show when={peers().length > PEER_PREVIEW}>
+            <button
+              type="button"
+              class="shrink-0 text-foreground hover:underline"
+              aria-expanded={expanded()}
+              aria-label={expanded() ? t("linked.less") : t("linked.more", { n: peers().length - PEER_PREVIEW })}
+              onClick={() => setExpandedFor(expanded() ? undefined : props.sessionId)}
+            >
+              {expanded() ? t("linked.less") : `+${peers().length - PEER_PREVIEW}`}
+            </button>
+          </Show>
         </Show>
       </div>
     </Show>

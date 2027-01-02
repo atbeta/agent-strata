@@ -3,8 +3,8 @@
 // A session the reader is using may start another one beside it, in the same
 // workspace on the same connection (or in another workspace when the plugin's
 // scope covers every workspace), hand it a task, and later look in on it or
-// add to it. Nothing more: no other connection, no session it did not create
-// itself, nothing while the target is busy. The relation is recorded in
+// add to it. Workspace peer contact is opt-in and uses the same connection.
+// Both paths require an idle target. Creation is recorded in
 // links.json, never as a parent — the created session is an ordinary root the
 // reader can open and talk to.
 //
@@ -15,9 +15,9 @@ import { randomUUID } from "node:crypto";
 import { isAbsolute, normalize, parse, sep } from "node:path";
 import type { PluginContext, ToolCallRequest, ToolCallResult } from "@agent-strata/plugin-sdk";
 import type { SessionView } from "@agent-strata/projector";
-import { PeerContactRelay, type ContactScope } from "./contact-relay";
+import { PeerContactRelay, type ContactScope, type PeerSendPlan } from "./contact-relay";
 import type { ContactsFile } from "./contacts";
-import type { DeliveryState, Link, LinksFile } from "./links";
+import type { Delivery, DeliveryState, Link, LinksFile } from "./links";
 import { newMessageId } from "./message-id";
 
 /** How many unarchived sessions one session may have created. */
@@ -116,6 +116,12 @@ function sameDirectory(a: string | undefined, b: string | undefined): boolean {
   };
   return key(a) === key(b);
 }
+
+type SendRequest = Pick<ToolCallRequest, "sessionId" | "input" | "callId">;
+type SendPlan =
+  | ToolCallResult
+  | { kind: "owned"; link: Link; target: string; message: string; chain?: string[] }
+  | Extract<PeerSendPlan, { kind: "peer" }>;
 
 export class SessionRelay {
   /** One create at a time per creating session, in this process. */
@@ -232,7 +238,7 @@ export class SessionRelay {
       );
     }
     if (this.links.byTarget(source)?.state === "created") {
-      return fail("recursive", "This session was itself created by sessions_create and cannot create or message others.");
+      return fail("recursive", "This session was created by sessions_create and cannot manage other sessions.");
     }
     return undefined;
   }
@@ -328,6 +334,8 @@ export class SessionRelay {
     plan: { source: string; workspace: string; connectionId: string; title?: string; prompt?: string },
   ): Promise<ToolCallResult> {
     const { source, workspace, connectionId, title, prompt } = plan;
+    const relay = prompt ? this.peer?.nextRelay(source) : undefined;
+    if (relay && "output" in relay) return relay;
     const id = randomUUID();
     try {
       this.links.mutate((links) => {
@@ -387,7 +395,7 @@ export class SessionRelay {
       this.recordDelivery(id, { message_id: newMessageId(), tool: "create", state: "cancelled", call_id: req.callId });
       return json({ session_id: target, workspace, created: true, delivery: "cancelled", note });
     }
-    const sent = await this.deliver(req, control, id, prompt, "create");
+    const sent = await this.deliver(req, control, id, prompt, "create", relay?.chain);
     return json({
       session_id: target,
       workspace,
@@ -436,7 +444,7 @@ export class SessionRelay {
 
   private recordDelivery(
     linkId: string,
-    delivery: { message_id: string; tool: "create" | "send"; state: DeliveryState; call_id?: string; error?: string },
+    delivery: Omit<Delivery, "at">,
   ): void {
     this.links.mutate((links) => {
       const link = links.find((row) => row.id === linkId);
@@ -447,14 +455,7 @@ export class SessionRelay {
         if (delivery.error) at.error = delivery.error;
         return;
       }
-      link.deliveries.push({
-        message_id: delivery.message_id,
-        tool: delivery.tool,
-        state: delivery.state,
-        at: new Date().toISOString(),
-        ...(delivery.call_id ? { call_id: delivery.call_id } : {}),
-        ...(delivery.error ? { error: delivery.error } : {}),
-      });
+      link.deliveries.push({ ...delivery, at: new Date().toISOString() });
     });
   }
 
@@ -470,13 +471,17 @@ export class SessionRelay {
     linkId: string,
     body: string,
     tool: "create" | "send",
+    chain?: string[],
   ): Promise<{ state: "submitted" | "failed" | "unknown"; messageId: string; error?: string }> {
     const link = this.links.all().find((row) => row.id === linkId);
     if (!link?.target) return { state: "failed", messageId: "", error: "the record of this session is gone" };
     const target = link.target;
     const messageId = newMessageId();
     try {
-      this.recordDelivery(linkId, { message_id: messageId, tool, state: "sending", call_id: req.callId });
+      this.recordDelivery(linkId, {
+        message_id: messageId, tool, state: "sending", call_id: req.callId,
+        ...(chain && chain.length > 1 ? { chain } : {}),
+      });
     } catch (error) {
       return { state: "failed", messageId, error: `could not record the send, so it was not sent: ${messageOf(error)}` };
     }
@@ -510,27 +515,14 @@ export class SessionRelay {
   // sessions_send
   // -------------------------------------------------------------------------
 
-  /** Dynamic approval check for `sessions_send`: fresh ask for non-created peers only. */
-  approvalForSend(
-    req: { sessionId: string; input: Record<string, unknown>; callId?: string },
-    contactScope: ContactScope = "created",
-  ): "ask" | undefined {
-    if (!this.peer) return undefined;
-    return this.peer.approvalFor(req, contactScope);
+  preflightSend(req: SendRequest, scopeWorkspace: string | undefined, contactScope: ContactScope): ToolCallResult | undefined {
+    const plan = this.planSend(req, scopeWorkspace, contactScope);
+    return "output" in plan ? plan : undefined;
   }
 
-  async send(
-    req: ToolCallRequest,
-    scopeWorkspace?: string,
-    contactScope: ContactScope = "created",
-  ): Promise<ToolCallResult> {
+  private planSend(req: SendRequest, scopeWorkspace: string | undefined, contactScope: ContactScope): SendPlan {
     const control = this.host.control;
     if (!control) return fail("unsupported", "This build cannot send to sessions from a tool.");
-    if (this.peer && contactScope === "workspace") {
-      const plan = this.peer.evaluate(req, contactScope);
-      if (plan.kind === "replay" || plan.kind === "reject") return plan.result;
-      if (plan.kind === "peer") return this.peer.executePeerSend(req, plan, control);
-    }
     const source = req.sessionId;
     const raw = typeof req.input.session_id === "string" ? req.input.session_id.trim() : "";
     if (!raw) return fail("invalid", "session_id is required.");
@@ -543,11 +535,15 @@ export class SessionRelay {
 
     if (req.callId) {
       const prior = this.links.byCall(source, req.callId);
-      if (prior?.delivery?.tool === "send" && prior.link.target) {
+      const owned = prior?.delivery?.tool === "send" && prior.link.target
+        ? { target: prior.link.target, ...prior.delivery }
+        : undefined;
+      const replay = owned ?? this.contacts?.byCall(source, req.callId);
+      if (replay) {
         return json({
-          session_id: prior.link.target,
-          delivery: publicState(prior.delivery.state),
-          message_id: prior.delivery.message_id,
+          session_id: replay.target,
+          delivery: publicState(replay.state),
+          message_id: replay.message_id,
           repeated: true,
         });
       }
@@ -555,7 +551,11 @@ export class SessionRelay {
 
     const notFound = fail("not_found", `No session ${raw} that this session created.`);
     const link = this.links.byTarget(target);
-    if (!link || link.source !== source || link.state !== "created" || target === source) return notFound;
+    if (!link || link.source !== source || link.state !== "created" || target === source) {
+      if (contactScope !== "workspace" || !this.peer) return notFound;
+      const plan = this.peer.evaluate(source, target, raw, message, control);
+      return plan.kind === "reject" ? plan.result : plan;
+    }
     if (scopeWorkspace !== undefined && !sameDirectory(link.workspace, scopeWorkspace)) return notFound;
     const refused = this.callerRefusal(source);
     if (refused) return refused;
@@ -597,9 +597,25 @@ export class SessionRelay {
       });
     }
 
+    const relay = this.peer?.nextRelay(source, target);
+    if (relay && "output" in relay) return relay;
+    return { kind: "owned", link, target, message, chain: relay?.chain };
+  }
+
+  async send(
+    req: ToolCallRequest,
+    scopeWorkspace?: string,
+    contactScope: ContactScope = "created",
+  ): Promise<ToolCallResult> {
+    // Always validate again: a target may have started work while the reader was deciding.
+    const plan = this.planSend(req, scopeWorkspace, contactScope);
+    if ("output" in plan) return plan;
+    const control = this.host.control!;
+    if (plan.kind === "peer") return this.peer!.executePeerSend(req, plan, control);
+    const { link, target, message } = plan;
     this.sending.add(target);
     try {
-      const sent = await this.deliver(req, control, link.id, message, "send");
+      const sent = await this.deliver(req, control, link.id, message, "send", plan.chain);
       if (sent.state === "failed") {
         return fail("send_failed", `The message was not accepted: ${sent.error ?? "unknown error"}`, {
           session_id: target,
@@ -728,7 +744,7 @@ export class SessionRelay {
               last_delivery: {
                 message_id: last.message_id,
                 delivery: publicState(last.state),
-                // ACP keeps no message id, so whether a send landed cannot be told there
+                // Older ACP turns had independently generated ids and cannot be matched.
                 landed: lastTurn ? true : view.backend === "acp" ? null : false,
                 replied: lastTurn ? lastTurn.replied : null,
               },

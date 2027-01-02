@@ -124,7 +124,7 @@ export class ContactsFile {
     const seenIn = new Set<string>();
     for (let i = this.deliveries.length - 1; i >= 0; i--) {
       const row = this.deliveries[i]!;
-      if (row.state !== "submitted" && row.state !== "unknown") continue;
+      if (row.state !== "submitted") continue;
       if (row.source === sessionId && !seenOut.has(row.target)) {
         seenOut.add(row.target);
         contacted.push(row.target);

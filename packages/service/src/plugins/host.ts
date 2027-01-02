@@ -14,7 +14,7 @@
 // then calls `host.callTool`. Keeping the two apart is what makes "the only
 // policy point" checkable by reading one file.
 
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   acceptedSettings,
@@ -34,8 +34,8 @@ import {
   type ToolCallResult,
   type ToolEntry,
 } from "@agent-strata/plugin-sdk";
-import { writeSecureJson } from "../secure-write";
 import { checkPluginGuards, GuardError, safeJson, withTimeout } from "./guards";
+import { loadPluginState, savePluginState } from "./state-file";
 
 export { GuardError } from "./guards";
 
@@ -770,6 +770,22 @@ export class PluginHost {
     return record.manifest.selfAuthenticatedUpgrade?.includes(match[2]!) === true;
   }
 
+  /** Read-only preflight before a policy prompt; degrades to normal prompt on unexpected error. */
+  preflightTool(
+    pluginId: string,
+    tool: string,
+    req: { sessionId: string; input: Record<string, unknown>; callId?: string },
+  ): ToolCallResult | undefined {
+    const found = this.resolveTool(pluginId, tool);
+    if (!found?.record.plugin.preflightTool) return undefined;
+    try {
+      return found.record.plugin.preflightTool({ tool, ...req });
+    } catch (e) {
+      this.options.logger.warn(`plugin ${pluginId} preflightTool(${tool}) failed`, e);
+      return undefined;
+    }
+  }
+
   /** Dynamic policy supplied by the plugin that owns the tool. */
   async toolApproval(
     sessionId: string,
@@ -955,50 +971,19 @@ export class PluginHost {
   // -------------------------------------------------------------------------
 
   private loadState(): void {
-    if (!existsSync(this.stateFile)) return;
-    try {
-      const raw = JSON.parse(readFileSync(this.stateFile, "utf8")) as unknown;
-      if (!raw || typeof raw !== "object") return;
-      const disabled = (raw as { disabled?: unknown }).disabled;
-      if (Array.isArray(disabled)) {
-        for (const id of disabled) if (typeof id === "string") this.disabled.add(id);
-      }
-      const enabled = (raw as { enabled?: unknown }).enabled;
-      if (Array.isArray(enabled)) {
-        for (const id of enabled) if (typeof id === "string") this.enabled.add(id);
-      }
-      const settings = (raw as { settings?: unknown }).settings;
-      if (settings && typeof settings === "object") {
-        for (const [id, values] of Object.entries(settings as Record<string, unknown>)) {
-          if (values && typeof values === "object") {
-            this.settings.set(id, values as Record<string, unknown>);
-          }
-        }
-      }
-    } catch {
-      // A corrupt state file must not stop the service: the default is
-      // "everything the manifest says", which is what a missing file means
-      // too.
-    }
+    loadPluginState(this.stateFile, {
+      disabled: this.disabled,
+      enabled: this.enabled,
+      settings: this.settings,
+    });
   }
 
   private persist(): void {
-    try {
-      // The settings key appears only once a plugin has some, so a file
-      // written before this existed stays byte for byte what it was.
-      // The enabled key is the same: it appears only once a plugin that
-      // ships disabled has been turned on.
-      const state: {
-        disabled: string[];
-        enabled?: string[];
-        settings?: Record<string, Record<string, unknown>>;
-      } = { disabled: [...this.disabled].sort() };
-      if (this.enabled.size > 0) state.enabled = [...this.enabled].sort();
-      if (this.settings.size > 0) state.settings = Object.fromEntries(this.settings);
-      writeSecureJson(this.stateFile, state);
-    } catch (e) {
-      this.options.logger.warn("could not write plugins-state.json", e);
-    }
+    savePluginState(
+      this.stateFile,
+      { disabled: this.disabled, enabled: this.enabled, settings: this.settings },
+      (e) => this.options.logger.warn("could not write plugins-state.json", e),
+    );
   }
 
   private log(id: string, level: "info" | "warn" | "error", message: string, data?: unknown): void {

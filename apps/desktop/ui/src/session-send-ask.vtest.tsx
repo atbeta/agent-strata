@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 describe("sessions_send approval card and peer links", () => {
-  test("AskCard displays server-resolved target title, workspace, message body, and auto-accept warning with fresh ask", () => {
+  test("AskCard displays server-resolved target title, workspace, message body, and auto-accept warning with normal permission controls", () => {
     setLocale("zh");
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -27,7 +27,6 @@ describe("sessions_send approval card and peer links", () => {
       input: { session_id: "opencode:B", message: "请帮我跑一下集成测试" },
       asked_at: new Date().toISOString(),
       local: true,
-      fresh: true,
       target: {
         session_id: "opencode:B",
         title: "测试会话 B",
@@ -42,9 +41,11 @@ describe("sessions_send approval card and peer links", () => {
     expect(host.textContent).toContain("agent-strata");
     expect(host.textContent).toContain("请帮我跑一下集成测试");
     expect(host.querySelector("[data-session-send-auto-warning]")).toBeTruthy();
-    expect(host.textContent).toContain("自动允许");
-    // Fresh ask hides the "Always allow" button.
-    expect(host.textContent).not.toContain("始终允许此工具");
+    expect(host.textContent).toContain("默认允许");
+    expect(host.textContent).toContain("新一轮执行");
+    expect(host.querySelector("[data-session-send-target]")?.getAttribute("href")).toBe("#/session/opencode%3AB");
+    expect(host.textContent).toContain("opencode:B");
+    expect(host.textContent).toContain("始终允许此工具");
     expect(host.textContent).toContain("仅允许一次");
   });
 
@@ -60,7 +61,6 @@ describe("sessions_send approval card and peer links", () => {
       input: { session_id: "opencode:B", message: "Check status" },
       asked_at: new Date().toISOString(),
       local: true,
-      fresh: true,
       target: {
         session_id: "opencode:B",
         title: "Backend Review",
@@ -84,7 +84,9 @@ describe("sessions_send approval card and peer links", () => {
     const resolved = linkedSessions(parsed, [
       { summary: { session_id: "opencode:B", title: "Peer B", workspace: "/repo" }, status: "completed" },
     ]);
-    expect(resolved.contacted?.map((s) => [s.id, s.title])).toEqual([["opencode:B", "Peer B"]]);
-    expect(resolved.contactedBy?.map((s) => s.id)).toEqual(["opencode:C"]);
+    expect(resolved.peers?.map((s) => [s.id, s.title])).toEqual([
+      ["opencode:B", "Peer B"],
+      ["opencode:C", "opencode:C"],
+    ]);
   });
 });

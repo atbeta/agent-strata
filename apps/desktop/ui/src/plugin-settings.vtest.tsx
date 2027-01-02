@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import type { PluginSummary } from "./api";
-import { setLocale } from "./i18n";
+import { setLocale, t } from "./i18n";
 import { PluginSettings } from "./plugin-settings";
 
 const sessions: PluginSummary = {
@@ -25,9 +25,16 @@ const sessions: PluginSummary = {
           default: "workspace",
           title: "Operation scope",
         },
+        contactScope: {
+          type: "enum",
+          enum: ["created", "workspace"],
+          default: "created",
+          title: "Messageable sessions",
+          description: "Message scope",
+        },
       },
     },
-    values: { scope: "workspace" },
+    values: { scope: "workspace", contactScope: "created" },
   },
 };
 
@@ -103,9 +110,10 @@ test("the app-owned scheduler and interface background do not appear in Built-in
     resources: [],
   };
   const { host } = mount(undefined, [schedule, background, sessions]);
-  await vi.waitFor(() => expect(host.textContent).toContain("会话管理"));
-  expect(host.textContent).not.toContain("定时任务");
-  expect(host.textContent).not.toContain("自定义背景");
+  const directory = () => host.querySelector("nav")?.textContent;
+  await vi.waitFor(() => expect(directory()).toContain("会话管理"));
+  expect(directory()).not.toContain("定时任务");
+  expect(directory()).not.toContain("自定义背景");
 });
 
 test("the directory leads to a deep-linked detail, with restart kept under About", async () => {
@@ -116,7 +124,7 @@ test("the directory leads to a deep-linked detail, with restart kept under About
   document.body.appendChild(host);
   dispose = render(() => <PluginSettings pluginId={pluginId()} />, host);
 
-  await vi.waitFor(() => expect(host.textContent).toContain("检索历史会话，另开独立会话"));
+  await vi.waitFor(() => expect(host.textContent).toContain(t("plugin.sessions.summary")));
   await vi.waitFor(() => expect(host.textContent).toContain("跨会话保存约定与偏好"));
   expect(host.textContent).not.toContain("确认重启");
   const row = [...host.querySelectorAll("button")].find((button) =>
@@ -157,6 +165,23 @@ test("schema settings still save as a patch through the existing host API", asyn
   await vi.waitFor(() => expect(host.textContent).toContain("设置已保存并已重启。"));
   expect(host.textContent).not.toContain("保存并重启");
   expect(host.querySelector("[role='status']")?.textContent).toContain("设置已保存");
+});
+
+test("workspace messaging is opt-in and saves independently of the read scope", async () => {
+  setLocale("zh");
+  const { host, seen } = mount("sessions", [sessions]);
+  await vi.waitFor(() => expect(host.textContent).toContain("sessions_send 权限规则"));
+  const group = host.querySelector('[aria-label="可发送消息的会话"]')!;
+  const options = group.querySelectorAll("button");
+  expect(options[0]?.getAttribute("aria-checked")).toBe("true");
+  expect(options[1]?.textContent).toBe("含同工作区会话");
+  options[1]!.click();
+  const save = [...host.querySelectorAll("button")].find((item) => item.textContent?.includes("保存并重启"));
+  save!.click();
+  await vi.waitFor(() => {
+    const patch = seen.find((entry) => entry.url.includes("/plugins/sessions/settings"));
+    expect(patch?.body).toEqual({ values: { contactScope: "workspace" } });
+  });
 });
 
 test("a named builtin component hosts the rich memory manager", async () => {
@@ -203,7 +228,7 @@ test("enabling a plugin names the backends its tools and guards do not reach", a
   const host = document.createElement("div");
   document.body.appendChild(host);
   dispose = render(() => <PluginSettings unreached={unreached()} />, host);
-  await vi.waitFor(() => expect(host.textContent).toContain("检索历史会话，另开独立会话"));
+  await vi.waitFor(() => expect(host.textContent).toContain(t("plugin.sessions.summary")));
   // every backend carries the shim: nothing is the exception, nothing is said
   expect(host.textContent).not.toContain("未接入内置能力");
   setUnreached(["192.168.5.101:14198"]);

@@ -15,9 +15,8 @@
 //
 // The write tools (create, send, archive) and status live in `relay.ts`: a
 // session the reader is using may start another beside it and look in on it
-// later. Their limits are stricter than the reads': only sessions the caller
-// created are reachable, and create can name another workspace only when the
-// scope is set to every workspace.
+// later. Peer messages require opt-in. Only sessions created by the caller
+// can be archived, even when workspace peer messaging is enabled.
 
 import type {
   PluginContext,
@@ -84,7 +83,7 @@ export const manifest: PluginManifest = {
       key: "links",
       scope: "session",
       mime: "application/json",
-      description: "Sessions this one created with sessions_create, and the session that created it.",
+      description: "Sessions this one created, its creator, and workspace peers it has exchanged messages with.",
     },
   ],
   settings: {
@@ -103,7 +102,7 @@ export const manifest: PluginManifest = {
         default: "created",
         title: "Messageable sessions",
         description:
-          "Which sessions sessions_send may message: only sessions this session created (default), or any idle top-level session in the same workspace on the same backend connection (with fresh approval for non-created peers).",
+          "By default, only sessions created by the caller are reachable. Workspace peers must be idle top-level sessions on the same connection. All sends follow the sessions_send permission policy.",
       },
     },
   },
@@ -236,6 +235,7 @@ export const manifest: PluginManifest = {
         "the background it needs into it. It shares the connection, not",
         "necessarily this session's model, agent or permissions.",
         "",
+        "A prompt forwarded from another session counts toward the relay hop limit.",
         "Answers JSON: `session_id`, `workspace`, `delivery` (not_requested,",
         "submitted, failed, unknown, cancelled) and `message_id`. Errors are JSON",
         "with an `error` code. Afterwards: sessions_status to look in, sessions_read",
@@ -263,8 +263,9 @@ export const manifest: PluginManifest = {
         "By default (contactScope: created), only sessions this session created with",
         "sessions_create are reachable. When the reader enables workspace peer contact",
         "in Settings, any idle top-level non-autonomous session in the same workspace",
-        "on the same backend connection is also reachable — non-created peers always",
-        "require fresh reader approval and are bounded by relay hop and rate limits.",
+        "on the same backend connection is also reachable. All sends follow the",
+        "sessions_send permission policy. Relay depth is limited across sessions,",
+        "and peer sends are rate limited per pair.",
         "A session that is running, or waiting for the reader to approve or answer",
         "something, is refused with its state rather than queued.",
         "",
@@ -292,8 +293,8 @@ export const manifest: PluginManifest = {
       name: "status",
       description: [
         "Where sessions stand right now: connected or not, running or idle,",
-        "waiting on the reader, the last error, and — for sessions this one",
-        "created — whether the last message sent landed and was answered.",
+        "waiting on the reader, the last error, and whether the last message",
+        "this session sent landed and was answered.",
         "",
         "Idle only means nothing is running at this moment. Whether the task is",
         "done is in the transcript: read the turn with sessions_read.",
@@ -364,7 +365,7 @@ export function createSessionsPlugin(explicitHost?: SessionsHost): StrataPlugin 
    * that, so the other workspaces answer as they would to their own reader.
    */
   const readScope = (
-    req: ToolCallRequest,
+    req: Pick<ToolCallRequest, "sessionId">,
   ): { workspace?: string; error?: ToolCallResult } => {
     if (settings.scope === "global") return {};
     const ws = host.workspaceOf(req.sessionId);
@@ -640,9 +641,10 @@ export function createSessionsPlugin(explicitHost?: SessionsHost): StrataPlugin 
     listTools(): PluginTool[] {
       return manifest.tools.map((tool) => ({ name: tool.name, description: tool.description, input: tool.input }));
     },
-    toolApproval(req) {
-      if (req.tool !== "send" || !relay) return undefined;
-      return relay.approvalForSend(req, contactScope());
+    preflightTool(req) {
+      if (req.tool !== "send") return undefined;
+      const scope = readScope(req);
+      return scope.error ?? relay.preflightSend(req, scope.workspace, contactScope());
     },
     async callTool(req) {
       switch (req.tool) {

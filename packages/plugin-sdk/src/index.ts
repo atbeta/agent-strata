@@ -627,6 +627,8 @@ export interface StrataPlugin {
   }): Promise<ToolCallOutcome | ToolCallDenied>;
   /** hooks.systemPrompt: text appended to the system prompt for this session */
   systemPrompt?(sessionId: string): Promise<string | undefined>;
+  /** Read-only check before a policy prompt. Return a final refusal or replay, never execute an action here. */
+  preflightTool?(req: Pick<ToolCallRequest, "tool" | "sessionId" | "input" | "callId">): ToolCallResult | undefined;
   /** Require a fresh reader decision even when the static policy would allow the call. */
   toolApproval?(req: { tool: string; input: Record<string, unknown>; sessionId: string }): "ask" | undefined | Promise<"ask" | undefined>;
   /** After approval, return private fields for this dispatch only; they are not part of the tool schema. */

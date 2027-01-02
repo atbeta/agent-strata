@@ -63,8 +63,7 @@ export function linkedSessions(
 ): {
   created: LinkedSession[];
   createdBy?: LinkedSession;
-  contacted?: LinkedSession[];
-  contactedBy?: LinkedSession[];
+  peers?: LinkedSession[];
 } {
   if (!links) return { created: [] };
   const rows = new Map(sessions.map((row) => [row.summary.session_id, row] as const));
@@ -74,12 +73,13 @@ export function linkedSessions(
       displayTitle(row?.title || row?.summary.title) ?? displayTitle(fallback) ?? t("session.untitled");
     return { id, title, ...(row ? { row } : {}) };
   };
-  const contacted = (links.contacted ?? []).map((entry) => linked(entry.session_id));
-  const contactedBy = (links.contacted_by ?? []).map((entry) => linked(entry.session_id));
+  const ids = new Set([...(links.contacted ?? []), ...(links.contacted_by ?? [])].map((entry) => entry.session_id));
+  for (const entry of links.created) ids.delete(entry.session_id);
+  if (links.created_by) ids.delete(links.created_by.session_id);
+  const peers = Array.from(ids, (id) => linked(id, id));
   return {
     created: links.created.map((entry) => linked(entry.session_id, entry.title)),
     ...(links.created_by ? { createdBy: linked(links.created_by.session_id) } : {}),
-    ...(contacted.length > 0 ? { contacted } : {}),
-    ...(contactedBy.length > 0 ? { contactedBy } : {}),
+    ...(peers.length ? { peers } : {}),
   };
 }

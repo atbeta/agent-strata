@@ -548,13 +548,12 @@ test("askPermission attaches authoritative target metadata on GET /permissions f
       "opencode:A",
       "sessions_send",
       { session_id: "opencode:B", message: "hello" },
-      { fresh: true },
     );
     const listed = await promptRoute(new Request("http://localhost/permissions"), "/permissions", requests);
     expect(listed!.status).toBe(200);
     const pending = ((await listed!.json()) as { pending: PendingAsk[] }).pending;
     expect(pending).toHaveLength(1);
-    expect(pending[0]?.fresh).toBe(true);
+    expect(pending[0]?.fresh).toBeUndefined();
     expect(pending[0]?.target).toEqual({
       session_id: "opencode:B",
       title: "Target B",
